@@ -1,0 +1,25 @@
+# The sky's optics, each at an hour and in a weather that shows it, from the shot camera (Invoke-ShowcaseTour.ps1
+# -Parts optics). Each one twice, drawn and not (its console switch), to tell it from the scene.
+ShowFlag.EyeAdaptation 0
+DreamWorld.Pause 1
+# The fogbow: a fog bank in the late afternoon sun, looking away from it (the north-east).
+DreamWeather.Set WP_Fog 0
+time 16
+settle 20
+wait 120
+move 200 -300 320
+aim 15 60
+wait 3
+settle 8
+shot SHOW_Optics_Fogbow
+DreamSky.Rainbow 0
+wait 3
+shot SHOW_Optics_Fogbow_Off
+DreamSky.Rainbow -1
+# The rainbow, for comparison: a shower clearing in the same light.
+DreamWeather.Set WP_Rain 0
+wait 150
+DreamWeather.Set WP_Clear 0
+wait 60
+settle 8
+shot SHOW_Optics_Rainbow
