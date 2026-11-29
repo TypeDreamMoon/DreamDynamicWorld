@@ -217,7 +217,7 @@ float2 CloudDrift;                        // how far the wind has carried the cl
 float HistoryFresh;                       // how much of the history still holds by how far the world's clock ran since
 
 // The light shafts (FDreamSkyCloudViewExtension::DrawLightShafts).
-float4 ShaftParameters[2];
+float4 ShaftParameters[3];
 #define SH_Strength    ShaftParameters[0].x   // the style's intensity as the cover breaks the sun
 #define SH_Density     ShaftParameters[0].y   // scattering at the reference height, per cm
 #define SH_InvScale    ShaftParameters[0].z   // 1 / the haze's scale height, per cm
@@ -225,6 +225,8 @@ float4 ShaftParameters[2];
 #define SH_Distance    ShaftParameters[1].x   // cm along the view
 #define SH_Samples     ShaftParameters[1].y
 #define SH_Debug       ShaftParameters[1].z   // 1: the share of the sun along the ray, in grey (DreamSky.LightShafts.Debug)
+#define SH_Back        ShaftParameters[2].x   // how much the haze sends back, away from the sun, on top
+#define SH_BackG       ShaftParameters[2].y   // how tightly it goes back
 Texture2D<float> ShaftShadow;   // the ground shadow: the clouds' transmittance toward the sun at the layer's base
 SamplerState ShaftShadowSampler;
 RWTexture2D<float4> OutShafts;  // rgb = the shafts' light (pre-exposed), a = how far the ray went (cm)
@@ -1526,7 +1528,9 @@ void LightShaftsCS(uint3 Id : SV_DispatchThreadID)
 			Tau += Step;
 			Lit += Through / float(N);
 		}
-		Light *= DSkyR_ShaftPhase(dot(V, L), SH_Anisotropy) * SH_Strength * smoothstep(0.0, 0.05, L.z);
+		// (Forward, toward the sun; and a lobe sent back away from it, where the shafts meet again opposite the sun.)
+		float Phase = DSkyR_ShaftPhase(dot(V, L), SH_Anisotropy) + SH_Back * DSkyR_ShaftPhase(dot(V, L), -SH_BackG);
+		Light *= Phase * SH_Strength * smoothstep(0.0, 0.05, L.z);
 	}
 	OutShafts[Ray] = SH_Debug > 0.0 ? float4(Lit.xxx * 0.5, Far) : float4(Light * LP_LightIlluminance * View.PreExposure, Far);
 }

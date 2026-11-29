@@ -18,6 +18,13 @@ nothing builds up over frames: a cinematic frame or a cut shows them as they are
 them (0 leaves them out); `DreamSky.LightShafts.Debug 1` shows in grey how much of the sun the air along each ray
 gets. They cost some 0.04 ms at 1080p, nothing under a clear sky or with the sun down.
 
+The shafts that pass overhead meet again in the sky opposite the sun -- the anticrepuscular rays, closing on the
+point straight away from it as the shafts toward the sun open from the sun. The march is the same either way (the
+perspective draws them together); what shows them is the haze's light sent back: on top of the forward scattering
+(`Anisotropy`) the style's `LightShafts.Backscatter` (0.15) adds a lobe sent back away from the sun, `BackAnisotropy`
+(0.5) how tightly, so the shafts opposite the sun come out some four times as bright as forward scattering alone gives
+and those toward it as they were (`FDreamSkyLightShafts::Phase`). 0 leaves them as faint as before.
+
 ## Lens flare
 
 With the sun in view the sky draws its lens flare over the scene after the depth of field, in one of

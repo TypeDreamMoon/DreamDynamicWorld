@@ -227,6 +227,16 @@ struct DREAMSKY_API FDreamSkyLightShafts
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Light Shafts", meta = (ClampMin = "-0.9", ClampMax = "0.9"))
 	float Anisotropy = 0.4f;
 
+	/**
+	 * The anticrepuscular rays: how much the haze sends back away from the sun, on top of the forward scattering, so the
+	 * shafts that pass overhead show again as they meet in the sky opposite the sun (0 none); and how tightly that light
+	 * goes back (0 every way .. toward 1 straight back).
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Light Shafts", meta = (ClampMin = "0", UIMax = "1"))
+	float Backscatter = 0.15f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Light Shafts", meta = (ClampMin = "0", ClampMax = "0.9"))
+	float BackAnisotropy = 0.5f;
+
 	/** How far along the view the shafts are gathered (km). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Light Shafts", meta = (ClampMin = "0.1", UIMax = "40"))
 	float Distance = 16.0f;
@@ -241,6 +251,12 @@ struct DREAMSKY_API FDreamSkyLightShafts
 	float CoverStart = 0.08f;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Light Shafts", meta = (ClampMin = "0", ClampMax = "1"))
 	float CoverFull = 0.35f;
+
+	/** The Henyey-Greenstein phase function (DreamSkyCloudRender.usf's DSkyR_ShaftPhase). */
+	static float ShaftPhase(float CosTheta, float G);
+
+	/** How the haze scatters the sun's light toward a view CosTheta from the sun: forward by Anisotropy, and Backscatter back. */
+	float Phase(float CosTheta) const;
 };
 
 /**
