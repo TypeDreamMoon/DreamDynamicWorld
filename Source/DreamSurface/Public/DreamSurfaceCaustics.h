@@ -96,6 +96,8 @@ struct FDreamCausticSlot
 	FVector DrawnSun = FVector::ZeroVector;
 	double DrawnSeconds = -1.0e9;
 	int32 Draws = 0;
+	/** How far along the sun's way the scene under the piece lies from its middle (cm; found when pictures are taken). */
+	double ReceiverDistance = 0.0;
 };
 
 /**
