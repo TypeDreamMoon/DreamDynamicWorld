@@ -1,5 +1,6 @@
 // Copyright DreamMoon. All Rights Reserved.
 
+#include "DreamSky.h"
 #include "DreamWeather.h"
 #include "DreamWeatherFXSettings.h"
 #include "DreamWeatherFXSubsystem.h"
@@ -9,6 +10,7 @@
 #include "DreamWeatherSubsystem.h"
 #include "DreamWorldSubsystem.h"
 
+#include "Components/ExponentialHeightFogComponent.h"
 #include "Engine/World.h"
 #include "Materials/MaterialInterface.h"
 #include "Misc/AutomationTest.h"
@@ -188,6 +190,53 @@ bool FDreamWeatherFXUnderTheCloudsTest::RunTest(const FString& Parameters)
 	Clock->Tick(0.016f);
 	Clock->Tick(0.016f);
 	TestTrue(TEXT("back under the clouds: it snows again"), FX->GetDropRate(UDreamWeatherFXSubsystem::SnowLayer) + FX->GetDropRate(UDreamWeatherFXSubsystem::RainLayer) > 0.0f);
+	return true;
+}
+
+// A fog's droplets scatter light forward: the sky's height fog's volumetric scattering distribution goes from the clear
+// air's to FogForwardScattering as the weather's fog thickens (a lamp in a fog wears a halo, not a dome of lit fog).
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamWeatherFXFogScatteringTest, "DreamWeather.FX.FogForwardScattering", DreamWeatherFX::Tests::Flags)
+bool FDreamWeatherFXFogScatteringTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamWeatherFX::Tests;
+	using namespace DreamWeather::Tags;
+	const UDreamWeatherFXSettings* S = UDreamWeatherFXSettings::Get();
+	TestEqual(TEXT("clear air: the clear air's"), UDreamWeatherFXSubsystem::FogScattering(0.0f, 0.2f, 0.75f), 0.2f);
+	TestEqual(TEXT("rain's haze: hardly any more"), UDreamWeatherFXSubsystem::FogScattering(0.1f, 0.2f, 0.75f), 0.2f);
+	TestEqual(TEXT("a fog bank: forward"), UDreamWeatherFXSubsystem::FogScattering(0.95f, 0.2f, 0.75f), 0.75f);
+	TestTrue(TEXT("a fog's droplets scatter forward by default"), S->FogForwardScattering >= 0.6f);
+
+	UWorld* World = UWorld::CreateWorld(EWorldType::Game, false);
+	if (!TestNotNull(TEXT("world"), World))
+	{
+		return false;
+	}
+	ON_SCOPE_EXIT { World->DestroyWorld(false); };
+	UDreamWorldSubsystem* Clock = World->GetSubsystem<UDreamWorldSubsystem>();
+	FActorSpawnParameters Spawn;
+	Spawn.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	ADreamSky* Sky = World->SpawnActor<ADreamSky>(Spawn);
+	ADreamWeather* Weather = World->SpawnActor<ADreamWeather>(Spawn);
+	if (!TestNotNull(TEXT("clock"), Clock) || !TestNotNull(TEXT("sky"), Sky) || !TestNotNull(TEXT("its height fog"), Sky->HeightFog.Get()) || !TestNotNull(TEXT("weather"), Weather))
+	{
+		return false;
+	}
+	UDreamWeatherSelector_Fixed* Fixed = NewObject<UDreamWeatherSelector_Fixed>(Weather);
+	Fixed->Preset = MakePreset(TEXT("FogBank"), { { Channel_CloudCoverage, 0.7f }, { Channel_Fog, 1.0f } });
+	Weather->Selector = Fixed;
+	FDreamWorldClockConfig Config;
+	Config.StartTime = FDateTime(2026, 1, 20, 21, 30, 0);
+	Clock->ApplyClockConfig(Config, true);
+	Clock->ReportView(FVector(0, 0, 170), FRotator(0, 90, 0), true);
+	Clock->Tick(0.016f);
+	Clock->Tick(0.016f);
+	TestNearlyEqual(TEXT("in a fog bank the sky's fog scatters forward"), Sky->HeightFog->VolumetricFogScatteringDistribution, S->FogForwardScattering, 0.01f);
+	Fixed->Preset = MakePreset(TEXT("Clear"), { { Channel_CloudCoverage, 0.1f } });
+	Clock->SetTimeOfDay(21.5f);
+	Clock->Tick(0.016f);
+	Clock->Tick(0.016f);
+	TestNearlyEqual(TEXT("in clear air, the fog's own again"), Sky->HeightFog->VolumetricFogScatteringDistribution,
+		GetDefault<ADreamSky>()->HeightFog->VolumetricFogScatteringDistribution, 0.01f);
 	return true;
 }
 
