@@ -244,6 +244,11 @@ aim -48 38
 wait 3
 settle 8
 shot SHOW_Caustics_Basin
+move 2620 -1580 140
+aim -62 38
+wait 3
+settle 8
+shot SHOW_Caustics_Close
 move 400 -600 250
 aim -20 -45
 wait 3

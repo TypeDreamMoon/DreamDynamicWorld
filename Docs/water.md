@@ -56,10 +56,20 @@ clear water surface (the demo's `M_DreamWaterClearDemo`, translucent) and under 
 nothing of shadows, so the net also lies in the shade a basin's own wall casts. The decal moves only when the level has
 moved half a cm.
 
+The caustics come in colour: water bends blue light more than red, so the light that makes a line reaches the bottom
+a little further along the light for red than for blue, and each line splits into a faint warm and a cool edge, wider
+the deeper the water (`DSF_CausticSplit` in `Shaders/Shared/DreamSurfaceShared.h`, red's, green's and blue's refraction
+at the surface followed down to the depth; with the sun overhead nothing bends sideways, and a floor of half the spread
+times the depth stands for the colours focusing at different depths). *Caustic Dispersion* is how far: the spread
+between red's and blue's refractive index (0.03, some six times water's own, so the fringe shows; 0 white lines). The
+other two channels are worked out only near a line (the rest of the bottom costs what it did).
+`DreamSurface.Dispersion.Caustics` checks the split, `DreamWater.Body` that the decal is told it.
+
 The showcase has two: the pond (its mesh rides on its level and reaches out under the bank, so the risen water spreads
 over the hollow's sides and joins the next hollow; its brim 30 cm up) and a raised basin of clear water in the sun with
 the caustics on its floor, walls and a stone. The forced tour shoots the basin at noon, then the pond dry, after six
-hours of rain (at its brim, muddy) and after a dry day (`Caustics`, `PondDry`, `PondRain`, `PondAfter`).
+hours of rain (at its brim, muddy) and after a dry day (`Caustics`, `Caustics_Close` for the colour, `PondDry`,
+`PondRain`, `PondAfter`).
 
 ## Floods on the surfaces
 
