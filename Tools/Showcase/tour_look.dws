@@ -69,14 +69,15 @@ wait 45
 shot LOOK_GoldenHour_Painted
 DreamSky.LensFlare.Preset -1
 
-# 3. After the rain: a shower clears in the late sun and a rainbow stands over the sea, the ground still wet.
+# 3. After the rain: a shower clears in the late sun and a rainbow stands over the sea, seen from the shore some 4 m
+#    up, the beach still wet.
 DreamWeather.Set WP_Rain 0
 time 16.8
 settle 20
 wait 240
 DreamWeather.Set WP_Clear 0
 wait 60
-move 2500 3000 250
+move 3300 82000 300
 aim antisun 22 0
 wait 3
 DreamSky.CloudRender.Look 0
@@ -116,13 +117,14 @@ settle 8
 wait 45
 shot LOOK_WinterMorning_Painted
 
-# 5. The storm over the sea: a waterspout 1.5 km out past the road's end under the storm, lightning in front of it.
+# 5. The storm over the sea: a waterspout 1.5 km out from the shore under the storm, lightning in front of it, seen
+#    from the shore some 4 m up.
 DreamWeather.Set WP_Storm 0
 time 16.6
 settle 20
 wait 300
-DreamWorld.Vortex 0 3300 150000 0 18000 1.0 1 6000 0 4000
-move 3300 4150 250
+DreamWorld.Vortex 0 3300 230000 0 18000 1.0 1 6000 0 4000
+move 3300 82000 300
 aim 8 90
 wait 30
 DreamSky.CloudRender.Look 0
@@ -143,7 +145,7 @@ wait 45
 DreamWeather.Strike 2500 1
 wait 4
 shot LOOK_Storm_Painted
-DreamWorld.Vortex 1 3300 150000 0 18000 0 1 6000 0 4000 0 1
+DreamWorld.Vortex 1 3300 230000 0 18000 0 1 6000 0 4000 0 1
 
 # 6. The town by night: the street lamps in a freezing fog, their star spikes and light pillars.
 DreamWeather.Set WP_FreezingFog 0
