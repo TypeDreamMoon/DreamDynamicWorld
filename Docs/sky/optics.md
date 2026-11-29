@@ -79,6 +79,22 @@ is the air's own light, so the style's `Rainbow` is on by default; `Intensity` s
 colours spread, `Patchiness` how broken it is. How strongly it shows is `UDreamSkySubsystem::GetRainbow`;
 `DreamSky.Rainbow <intensity>` draws it whatever the style says (-1 = the style's).
 
+## Fogbow
+
+In fog the drops are too small to part the colours: the rainbow turns into a fogbow, a broad, nearly white arc a
+little inside where the rainbow would stand, with a faint red outer edge, a faint bluish ring inside it and no second
+bow. It is the rainbow's own drawing, in the same pass: the weather's fog shows it from `FogFrom` (0.3) to fully at
+`FogFull` (0.7) -- the light low and out of the clouds, as for the rainbow -- in the fog from `FogNearDistance` (5 m)
+to fully at `FogFullDistance` (60 m), so it lies over what stands in the fog as well as the sky. Where its band is
+brightest (`FogRadius`, 39 degrees), how much broader than the rainbow's (`FogWidth`, 4), how white (`FogWhiteness`,
+0.85, what is left being the faint red and blue edges), the inner ring (`Supernumerary`, 0.25) and how bright
+(`FogIntensity`, 2, of the rainbow's `Intensity`: a fog bank is bright, its bow needs more to show) are the style's
+`Rainbow`. A drizzle's drops lie in between: rain lighter than `DrizzleBelow` (0.15 of the weather's precipitation)
+turns the bow paler and broader, up to `DrizzleFineness` (0.45) of the way to a fogbow. How fine the drops showing the
+bow are, 0 rain to 1 fog, is `UDreamSkySubsystem::GetRainbowFineness`; `GetRainbow` counts the fog's bow too, and
+`DreamSky.Rainbow` turns both. It costs some 0.04 ms at 1080p -- the pass it shares with the rainbow, the heat haze and
+the lens's drops and frost, which in a fog bank only it runs -- and nothing without fog or rain in the air.
+
 ## The sun and the moon larger near the horizon
 
 The disks are drawn larger as they near the horizon -- the moon

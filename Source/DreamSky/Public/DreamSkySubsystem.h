@@ -169,11 +169,18 @@ public:
 	float GetHeatHaze() const { return HeatHaze; }
 
 	/**
-	 * How strongly a rainbow shows, 0..1: rain in the air (as it falls, and the style's Rainbow.LingerSeconds after),
-	 * the main light low (below 42 degrees) and not behind the clouds. Kept whether or not it is drawn.
+	 * How strongly a rainbow shows, 0..1: rain in the air (as it falls, and the style's Rainbow.LingerSeconds after)
+	 * or fog (a fogbow), the main light low (below 42 degrees) and not behind the clouds. Kept whether or not it is drawn.
 	 */
 	UFUNCTION(BlueprintPure, Category = "Dream Sky")
 	float GetRainbow() const { return Rainbow; }
+
+	/**
+	 * How fine the drops showing the bow are, 0 rain (a rainbow) .. 1 fog (a broad white fogbow); a drizzle's in
+	 * between (the style's Rainbow.DrizzleBelow).
+	 */
+	UFUNCTION(BlueprintPure, Category = "Dream Sky")
+	float GetRainbowFineness() const { return RainbowFineness; }
 
 	/**
 	 * How much of the Milky Way shows, 0..1 of the darkest night's: the night's darkness, the moon's light, a city's,
@@ -282,6 +289,7 @@ private:
 	/** The rain in the air, 0..1: as it falls, lingering once it stops. */
 	float RainInAir = 0.0f;
 	float Rainbow = 0.0f;
+	float RainbowFineness = 0.0f;
 	float MilkyWayVisibility = 0.0f;
 	float NightSkyThroughShare = 1.0f;
 	FDreamSkyShowerActivity MeteorShower;

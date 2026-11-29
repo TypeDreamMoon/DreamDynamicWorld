@@ -28,6 +28,7 @@ class FDreamSkyScreenPS : public FGlobalShader
 		SHADER_PARAMETER(FVector4f, RainbowAxis)
 		SHADER_PARAMETER(FVector4f, RainbowLight)
 		SHADER_PARAMETER(FVector4f, RainbowRange)
+		SHADER_PARAMETER(FVector4f, Fogbow)
 		SHADER_PARAMETER_STRUCT_REF(FViewUniformShaderParameters, View)
 		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, SceneDepth)
 		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, InputTexture)
@@ -74,6 +75,7 @@ FScreenPassTexture DreamSky::Screen::AddPasses(FRDGBuilder& GraphBuilder, const 
 	Params->RainbowAxis = Settings.RainbowAxis;
 	Params->RainbowLight = Settings.RainbowLight;
 	Params->RainbowRange = Settings.RainbowRange;
+	Params->Fogbow = Settings.Fogbow;
 	Params->View = View.ViewUniformBuffer;
 	// (The depth at the render's own resolution: the shimmer reads it through the view's rect.)
 	FRDGTextureRef Depth = Inputs.SceneTextures.SceneTextures ? Inputs.SceneTextures.SceneTextures->GetParameters()->SceneDepthTexture : nullptr;

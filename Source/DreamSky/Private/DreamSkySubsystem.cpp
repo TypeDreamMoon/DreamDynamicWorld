@@ -299,7 +299,11 @@ void UDreamSkySubsystem::UpdateScreen(const UDreamWorldSubsystem& Clock, const U
 	const float LightZ = float(Applied.MainLightDirection.Z);
 	const float Low = (1.0f - FMath::SmoothStep(0.5f, 0.67f, LightZ)) * FMath::SmoothStep(-0.02f, 0.03f, LightZ);
 	const float LightOut = (1.0f - FMath::SmoothStep(0.55f, 0.95f, Env.bActive ? Env.CloudCoverage : 0.0f)) * (Applied.bMainLightIsMoon ? 1.0f : Applied.SunOvercastScale);
-	Rainbow = FMath::Min(2.0f * RainInAir, 1.0f) * Low * LightOut;
+	// (And the fog's: its drops are too small to part the colours -- a broad white fogbow; a drizzle's in between.)
+	const float RainAir = FMath::Min(2.0f * RainInAir, 1.0f);
+	const float FogAir = Env.bActive ? Rb.FogInAir(Env.Fog) : 0.0f;
+	RainbowFineness = Rb.Fineness(FogAir, RainAir, Rain);
+	Rainbow = FMath::Max(RainAir, FogAir) * Low * LightOut;
 
 	if (bAtOnce)
 	{
