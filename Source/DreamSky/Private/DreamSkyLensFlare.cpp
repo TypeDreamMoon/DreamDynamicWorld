@@ -45,6 +45,11 @@ static TAutoConsoleVariable<float> CVarDreamSkyLensLeak(
 	TEXT(" -1 = the style's LensLeak."),
 	ECVF_RenderThreadSafe);
 
+static TAutoConsoleVariable<float> CVarDreamSkyLensLeakFringe(
+	TEXT("DreamSky.LensLeak.Fringe"), -1.0f,
+	TEXT("How far the leaking light parts the picture's colours whatever the style says (0 = none); -1 = the style's LensLeak.Fringe."),
+	ECVF_RenderThreadSafe);
+
 static TAutoConsoleVariable<float> CVarDreamSkyLensDirt(
 	TEXT("DreamSky.LensDirt"), -1.0f,
 	TEXT("The dirt on the lens the sun lights at this intensity whatever the style says (0 = none); -1 = the style's LensDirt."),
@@ -106,6 +111,34 @@ class FDreamSkyLensFlarePS : public FGlobalShader
 	}
 };
 
+class FDreamSkyLensFringePS : public FGlobalShader
+{
+	DECLARE_GLOBAL_SHADER(FDreamSkyLensFringePS);
+	SHADER_USE_PARAMETER_STRUCT(FDreamSkyLensFringePS, FGlobalShader);
+
+	BEGIN_SHADER_PARAMETER_STRUCT(FParameters, )
+		SHADER_PARAMETER_STRUCT_REF(FViewUniformShaderParameters, View)
+		SHADER_PARAMETER(FVector4f, SunDirection)
+		SHADER_PARAMETER(FVector4f, Flare)
+		SHADER_PARAMETER(FVector4f, LeakField)
+		SHADER_PARAMETER(FVector4f, LeakSun)
+		SHADER_PARAMETER(FVector4f, Dirt)
+		SHADER_PARAMETER(FVector4f, CloudShadowUV)
+		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, CloudShadowTexture)
+		SHADER_PARAMETER_SAMPLER(SamplerState, CloudShadowSampler)
+		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, SceneColorTexture)
+		SHADER_PARAMETER_SAMPLER(SamplerState, SceneColorSampler)
+		SHADER_PARAMETER(FVector2f, SceneColorInvExtent)
+		RENDER_TARGET_BINDING_SLOTS()
+	END_SHADER_PARAMETER_STRUCT()
+
+	static bool ShouldCompilePermutation(const FGlobalShaderPermutationParameters& Parameters)
+	{
+		return IsFeatureLevelSupported(Parameters.Platform, ERHIFeatureLevel::SM5);
+	}
+};
+
+IMPLEMENT_GLOBAL_SHADER(FDreamSkyLensFringePS, "/Plugin/DreamDynamicWorld/Private/DreamSkyLensFlare.usf", "FringePS", SF_Pixel);
 IMPLEMENT_GLOBAL_SHADER(FDreamSkyLensFlareMeasureCS, "/Plugin/DreamDynamicWorld/Private/DreamSkyLensFlare.usf", "MeasureCS", SF_Compute);
 IMPLEMENT_GLOBAL_SHADER(FDreamSkyLensFlarePS, "/Plugin/DreamDynamicWorld/Private/DreamSkyLensFlare.usf", "FlarePS", SF_Pixel);
 
@@ -185,7 +218,8 @@ void DreamSky::LensFlare::MakeSettings(FSettings& Out, const UDreamSkyStyle& Sty
 	const FDreamSkyLensDirt& D = Style.LensDirt;
 	Out.Leak = FVector4f(Leak, FMath::Max(L.Veil, 0.0f), FMath::Max(L.Ghosts, 0.0f), FMath::Max(L.Arc, 0.0f));
 	Out.LeakField = FVector4f(FMath::DegreesToRadians(FMath::Max(L.FieldDegrees, 1.0f)), FMath::DegreesToRadians(FMath::Max(L.HandoverDegrees, 0.1f)),
-		FMath::DegreesToRadians(FMath::Max(D.FieldDegrees, 1.0f)), 0.0f);
+		FMath::DegreesToRadians(FMath::Max(D.FieldDegrees, 1.0f)),
+		FMath::Max(CVarDreamSkyLensLeakFringe.GetValueOnGameThread() >= 0.0f ? CVarDreamSkyLensLeakFringe.GetValueOnGameThread() : L.Fringe, 0.0f));
 	if (Leak > 0.0f || Dirt > 0.0f)
 	{
 		// The sun as the dome draws its disk (the weather's overcast and dust already in it), going under the horizon as the
@@ -243,11 +277,11 @@ DreamSky::LensFlare::FLeakGeometry DreamSky::LensFlare::EvaluateLeak(const FVect
 	return L;
 }
 
-void DreamSky::LensFlare::AddPasses(FRDGBuilder& GraphBuilder, const FSceneView& View, const FScreenPassTexture& SceneColor, const FSettings& Settings)
+FScreenPassTexture DreamSky::LensFlare::AddPasses(FRDGBuilder& GraphBuilder, const FSceneView& View, const FScreenPassTexture& SceneColor, const FSettings& Settings)
 {
 	if (!Settings.bEnabled || !SceneColor.IsValid())
 	{
-		return;
+		return SceneColor;
 	}
 	RDG_EVENT_SCOPE(GraphBuilder, "DreamSky.LensFlare");
 	FGlobalShaderMap* ShaderMap = GetGlobalShaderMap(View.GetFeatureLevel());
@@ -321,4 +355,39 @@ void DreamSky::LensFlare::AddPasses(FRDGBuilder& GraphBuilder, const FSceneView&
 	TShaderMapRef<FDreamSkyLensFlarePS> Shader(ShaderMap);
 	FPixelShaderUtils::AddFullscreenPass(GraphBuilder, ShaderMap, RDG_EVENT_NAME("Flare"), Shader, Params, SceneColor.ViewRect,
 		TStaticBlendState<CW_RGB, BO_Add, BF_One, BF_One>::GetRHI());
+
+	// The colours parted by the leaking light: only while the leak shows at this view's angle (the same reckoning as the
+	// shader's), into a texture of its own -- it reads the picture round each point.
+	if (Settings.Leak.X <= 0.0f || Settings.LeakField.W <= 0.0f || !View.IsPerspectiveProjection())
+	{
+		return SceneColor;
+	}
+	const FMatrix& Projection = View.ViewMatrices.GetProjectionMatrix();
+	const FIntPoint Size = SceneColor.ViewRect.Size();
+	const FLeakGeometry Leak = EvaluateLeak(FVector3f(Settings.SunDirection.X, Settings.SunDirection.Y, Settings.SunDirection.Z), FVector3f(View.GetViewDirection()),
+		FVector3f(View.GetViewRight()), FVector3f(View.GetViewUp()), float(Projection.M[0][0]), float(Projection.M[1][1]), float(Size.X) / float(FMath::Max(Size.Y, 1)),
+		Settings.SunDirection.W, Settings.LeakField.X, Settings.LeakField.Y, Settings.LeakField.Z, Settings.Dirt.Y);
+	if (Leak.Veil <= 1.0e-3f)
+	{
+		return SceneColor;
+	}
+	FScreenPassRenderTarget Output = FScreenPassRenderTarget::CreateFromInput(GraphBuilder, SceneColor, ERenderTargetLoadAction::ENoAction, TEXT("DreamSky.LensFringe"));
+	FDreamSkyLensFringePS::FParameters* Fringe = GraphBuilder.AllocParameters<FDreamSkyLensFringePS::FParameters>();
+	Fringe->View = View.ViewUniformBuffer;
+	Fringe->SunDirection = Settings.SunDirection;
+	Fringe->Flare = Settings.Flare;
+	Fringe->LeakField = Settings.LeakField;
+	Fringe->LeakSun = Settings.LeakSun;
+	Fringe->Dirt = Settings.Dirt;
+	Fringe->CloudShadowUV = Params->CloudShadowUV;
+	Fringe->CloudShadowTexture = Params->CloudShadowTexture;
+	Fringe->CloudShadowSampler = Params->CloudShadowSampler;
+	Fringe->SceneColorTexture = SceneColor.Texture;
+	Fringe->SceneColorSampler = TStaticSamplerState<SF_Bilinear, AM_Clamp, AM_Clamp, AM_Clamp>::GetRHI();
+	const FIntPoint Extent = SceneColor.Texture->Desc.Extent;
+	Fringe->SceneColorInvExtent = FVector2f(1.0f / Extent.X, 1.0f / Extent.Y);
+	Fringe->RenderTargets[0] = Output.GetRenderTargetBinding();
+	TShaderMapRef<FDreamSkyLensFringePS> FringeShader(ShaderMap);
+	FPixelShaderUtils::AddFullscreenPass(GraphBuilder, ShaderMap, RDG_EVENT_NAME("Fringe"), FringeShader, Fringe, Output.ViewRect);
+	return FScreenPassTexture(Output);
 }

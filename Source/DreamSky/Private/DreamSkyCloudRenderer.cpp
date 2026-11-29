@@ -1406,8 +1406,7 @@ FScreenPassTexture FDreamSkyCloudViewExtension::DrawLensGlare(FRDGBuilder& Graph
 FScreenPassTexture FDreamSkyCloudViewExtension::DrawLensFlare(FRDGBuilder& GraphBuilder, const FSceneView& InView, const FPostProcessMaterialInputs& Inputs)
 {
 	FScreenPassTexture SceneColor = FScreenPassTexture::CopyFromSlice(GraphBuilder, Inputs.GetInput(EPostProcessMaterialInput::SceneColor));
-	DreamSky::LensFlare::AddPasses(GraphBuilder, InView, SceneColor, RenderSettings.Flare);
-	return SceneColor;
+	return DreamSky::LensFlare::AddPasses(GraphBuilder, InView, SceneColor, RenderSettings.Flare);
 }
 
 FScreenPassTexture FDreamSkyCloudViewExtension::DrawLightShafts(FRDGBuilder& GraphBuilder, const FSceneView& InView, const FPostProcessMaterialInputs& Inputs)

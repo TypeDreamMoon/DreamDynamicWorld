@@ -419,6 +419,11 @@ struct DREAMSKY_API FDreamSkyLensLeak
 	/** How fast (s) the leak follows the lens into and out of a shadow. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Leak", meta = (ClampMin = "0", UIMax = "2"))
 	float ShadeSeconds = 0.15f;
+
+	/** How far the leaking light parts the picture's colours toward its rim (red out, blue in), strongest on the sun's
+	 *  side: 1 some 4 pixels at 1080p in the corner. 0 none; faint by default. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Leak", meta = (ClampMin = "0", UIMax = "3"))
+	float Fringe = 0.2f;
 };
 
 /**

@@ -462,3 +462,36 @@ void FlarePS(float4 SvPosition : SV_POSITION, out float4 Out : SV_Target0)
 	}
 	Out = float4(Sum, 0.0);
 }
+
+// ---- The colours parted by the leaking light ------------------------------------------------------------------------
+// While the sun leaks into the lens from past the view's edge the glass parts the picture's colours toward its rim, the
+// way a lens's own aberration shows up in hard light: red a touch further out, blue in, more toward the corners and on the
+// sun's side, as far as the leak shows (FDreamSkyLensLeak::Fringe; faint by default).
+
+void FringePS(float4 SvPosition : SV_POSITION, out float4 Out : SV_Target0)
+{
+	float2 Pixel = SvPosition.xy;
+	float2 Middle = View.ViewRectMin.xy + 0.5 * View.ViewSizeAndInvSize.xy;
+	float HalfHeight = 0.5 * View.ViewSizeAndInvSize.y;
+	float2 Q = (Pixel - Middle) / HalfHeight;
+	float Aspect = View.ViewSizeAndInvSize.x * View.ViewSizeAndInvSize.w;
+	FDSkyF_Leak L = DSkyF_Leak(SunDirection.xyz, View.ViewForward, View.ViewRight, View.ViewUp, View.ViewToClip[0][0], View.ViewToClip[1][1],
+		Aspect, SunDirection.w, LeakField.x, LeakField.y, LeakField.z, Dirt.y);
+	// (As bright as the leak takes the sun, as the flare's pass does.)
+	float CloudThrough = 1.0;
+	if (CloudShadowUV.z > 0.5)
+	{
+		CloudThrough = lerp(1.0, CloudShadowTexture.SampleLevel(CloudShadowSampler, CloudShadowUV.xy, 0).r, CloudShadowUV.w);
+	}
+	float Leaked = max(dot(LeakSun.rgb * View.PreExposure * CloudThrough, DSkyF_Luma) - Flare.y, 0.0);
+	float Strength = LeakField.w * L.Veil * saturate(Leaked * 0.02);
+	float G = saturate(0.5 + 0.5 * dot(Q, L.Dir) / max(length(L.Edge), 1.0e-3));
+	// (Pixels: some 4 at 1080p in the corner at Fringe 1, growing out from the middle.)
+	float2 Shift = Q / length(float2(Aspect, 1.0)) * Strength * (0.3 + 0.7 * G) * 4.0 * (View.ViewSizeAndInvSize.y / 1080.0);
+	float3 C;
+	// (Red drawn further out reads from further in.)
+	C.r = SceneColorTexture.SampleLevel(SceneColorSampler, (Pixel - Shift) * SceneColorInvExtent, 0).r;
+	C.g = SceneColorTexture.SampleLevel(SceneColorSampler, Pixel * SceneColorInvExtent, 0).g;
+	C.b = SceneColorTexture.SampleLevel(SceneColorSampler, (Pixel + Shift) * SceneColorInvExtent, 0).b;
+	Out = float4(C, 1.0);
+}
