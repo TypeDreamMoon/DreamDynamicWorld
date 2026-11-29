@@ -11,6 +11,7 @@
 #include "Materials/MaterialParameterCollection.h"
 #include "Materials/MaterialParameterCollectionInstance.h"
 #include "Misc/AutomationTest.h"
+#include "Misc/ScopeExit.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -424,6 +425,61 @@ bool FDreamSkyMirageTest::RunTest(const FString& Parameters)
 			TestEqual(TEXT("no sun, no mirage"), Air(W, 38.0f, 0.0f, 0.0f, 0.0f), 0.0f);
 		}
 	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyHaloFamilyTest, "DreamSky.Optics.Halo46AndArc", DreamSky::OpticsTests::Flags)
+bool FDreamSkyHaloFamilyTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::OpticsTests;
+
+	// The circumzenithal arc: some 68 degrees up over a light 22 up, blue higher than red; none over a light past 32.
+	const float Arc = UDreamSkyStyle::CircumzenithalArcElevation(22.0f);
+	TestTrue(FString::Printf(TEXT("high over a light 22 degrees up (%.1f)"), Arc), Arc > 66.0f && Arc < 69.0f);
+	TestTrue(TEXT("blue over red"), UDreamSkyStyle::CircumzenithalArcElevation(22.0f, 1.317f) > UDreamSkyStyle::CircumzenithalArcElevation(22.0f, 1.307f));
+	TestTrue(TEXT("closing on the zenith as the light climbs"), UDreamSkyStyle::CircumzenithalArcElevation(30.0f) > Arc);
+	TestTrue(TEXT("none over a light past 32 degrees"), UDreamSkyStyle::CircumzenithalArcElevation(33.0f) < 0.0f);
+	TestTrue(TEXT("none under the horizon"), UDreamSkyStyle::CircumzenithalArcElevation(-1.0f) < 0.0f);
+	TestTrue(TEXT("at its best some 22 up"), UDreamSkyStyle::CircumzenithalArcStrength(22.0f) > 0.95f);
+	TestEqual(TEXT("gone by 32"), UDreamSkyStyle::CircumzenithalArcStrength(32.5f), 0.0f);
+	TestTrue(TEXT("faint with the light low"), UDreamSkyStyle::CircumzenithalArcStrength(2.0f) < 0.15f);
+
+	// A world: a summer morning with the sun some 15 to 28 degrees up under a sheet of high ice cloud draws both; without
+	// the sheet, neither.
+	FOpticsWorld W(FDateTime(2026, 7, 20, 6, 0, 0), 35.68, 139.69, 9.0f);
+	if (!TestTrue(TEXT("summer morning world"), W.IsValid()))
+	{
+		return false;
+	}
+	float Hour = 5.5f;
+	float Height = -90.0f;
+	for (; Hour < 9.0f; Hour += 0.25f)
+	{
+		W.Clock->SetTimeOfDay(Hour);
+		W.Clock->Tick(0.016f);
+		Height = FMath::RadiansToDegrees(FMath::Asin(float(W.SkySubsystem->GetLighting().MainLightDirection.Z)));
+		if (Height > 15.0f && Height < 28.0f)
+		{
+			break;
+		}
+	}
+	if (!TestTrue(FString::Printf(TEXT("the sun some 15 to 28 degrees up (%.1f at %.2f)"), Height, Hour), Height > 15.0f && Height < 28.0f))
+	{
+		return false;
+	}
+	UDreamSkyStyle* Live = W.Sky->GetEffectiveStyle();
+	const float HighCoverWas = Live->CloudHighCover;
+	ON_SCOPE_EXIT { Live->CloudHighCover = HighCoverWas; };
+	Live->CloudHighCover = 0.9f;
+	W.Clock->Tick(0.016f);
+	const FLinearColor Sheet = W.Parameter(DreamSky::Names::MPC_Halo3);
+	TestNearlyEqual(FString::Printf(TEXT("a sheet of high cloud: the 46 degree halo (high cover %.2f, the 22 degree ring %.3f)"), W.SkySubsystem->GetLook().HighCover, W.Parameter(DreamSky::Names::MPC_Halo).R), Sheet.R, Live->Halos.Halo46, 1e-4f);
+	TestTrue(FString::Printf(TEXT("and the circumzenithal arc (%.3f)"), Sheet.G), Sheet.G > 0.5f * Live->Halos.CircumzenithalArc);
+	Live->CloudHighCover = 0.0f;
+	W.Clock->Tick(0.016f);
+	const FLinearColor Clear = W.Parameter(DreamSky::Names::MPC_Halo3);
+	TestEqual(TEXT("no sheet: no 46"), Clear.R, 0.0f);
+	TestEqual(TEXT("nor the arc"), Clear.G, 0.0f);
 	return true;
 }
 
