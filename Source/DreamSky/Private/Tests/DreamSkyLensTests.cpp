@@ -1,0 +1,334 @@
+// Copyright DreamMoon. All Rights Reserved.
+
+#include "DreamSky.h"
+#include "DreamSkyLensFlare.h"
+#include "DreamSkyLensGlare.h"
+#include "DreamSkyStyle.h"
+#include "DreamSkySubsystem.h"
+#include "DreamWorldSubsystem.h"
+
+#include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/StaticMeshActor.h"
+#include "Engine/World.h"
+#include "HAL/IConsoleManager.h"
+#include "Misc/AutomationTest.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+
+namespace DreamSky::LensTests
+{
+	constexpr EAutomationTestFlags Flags = EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter;
+
+	/** A world with a sky at noon on midsummer's day in Tokyo (the sun high in the south), its clock stopped. */
+	struct FLensWorld
+	{
+		UWorld* World = nullptr;
+		UDreamWorldSubsystem* Clock = nullptr;
+		UDreamSkySubsystem* SkySubsystem = nullptr;
+		ADreamSky* Sky = nullptr;
+
+		FLensWorld()
+		{
+			World = UWorld::CreateWorld(EWorldType::Game, false);
+			if (!World)
+			{
+				return;
+			}
+			Clock = World->GetSubsystem<UDreamWorldSubsystem>();
+			SkySubsystem = World->GetSubsystem<UDreamSkySubsystem>();
+			FActorSpawnParameters Params;
+			Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+			Sky = World->SpawnActor<ADreamSky>(Params);
+			FDreamWorldClockConfig Config;
+			Config.StartTime = FDateTime(2026, 6, 21, 12, 0, 0);
+			Config.bAnimate = false;
+			Config.Celestial.Mode = EDreamCelestialMode::Realistic;
+			Config.Celestial.Latitude = 35.68;
+			Config.Celestial.Longitude = 139.69;
+			Config.Celestial.UtcOffsetHours = 9.0f;
+			Clock->ApplyClockConfig(Config, true);
+			Clock->Tick(0.016f);
+		}
+		~FLensWorld()
+		{
+			if (World)
+			{
+				World->DestroyWorld(false);
+			}
+		}
+		bool IsValid() const { return World && Clock && SkySubsystem && Sky; }
+	};
+
+	/** Sets a console variable for the test's length. */
+	struct FScopedConsole
+	{
+		IConsoleVariable* Variable = nullptr;
+		FString Was;
+		FScopedConsole(const TCHAR* Name, float Value)
+		{
+			Variable = IConsoleManager::Get().FindConsoleVariable(Name);
+			if (Variable)
+			{
+				Was = Variable->GetString();
+				Variable->Set(Value, ECVF_SetByCode);
+			}
+		}
+		~FScopedConsole()
+		{
+			if (Variable)
+			{
+				Variable->Set(*Was, ECVF_SetByCode);
+			}
+		}
+	};
+
+	/** A 90 degree (horizontal) lens on a 16:9 view, looking along +X with the sun Yaw degrees to its right, Pitch up. */
+	DreamSky::LensFlare::FLeakGeometry Look(float Yaw, float Pitch, float FieldDeg = 35.0f, float HandoverDeg = 2.0f)
+	{
+		const float Aspect = 16.0f / 9.0f;
+		const float ProjX = 1.0f;
+		const float ProjY = Aspect;
+		const FVector3f Sun = FVector3f(FRotator3f(Pitch, Yaw, 0.0f).Vector());
+		return DreamSky::LensFlare::EvaluateLeak(Sun, FVector3f(1, 0, 0), FVector3f(0, 1, 0), FVector3f(0, 0, 1), ProjX, ProjY, Aspect,
+			FMath::DegreesToRadians(0.27f), FMath::DegreesToRadians(FieldDeg), FMath::DegreesToRadians(HandoverDeg), FMath::DegreesToRadians(45.0f), 0.3f);
+	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyLensLeakDefaultsTest, "DreamSky.LensLeak.Defaults", DreamSky::LensTests::Flags)
+bool FDreamSkyLensLeakDefaultsTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::LensTests;
+	FLensWorld W;
+	if (!TestTrue(TEXT("noon world"), W.IsValid()))
+	{
+		return false;
+	}
+	const UDreamSkyStyle* Style = W.Sky->GetEffectiveStyle();
+	TestTrue(TEXT("the leak is a lens effect: off unless the project turns it on"), !Style->LensLeak.bEnabled);
+	TestTrue(TEXT("and so is the dirt"), !Style->LensDirt.bEnabled);
+	TestEqual(TEXT("turned on, the leak is drawn at twice the flare's scale"), Style->LensLeak.Intensity, 2.0f);
+	TestEqual(TEXT("the dirt at its own"), Style->LensDirt.Intensity, 1.0f);
+	TestEqual(TEXT("nothing traced while neither is drawn"), W.SkySubsystem->GetLensSunReach(), 1.0f);
+	DreamSky::LensFlare::FSettings Settings;
+	DreamSky::LensFlare::MakeSettings(Settings, *Style, *W.SkySubsystem, *W.Clock);
+	TestEqual(TEXT("no leak drawn"), Settings.Leak.X, 0.0f);
+	TestEqual(TEXT("no dirt drawn"), Settings.Dirt.X, 0.0f);
+	TestEqual(TEXT("with the flare's preset None nothing is drawn at all"), Settings.bEnabled, Style->LensFlare.Preset != EDreamSkyLensFlarePreset::None);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyLensLeakHandoverTest, "DreamSky.LensLeak.Handover", DreamSky::LensTests::Flags)
+bool FDreamSkyLensLeakHandoverTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::LensTests;
+	using DreamSky::LensFlare::FLeakGeometry;
+
+	const FLeakGeometry Ahead = Look(0.0f, 0.0f);
+	TestTrue(FString::Printf(TEXT("straight ahead the sun is well inside (%.3f rad)"), Ahead.Outside), Ahead.Outside < -0.5f);
+	TestEqual(TEXT("and the flare has it all"), Ahead.Handover, 0.0f);
+	TestEqual(TEXT("no ghosts of the leak"), Ahead.Ghosts, 0.0f);
+	TestEqual(TEXT("no veil"), Ahead.Veil, 0.0f);
+	TestEqual(TEXT("no arc"), Ahead.Arc, 0.0f);
+	TestNearlyEqual(TEXT("the dirt at its share for the sun ahead"), Ahead.Dirt, 0.3f, 1e-3f);
+
+	// The view's edge at 45 degrees to the right: the sun swept across it in steps of 0.02 degrees.
+	const FLeakGeometry AtEdge = Look(45.0f, 0.0f);
+	TestNearlyEqual(TEXT("at 45 degrees right the sun stands on the edge"), AtEdge.Outside, 0.0f, 1e-3f);
+	TestNearlyEqual(TEXT("there the edge is the view's right middle"), AtEdge.Edge.X, 16.0f / 9.0f, 1e-3f);
+	float MaxStep = 0.0f;
+	float MaxShareStep = 0.0f;
+	float MaxDirtStep = 0.0f;
+	FLeakGeometry Last = Look(40.0f, 0.0f);
+	bool bGhostsInView = true;
+	for (float Yaw = 40.02f; Yaw <= 60.0f; Yaw += 0.02f)
+	{
+		const FLeakGeometry Now = Look(Yaw, 0.0f);
+		MaxStep = FMath::Max(MaxStep, FMath::Abs(Now.Handover - Last.Handover));
+		// What draws the ghosts: the flare's share (1 - handover) and the leak's (its ghosts' weight).
+		const float Share = (1.0f - Now.Handover) + Now.Ghosts;
+		const float LastShare = (1.0f - Last.Handover) + Last.Ghosts;
+		MaxShareStep = FMath::Max(MaxShareStep, FMath::Abs(Share - LastShare));
+		MaxDirtStep = FMath::Max(MaxDirtStep, FMath::Abs(Now.Dirt - Last.Dirt));
+		bGhostsInView &= FMath::Abs(Now.GhostSun.X) <= 16.0f / 9.0f + 1e-3f && FMath::Abs(Now.GhostSun.Y) <= 1.0f + 1e-3f;
+		Last = Now;
+	}
+	TestTrue(FString::Printf(TEXT("the flare hands over to the leak without a jump (largest step %.4f)"), MaxStep), MaxStep < 0.02f);
+	TestTrue(FString::Printf(TEXT("the ghosts' brightness, flare's and leak's together, without a jump (%.4f)"), MaxShareStep), MaxShareStep < 0.02f);
+	TestTrue(FString::Printf(TEXT("nor the dirt's light (%.4f)"), MaxDirtStep), MaxDirtStep < 0.02f);
+	TestTrue(TEXT("the ghosts are held in view while the sun is out of it"), bGhostsInView);
+	const FLeakGeometry Before = Look(42.0f, 0.0f);
+	TestTrue(FString::Printf(TEXT("3 degrees inside the edge the flare still has it (%.3f)"), Before.Handover), Before.Handover == 0.0f);
+	const FLeakGeometry Over = Look(44.7f, 0.0f);
+	TestTrue(FString::Printf(TEXT("with the disk about to touch the edge the leak has it (%.3f)"), Over.Handover), Over.Handover > 0.99f);
+	TestTrue(TEXT("in view the ghosts start from the sun itself"), Before.GhostSun.Equals(Before.Sun, 1e-4f));
+	const FLeakGeometry Out = Look(55.0f, 0.0f);
+	TestTrue(TEXT("out of view, the ghosts are held on the edge"), FMath::IsNearlyEqual(Out.GhostSun.X, 16.0f / 9.0f, 1e-3f) && Out.Sun.X > Out.GhostSun.X);
+	TestTrue(FString::Printf(TEXT("10 degrees out: veil (%.3f), ghosts (%.3f) and arc (%.3f)"), Out.Veil, Out.Ghosts, Out.Arc), Out.Veil > 0.5f && Out.Ghosts > 0.5f && Out.Arc > 0.5f);
+	TestTrue(TEXT("toward the sun, on its side"), Out.Direction.X > 0.99f);
+	const FLeakGeometry Hooded = Look(45.0f + 36.0f, 0.0f);
+	TestTrue(TEXT("past the field the hood cuts it off"), Hooded.Veil == 0.0f && Hooded.Ghosts == 0.0f && Hooded.Arc == 0.0f);
+
+	// Every way round: the ghosts stay in view, behind the view and above it too, and nothing is left behind the camera.
+	bool bAllInView = true;
+	for (float Yaw = -180.0f; Yaw < 180.0f; Yaw += 7.5f)
+	{
+		for (float Pitch = -80.0f; Pitch <= 80.0f; Pitch += 10.0f)
+		{
+			const FLeakGeometry G = Look(Yaw, Pitch);
+			bAllInView &= FMath::Abs(G.GhostSun.X) <= 16.0f / 9.0f + 1e-3f && FMath::Abs(G.GhostSun.Y) <= 1.0f + 1e-3f;
+		}
+	}
+	TestTrue(TEXT("the ghosts are held in view whichever way the sun is"), bAllInView);
+	const FLeakGeometry Behind = Look(180.0f, 0.0f);
+	TestTrue(TEXT("with the sun behind there is nothing"), Behind.Veil == 0.0f && Behind.Ghosts == 0.0f && Behind.Dirt == 0.0f);
+	const FLeakGeometry Above = Look(0.0f, 40.0f);
+	TestTrue(FString::Printf(TEXT("above the view's top (vertical half angle 29.4) the sun leaks in from the top (%.3f, %.3f)"), Above.Direction.X, Above.Direction.Y),
+		Above.Direction.Y < -0.99f && Above.Outside > 0.15f && Above.Veil > 0.0f);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyLensLeakShadeTest, "DreamSky.LensLeak.Shade", DreamSky::LensTests::Flags)
+bool FDreamSkyLensLeakShadeTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::LensTests;
+	FLensWorld W;
+	if (!TestTrue(TEXT("noon world"), W.IsValid()))
+	{
+		return false;
+	}
+	const FScopedConsole Leak(TEXT("DreamSky.LensLeak"), 1.0f);
+	const FVector Sun = W.Clock->GetCelestial().SunDirection.GetSafeNormal();
+	if (!TestTrue(FString::Printf(TEXT("the sun is up (%.2f)"), Sun.Z), Sun.Z > 0.5))
+	{
+		return false;
+	}
+	const FVector Lens(0.0, 0.0, 200.0);
+	W.Clock->ReportView(Lens, FRotator(0.0, 0.0, 0.0), true);
+	W.Clock->SetCinematicModeOverride(true);
+	W.Clock->Tick(0.016f);
+	TestNearlyEqual(TEXT("out in the open the sun reaches the lens"), W.SkySubsystem->GetLensSunReach(), 1.0f, 1e-4f);
+	const UDreamSkyStyle* Style = W.Sky->GetEffectiveStyle();
+	DreamSky::LensFlare::FSettings Open;
+	DreamSky::LensFlare::MakeSettings(Open, *Style, *W.SkySubsystem, *W.Clock);
+	TestTrue(TEXT("the leak is drawn"), Open.bEnabled && Open.Leak.X > 0.0f);
+	const FDreamSkyLensFlare& Flare = Style->LensFlare;
+	TestTrue(TEXT("the flare's ghosts, halo and dispersion come from the style"), Open.Look.Equals(FVector4f(Flare.Ghosts, Flare.Halo, Flare.HaloRadius, Flare.Dispersion), 1e-5f));
+	const float OpenSun = Open.LeakSun.X + Open.LeakSun.Y + Open.LeakSun.Z;
+	TestTrue(FString::Printf(TEXT("as bright as the dome draws the sun (%.3f)"), OpenSun), OpenSun > 0.0f);
+
+	// A wall toward the sun, 10 m off: the lens stands in its shadow.
+	FActorSpawnParameters Params;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	AStaticMeshActor* Wall = W.World->SpawnActor<AStaticMeshActor>(Lens + Sun * 1000.0, FRotator::ZeroRotator, Params);
+	UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
+	if (!TestTrue(TEXT("a wall"), Wall && Cube))
+	{
+		W.Clock->SetCinematicModeOverride(false);
+		return false;
+	}
+	Wall->GetStaticMeshComponent()->SetMobility(EComponentMobility::Movable);
+	Wall->GetStaticMeshComponent()->SetStaticMesh(Cube);
+	Wall->SetActorScale3D(FVector(8.0));
+	Wall->GetStaticMeshComponent()->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+	Wall->GetStaticMeshComponent()->SetCollisionResponseToAllChannels(ECR_Block);
+	W.Clock->Tick(0.016f);
+	TestNearlyEqual(TEXT("in the wall's shadow none of the sun reaches it"), W.SkySubsystem->GetLensSunReach(), 0.0f, 1e-4f);
+	DreamSky::LensFlare::FSettings Shaded;
+	DreamSky::LensFlare::MakeSettings(Shaded, *Style, *W.SkySubsystem, *W.Clock);
+	TestEqual(TEXT("and the leak has no sun to draw"), Shaded.LeakSun.X + Shaded.LeakSun.Y + Shaded.LeakSun.Z, 0.0f);
+
+	// Stepped out of it: outside a cinematic frame the lens comes out of the shadow over the style's ShadeSeconds.
+	W.Clock->SetCinematicModeOverride(false);
+	W.Clock->ReportView(Lens + FVector(0.0, 0.0, -5000.0) + FVector(Sun.Y, -Sun.X, 0.0).GetSafeNormal() * 3000.0, FRotator::ZeroRotator, true);
+	W.Clock->Tick(0.016f);
+	const float Early = W.SkySubsystem->GetLensSunReach();
+	for (int32 Step = 0; Step < 60; ++Step)
+	{
+		W.Clock->Tick(0.016f);
+	}
+	const float Late = W.SkySubsystem->GetLensSunReach();
+	TestTrue(FString::Printf(TEXT("out of the shadow it eases back (%.3f, then %.3f)"), Early, Late), Early > 0.0f && Early < 0.5f && Late > 0.95f);
+	Wall->Destroy();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyLensDirtTest, "DreamSky.LensDirt", DreamSky::LensTests::Flags)
+bool FDreamSkyLensDirtTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::LensTests;
+	FLensWorld W;
+	if (!TestTrue(TEXT("noon world"), W.IsValid()))
+	{
+		return false;
+	}
+	const FScopedConsole Dirt(TEXT("DreamSky.LensDirt"), 1.0f);
+	W.Clock->ReportView(FVector(0.0, 0.0, 200.0), FRotator::ZeroRotator, true);
+	W.Clock->Tick(0.016f);
+	const UDreamSkyStyle* Style = W.Sky->GetEffectiveStyle();
+	DreamSky::LensFlare::FSettings Dry;
+	DreamSky::LensFlare::MakeSettings(Dry, *Style, *W.SkySubsystem, *W.Clock);
+	TestTrue(TEXT("the dirt is drawn, without the leak"), Dry.bEnabled && Dry.Dirt.X > 0.0f && Dry.Leak.X == 0.0f);
+	TestEqual(TEXT("a dry lens shows its smudges"), Dry.Dirt.W, 0.0f);
+	TestEqual(TEXT("drawn procedurally with no texture in the style"), Dry.DirtTint.W, 0.0f);
+	FDreamWorldEnvironment Env;
+	Env.bActive = true;
+	Env.Precipitation = 1.0f;
+	W.Clock->SetEnvironment(Env);
+	W.Clock->SetCinematicModeOverride(true);
+	W.Clock->Tick(0.016f);
+	W.Clock->SetCinematicModeOverride(false);
+	if (W.Clock->GetEnvironment().Precipitation < 0.99f)
+	{
+		AddWarning(TEXT("the world's weather was set over the test's: the water marks are not checked"));
+		return true;
+	}
+	DreamSky::LensFlare::FSettings Wet;
+	DreamSky::LensFlare::MakeSettings(Wet, *Style, *W.SkySubsystem, *W.Clock);
+	TestTrue(FString::Printf(TEXT("in the rain, on a wet lens, water marks take over (%.3f at wetness %.3f)"), Wet.Dirt.W, W.SkySubsystem->GetScreenWetness()),
+		Wet.Dirt.W > 0.9f);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyLensGlareTest, "DreamSky.LensGlare", DreamSky::LensTests::Flags)
+bool FDreamSkyLensGlareTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::LensTests;
+	TestEqual(TEXT("six blades, six spikes"), DreamSky::LensGlare::SpikeCount(6), 6);
+	TestEqual(TEXT("eight blades, eight spikes"), DreamSky::LensGlare::SpikeCount(8), 8);
+	TestEqual(TEXT("five blades, ten spikes (an odd aperture's opposite blades' spikes do not fall on each other)"), DreamSky::LensGlare::SpikeCount(5), 10);
+	TestEqual(TEXT("seven blades, fourteen"), DreamSky::LensGlare::SpikeCount(7), 14);
+	TestEqual(TEXT("held to 4..8 blades"), DreamSky::LensGlare::SpikeCount(2), 4);
+
+	FLensWorld W;
+	if (!TestTrue(TEXT("noon world"), W.IsValid()))
+	{
+		return false;
+	}
+	const UDreamSkyStyle* Style = W.Sky->GetEffectiveStyle();
+	const FDreamSkyLensGlare& G = Style->LensGlare;
+	TestTrue(TEXT("glare is a lens effect: off unless the project turns it on"), !G.bEnabled);
+	{
+		DreamSky::LensGlare::FSettings Off;
+		DreamSky::LensGlare::MakeSettings(Off, *Style, *W.SkySubsystem, *W.Clock);
+		TestFalse(TEXT("nothing drawn by default"), Off.bEnabled);
+		DreamSky::LensFlare::FSettings Flare;
+		DreamSky::LensFlare::MakeSettings(Flare, *Style, *W.SkySubsystem, *W.Clock);
+		TestEqual(TEXT("nor the sun's spikes"), Flare.SunStar.X + Flare.SunStar.Y, 0.0f);
+	}
+	const FScopedConsole Glare(TEXT("DreamSky.LensGlare"), 1.0f);
+	DreamSky::LensGlare::FSettings On;
+	DreamSky::LensGlare::MakeSettings(On, *Style, *W.SkySubsystem, *W.Clock);
+	TestTrue(TEXT("turned on, the spikes and the streak are drawn"), On.bEnabled && On.Star.X > 0.0f && On.Streak.X > 0.0f);
+	TestEqual(TEXT("a line through each point for each pair of spikes"), On.Star.W, float(DreamSky::LensGlare::SpikeCount(G.Blades) / 2));
+	TestNearlyEqual(TEXT("over the style's threshold"), On.Threshold.X, G.Threshold, 1e-5f);
+	TestTrue(TEXT("the knee no wider than the threshold"), On.Threshold.Y <= FMath::Max(G.Threshold, 1e-3f) + 1e-5f);
+	TestTrue(TEXT("the sun's disk left out of them, as it draws its own"), On.SunMask.W > 0.0f);
+	DreamSky::LensFlare::FSettings Flare;
+	DreamSky::LensFlare::MakeSettings(Flare, *Style, *W.SkySubsystem, *W.Clock);
+	TestTrue(TEXT("the sun's own spikes and rays, in the flare's pass even with its preset None"), Flare.bEnabled && Flare.SunStar.X > 0.0f && Flare.SunStar.Y > 0.0f);
+	TestEqual(TEXT("as many as the aperture draws"), Flare.SunStar.W, float(DreamSky::LensGlare::SpikeCount(G.Blades)));
+	return true;
+}
+
+#endif

@@ -27,9 +27,62 @@ and a crisp ring, for the toon and painted looks); *None*, the default, draws no
 choice to turn on. It is as bright as the sun shows on screen over
 `LensFlare.Threshold` (1 = white), times `Intensity`, in the sun's own colour times `Tint`: the brightness is measured
 from the frame itself over the sun's disk, so clouds drifting over the sun, a wall in front of it or an eclipse weaken
-it or take it away, and it fades as the sun leaves the view. Nothing builds up over frames. A sky modifier's *Lens
+it or take it away, and it fades as the sun leaves the view (or, with the lens leak on, hands over to it). Each ghost
+sits at its own share of the way along that line and fades toward the rim of the picture, where the aperture cuts it;
+the glass parts its colours a little, red a touch further out and larger than blue, and the halo's the same way
+(`Dispersion`, 0.5; 0 none). `Ghosts` and `Halo` scale the preset's own, `HaloRadius` the halo's size. Nothing builds
+up over frames. A sky modifier's *Lens
 Flare* scales it; `DreamSky.LensFlare` multiplies it (0 = none) and `DreamSky.LensFlare.Preset` forces a preset. It
 costs some 0.03 ms at 1080p, whatever draws the clouds.
+
+## Light leaking into the lens
+
+With the style's `LensLeak.bEnabled` (off by default: a lens effect is the project's choice) the sun's light reaches
+the lens from outside the view too, as it does a real one: the side toward the sun washed pale and flat (the veil), the
+flare's ghosts still in the picture along the line from where the sun stands past the edge through the middle of the
+view, held there however far out it goes, and a faint arc of light curving in along the edge toward it. It follows the
+angle between the sun and the view, not the picture: it comes in from `HandoverDegrees` (2) inside the view's edge,
+where the lens flare hands its ghosts over to it -- the flare fades as the leak takes them, so the sun walks out of the
+view without a jump -- and fades out to `FieldDegrees` (35) past the edge, the lens hood's cut-off. Off screen there is
+no sun in the picture to measure, so it is as bright as the dome draws the sun's disk and its halo, over the lens flare's
+`Threshold`, in the flare's `Tint`: through the clouds' transmittance toward the sun where the lens stands (the same
+texture the clouds' shadow on the ground reads; the dome's flat clouds and the high cloud as the dome dims the disk
+for them), and through what stands round the lens -- five traces from the view toward the sun, over `ShadeDistance`
+(500 m), so stepping into a building's shadow or indoors takes it away over `ShadeSeconds` (0.15 s).
+`UDreamSkySubsystem::GetLensSunReach` gives that share. `Intensity` (2) sets how bright the veil and the arc are, `Veil`, `Ghosts` and `Arc` scale each
+part; the ghosts are the lens flare's own (none with its preset *None*), drawn as bright as the flare draws them.
+`DreamSky.LensLeak <intensity>` draws it whatever the style says (-1 = the style's); `DreamSky.LensFlare.Debug 1`
+shows, top left, the sun as measured on screen (red) against what the leak expects (green). The showcase's lens tour
+(`Tools/Showcase/tour_lens.dws`, the part `lens` of `Invoke-ShowcaseTour.ps1`) walks the sun out of the view. The
+leak and the dirt are drawn in the lens flare's own pass, and add some 0.03 ms to it at 1080p.
+
+## Dirt on the lens
+
+With the style's `LensDirt.bEnabled` (off by default) the dust and smudges on the lens light up in the sun striking it
+at a slant, in the same pass: as bright as the sun over the flare's `Threshold` -- measured on screen while it is in
+view, as the leak takes it past the edge -- brightest with the sun near the view's edge, `AheadShare` (0.3) of that
+with it straight ahead, and gone `FieldDegrees` (45) past the edge; brighter on the side toward the sun. While the lens
+is wet (`UDreamSkySubsystem::GetScreenWetness`, up to `WetFull`) the smudges give way to water marks, the rings dried
+drops leave. They are drawn procedurally at `Scale`, in `Tint` over the light's colour, unless the style gives a
+`Texture` (and a `WetTexture`), stretched over the view. `DreamSky.LensDirt <intensity>` draws it whatever the style
+says (-1 = the style's).
+
+## Glare from bright points
+
+With the style's `LensGlare.bEnabled` (off by default) every bright point in the picture glares as a lens draws it:
+star spikes, as the aperture's blades diffract it -- as many spikes as `Blades` (6) when they are even, twice as many
+when odd -- turned `Rotation` (15) degrees from upright, `StarLength` (0.08 of the view's height) long; and a long
+horizontal streak in `StreakTint`, as an anamorphic lens draws it (`Streak`, 0.5; `StreakLength`, a quarter of the
+view's width). Street lamps, headlights and lit windows at night take them, and the sun's glints by day. What glares
+is the picture's own brightness over `Threshold` (4, where 1 is white on screen), soft over its `Knee` and held to
+`MaxBrightness`, so nothing is placed by hand and nothing builds up over frames. It is drawn at a quarter of the
+picture's resolution: the bright points are gathered there, and each spike or streak is drawn out from them in a
+few passes whose taps lie further apart each time (1, 4, 16, 64 texels), so a long one costs little more than a short
+one. The sun takes its own instead, drawn round its disk in the lens flare's pass at full resolution and as bright as
+the flare measures it (or, past the view's edge, as the lens leak takes it): crisp spikes (`SunStar`, `SunStarLength`,
+0.35 of the view's height) and fine rays of uneven brightness all round, from a ring of random values about it
+(`SunRays`, 0.5); its disk is left out of the glare. `DreamSky.LensGlare <intensity>` draws it whatever the style
+says (-1 = the style's). The lens tour shoots it by night and with the sun in view.
 
 ## Rain on the lens
 
@@ -79,6 +132,40 @@ is the air's own light, so the style's `Rainbow` is on by default; `Intensity` s
 colours spread, `Patchiness` how broken it is. How strongly it shows is `UDreamSkySubsystem::GetRainbow`;
 `DreamSky.Rainbow <intensity>` draws it whatever the style says (-1 = the style's).
 
+## Fogbow
+
+In fog the drops are too small to part the colours: the rainbow turns into a fogbow, a broad, nearly white arc a
+little inside where the rainbow would stand, with a faint red outer edge, a faint bluish ring inside it and no second
+bow. It is the rainbow's own drawing, in the same pass: the weather's fog shows it from `FogFrom` (0.3) to fully at
+`FogFull` (0.7) -- the light low and out of the clouds, as for the rainbow -- in the fog from `FogNearDistance` (5 m)
+to fully at `FogFullDistance` (60 m), so it lies over what stands in the fog as well as the sky. Where its band is
+brightest (`FogRadius`, 39 degrees), how much broader than the rainbow's (`FogWidth`, 4), how white (`FogWhiteness`,
+0.85, what is left being the faint red and blue edges), the inner ring (`Supernumerary`, 0.25) and how bright
+(`FogIntensity`, 2, of the rainbow's `Intensity`: a fog bank is bright, its bow needs more to show) are the style's
+`Rainbow`. A drizzle's drops lie in between: rain lighter than `DrizzleBelow` (0.15 of the weather's precipitation)
+turns the bow paler and broader, up to `DrizzleFineness` (0.45) of the way to a fogbow. How fine the drops showing the
+bow are, 0 rain to 1 fog, is `UDreamSkySubsystem::GetRainbowFineness`; `GetRainbow` counts the fog's bow too, and
+`DreamSky.Rainbow` turns both. It costs some 0.04 ms at 1080p -- the pass it shares with the rainbow, the heat haze and
+the lens's drops and frost, which in a fog bank only it runs -- and nothing without fog or rain in the air.
+
+## Glory
+
+Looking down on fog or onto a sea of clouds with the sun behind, the point straight away from it is
+ringed by the glory: a bright middle and a few small rings, red outermost in each, the light the cloud's droplets send
+straight back (the Brocken spectre's rings; the shadow they ring is the game's own). It is drawn in the same pass,
+round that point, only where the view meets what shows it: fog -- the weather's fog from the style's `Glory.FogFrom`
+(0.3) to fully at `FogFull` (0.7), with the light reaching it as for the rainbow, and from `FogNearDistance` (5 m) to
+fully at `FogFullDistance` (50 m) of it in front of what the view meets, so it shows looking down from a height into a
+fog bank, not on the ground at one's feet -- or the clouds the sky cloud renderer draws below the view, once the view
+is over their base (their cover there from `CloudCoverFrom` 0.1 to `CloudCoverFull` 0.4; an overcast below does not
+hide the sun from their tops). Each pixel takes it as far as it is cloud, so it lies on the clouds and not in their
+gaps. With the toon look the clouds are the dome's, and the glory shows in fog only. Its first red ring stands at
+`Radius` (2 degrees; smaller drops, wider rings), its rings fade out over `Fade` (2) radii, `Intensity` sets how bright;
+it shows at any height of the light, the moon's too. How strongly it can show is `UDreamSkySubsystem::GetGlory`
+(`GetGloryInFog` and `GetGloryOnClouds` for each); `DreamSky.Glory <intensity>` draws it whatever the style says
+(-1 = the style's). On the clouds below it costs some 0.03 ms at 1080p (the pass on its own); in fog, beside the
+fogbow, too little to tell from the pass the two share.
+
 ## The sun and the moon larger near the horizon
 
 The disks are drawn larger as they near the horizon -- the moon
@@ -102,3 +189,19 @@ by, brightest in its veils, the same under every look. The style's `Halos` sets 
 corona: the style's own thin cirrus, 0.35, shows neither) and how bright (`Intensity`, `SunDogs`, `Corona`); a sky
 modifier's *High Cloud Cover* brings a sheet over (the showcase's clear morning has one from 8 to 9). A closing
 overcast hides them.
+
+## Sun pillar
+
+With ice in the cold air, a low sun draws a column of its own light straight up from its disk, and a
+shorter one down: plate crystals drifting flat reflect it off their faces. The dome draws it in the light the high
+cloud is lit by, as the halos, the same under every look -- the moon's too, when it is the main light. It shows with
+the light lower than the style's `SunPillar.LowFrom` (12 degrees), fully under `LowFull` (5), lingering until the light
+is `SetsBelow` (4 degrees) under the horizon, and with ice in the air: a sheet of high ice cloud (high cover from
+`HighCoverFrom` 0.4 to `HighCoverFull` 0.75: the style's own thin cirrus, 0.35, shows none), or the cold (from `ColdFrom`
+-2 C down to `ColdFull` -10 C) with fog, falling snow or, colder still (`DiamondDustFrom` -15 C to `DiamondDustFull`
+-25 C), the diamond dust of a clear frozen morning. A closing overcast hides it. `Height` (7 degrees) and `Depth` (2.5)
+are how far up and down it reaches before it has faded to a third, `Width` (0.7 degrees, about the disk's) how wide,
+`Intensity` (0.6, of the high cloud's lit colour) how bright. How strongly it shows is
+`UDreamSkySubsystem::GetSunPillar`; `DreamSky.SunPillar <intensity>` draws it whatever the style says (-1 = the style's);
+`DreamSky.SkyDetail 0` leaves it out with the halos. The column of light over a street lamp on a cold night is the
+lens's (the light pillars of the screen), not this. Its cost on the dome is to be measured.

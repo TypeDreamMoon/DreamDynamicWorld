@@ -32,12 +32,32 @@ namespace DreamSky::Screen
 		FVector4f Rainbow = FVector4f(0.0f, 0.43f, 0.4f, 1.0f);
 		/** xyz away from the main light, w its illuminance (lux). */
 		FVector4f RainbowAxis = FVector4f(0.0f, 0.0f, -1.0f, 0.0f);
-		/** rgb the light's colour; z/w unused. */
+		/** rgb the light's colour, w the faint ring inside a fine bow (of the bow). */
 		FVector4f RainbowLight = FVector4f(1.0f, 1.0f, 1.0f, 0.0f);
-		/** x/y the distance (cm) the rain that shows it starts / shows fully. */
-		FVector4f RainbowRange = FVector4f(2000.0f, 25000.0f, 0.0f, 0.0f);
+		/** x/y the distance (cm) the rain that shows it starts / shows fully, z/w the fog's. */
+		FVector4f RainbowRange = FVector4f(2000.0f, 25000.0f, 500.0f, 6000.0f);
+		/** The fogbow: x how fine the drops are (0 rain .. 1 fog), y where it is brightest (degrees), z how much wider than the rainbow, w how white. */
+		FVector4f Fogbow = FVector4f(0.0f, 39.0f, 4.0f, 0.85f);
+		/** The glory: x its strength on fog, y on the clouds below, z the first red ring's radius (degrees), w how far out its rings reach (radii). */
+		FVector4f Glory = FVector4f(0.0f, 0.0f, 2.0f, 2.0f);
+		/** xyz away from the main light, w its illuminance (lux). */
+		FVector4f GloryAxis = FVector4f(0.0f, 0.0f, -1.0f, 0.0f);
+		/** rgb the light's colour; x/y of GloryRange: the fog (cm along the view) it starts to show in / shows fully. */
+		FVector4f GloryLight = FVector4f(1.0f, 1.0f, 1.0f, 0.0f);
+		FVector4f GloryRange = FVector4f(500.0f, 5000.0f, 0.0f, 0.0f);
 	};
 
-	/** Draws the rainbow, the hot air's shimmer, the drops and the frost over the finished picture (DreamSkyScreen.usf) into the pass's output. */
-	FScreenPassTexture AddPasses(FRDGBuilder& GraphBuilder, const FSceneView& View, const FPostProcessMaterialInputs& Inputs, const FSettings& Settings);
+	/** The clouds the sky cloud renderer drew below the view this frame (none when it is under their base or draws none). */
+	struct FCloudsBelow
+	{
+		/** rgb their light, a the transmittance through them, one texel a ray, Downsample pixels apart from the view's rect. */
+		FRDGTextureRef Color = nullptr;
+		/** How far (cm) along each ray they stand; < 0 none. */
+		FRDGTextureRef Depth = nullptr;
+		int32 Downsample = 2;
+	};
+
+	/** Draws the rainbow, the glory, the hot air's shimmer, the drops and the frost over the finished picture (DreamSkyScreen.usf) into the pass's output. */
+	FScreenPassTexture AddPasses(FRDGBuilder& GraphBuilder, const FSceneView& View, const FPostProcessMaterialInputs& Inputs, const FSettings& Settings,
+		const FCloudsBelow& Clouds = FCloudsBelow());
 }

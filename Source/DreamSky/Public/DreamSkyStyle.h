@@ -11,6 +11,8 @@
 #include "DreamSkyGrade.h"
 #include "DreamSkyStyle.generated.h"
 
+class UTexture2D;
+
 /**
  * The aurora: curtains of light along the magnetic latitude, some 100 to 300 kilometres up, toward the pole (green
  * low down, red and violet higher), folding and drifting. It shows at night where the world lies far enough north or
@@ -337,6 +339,174 @@ struct DREAMSKY_API FDreamSkyLensFlare
 	/** Over the sun's own colour. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Flare", meta = (HideAlphaChannel))
 	FLinearColor Tint = FLinearColor::White;
+
+	/** How bright the ghosts are drawn, against the preset's own. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Flare", meta = (ClampMin = "0", UIMax = "4"))
+	float Ghosts = 1.0f;
+
+	/** How bright the halo round the sun is drawn (the natural and stylized presets), and how large, against the preset's. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Flare", meta = (ClampMin = "0", UIMax = "4"))
+	float Halo = 1.0f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Flare", meta = (ClampMin = "0.25", UIMax = "3"))
+	float HaloRadius = 1.0f;
+
+	/** How far the glass parts the colours of the ghosts and the halo (red a touch further out, blue in): 0 none. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Flare", meta = (ClampMin = "0", UIMax = "2"))
+	float Dispersion = 0.5f;
+};
+
+/**
+ * The sun's light leaking into the lens from outside the view: the side toward the sun washed pale and flat (veiling
+ * glare), the flare's ghosts still in the picture along the line from where the sun stands past the view's edge through
+ * its middle, and a faint arc of light along that edge. It follows the angle between the sun and the view, not the
+ * picture, as bright as the dome draws the sun's disk and halo, and takes over from the lens flare as the sun leaves the
+ * view (the two blend across the view's edge). What
+ * stands between the sun and the lens is told by the clouds' transmittance toward the sun and by whether the lens
+ * itself stands in a shadow (traces from the view toward the sun). A lens effect, so off unless the project turns it on.
+ */
+USTRUCT(BlueprintType)
+struct DREAMSKY_API FDreamSkyLensLeak
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Leak")
+	bool bEnabled = false;
+
+	/** How bright all of it is drawn, for the sun's brightness over the lens flare's Threshold (as the flare is). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Leak", meta = (ClampMin = "0", UIMax = "8"))
+	float Intensity = 2.0f;
+
+	/** The pale wash over the side toward the sun. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Leak", meta = (ClampMin = "0", UIMax = "4"))
+	float Veil = 1.0f;
+
+	/** The flare's ghosts while the sun is out of view (in the lens flare's preset; none with the preset None). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Leak", meta = (ClampMin = "0", UIMax = "4"))
+	float Ghosts = 1.0f;
+
+	/** The arc along the view's edge toward the sun. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Leak", meta = (ClampMin = "0", UIMax = "4"))
+	float Arc = 1.0f;
+
+	/** How far (degrees) past the view's edge the sun still leaks into the lens: the lens hood's cut-off. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Leak", meta = (ClampMin = "1", UIMax = "90"))
+	float FieldDegrees = 35.0f;
+
+	/** How far (degrees) inside the view's edge the lens flare starts handing over to the leak. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Leak", meta = (ClampMin = "0.1", UIMax = "10"))
+	float HandoverDegrees = 2.0f;
+
+	/** How far (m) toward the sun the view looks for anything that shades the lens; 0 = never shaded. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Leak", meta = (ClampMin = "0", UIMax = "5000"))
+	float ShadeDistance = 500.0f;
+
+	/** How fast (s) the leak follows the lens into and out of a shadow. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Leak", meta = (ClampMin = "0", UIMax = "2"))
+	float ShadeSeconds = 0.15f;
+};
+
+/**
+ * Dust and smudges on the lens, lit up by light striking it at a slant: brightest with the sun (or, through the flare's
+ * measure, with the sun in view) near the view's edge, from inside the view to the lens leak's field past it. While the
+ * lens is wet the smudges give way to water marks. Drawn procedurally unless the style gives textures. A lens effect,
+ * so off unless the project turns it on.
+ */
+USTRUCT(BlueprintType)
+struct DREAMSKY_API FDreamSkyLensDirt
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Dirt")
+	bool bEnabled = false;
+
+	/** How bright the dirt shows for the sun's brightness over the lens flare's Threshold. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Dirt", meta = (ClampMin = "0", UIMax = "8"))
+	float Intensity = 1.0f;
+
+	/** How bright it shows with the sun straight ahead, against its brightest near the view's edge (0..1). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Dirt", meta = (ClampMin = "0", ClampMax = "1"))
+	float AheadShare = 0.3f;
+
+	/** How far (degrees) past the view's edge the sun still lights it. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Dirt", meta = (ClampMin = "1", UIMax = "90"))
+	float FieldDegrees = 45.0f;
+
+	/** How big the procedural smudges and specks are drawn. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Dirt", meta = (ClampMin = "0.25", UIMax = "4"))
+	float Scale = 1.0f;
+
+	/** How wet the lens (UDreamSkySubsystem::GetScreenWetness) has to be for the water marks to take over fully. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Dirt", meta = (ClampMin = "0.01", ClampMax = "1"))
+	float WetFull = 0.4f;
+
+	/** Over the light's own colour. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Dirt", meta = (HideAlphaChannel))
+	FLinearColor Tint = FLinearColor(0.95f, 0.93f, 0.9f);
+
+	/** The dirt as a picture over the view (its brightness, stretched over the view), instead of the procedural. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Dirt")
+	TObjectPtr<UTexture2D> Texture;
+
+	/** The water marks the same way, instead of the procedural. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Dirt")
+	TObjectPtr<UTexture2D> WetTexture;
+};
+
+/**
+ * Glare from every bright point in the picture: star spikes as the aperture's blades diffract it (as many spikes as
+ * blades when they are even, twice as many when odd), and a long horizontal streak, as an anamorphic lens draws it --
+ * street lamps, headlights, a lit window at night, the sun's glints by day. Drawn from the picture at a quarter of its
+ * resolution over a threshold; the sun itself takes crisp spikes and fine rays round its disk instead. A lens effect,
+ * so off unless the project turns it on.
+ */
+USTRUCT(BlueprintType)
+struct DREAMSKY_API FDreamSkyLensGlare
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Glare")
+	bool bEnabled = false;
+
+	/** How bright a point has to show on screen to glare (1 = white), and how softly it comes in over that (a share of it). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Glare", meta = (ClampMin = "0", UIMax = "50"))
+	float Threshold = 4.0f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Glare", meta = (ClampMin = "0", ClampMax = "1"))
+	float Knee = 0.5f;
+
+	/** The brightest a point counts as (keeps the sun's glints and the like from flooding the spikes). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Glare", meta = (ClampMin = "1", UIMax = "1000"))
+	float MaxBrightness = 200.0f;
+
+	/** How many blades the aperture has (4..8): even, as many spikes; odd, twice as many. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Glare", meta = (ClampMin = "4", ClampMax = "8"))
+	int32 Blades = 6;
+
+	/** How far (degrees) the spikes are turned from upright. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Glare", meta = (UIMin = "0", UIMax = "90"))
+	float Rotation = 15.0f;
+
+	/** How bright the spikes are drawn, and how long (a share of the view's height). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Glare", meta = (ClampMin = "0", UIMax = "4"))
+	float Star = 1.0f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Glare", meta = (ClampMin = "0.01", UIMax = "0.5"))
+	float StarLength = 0.08f;
+
+	/** How bright the horizontal streak is drawn (0: none), how long (a share of the view's width), and its colour. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Glare", meta = (ClampMin = "0", UIMax = "4"))
+	float Streak = 0.5f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Glare", meta = (ClampMin = "0.01", UIMax = "1"))
+	float StreakLength = 0.25f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Glare", meta = (HideAlphaChannel))
+	FLinearColor StreakTint = FLinearColor(0.7f, 0.82f, 1.0f);
+
+	/** The sun's own spikes and the fine rays round its disk (as bright as the lens flare measures it, over its
+	 *  Threshold): how bright each is drawn, and how long (a share of the view's height). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Glare", meta = (ClampMin = "0", UIMax = "4"))
+	float SunStar = 1.0f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Glare", meta = (ClampMin = "0", UIMax = "4"))
+	float SunRays = 0.5f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Glare", meta = (ClampMin = "0.02", UIMax = "1"))
+	float SunStarLength = 0.35f;
 };
 
 /**
@@ -491,6 +661,108 @@ struct DREAMSKY_API FDreamSkyRainbow
 	float NearDistance = 20.0f;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rainbow", meta = (ClampMin = "1", UIMax = "5000"))
 	float FullDistance = 250.0f;
+
+	/**
+	 * The fogbow: in fog the drops are too small to part the colours, and the bow turns broad, white and a little
+	 * smaller. It shows from FogFrom of the weather's fog to fully at FogFull (with the light low and out of the clouds,
+	 * as the rainbow).
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rainbow|Fogbow", meta = (ClampMin = "0", ClampMax = "1"))
+	float FogFrom = 0.3f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rainbow|Fogbow", meta = (ClampMin = "0", ClampMax = "1"))
+	float FogFull = 0.7f;
+
+	/** How bright the fogbow is drawn, of the rainbow's Intensity (a fog bank is bright: its bow needs more to show). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rainbow|Fogbow", meta = (ClampMin = "0", UIMax = "8"))
+	float FogIntensity = 2.0f;
+
+	/** Where the fogbow is brightest (degrees from the point away from the light); the rainbow's is 41.5. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rainbow|Fogbow", meta = (ClampMin = "30", ClampMax = "42"))
+	float FogRadius = 39.0f;
+
+	/** How much wider than the rainbow the fogbow's band is. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rainbow|Fogbow", meta = (ClampMin = "1", UIMax = "8"))
+	float FogWidth = 4.0f;
+
+	/** How white it is, 0 the rainbow's colours .. 1 white; what is left is a faint red outside and blue inside. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rainbow|Fogbow", meta = (ClampMin = "0", ClampMax = "1"))
+	float FogWhiteness = 0.85f;
+
+	/** The faint bluish ring inside a fogbow or a drizzle's bow (the supernumerary), of the bow's brightness. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rainbow|Fogbow", meta = (ClampMin = "0", UIMax = "1"))
+	float Supernumerary = 0.25f;
+
+	/** How far off (m) the fog that shows it starts, and where it shows fully: nearer than the rain's. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rainbow|Fogbow", meta = (ClampMin = "0", UIMax = "1000"))
+	float FogNearDistance = 5.0f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rainbow|Fogbow", meta = (ClampMin = "1", UIMax = "5000"))
+	float FogFullDistance = 60.0f;
+
+	/**
+	 * Rain lighter than this (of the weather's precipitation) is a drizzle: its smaller drops make the bow paler and
+	 * broader, up to DrizzleFineness of the way to a fogbow.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rainbow|Fogbow", meta = (ClampMin = "0", ClampMax = "1"))
+	float DrizzleBelow = 0.15f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rainbow|Fogbow", meta = (ClampMin = "0", ClampMax = "1"))
+	float DrizzleFineness = 0.45f;
+
+	/** How much fog shows a bow, 0..1, from the weather's fog. */
+	float FogInAir(float Fog) const;
+
+	/**
+	 * How fine the drops showing the bow are, 0 rain .. 1 fog: the fog's (FogInAir) and the rain's in the air, the rain
+	 * as fine as a drizzle is (Rain, as it falls now).
+	 */
+	float Fineness(float FogAir, float RainAir, float Rain) const;
+};
+
+/**
+ * The glory (the Brocken spectre's rings): small coloured rings round the point straight away from the sun (or the
+ * moon), where the view looks down on fog or onto the clouds below it -- the light the cloud's droplets send straight
+ * back. The shadow it rings is the game's own.
+ */
+USTRUCT(BlueprintType)
+struct DREAMSKY_API FDreamSkyGlory
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Glory")
+	bool bEnabled = true;
+
+	/** How bright it is drawn (1 = as the light gives). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Glory", meta = (ClampMin = "0", UIMax = "4"))
+	float Intensity = 1.0f;
+
+	/** The first red ring's radius (degrees): smaller drops, wider rings. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Glory", meta = (ClampMin = "0.5", UIMax = "5"))
+	float Radius = 2.0f;
+
+	/** How far out the rings reach before they fade, in first-ring radii (drops of many sizes blur the outer ones). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Glory", meta = (ClampMin = "0.5", UIMax = "4"))
+	float Fade = 2.0f;
+
+	/** The weather's fog that shows it, from FogFrom to fully at FogFull. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Glory", meta = (ClampMin = "0", ClampMax = "1"))
+	float FogFrom = 0.3f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Glory", meta = (ClampMin = "0", ClampMax = "1"))
+	float FogFull = 0.7f;
+
+	/** How much fog (m along the view) it needs in front of what the view meets: from FogNearDistance to fully at FogFullDistance. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Glory", meta = (ClampMin = "0", UIMax = "1000"))
+	float FogNearDistance = 5.0f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Glory", meta = (ClampMin = "1", UIMax = "5000"))
+	float FogFullDistance = 50.0f;
+
+	/**
+	 * The cloud cover below that shows it once the view is over the clouds' base, from CloudCoverFrom to fully at
+	 * CloudCoverFull. (Only on what the sky cloud renderer draws -- the realistic and painted looks; the toon look's
+	 * clouds are the dome's, so there it shows in fog only.)
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Glory", meta = (ClampMin = "0", ClampMax = "1"))
+	float CloudCoverFrom = 0.1f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Glory", meta = (ClampMin = "0", ClampMax = "1"))
+	float CloudCoverFull = 0.4f;
 };
 
 /**
@@ -541,6 +813,66 @@ struct DREAMSKY_API FDreamSkyHalos
 	float CoronaCoverFull = 0.7f;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Halos", meta = (ClampMin = "0.5", UIMax = "8"))
 	float CoronaRadius = 2.5f;
+};
+
+/**
+ * The sun pillar: with ice crystals in the cold air -- plates drifting flat, catching the light on their faces -- a low sun
+ * (or moon) draws a column of its own light straight up from its disk, and a shorter one down. Drawn on the dome, in the
+ * light the high cloud is lit by, as the halos; the same under every look.
+ */
+USTRUCT(BlueprintType)
+struct DREAMSKY_API FDreamSkySunPillar
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sun Pillar")
+	bool bEnabled = true;
+
+	/** How bright it is drawn, by the disk (of the high cloud's lit colour, as the halos). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sun Pillar", meta = (ClampMin = "0", UIMax = "4"))
+	float Intensity = 0.6f;
+
+	/** How far up (degrees) it reaches before it has faded to a third, and how far down. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sun Pillar", meta = (ClampMin = "0.5", UIMax = "30"))
+	float Height = 7.0f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sun Pillar", meta = (ClampMin = "0", UIMax = "15"))
+	float Depth = 2.5f;
+
+	/** How wide (degrees, across its middle); about the disk's. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sun Pillar", meta = (ClampMin = "0.1", UIMax = "4"))
+	float Width = 0.7f;
+
+	/** The light's height (degrees) it shows below, fully below LowFull; it lingers until the light is SetsBelow under the horizon. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sun Pillar", meta = (UIMin = "0", UIMax = "30"))
+	float LowFrom = 12.0f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sun Pillar", meta = (UIMin = "-5", UIMax = "20"))
+	float LowFull = 5.0f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sun Pillar", meta = (UIMin = "0", UIMax = "10"))
+	float SetsBelow = 4.0f;
+
+	/**
+	 * The ice in the air: a sheet of high ice cloud (high cover from HighCoverFrom to HighCoverFull), or the cold (from
+	 * ColdFrom down to ColdFull, C) with fog, snow or -- colder still, below DiamondDustFrom to DiamondDustFull -- the
+	 * diamond dust of a clear frozen morning.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sun Pillar", meta = (ClampMin = "0", ClampMax = "1"))
+	float HighCoverFrom = 0.4f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sun Pillar", meta = (ClampMin = "0", ClampMax = "1"))
+	float HighCoverFull = 0.75f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sun Pillar", meta = (UIMin = "-30", UIMax = "5"))
+	float ColdFrom = -2.0f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sun Pillar", meta = (UIMin = "-40", UIMax = "0"))
+	float ColdFull = -10.0f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sun Pillar", meta = (UIMin = "-40", UIMax = "0"))
+	float DiamondDustFrom = -15.0f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sun Pillar", meta = (UIMin = "-50", UIMax = "0"))
+	float DiamondDustFull = -25.0f;
+
+	/**
+	 * How strongly it shows, 0..1: the light's height (degrees), the high cloud's cover, and the weather's temperature
+	 * (C), fog, snow (precipitation times the snow share) and cloud cover (a closing overcast hides the light).
+	 */
+	float Evaluate(float LightElevation, float HighCover, float Temperature, float Fog, float Snow, float CloudCover) const;
 };
 
 /**
@@ -1049,6 +1381,15 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Flare", meta = (ShowOnlyInnerProperties))
 	FDreamSkyLensFlare LensFlare;
 
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Leak", meta = (ShowOnlyInnerProperties))
+	FDreamSkyLensLeak LensLeak;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Dirt", meta = (ShowOnlyInnerProperties))
+	FDreamSkyLensDirt LensDirt;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Glare", meta = (ShowOnlyInnerProperties))
+	FDreamSkyLensGlare LensGlare;
+
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Screen Droplets", meta = (ShowOnlyInnerProperties))
 	FDreamSkyScreenDroplets ScreenDroplets;
 
@@ -1061,8 +1402,14 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rainbow", meta = (ShowOnlyInnerProperties))
 	FDreamSkyRainbow Rainbow;
 
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Glory", meta = (ShowOnlyInnerProperties))
+	FDreamSkyGlory Glory;
+
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Halos", meta = (ShowOnlyInnerProperties))
 	FDreamSkyHalos Halos;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sun Pillar", meta = (ShowOnlyInnerProperties))
+	FDreamSkySunPillar SunPillar;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Earth Shadow", meta = (ShowOnlyInnerProperties))
 	FDreamSkyEarthShadow EarthShadow;

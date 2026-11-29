@@ -1,22 +1,43 @@
 // Copyright DreamMoon. All Rights Reserved.
 
-// DreamSkyLensFlare.usf -- the sun's lens flare (FDreamSkyLensFlare), over the scene after the depth of field:
+// DreamSkyLensFlare.usf -- the sun's light in the lens, over the scene after the depth of field:
 //   MeasureCS  how bright the sun shows on screen: the scene's colour over the sun's disk, where it falls inside the view
 //              (clouds, walls, an eclipse in front of it all take their share), into a single texel.
 //   FlarePS    the flare's ghosts, halo and streaks along the line from the sun through the middle of the view, as bright
-//              as the sun shows over the threshold, in its colour.
+//              as the sun shows over the threshold, in its colour (FDreamSkyLensFlare); the sun's light leaking in from
+//              outside the view (FDreamSkyLensLeak) -- the pale veil on its side, the ghosts held in view, an arc along the
+//              edge -- and the dirt on the lens it lights (FDreamSkyLensDirt). The leak follows the sun's angle to the view,
+//              not the picture: it takes over from the flare as the sun nears the view's edge, as bright as the sun the dome
+//              draws, through the clouds' transmittance at the lens and what reaches the lens past the scene.
 
 #include "/Engine/Private/Common.ush"
 
 float4 SunDirection;   // toward the sun (translated world = world for a direction), w = the disk's angular radius (rad)
-float4 Flare;          // x intensity, y threshold, z preset (1 natural, 2 anamorphic, 3 stylized)
+float4 Flare;          // x intensity (0: no flare in view), y threshold, z preset (1 natural, 2 anamorphic, 3 stylized), w the leak ghosts' preset
 float4 FlareTint;
+float4 Leak;           // x intensity (0: none), y veil, z ghosts, w arc
+float4 LeakField;      // x the leak's field past the view's edge, y the handover inside it, z the dirt's field (rad)
+float4 LeakSun;        // rgb the sun's disk as the dome draws it, times what reaches the lens past the scene (before the exposure)
+float4 Dirt;           // x intensity (0: none), y its share with the sun ahead, z the pattern's scale, w how far it is water marks
+float4 DirtTint;       // rgb, w 1: Dirt from DirtTexture, 2: the water marks from WetTexture too
+float4 SunStar;        // the sun's spikes: x intensity, y the rays', z length (a share of the view's height), w how many
+float4 SunStarShape;   // x the spikes' angle from upright (rad)
+float4 FlareLook;      // x the ghosts' brightness, y the halo's, z the halo's radius (times the preset's), w how far the colours part
+float4 CloudShadowUV;  // xy where the lens stands in the ground shadow's texture, z 1 while it is read, w how far inside it (0..1)
+int DebugMode;
 Texture2D SceneColorTexture;
 SamplerState SceneColorSampler;
 float2 SceneColorInvExtent;
 RWTexture2D<float4> OutMeasure;   // rgb = the sun's mean colour on screen (pre-exposed), a = the share of it in view
 Texture2D<float4> Measure;
+Texture2D CloudShadowTexture;
+SamplerState CloudShadowSampler;
+Texture2D DirtTexture;
+Texture2D WetTexture;
+SamplerState DirtSampler;
 groupshared float4 GroupSum[64];
+
+static const float3 DSkyF_Luma = float3(0.2126, 0.7152, 0.0722);
 
 // Where the sun stands on screen (pixels in the scene textures); false behind the view.
 bool DSkyF_SunPixel(out float2 Pixel, out float RadiusPixels)
@@ -67,6 +88,55 @@ void MeasureCS(uint Index : SV_GroupIndex)
 	}
 }
 
+// ---- Where the sun stands for the lens ------------------------------------------------------------------------------
+// (DreamSky::LensFlare::EvaluateLeak works the same out on the CPU, for the tests: keep the two the same.)
+struct FDSkyF_Leak
+{
+	float Outside;     // the sun's angle off the view's edge (rad; below 0 inside the view)
+	float2 Dir;        // toward the sun across the view (the view's height units about its middle, y down)
+	float2 Edge;       // where that line leaves the view
+	float2 Sun;        // where the sun stands (far off along Dir behind the view)
+	float2 GhostSun;   // where the ghosts are drawn from: the sun in view, held on the edge outside it
+	float Handover;    // 0 well inside the view .. 1 at the handover's end: the flare's share is 1 - it
+	float Ghosts;
+	float Veil;
+	float Arc;
+	float Dirt;
+};
+
+FDSkyF_Leak DSkyF_Leak(float3 S, float3 F, float3 R, float3 U, float Px, float Py, float Aspect, float Disk, float Field, float Hand,
+	float DirtField, float DirtAhead)
+{
+	FDSkyF_Leak L;
+	float Vx = dot(S, R);
+	float Vy = dot(S, U);
+	float Vz = dot(S, F);
+	float2 Raw = float2(Px * Aspect * Vx, -Py * Vy);
+	float RawLength = length(Raw);
+	L.Dir = RawLength > 1.0e-6 ? Raw / RawLength : float2(1.0, 0.0);
+	float T = min(Aspect / max(abs(L.Dir.x), 1.0e-6), 1.0 / max(abs(L.Dir.y), 1.0e-6));
+	L.Edge = L.Dir * T;
+	float EdgeAngle = atan(length(float2(L.Edge.x / (Px * Aspect), L.Edge.y / Py)));
+	L.Outside = acos(clamp(Vz, -1.0, 1.0)) - EdgeAngle;
+	L.Sun = Vz > 1.0e-4 ? Raw / Vz : L.Dir * 1.0e4;
+	float2 A = abs(L.Sun);
+	L.GhostSun = L.Sun * min(1.0, min(Aspect / max(A.x, 1.0e-6), 1.0 / max(A.y, 1.0e-6)));
+	L.Handover = smoothstep(-max(Hand, Disk + 0.002), -Disk, L.Outside);
+	float Fall = 1.0 - smoothstep(0.0, Field, L.Outside);
+	L.Ghosts = L.Handover * Fall;
+	L.Veil = L.Handover * Fall;
+	L.Arc = smoothstep(0.0, 0.05, L.Outside) * Fall;
+	L.Dirt = L.Outside < 0.0 ? lerp(DirtAhead, 1.0, smoothstep(-EdgeAngle, 0.0, L.Outside)) : 1.0 - smoothstep(0.0, DirtField, L.Outside);
+	return L;
+}
+
+// ---- The flare's shapes ---------------------------------------------------------------------------------------------
+// The ghosts are the sun's light bounced between the lens's surfaces: each sits on the line from the sun through the
+// middle of the view at its own share of the way (beyond the middle where the share is below 0), as large as that pair
+// of surfaces focuses it. The glass bends each colour a little differently, so a ghost's red is a touch further out and
+// larger than its blue (a faint fringe on its rim), and so is the halo's; and a ghost far off the middle is cut by the
+// aperture, fading toward the rim of the picture.
+
 // A soft disk, a little brighter toward its rim.
 float DSkyF_Ghost(float2 Q, float2 Centre, float Radius)
 {
@@ -82,65 +152,301 @@ float DSkyF_Hexagon(float2 Q, float2 Centre, float Radius, float Aa)
 	return 1.0 - smoothstep(Radius - Aa, Radius + Aa, Hex);
 }
 
-void FlarePS(float4 SvPosition : SV_POSITION, out float4 Out : SV_Target0)
+// How far each colour is pushed out (red) or in (blue) for the style's dispersion.
+float3 DSkyF_Parting()
 {
-	float2 Pixel = SvPosition.xy;
-	float4 M = Measure.Load(int3(0, 0, 0));
-	float2 Sun;
-	float Radius;
-	if (!DSkyF_SunPixel(Sun, Radius) || M.a <= 0.0)
-	{
-		discard;
-	}
-	float Luma = dot(M.rgb, float3(0.2126, 0.7152, 0.0722));
-	float Excess = max(Luma - Flare.y, 0.0) * Flare.x * M.a;
-	if (Excess <= 0.0)
-	{
-		discard;
-	}
-	// The sun's own colour at unit brightness, the flare's tint over it.
-	float3 Light = M.rgb / max(Luma, 1.0e-4) * FlareTint.rgb * Excess;
-	// Positions in the view's height units about its middle: the ghosts lie along the line from the sun through it.
-	float2 Middle = View.ViewRectMin.xy + 0.5 * View.ViewSizeAndInvSize.xy;
-	float Unit = 2.0 / View.ViewSizeAndInvSize.y;
-	float2 Q = (Pixel - Middle) * Unit;
-	float2 S = (Sun - Middle) * Unit;
-	float Aa = Unit * 1.0;
-	// (As the sun nears the view's edge less of its disk is measured in view: the flare fades with it.)
+	return 1.0 + float3(0.05, 0.0, -0.05) * FlareLook.w;
+}
+
+// How much of a ghost standing at Centre the aperture lets through.
+float DSkyF_GhostRim(float2 Centre)
+{
+	return 1.0 - smoothstep(1.3, 2.1, length(Centre));
+}
+
+// A soft ghost Along the way from the middle to G, its colours parted.
+float3 DSkyF_GhostRGB(float2 Q, float2 G, float Along, float Radius)
+{
+	float3 P = DSkyF_Parting();
+	return float3(DSkyF_Ghost(Q, G * (Along * P.r), Radius * P.r), DSkyF_Ghost(Q, G * Along, Radius), DSkyF_Ghost(Q, G * (Along * P.b), Radius * P.b))
+		* DSkyF_GhostRim(G * Along);
+}
+
+float3 DSkyF_HexagonRGB(float2 Q, float2 G, float Along, float Radius, float Aa)
+{
+	float3 P = DSkyF_Parting();
+	return float3(DSkyF_Hexagon(Q, G * (Along * P.r), Radius * P.r, Aa), DSkyF_Hexagon(Q, G * Along, Radius, Aa), DSkyF_Hexagon(Q, G * (Along * P.b), Radius * P.b, Aa))
+		* DSkyF_GhostRim(G * Along);
+}
+
+// What stands about the sun itself: its glow and halo, the anamorphic streaks.
+float3 DSkyF_FlareGlow(float2 Q, float2 S, int Preset, float Aa)
+{
 	float3 Sum = 0.0;
-	int Preset = int(Flare.z + 0.5);
+	float3 P = DSkyF_Parting();
 	if (Preset == 1)
 	{
-		// Natural: a soft glow about the sun, a faint ring, ghosts of a few colours across the middle.
 		float D = length(Q - S);
 		Sum += float3(1.0, 0.95, 0.85) * 0.06 * exp(-D * 9.0);
-		Sum += float3(0.55, 0.75, 1.0) * 0.010 * exp(-pow((D - 0.42) / 0.035, 2.0));
-		Sum += float3(1.00, 0.80, 0.55) * 0.020 * DSkyF_Ghost(Q, S * 0.45, 0.025);
-		Sum += float3(0.60, 0.95, 0.70) * 0.012 * DSkyF_Ghost(Q, S * -0.20, 0.060);
-		Sum += float3(0.55, 0.70, 1.00) * 0.010 * DSkyF_Ghost(Q, S * -0.55, 0.035);
-		Sum += float3(0.85, 0.60, 1.00) * 0.008 * DSkyF_Ghost(Q, S * -0.85, 0.110);
-		Sum += float3(1.00, 0.85, 0.60) * 0.014 * DSkyF_Ghost(Q, S * -1.25, 0.050);
+		// (The halo: a ring round the sun, its colours parted a little, red outside.)
+		float3 R = 0.42 * FlareLook.z * P;
+		float3 Ring = exp(-((D - R) / 0.035) * ((D - R) / 0.035));
+		Sum += float3(0.65, 0.78, 1.0) * 0.010 * FlareLook.y * Ring;
 	}
 	else if (Preset == 2)
 	{
-		// Anamorphic: a long blue streak across the sun, oval ghosts stretched with it.
 		float2 D = Q - S;
 		Sum += float3(0.45, 0.65, 1.0) * 0.16 * exp(-abs(D.y) / 0.005) * exp(-abs(D.x) / 1.1);
 		Sum += float3(0.35, 0.55, 1.0) * 0.04 * exp(-abs(D.y) / 0.03) * exp(-abs(D.x) / 0.5);
 		Sum += float3(0.60, 0.80, 1.0) * 0.04 * exp(-length(D * float2(0.6, 2.0)) * 10.0);
-		Sum += float3(0.40, 0.60, 1.00) * 0.012 * DSkyF_Ghost(Q * float2(0.5, 1.0), S * float2(0.5, 1.0) * -0.35, 0.05);
-		Sum += float3(0.50, 0.70, 1.00) * 0.008 * DSkyF_Ghost(Q * float2(0.5, 1.0), S * float2(0.5, 1.0) * -0.90, 0.08);
 	}
-	else
+	else if (Preset == 3)
 	{
-		// Stylized: flat hexagons in a few clean tones and a crisp ring, for the toon and painted looks.
 		float D = length(Q - S);
 		Sum += float3(1.0, 0.95, 0.85) * 0.05 * (1.0 - smoothstep(0.06 - Aa, 0.06 + Aa, D));
-		Sum += float3(1.0, 0.90, 0.70) * 0.012 * (1.0 - smoothstep(0.004, 0.004 + Aa, abs(D - 0.30)));
-		Sum += float3(1.00, 0.85, 0.55) * 0.022 * DSkyF_Hexagon(Q, S * 0.40, 0.030, Aa);
-		Sum += float3(0.70, 0.95, 0.80) * 0.014 * DSkyF_Hexagon(Q, S * -0.30, 0.070, Aa);
-		Sum += float3(0.65, 0.80, 1.00) * 0.012 * DSkyF_Hexagon(Q, S * -0.70, 0.045, Aa);
-		Sum += float3(0.95, 0.75, 1.00) * 0.010 * DSkyF_Hexagon(Q, S * -1.10, 0.090, Aa);
+		float3 R = 0.30 * FlareLook.z * P;
+		Sum += float3(1.0, 0.90, 0.70) * 0.012 * FlareLook.y * (1.0 - smoothstep(0.004, 0.004 + Aa, abs(D - R)));
 	}
-	Out = float4(Sum * Light, 0.0);
+	return Sum;
+}
+
+// The ghosts along the line from G (the sun, or where it is held on the edge) through the middle of the view.
+float3 DSkyF_FlareGhosts(float2 Q, float2 G, int Preset, float Aa)
+{
+	float3 Sum = 0.0;
+	if (Preset == 1)
+	{
+		Sum += float3(1.00, 0.80, 0.55) * 0.020 * DSkyF_GhostRGB(Q, G, 0.45, 0.025);
+		Sum += float3(0.60, 0.95, 0.70) * 0.012 * DSkyF_GhostRGB(Q, G, -0.20, 0.060);
+		Sum += float3(0.55, 0.70, 1.00) * 0.010 * DSkyF_GhostRGB(Q, G, -0.55, 0.035);
+		Sum += float3(0.85, 0.60, 1.00) * 0.008 * DSkyF_GhostRGB(Q, G, -0.85, 0.110);
+		Sum += float3(1.00, 0.85, 0.60) * 0.014 * DSkyF_GhostRGB(Q, G, -1.25, 0.050);
+	}
+	else if (Preset == 2)
+	{
+		float2 Squash = float2(0.5, 1.0);
+		Sum += float3(0.40, 0.60, 1.00) * 0.012 * DSkyF_GhostRGB(Q * Squash, G * Squash, -0.35, 0.05);
+		Sum += float3(0.50, 0.70, 1.00) * 0.008 * DSkyF_GhostRGB(Q * Squash, G * Squash, -0.90, 0.08);
+	}
+	else if (Preset == 3)
+	{
+		Sum += float3(1.00, 0.85, 0.55) * 0.022 * DSkyF_HexagonRGB(Q, G, 0.40, 0.030, Aa);
+		Sum += float3(0.70, 0.95, 0.80) * 0.014 * DSkyF_HexagonRGB(Q, G, -0.30, 0.070, Aa);
+		Sum += float3(0.65, 0.80, 1.00) * 0.012 * DSkyF_HexagonRGB(Q, G, -0.70, 0.045, Aa);
+		Sum += float3(0.95, 0.75, 1.00) * 0.010 * DSkyF_HexagonRGB(Q, G, -1.10, 0.090, Aa);
+	}
+	return Sum * FlareLook.x;
+}
+
+// ---- The sun's spikes and rays --------------------------------------------------------------------------------------
+// The aperture's blades diffract the sun into spikes, Spikes of them about it, thin near the disk and widening and
+// fading out along their Length; and the lens's flaws scatter it into many fine rays of uneven brightness all round
+// (the brightness by the angle about the sun, from a ring of random values: no texture, nothing over frames).
+
+float DSkyF_RingNoise(float Turn, float Cells, float Seed)
+{
+	float T = Turn * Cells;
+	float I = floor(T);
+	float F = T - I;
+	float A = frac(sin((fmod(I, Cells) + Seed) * 78.233) * 43758.5453);
+	float B = frac(sin((fmod(I + 1.0, Cells) + Seed) * 78.233) * 43758.5453);
+	return lerp(A, B, F * F * (3.0 - 2.0 * F));
+}
+
+float DSkyF_SunStar(float2 Q, float2 S, out float Rays)
+{
+	float2 D = Q - S;
+	float R = length(D);
+	float Length = max(SunStar.z * 2.0, 1.0e-3);
+	float Angle = atan2(D.x, -D.y) - SunStarShape.x;
+	float Sector = 6.2831853 / max(SunStar.w, 1.0);
+	float Off = Angle - Sector * round(Angle / Sector);
+	float Across = R * abs(sin(Off));
+	float Spike = exp(-Across / (0.0015 + 0.006 * R)) * exp(-R / Length);
+	float Turn = frac(Angle / 6.2831853);
+	float N = 0.65 * DSkyF_RingNoise(Turn, 89.0, 1.0) + 0.35 * DSkyF_RingNoise(Turn, 233.0, 7.0);
+	Rays = N * N * N * N * exp(-R / (0.5 * Length)) * smoothstep(0.0, 0.03, R);
+	return Spike;
+}
+
+// ---- The dirt on the lens -------------------------------------------------------------------------------------------
+
+float DSkyF_Hash(float2 P)
+{
+	return frac(sin(dot(P, float2(127.1, 311.7))) * 43758.5453);
+}
+
+float2 DSkyF_Hash2(float2 P)
+{
+	return frac(sin(float2(dot(P, float2(127.1, 311.7)), dot(P, float2(269.5, 183.3)))) * 43758.5453);
+}
+
+float DSkyF_Noise(float2 P)
+{
+	float2 I = floor(P);
+	float2 F = frac(P);
+	float2 W = F * F * (3.0 - 2.0 * F);
+	return lerp(lerp(DSkyF_Hash(I), DSkyF_Hash(I + float2(1, 0)), W.x), lerp(DSkyF_Hash(I + float2(0, 1)), DSkyF_Hash(I + float2(1, 1)), W.x), W.y);
+}
+
+// Greasy smudges: broad patches of film.
+float DSkyF_Smudges(float2 P)
+{
+	float N = 0.55 * DSkyF_Noise(P) + 0.3 * DSkyF_Noise(P * 2.17 + 5.3) + 0.15 * DSkyF_Noise(P * 4.71 + 11.7);
+	return smoothstep(0.52, 0.82, N);
+}
+
+// Specks of dust, one at most to a cell of the grid, Share of the cells holding one.
+float DSkyF_Specks(float2 P, float Share)
+{
+	float2 Cell = floor(P);
+	float2 H = DSkyF_Hash2(Cell);
+	float Keep = DSkyF_Hash(Cell + 31.7);
+	float2 Centre = Cell + 0.25 + 0.5 * H;
+	float Radius = 0.06 + 0.16 * frac(H.x * 7.13 + H.y * 3.71);
+	float D = length(P - Centre);
+	return Keep < Share ? smoothstep(Radius, Radius * 0.35, D) * (0.4 + 0.6 * frac(Keep * 13.1)) : 0.0;
+}
+
+// Dried drops: rings (their rims hold most of what was in them) round a faint fill.
+float DSkyF_WaterMarks(float2 P)
+{
+	float2 Cell = floor(P);
+	float2 H = DSkyF_Hash2(Cell + 7.1);
+	float Keep = DSkyF_Hash(Cell + 3.3);
+	float2 Centre = Cell + 0.3 + 0.4 * H;
+	float2 V = P - Centre;
+	float Angle = atan2(V.y, V.x);
+	float Radius = (0.13 + 0.15 * frac(H.y * 5.17)) * (1.0 + 0.08 * sin(Angle * 3.0 + H.x * 6.28) + 0.04 * sin(Angle * 7.0 + H.y * 6.28));
+	float D = length(V);
+	float Ring = exp(-pow((D - Radius) / 0.014, 2.0));
+	float Fill = 0.18 * smoothstep(Radius, Radius * 0.6, D);
+	return Keep < 0.55 ? (Ring + Fill) * (0.5 + 0.5 * frac(Keep * 9.7)) : 0.0;
+}
+
+float DSkyF_DirtPattern(float2 Q, float2 ViewUV)
+{
+	float2 P = Q / max(Dirt.z, 0.05);
+	float Dry = DirtTint.w > 0.5 ? dot(DirtTexture.SampleLevel(DirtSampler, ViewUV, 0).rgb, DSkyF_Luma)
+		: 0.5 * DSkyF_Smudges(P * 1.6 + 3.1) + 0.8 * DSkyF_Specks(P * 14.0, 0.3) + 0.5 * DSkyF_Specks(P * 31.0 + 4.7, 0.2);
+	float Wet = 0.0;
+	if (Dirt.w > 0.0)
+	{
+		Wet = DirtTint.w > 1.5 ? dot(WetTexture.SampleLevel(DirtSampler, ViewUV, 0).rgb, DSkyF_Luma)
+			: DSkyF_WaterMarks(P * 3.5) + 0.6 * DSkyF_WaterMarks(P * 6.3 + 17.0) + 0.2 * DSkyF_Smudges(P * 1.6 + 3.1);
+	}
+	return lerp(Dry, Wet, Dirt.w);
+}
+
+// ---- The pass -------------------------------------------------------------------------------------------------------
+
+void FlarePS(float4 SvPosition : SV_POSITION, out float4 Out : SV_Target0)
+{
+	float2 Pixel = SvPosition.xy;
+	float4 M = Measure.Load(int3(0, 0, 0));
+	// Positions in the view's height units about its middle (x right, y down): the ghosts lie along the line from the sun
+	// through it.
+	float2 Middle = View.ViewRectMin.xy + 0.5 * View.ViewSizeAndInvSize.xy;
+	float Unit = 2.0 / View.ViewSizeAndInvSize.y;
+	float2 Q = (Pixel - Middle) * Unit;
+	float Aa = Unit * 1.0;
+	float Aspect = View.ViewSizeAndInvSize.x * View.ViewSizeAndInvSize.w;
+	float Threshold = Flare.y;
+	bool bLeak = Leak.x > 0.0;
+	bool bDirt = Dirt.x > 0.0;
+	FDSkyF_Leak L = DSkyF_Leak(SunDirection.xyz, View.ViewForward, View.ViewRight, View.ViewUp, View.ViewToClip[0][0], View.ViewToClip[1][1],
+		Aspect, SunDirection.w, LeakField.x, LeakField.y, LeakField.z, Dirt.y);
+	// (Without the leak the flare stays the whole way to the edge, as it always did.)
+	float Handover = (bLeak || bDirt) ? L.Handover : 0.0;
+
+	// The sun as measured over its disk in view.
+	float MeasuredLuma = dot(M.rgb, DSkyF_Luma);
+	float Measured = max(MeasuredLuma - Threshold, 0.0) * M.a;
+	float3 MeasuredColour = M.rgb / max(MeasuredLuma, 1.0e-4);
+	// And as it would show, from the dome's disk through the clouds at the lens and what reaches it past the scene.
+	float CloudThrough = 1.0;
+	if (CloudShadowUV.z > 0.5)
+	{
+		CloudThrough = lerp(1.0, CloudShadowTexture.SampleLevel(CloudShadowSampler, CloudShadowUV.xy, 0).r, CloudShadowUV.w);
+	}
+	float3 Expected = LeakSun.rgb * View.PreExposure * CloudThrough;
+	float ExpectedLuma = dot(Expected, DSkyF_Luma);
+	float Leaked = max(ExpectedLuma - Threshold, 0.0);
+	float3 LeakColour = Expected / max(ExpectedLuma, 1.0e-4);
+
+	float3 Sum = 0.0;
+	int Preset = int(Flare.z + 0.5);
+	// The flare in view, handing over to the leak near the edge.
+	if (Flare.x > 0.0 && Measured > 0.0 && Handover < 1.0)
+	{
+		float3 Light = MeasuredColour * FlareTint.rgb * Measured * Flare.x * (1.0 - Handover);
+		Sum += (DSkyF_FlareGlow(Q, L.Sun, Preset, Aa) + DSkyF_FlareGhosts(Q, L.Sun, Preset, Aa)) * Light;
+	}
+	// G: how far the pixel lies toward the sun's side, 0 on the far edge .. 1 on the near.
+	float G = saturate(0.5 + 0.5 * dot(Q, L.Dir) / max(length(L.Edge), 1.0e-3));
+	if (bLeak && Leaked > 0.0)
+	{
+		float3 Light = LeakColour * FlareTint.rgb * Leaked;
+		// The flare's glow and ghosts, the ghosts held in view on the edge (as bright as the flare would draw them).
+		int GhostPreset = int(Flare.w + 0.5);
+		if (GhostPreset > 0 && L.Ghosts > 0.0)
+		{
+			Sum += (DSkyF_FlareGlow(Q, L.Sun, GhostPreset, Aa) + DSkyF_FlareGhosts(Q, L.GhostSun, GhostPreset, Aa)) * Light * Flare.x * Leak.z * L.Ghosts;
+		}
+		// The veil: the side toward the sun washed pale, the far side less.
+		Sum += Light * Leak.x * Leak.y * L.Veil * 0.008 * (0.1 + 0.9 * G * G * G);
+		// The arc: a large circle centred past the edge, its rim crossing into the view, a little further the further out the
+		// sun stands; a faint warm and cool fringe either side of it.
+		if (L.Arc > 0.0)
+		{
+			float Radius = 1.8;
+			float Inset = lerp(0.03, 0.22, saturate(L.Outside / max(LeakField.x, 1.0e-3)));
+			float2 Centre = L.Dir * (length(L.Edge) + Radius - Inset);
+			float D = length(Q - Centre) - Radius;
+			float3 Ring = float3(exp(-pow((D + 0.012) / 0.025, 2.0)), exp(-pow(D / 0.025, 2.0)), exp(-pow((D - 0.012) / 0.025, 2.0)));
+			float Inner = D < 0.0 ? 0.3 * exp(D / 0.12) : 0.0;
+			Sum += (Ring + Inner) * Light * Leak.x * Leak.w * L.Arc * 0.005;
+		}
+	}
+	// The sun's spikes and rays, as bright as the sun as measured in view, handing over to it as the leak takes it past the
+	// edge.
+	if (SunStar.x + SunStar.y > 0.0)
+	{
+		float Lit = (1.0 - Handover) * Measured + (bLeak ? Leaked * L.Ghosts : 0.0);
+		if (Lit > 0.0)
+		{
+			float3 Colour = normalize(lerp(MeasuredColour, LeakColour, Handover) + 1.0e-4) * 1.7320508;
+			float Rays;
+			float Spike = DSkyF_SunStar(Q, L.Sun, Rays);
+			Sum += Colour * FlareTint.rgb * Lit * (SunStar.x * Spike * 0.02 + SunStar.y * Rays * 0.01);
+		}
+	}
+	// The dirt on the lens, lit by the sun as measured in view handing over to the sun as it would show past the edge.
+	if (bDirt)
+	{
+		float Lit = lerp(Measured, Leaked, Handover);
+		if (Lit > 0.0 && L.Dirt > 0.0)
+		{
+			float3 Colour = normalize(lerp(MeasuredColour, LeakColour, Handover) + 1.0e-4) * 1.7320508;
+			float2 ViewUV = (Pixel - View.ViewRectMin.xy) * View.ViewSizeAndInvSize.zw;
+			Sum += Colour * DirtTint.rgb * Lit * Dirt.x * L.Dirt * 0.01 * (0.3 + 0.7 * G) * DSkyF_DirtPattern(Q, ViewUV);
+		}
+	}
+	// (DreamSky.LensFlare.Debug 1: two bars at the top left, the measured sun (red) over the expected (green), each as far as
+	// log10 of its brightness from -1 to 4.)
+	if (DebugMode > 0)
+	{
+		float2 Local = Pixel - View.ViewRectMin.xy;
+		if (Local.x < 400.0 && Local.y < 24.0)
+		{
+			float Value = Local.y < 12.0 ? MeasuredLuma * step(0.0, M.a - 1.0e-3) : ExpectedLuma;
+			float Length = saturate((log10(max(Value, 1.0e-6)) + 1.0) / 5.0) * 400.0;
+			Sum += Local.x < Length ? (Local.y < 12.0 ? float3(8, 0, 0) : float3(0, 8, 0)) : 0.0;
+		}
+	}
+	if (all(Sum <= 0.0))
+	{
+		discard;
+	}
+	Out = float4(Sum, 0.0);
 }

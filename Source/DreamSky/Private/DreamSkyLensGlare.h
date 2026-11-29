@@ -1,0 +1,47 @@
+// Copyright DreamMoon. All Rights Reserved.
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "ScreenPass.h"
+
+class FRDGBuilder;
+class FSceneView;
+class UDreamSkyStyle;
+class UDreamSkySubsystem;
+class UDreamWorldSubsystem;
+
+namespace DreamSky::LensGlare
+{
+	/** What the game thread decided for the frame's glare from the bright points in the picture (FDreamSkyLensGlare). */
+	struct FSettings
+	{
+		bool bEnabled = false;
+		/** x how bright a point has to show (pre-exposed, 1 = white), y the soft knee over it (the same units), z the
+		 *  brightest a point counts as. */
+		FVector4f Threshold = FVector4f(4.0f, 2.0f, 200.0f, 0.0f);
+		/** The spikes: x intensity (0: none), y length (a share of the view's height), z the first line's angle from upright
+		 *  (rad), w how many lines through each point (half the spikes). */
+		FVector4f Star = FVector4f(0.0f, 0.08f, 0.0f, 3.0f);
+		/** The horizontal streak: x intensity (0: none), y length (a share of the view's width). */
+		FVector4f Streak = FVector4f(0.0f, 0.25f, 0.0f, 0.0f);
+		FVector4f StreakTint = FVector4f(1.0f, 1.0f, 1.0f, 0.0f);
+		/** Toward the sun, w its drawn radius (rad): its disk is left out (it takes its own spikes in the flare's pass);
+		 *  w 0: not left out. */
+		FVector4f SunMask = FVector4f(0.0f, 0.0f, 1.0f, 0.0f);
+	};
+
+	/** The settings for this frame from the sky's style (game thread). */
+	void MakeSettings(FSettings& Out, const UDreamSkyStyle& Style, const UDreamSkySubsystem& Sky, const UDreamWorldSubsystem& Clock);
+
+	/** How bright the glare is drawn: the style's, or the console's (DreamSky.LensGlare) over it. 0: not drawn. */
+	float Strength(const UDreamSkyStyle& Style);
+
+	/** How many spikes an aperture of so many blades draws round a point: as many as its blades when even, twice as many
+	 *  when odd (the spikes of opposite blades fall on each other only when they stand opposite). */
+	int32 SpikeCount(int32 Blades);
+
+	/** The bright points into a quarter-resolution texture, their spikes and streak from it, added over SceneColor
+	 *  (DreamSkyLensGlare.usf). */
+	void AddPasses(FRDGBuilder& GraphBuilder, const FSceneView& View, const FScreenPassTexture& SceneColor, const FSettings& Settings);
+}

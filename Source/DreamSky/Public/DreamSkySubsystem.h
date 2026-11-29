@@ -162,6 +162,15 @@ public:
 	float GetScreenFrost() const { return ScreenFrost; }
 
 	/**
+	 * How much of the sun reaches the camera's lens past what stands round the view, 0..1: traces from the view toward
+	 * the sun over the style's LensLeak.ShadeDistance (the sun's disk and a little round it), eased over its ShadeSeconds
+	 * (at once in cinematic updates and on clock jumps); 0 with the sun under the horizon. The clouds are not in it (the
+	 * lens leak reads their transmittance on the GPU). Traced while the lens leak or the lens dirt is drawn, else 1.
+	 */
+	UFUNCTION(BlueprintPure, Category = "Dream Sky")
+	float GetLensSunReach() const { return LensSunReach; }
+
+	/**
 	 * How strongly hot air shimmers near the horizon, 0..1: the hotter (the style's HeatHaze), the higher the sun, the
 	 * clearer and drier the air, the stiller the wind. Kept whether or not the shimmer is drawn.
 	 */
@@ -169,11 +178,37 @@ public:
 	float GetHeatHaze() const { return HeatHaze; }
 
 	/**
-	 * How strongly a rainbow shows, 0..1: rain in the air (as it falls, and the style's Rainbow.LingerSeconds after),
-	 * the main light low (below 42 degrees) and not behind the clouds. Kept whether or not it is drawn.
+	 * How strongly a rainbow shows, 0..1: rain in the air (as it falls, and the style's Rainbow.LingerSeconds after)
+	 * or fog (a fogbow), the main light low (below 42 degrees) and not behind the clouds. Kept whether or not it is drawn.
 	 */
 	UFUNCTION(BlueprintPure, Category = "Dream Sky")
 	float GetRainbow() const { return Rainbow; }
+
+	/**
+	 * How fine the drops showing the bow are, 0 rain (a rainbow) .. 1 fog (a broad white fogbow); a drizzle's in
+	 * between (the style's Rainbow.DrizzleBelow).
+	 */
+	UFUNCTION(BlueprintPure, Category = "Dream Sky")
+	float GetRainbowFineness() const { return RainbowFineness; }
+
+	/**
+	 * How strongly a glory can show round the point away from the main light, 0..1: on the fog (the style's Glory.FogFrom
+	 * to FogFull) the light reaches, or on the clouds below once the view is over their base. Where it shows is the
+	 * view's: only where it looks down on the fog or the clouds. Kept whether or not it is drawn.
+	 */
+	UFUNCTION(BlueprintPure, Category = "Dream Sky")
+	float GetGlory() const { return FMath::Max(GloryInFog, GloryOnClouds); }
+
+	/**
+	 * How strongly the sun pillar shows, 0..1: the main light low (the style's SunPillar.LowFrom) and ice in the air --
+	 * a sheet of high cloud, or the cold with fog, snow or diamond dust. Kept whether or not it is drawn.
+	 */
+	UFUNCTION(BlueprintPure, Category = "Dream Sky")
+	float GetSunPillar() const { return SunPillar; }
+
+	/** Of the glory's, the fog's share and the clouds'. */
+	float GetGloryInFog() const { return GloryInFog; }
+	float GetGloryOnClouds() const { return GloryOnClouds; }
 
 	/**
 	 * How much of the Milky Way shows, 0..1 of the darkest night's: the night's darkness, the moon's light, a city's,
@@ -255,6 +290,8 @@ private:
 	 * coverage a modifier set gets the moon (or the umbra) a place to stand at.
 	 */
 	void UpdateScreen(const UDreamWorldSubsystem& Clock, const UDreamSkyStyle& Style, float DeltaTime, bool bAtOnce);
+	/** LensSunReach: the traces from the view toward the sun, while the lens leak or dirt is drawn. */
+	void UpdateLensSunReach(const UDreamWorldSubsystem& Clock, const UDreamSkyStyle& Style, float DeltaTime, bool bAtOnce);
 	void ApplyEclipses(FDreamSkyLighting& Lighting, FDreamSkyLook& InOutLook, const UDreamSkyStyle& Style, const FDreamCelestialState& Celestial) const;
 	/** The modifiers' post processes on the sky actor, weighted by their alpha (made and dropped as they come and go). */
 	void UpdateModifierPostProcess(ADreamSky* Sky);
@@ -278,10 +315,15 @@ private:
 	FDreamSkyLook Look;
 	float ScreenWetness = 0.0f;
 	float ScreenFrost = 0.0f;
+	float LensSunReach = 1.0f;
 	float HeatHaze = 0.0f;
 	/** The rain in the air, 0..1: as it falls, lingering once it stops. */
 	float RainInAir = 0.0f;
 	float Rainbow = 0.0f;
+	float RainbowFineness = 0.0f;
+	float GloryInFog = 0.0f;
+	float GloryOnClouds = 0.0f;
+	float SunPillar = 0.0f;
 	float MilkyWayVisibility = 0.0f;
 	float NightSkyThroughShare = 1.0f;
 	FDreamSkyShowerActivity MeteorShower;

@@ -21,10 +21,9 @@
     A whole run takes some minutes (-Samples 7 over every feature): run it when the GPU can be spared. A short check:
       Measure-ShowcaseGpu.ps1 -Only LensFlare,Rain -Samples 1
 
-    Features (-Only takes the keys): SurfaceMaps, SurfaceMaterial, Trails, Ripples, Glass, Rain, Snow, Dust, Debris,
-    Clouds, LightShafts, Aurora, StarMap, LensFlare, ScreenDroplets, Frost, HeatHaze, Rainbow, Eclipse, IceSmall3,
-    IceSmall7, IceFull3, IceFull7, GlassDispersion3, GlassDispersion7, CrystalFire, BasePass (the control), and the fogs
-    by their own events, <View><Part><Q> for the views MorningMist, ValleyFog, WindFog, the parts
+    Features (-Only takes the keys): the first word of each (Feature ...) line in the table below -- SurfaceMaps, Rain,
+    Clouds, LensFlare, Rainbow and the rest, BasePass (the
+    control), and the fogs by their own events, <View><Part><Q> for the views MorningMist, ValleyFog, WindFog, the parts
     Ground (M_DreamGroundFog's draws), Wind (M_DreamWindFog's pass), Volumetric (the height fog's) and the quality levels
     1 medium, 2 high, 3 epic (MorningMistGround2, WindFogWind3, ...).
 
@@ -74,8 +73,14 @@ $Views = @{
     Up      = @('move 200 -300 320', 'aim 10 18')
     Horizon = @('move 200 -300 320', 'aim 0 18')
     Sun     = @('move 200 -300 320', 'aim 60 180')
+    Sunrise = @('move 200 -300 320', 'aim sun 4', 'wait 3', 'aim sun 4')
+    # (The sun 7 degrees past the view's right edge, the hour's low sun.)
+    SunOut  = @('move 200 -300 320', 'aim sun -4 -52')
+    NightHut = @('move 1600 600 170', 'aim -4 0')
     NightUp = @('move 200 -300 320', 'aim 45 18')
     Rainbow = @('move 200 -300 320', 'aim 15 60')
+    GloryFog    = @('move 200 -300 3000', 'aim antisun')
+    GloryClouds = @('move 200 -300 400000', 'aim antisun')
     Glass   = @('move 400 820 150', 'aim -2 0')
     Grove   = @('move 200 1300 250', 'aim -8 69')
     Ice     = @('move 520 -640 150', 'aim -4 42')
@@ -114,6 +119,11 @@ $Features = @(
         -Reset @('DreamSky.StarField -1'))
     (Feature LensFlare 'Lens flare (natural preset)' 'by style' toggle 12 WP_Clear Sun -Off @('DreamSky.LensFlare.Preset 0') -On @('DreamSky.LensFlare.Preset 1') `
         -Reset @('DreamSky.LensFlare.Preset -1') -Event '^DreamSky\.LensFlare')
+    (Feature LensLeak 'Lens leak and lit dirt (sun out of view)' 'by style' toggle 16.5 WP_Clear SunOut -Setup @('DreamSky.LensFlare.Preset 1') `
+        -Off @('DreamSky.LensLeak 0', 'DreamSky.LensDirt 0') -On @('DreamSky.LensLeak 1', 'DreamSky.LensDirt 1') `
+        -Reset @('DreamSky.LensLeak -1', 'DreamSky.LensDirt -1', 'DreamSky.LensFlare.Preset -1') -Event '^DreamSky\.LensFlare')
+    (Feature LensGlare 'Lens glare (spikes and streak from bright points, night)' 'by style' toggle 21.5 WP_Clear NightHut `
+        -Off @('DreamSky.LensGlare 0') -On @('DreamSky.LensGlare 1') -Reset @('DreamSky.LensGlare -1') -Event '^DreamSky\.LensGlare')
     (Feature ScreenDroplets 'Rain drops on the lens' 'by style, in rain' toggle 12 WP_Rain Wide -Off @('DreamSky.ScreenDroplets 0') -On @('DreamSky.ScreenDroplets 1') `
         -Reset @('DreamSky.ScreenDroplets -1') -Event '^DreamSky\.Screen')
     (Feature Frost 'Frost on the lens' 'by style, in the cold' toggle 12 WP_Snow Wide -Off @('DreamSky.ScreenFrost 0') -On @('DreamSky.ScreenFrost 1') `
@@ -122,6 +132,16 @@ $Features = @(
         -Reset @('DreamSky.HeatHaze -1'))
     (Feature Rainbow 'Rainbow' 'by style, after a shower' toggle 16 WP_Clear Rainbow -Off @('DreamSky.Rainbow 0') -On @('DreamSky.Rainbow 1') `
         -Reset @('DreamSky.Rainbow -1'))
+    (Feature Fogbow 'Fogbow (the rainbow in fog)' 'by style, in fog' toggle 16 WP_Fog Rainbow -Off @('DreamSky.Rainbow 0') -On @('DreamSky.Rainbow 1') `
+        -Reset @('DreamSky.Rainbow -1') -Event '^DreamSky\.Screen')
+    (Feature GloryFog 'Glory on fog (from 30 m up)' 'by style, in fog' toggle 9 WP_Fog GloryFog -Off @('DreamSky.Glory 0') -On @('DreamSky.Glory 1') `
+        -Reset @('DreamSky.Glory -1') -Event '^DreamSky\.Screen')
+    (Feature SunPillar 'Sun pillar (the dome''s draws)' 'by style, a low sun in ice' toggle 6.6 WP_Clear Sunrise `
+        -Setup @('DreamSky.Modifier.Add /DreamDynamicWorld/Showcase/DSM_ShowcaseHalo.DSM_ShowcaseHalo 0') -Off @('DreamSky.SunPillar 0') `
+        -On @('DreamSky.SunPillar 1') -Reset @('DreamSky.SunPillar -1', 'DreamSky.Modifier.Clear 0') -Event 'SM_SkySphere')
+    (Feature GloryClouds 'Glory on the clouds below (4 km up, realistic clouds)' 'by style, over the clouds' toggle 10 WP_Overcast GloryClouds `
+        -Setup @('DreamSky.CloudRender.Look 1') -Off @('DreamSky.Glory 0') -On @('DreamSky.Glory 1') -Reset @('DreamSky.Glory -1', 'DreamSky.CloudRender.Look -1') `
+        -Event '^DreamSky\.Screen')
     (Feature Eclipse 'Solar eclipse' 'by date (realistic sky) or modifier' toggle 12 WP_Clear Sun -Off @('DreamSky.Modifier.Clear 0') `
         -On @('DreamSky.Modifier.Add Eclipse 0') -Reset @('DreamSky.Modifier.Clear 0'))
     # Dispersion, at 3 samples of the spectrum (low and medium) and 7 (epic): the clear ice's draws over a patch of the

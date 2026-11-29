@@ -6,6 +6,7 @@
 #include "DreamSkyCloudRenderer.h"
 #include "DreamSkyEclipse.h"
 #include "DreamSkyFunnels.h"
+#include "DreamSkyLensFlare.h"
 #include "DreamSkyModifier.h"
 #include "DreamSkyModule.h"
 #include "DreamSkyStyle.h"
@@ -14,6 +15,8 @@
 
 #include "Components/PostProcessComponent.h"
 #include "Engine/World.h"
+#include "GameFramework/Pawn.h"
+#include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
 #include "JsonObjectConverter.h"
 #include "Misc/App.h"
@@ -31,6 +34,11 @@ static TAutoConsoleVariable<int32> CVarDreamSkySkyDetail(
 	TEXT("How much of the night's and the high sky's detail the dome draws (the quality levels set it): 2 all of it; 1 no meteors,")
 	TEXT(" satellites or noctilucent clouds; 0 none of those, nor the aurora or the ice halos."),
 	ECVF_Scalability);
+
+static TAutoConsoleVariable<float> CVarDreamSkySunPillar(
+	TEXT("DreamSky.SunPillar"), -1.0f,
+	TEXT("The sun pillar at this intensity whatever the style says (0 = none); -1 = the style's SunPillar."),
+	ECVF_Default);
 
 static TAutoConsoleVariable<float> CVarDreamSkyMeteors(
 	TEXT("DreamSky.Meteors"), -1.0f,
@@ -250,6 +258,7 @@ void UDreamSkySubsystem::Update(UDreamWorldSubsystem& Clock, float DeltaTime)
 	ApplyModifiers(Applied, Look, DeltaTime, Clock.IsCinematicMode());
 	ApplyEclipses(Applied, Look, *Style, Celestial);
 	UpdateScreen(Clock, *Style, DeltaTime, bJumped || Clock.IsCinematicMode());
+	UpdateLensSunReach(Clock, *Style, DeltaTime, bJumped || Clock.IsCinematicMode());
 	UpdateModifierPostProcess(Sky);
 
 	// A lightning flash goes on top, so it is as sudden as it should be.
@@ -299,7 +308,22 @@ void UDreamSkySubsystem::UpdateScreen(const UDreamWorldSubsystem& Clock, const U
 	const float LightZ = float(Applied.MainLightDirection.Z);
 	const float Low = (1.0f - FMath::SmoothStep(0.5f, 0.67f, LightZ)) * FMath::SmoothStep(-0.02f, 0.03f, LightZ);
 	const float LightOut = (1.0f - FMath::SmoothStep(0.55f, 0.95f, Env.bActive ? Env.CloudCoverage : 0.0f)) * (Applied.bMainLightIsMoon ? 1.0f : Applied.SunOvercastScale);
-	Rainbow = FMath::Min(2.0f * RainInAir, 1.0f) * Low * LightOut;
+	// (And the fog's: its drops are too small to part the colours -- a broad white fogbow; a drizzle's in between.)
+	const float RainAir = FMath::Min(2.0f * RainInAir, 1.0f);
+	const float FogAir = Env.bActive ? Rb.FogInAir(Env.Fog) : 0.0f;
+	RainbowFineness = Rb.Fineness(FogAir, RainAir, Rain);
+	Rainbow = FMath::Max(RainAir, FogAir) * Low * LightOut;
+
+	// The glory: the light up, round the point away from it -- on the fog it lights, or on the clouds' tops with the view
+	// over their base (the light on their tops is not behind them).
+	const FDreamSkyGlory& Gl = Style.Glory;
+	const float LightUp = FMath::SmoothStep(-0.02f, 0.03f, LightZ);
+	const float GloryFogAir = Env.bActive ? FMath::SmoothStep(FMath::Min(Gl.FogFrom, Gl.FogFull - 0.01f), Gl.FogFull, Env.Fog) : 0.0f;
+	GloryInFog = GloryFogAir * LightUp * LightOut;
+	const float ViewZ = Clock.HasViewLocation() ? float(Clock.GetViewLocation().Z) : -UE_BIG_NUMBER;
+	const float OverBase = FMath::SmoothStep(Style.CloudLayerHeight - 20000.0f, Style.CloudLayerHeight, ViewZ);
+	const float Cover = Env.bActive ? Env.CloudCoverage : Look.CloudCoverage;
+	GloryOnClouds = FMath::SmoothStep(FMath::Min(Gl.CloudCoverFrom, Gl.CloudCoverFull - 0.01f), Gl.CloudCoverFull, Cover) * OverBase * LightUp;
 
 	if (bAtOnce)
 	{
@@ -316,6 +340,57 @@ void UDreamSkySubsystem::UpdateScreen(const UDreamWorldSubsystem& Clock, const U
 	const FDreamSkyScreenDroplets& S = Style.ScreenDroplets;
 	const float Seconds = FMath::Max(Target > ScreenWetness ? S.WetSeconds : S.DrySeconds, 0.01f);
 	ScreenWetness = FMath::Lerp(ScreenWetness, Target, 1.0f - FMath::Exp(-Step / Seconds));
+}
+
+void UDreamSkySubsystem::UpdateLensSunReach(const UDreamWorldSubsystem& Clock, const UDreamSkyStyle& Style, float DeltaTime, bool bAtOnce)
+{
+	const FDreamSkyLensLeak& L = Style.LensLeak;
+	const FVector Sun = Clock.GetCelestial().SunDirection.GetSafeNormal();
+	UWorld* World = GetWorld();
+	const bool bDrawn = DreamSky::LensFlare::LeakStrength(Style) > 0.0f || DreamSky::LensFlare::DirtStrength(Style) > 0.0f;
+	if (!bDrawn || !World || !Clock.HasViewLocation() || L.ShadeDistance <= 0.0f)
+	{
+		LensSunReach = 1.0f;
+		return;
+	}
+	float Target = 0.0f;
+	if (Sun.Z > -0.05)
+	{
+		// Five traces from the lens toward the sun: its middle and four a little round it, so the lens passes into a
+		// shadow over a soft edge (wider the further off what casts it) rather than at once. What the view looks out of
+		// (the player's pawn) is not in the way.
+		FCollisionQueryParams Query(SCENE_QUERY_STAT(DreamSkyLensSunReach), false);
+		if (const APlayerController* Player = World->GetFirstPlayerController())
+		{
+			if (const APawn* Pawn = Player->GetPawn())
+			{
+				Query.AddIgnoredActor(Pawn);
+			}
+			if (const AActor* ViewTarget = Player->GetViewTarget())
+			{
+				Query.AddIgnoredActor(ViewTarget);
+			}
+		}
+		const FVector Start = Clock.GetViewLocation();
+		const double Length = double(L.ShadeDistance) * 100.0;
+		FVector Side, Over;
+		Sun.FindBestAxisVectors(Side, Over);
+		const double Spread = FMath::Tan(FMath::DegreesToRadians(0.75));
+		const FVector Offsets[5] = { FVector::ZeroVector, Side, -Side, Over, -Over };
+		const float Weights[5] = { 0.4f, 0.15f, 0.15f, 0.15f, 0.15f };
+		for (int32 Index = 0; Index < 5; ++Index)
+		{
+			const FVector Direction = (Sun + Offsets[Index] * Spread).GetSafeNormal();
+			FHitResult Hit;
+			if (!World->LineTraceSingleByChannel(Hit, Start, Start + Direction * Length, ECC_Visibility, Query))
+			{
+				Target += Weights[Index];
+			}
+		}
+	}
+	const float Seconds = FMath::Max(L.ShadeSeconds, 0.0f);
+	LensSunReach = (bAtOnce || Seconds <= 0.0f) ? Target
+		: FMath::Lerp(LensSunReach, Target, 1.0f - FMath::Exp(-FMath::Max(DeltaTime, 0.0f) / FMath::Max(Seconds, 0.001f)));
 }
 
 float UDreamSkySubsystem::GetLightShaftStrength() const
@@ -868,6 +943,20 @@ void UDreamSkySubsystem::WriteParameters(UDreamWorldSubsystem& Clock, const UDre
 		Clock.SetVectorParameter(MPC_Halo2, FLinearColor(FMath::Clamp(H.Radius, 10.0f, 40.0f), FMath::Max(H.Width, 0.2f), FMath::Max(H.CoronaRadius, 0.5f),
 			FMath::Max(Style.MoonDiskSize * Look.MoonDiskScale, 0.0f)));
 	}
+	// The sun pillar: a low light in the cold air's ice.
+	{
+		const FDreamSkySunPillar& P = Style.SunPillar;
+		const FDreamWorldEnvironment& Env = Clock.GetEnvironment();
+		const float Elevation = FMath::RadiansToDegrees(FMath::Asin(FMath::Clamp(float(Applied.MainLightDirection.Z), -1.0f, 1.0f)));
+		SunPillar = Env.bActive
+			? P.Evaluate(Elevation, Look.HighCover, Env.Temperature, Env.Fog, Env.Precipitation * Env.SnowRatio, Env.CloudCoverage)
+			: P.Evaluate(Elevation, Look.HighCover, 15.0f, 0.0f, 0.0f, Look.CloudCoverage);
+		const float Shown = SunPillar * (CVarDreamSkySkyDetail.GetValueOnGameThread() >= 1 ? 1.0f : 0.0f);
+		const float Forced = CVarDreamSkySunPillar.GetValueOnGameThread();
+		const float Intensity = Forced >= 0.0f ? Forced : FMath::Max(P.Intensity, 0.0f);
+		Clock.SetVectorParameter(MPC_SunPillar, FLinearColor(Intensity * Shown, FMath::Max(P.Height, 0.5f), FMath::Max(P.Depth, 0.0f),
+			FMath::Max(P.Width, 0.1f)));
+	}
 	Clock.SetVectorParameter(MPC_CloudLit, With(Look.CloudLit, Style.CloudRim));
 	Clock.SetVectorParameter(MPC_CloudShadow, With(Look.CloudShadow, Style.CloudOpacity));
 	// w: 1 while the sky cloud renderer draws the clouds (the dome's sky light capture then shows its panorama), 0 while
@@ -901,11 +990,13 @@ void UDreamSkySubsystem::LogLighting(UDreamWorldSubsystem& Clock)
 	const FDreamViewOcclusion& Indoors = Clock.GetViewOcclusion();
 	UE_LOG(LogDreamSky, Display,
 		TEXT("Lighting: EV100 %.2f | sun %.0f lx, moon %.2f lx, sky light %.2f | fog %.6f (%.2f, %.2f, %.2f), haze %.2f | interior %.2f overhead %.2f | flash %.2f x%.1f")
-		TEXT(" | weather %s: cover %.2f dark %.2f rain %.2f fog %.2f dust %.2f"),
+		TEXT(" | weather %s: cover %.2f dark %.2f rain %.2f fog %.2f dust %.2f %.1f C | light %.1f deg, high cover %.2f | bow %.2f glory %.2f pillar %.2f"),
 		Applied.ExposureEV100, Applied.SunIlluminance, Applied.MoonIlluminance, Applied.SkyLightIntensity,
 		Applied.FogDensity, Applied.FogColor.R, Applied.FogColor.G, Applied.FogColor.B, Look.Haze.A,
 		Indoors.Interior, Indoors.Overhead, Env.LightningFlash, Applied.FlashGain,
-		Env.bActive ? TEXT("on") : TEXT("off"), Env.CloudCoverage, Env.CloudDarkness, Env.Precipitation, Env.Fog, Env.Dust);
+		Env.bActive ? TEXT("on") : TEXT("off"), Env.CloudCoverage, Env.CloudDarkness, Env.Precipitation, Env.Fog, Env.Dust, Env.Temperature,
+		FMath::RadiansToDegrees(FMath::Asin(FMath::Clamp(float(Applied.MainLightDirection.Z), -1.0f, 1.0f))), Look.HighCover,
+		Rainbow, GetGlory(), SunPillar);
 }
 
 bool UDreamSkySubsystem::RecaptureIfChanged()
