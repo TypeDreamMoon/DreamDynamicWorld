@@ -70,6 +70,7 @@ wait 60
 aim sun 4
 wait 3
 aim sun 4
+wait 60
 settle 8
 shot SHOW_Optics_SunPillar
 DreamSky.SunPillar 0
@@ -123,14 +124,14 @@ DreamSky.GreenFlash -1
 fov 0
 home
 # The road mirage: from head height on the paved square at noon, looking low over the flat land to the south-west hills
-# (forced: the showcase's January is never hot), seen a little narrow; with it and without.
+# (forced: the showcase's January is never hot), seen narrow (the band is half a degree tall); with it and without.
 DreamWeather.Set WP_Clear 0
 move 200 -300 170
 time 13
 settle 20
 wait 60
-fov 30
-aim -0.3 225
+fov 8
+aim -0.15 225
 wait 3
 DreamSky.Mirage 1
 wait 3
@@ -171,14 +172,15 @@ DreamSky.SkyDetail 2
 fov 0
 DreamSky.Modifier.Clear 0
 home
-# Iridescent clouds: the cloudy morning (10:00), looking toward the sun over the broken cumulus, a little narrow; the
-# style's, none, and three times as strong.
-DreamWeather.Set WP_Cloudy 0
+# Iridescent clouds: the clear morning's veil of high cloud (8:00, the showcase's halo modifier), looking at the sun, a
+# little narrow; the style's, none, and three times as strong.
+DreamWeather.Set WP_Clear 0
+DreamSky.Modifier.Add /DreamDynamicWorld/Showcase/DSM_ShowcaseHalo.DSM_ShowcaseHalo 0
 move 200 -300 320
-time 10
+time 8
 settle 20
 wait 120
-fov 50
+fov 40
 aim sun
 wait 3
 aim sun
@@ -191,13 +193,14 @@ DreamSky.Iridescence 1.5
 wait 3
 shot SHOW_Optics_Iridescence_x3
 DreamSky.Iridescence -1
+DreamSky.Modifier.Clear 0
 fov 0
 home
-# The anticrepuscular rays: the cloudy late afternoon (16:30), looking away from the low sun, a little over the horizon;
-# with the haze's light sent back and without.
+# The anticrepuscular rays: the cloudy late afternoon (17:12, the sun some 9 degrees up), looking away from it, a little over
+# the horizon; with the haze's light sent back and without (all the shafts off).
 DreamWeather.Set WP_Cloudy 0
 move 200 -300 320
-time 16.5
+time 17.2
 settle 20
 wait 120
 aim antisun 8
