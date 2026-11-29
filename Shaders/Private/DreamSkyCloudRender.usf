@@ -42,7 +42,7 @@ SamplerState SkyTableSampler;
 
 // The shared parameter collection's vectors (FDreamSkyCloudViewExtension::GetParameterNames). (Before the cloud shape:
 // its every read of the weather map takes the sky modifiers' change to it, DCS_MAP_ADJUST.)
-float4 Parameters[40];
+float4 Parameters[41];
 #define P_SunDir       Parameters[0]
 #define P_Zenith       Parameters[1]
 #define P_Horizon      Parameters[2]
@@ -78,6 +78,7 @@ float4 Parameters[40];
 #define DSKY_FUNNEL_A(i) Parameters[31 + (i)]
 #define DSKY_FUNNEL_B(i) Parameters[35 + (i)]
 #define DSKY_FUNNEL_DECAY(i) Parameters[39][(i)]
+#define P_Iridescence  Parameters[40]
 #define DCS_MAP_ADJUST P_SkyModClouds
 
 // The realistic, painted and toon looks' settings (FDreamSkyCloudViewExtension::PackLookParameters): the volumetric cloud
@@ -216,7 +217,7 @@ float2 CloudDrift;                        // how far the wind has carried the cl
 float HistoryFresh;                       // how much of the history still holds by how far the world's clock ran since
 
 // The light shafts (FDreamSkyCloudViewExtension::DrawLightShafts).
-float4 ShaftParameters[2];
+float4 ShaftParameters[3];
 #define SH_Strength    ShaftParameters[0].x   // the style's intensity as the cover breaks the sun
 #define SH_Density     ShaftParameters[0].y   // scattering at the reference height, per cm
 #define SH_InvScale    ShaftParameters[0].z   // 1 / the haze's scale height, per cm
@@ -224,6 +225,8 @@ float4 ShaftParameters[2];
 #define SH_Distance    ShaftParameters[1].x   // cm along the view
 #define SH_Samples     ShaftParameters[1].y
 #define SH_Debug       ShaftParameters[1].z   // 1: the share of the sun along the ray, in grey (DreamSky.LightShafts.Debug)
+#define SH_Back        ShaftParameters[2].x   // how much the haze sends back, away from the sun, on top
+#define SH_BackG       ShaftParameters[2].y   // how tightly it goes back
 Texture2D<float> ShaftShadow;   // the ground shadow: the clouds' transmittance toward the sun at the layer's base
 SamplerState ShaftShadowSampler;
 RWTexture2D<float4> OutShafts;  // rgb = the shafts' light (pre-exposed), a = how far the ray went (cm)
@@ -1442,6 +1445,8 @@ void CompositePS(float4 SvPosition : SV_POSITION, out float4 Out : SV_Target0)
 		return;
 	}
 	Out = CloudColor.SampleLevel(CloudSampler, (Local / float(Downsample)) * CloudInvExtent, 0);
+	// (Their thin edges near the sun iridescent.)
+	Out.rgb += DSky_Iridescence(DSkyR_ViewDir(Pixel), normalize(P_SunDir.xyz), Out.rgb, 1.0 - Out.a, P_Iridescence);
 	// Lightning lights the clouds toward the strike, their solid middles more than their edges, as the dome lights its
 	// own (its flash on the sky behind sees no clouds: theirs is added here), held back against a dark sky by the sky's
 	// own brightness so a night storm keeps its shapes. Here, after the frames are blended: a flash lasts a frame or two,
@@ -1523,7 +1528,9 @@ void LightShaftsCS(uint3 Id : SV_DispatchThreadID)
 			Tau += Step;
 			Lit += Through / float(N);
 		}
-		Light *= DSkyR_ShaftPhase(dot(V, L), SH_Anisotropy) * SH_Strength * smoothstep(0.0, 0.05, L.z);
+		// (Forward, toward the sun; and a lobe sent back away from it, where the shafts meet again opposite the sun.)
+		float Phase = DSkyR_ShaftPhase(dot(V, L), SH_Anisotropy) + SH_Back * DSkyR_ShaftPhase(dot(V, L), -SH_BackG);
+		Light *= Phase * SH_Strength * smoothstep(0.0, 0.05, L.z);
 	}
 	OutShafts[Ray] = SH_Debug > 0.0 ? float4(Lit.xxx * 0.5, Far) : float4(Light * LP_LightIlluminance * View.PreExposure, Far);
 }

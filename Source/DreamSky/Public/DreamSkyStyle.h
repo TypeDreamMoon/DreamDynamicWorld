@@ -227,6 +227,16 @@ struct DREAMSKY_API FDreamSkyLightShafts
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Light Shafts", meta = (ClampMin = "-0.9", ClampMax = "0.9"))
 	float Anisotropy = 0.4f;
 
+	/**
+	 * The anticrepuscular rays: how much the haze sends back away from the sun, on top of the forward scattering, so the
+	 * shafts that pass overhead show again as they meet in the sky opposite the sun (0 none); and how tightly that light
+	 * goes back (0 every way .. toward 1 straight back).
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Light Shafts", meta = (ClampMin = "0", UIMax = "1"))
+	float Backscatter = 0.15f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Light Shafts", meta = (ClampMin = "0", ClampMax = "0.9"))
+	float BackAnisotropy = 0.5f;
+
 	/** How far along the view the shafts are gathered (km). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Light Shafts", meta = (ClampMin = "0.1", UIMax = "40"))
 	float Distance = 16.0f;
@@ -241,6 +251,12 @@ struct DREAMSKY_API FDreamSkyLightShafts
 	float CoverStart = 0.08f;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Light Shafts", meta = (ClampMin = "0", ClampMax = "1"))
 	float CoverFull = 0.35f;
+
+	/** The Henyey-Greenstein phase function (DreamSkyCloudRender.usf's DSkyR_ShaftPhase). */
+	static float ShaftPhase(float CosTheta, float G);
+
+	/** How the haze scatters the sun's light toward a view CosTheta from the sun: forward by Anisotropy, and Backscatter back. */
+	float Phase(float CosTheta) const;
 };
 
 /**
@@ -965,6 +981,53 @@ struct DREAMSKY_API FDreamSkyHalos
 	float CoronaCoverFull = 0.7f;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Halos", meta = (ClampMin = "0.5", UIMax = "8"))
 	float CoronaRadius = 2.5f;
+
+	/**
+	 * The 46 degree halo, round the light outside the 22 degree one: fainter and broader, red on its inner edge (light
+	 * through the crystals' 90 degree prisms). How bright (of the high cloud's lit colour, as Intensity), and how far
+	 * (degrees) its outer fade runs.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Halos", meta = (ClampMin = "0", UIMax = "2"))
+	float Halo46 = 0.12f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Halos", meta = (ClampMin = "0.2", UIMax = "10"))
+	float Halo46Width = 3.0f;
+
+	/**
+	 * The circumzenithal arc: a short, vivid rainbow-coloured arc round the zenith, high over a light under some 32
+	 * degrees, red toward the light (plate crystals: in through the top face, out through a side). How bright (it is
+	 * the brightest of the halos, at its best with the light some 22 degrees up), and how far (degrees of azimuth) either
+	 * side of the light it reaches before it has faded.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Halos", meta = (ClampMin = "0", UIMax = "4"))
+	float CircumzenithalArc = 0.8f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Halos", meta = (ClampMin = "5", UIMax = "90"))
+	float ArcSpread = 40.0f;
+};
+
+/**
+ * Iridescent clouds: thin cloud near the sun -- its edges and veils, where the droplets are small and alike -- shines in
+ * soft pastel bands of pink and green, the droplets' diffraction. On every cloud the sky draws (the cloud renderer's,
+ * the high cloud, the flat clouds), the same under every look.
+ */
+USTRUCT(BlueprintType)
+struct DREAMSKY_API FDreamSkyIridescence
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Iridescence")
+	bool bEnabled = true;
+
+	/** How strongly the colours show, of the cloud's own light. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Iridescence", meta = (ClampMin = "0", UIMax = "2"))
+	float Intensity = 0.5f;
+
+	/** How far (degrees) from the sun the cloud shows them. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Iridescence", meta = (ClampMin = "1", UIMax = "30"))
+	float Radius = 10.0f;
+
+	/** How many bands of colour a degree away from the sun (before the droplets' unevenness breaks them up). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Iridescence", meta = (ClampMin = "0.05", UIMax = "2"))
+	float Bands = 0.35f;
 };
 
 /**
@@ -1363,6 +1426,14 @@ public:
 	 *  (1.31 the yellow), the plate crystals' least deviation; negative when there is none (the light over some 60). */
 	static float SunDogAzimuth(float LightElevation, float RefractiveIndex = 1.31f);
 
+	/** How high (degrees) the circumzenithal arc stands over a light this high (degrees) for ice of this refractive index;
+	 *  negative when there is none (the light over some 32 degrees). */
+	static float CircumzenithalArcElevation(float LightElevation, float RefractiveIndex = 1.31f);
+
+	/** How strongly the circumzenithal arc shows for a light this high (degrees), 0..1: best some 22 degrees up, gone by
+	 *  32 (the arc shrinking into the zenith as the light climbs), faint with the light low. */
+	static float CircumzenithalArcStrength(float LightElevation);
+
 	/** How much of the night's own glow and a city's light shows at a sun elevation (degrees), 0..1: from sunset on. */
 	static float GlowNight(float SunElevation);
 
@@ -1650,6 +1721,9 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sun Pillar", meta = (ShowOnlyInnerProperties))
 	FDreamSkySunPillar SunPillar;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Iridescence", meta = (ShowOnlyInnerProperties))
+	FDreamSkyIridescence Iridescence;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Horizon Refraction", meta = (ShowOnlyInnerProperties))
 	FDreamSkyHorizonRefraction HorizonRefraction;

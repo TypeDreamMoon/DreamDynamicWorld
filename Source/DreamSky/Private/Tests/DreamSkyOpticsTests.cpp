@@ -1,6 +1,7 @@
 // Copyright DreamMoon. All Rights Reserved.
 
 #include "DreamSky.h"
+#include "DreamSkyCloudRenderer.h"
 #include "DreamSkyModule.h"
 #include "DreamSkyStyle.h"
 #include "DreamSkySubsystem.h"
@@ -11,6 +12,7 @@
 #include "Materials/MaterialParameterCollection.h"
 #include "Materials/MaterialParameterCollectionInstance.h"
 #include "Misc/AutomationTest.h"
+#include "Misc/ScopeExit.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -424,6 +426,123 @@ bool FDreamSkyMirageTest::RunTest(const FString& Parameters)
 			TestEqual(TEXT("no sun, no mirage"), Air(W, 38.0f, 0.0f, 0.0f, 0.0f), 0.0f);
 		}
 	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyHaloFamilyTest, "DreamSky.Optics.Halo46AndArc", DreamSky::OpticsTests::Flags)
+bool FDreamSkyHaloFamilyTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::OpticsTests;
+
+	// The circumzenithal arc: some 68 degrees up over a light 22 up, blue higher than red; none over a light past 32.
+	const float Arc = UDreamSkyStyle::CircumzenithalArcElevation(22.0f);
+	TestTrue(FString::Printf(TEXT("high over a light 22 degrees up (%.1f)"), Arc), Arc > 66.0f && Arc < 69.0f);
+	TestTrue(TEXT("blue over red"), UDreamSkyStyle::CircumzenithalArcElevation(22.0f, 1.317f) > UDreamSkyStyle::CircumzenithalArcElevation(22.0f, 1.307f));
+	TestTrue(TEXT("closing on the zenith as the light climbs"), UDreamSkyStyle::CircumzenithalArcElevation(30.0f) > Arc);
+	TestTrue(TEXT("none over a light past 32 degrees"), UDreamSkyStyle::CircumzenithalArcElevation(33.0f) < 0.0f);
+	TestTrue(TEXT("none under the horizon"), UDreamSkyStyle::CircumzenithalArcElevation(-1.0f) < 0.0f);
+	TestTrue(TEXT("at its best some 22 up"), UDreamSkyStyle::CircumzenithalArcStrength(22.0f) > 0.95f);
+	TestEqual(TEXT("gone by 32"), UDreamSkyStyle::CircumzenithalArcStrength(32.5f), 0.0f);
+	TestTrue(TEXT("faint with the light low"), UDreamSkyStyle::CircumzenithalArcStrength(2.0f) < 0.15f);
+
+	// A world: a summer morning with the sun some 15 to 28 degrees up under a sheet of high ice cloud draws both; without
+	// the sheet, neither.
+	FOpticsWorld W(FDateTime(2026, 7, 20, 6, 0, 0), 35.68, 139.69, 9.0f);
+	if (!TestTrue(TEXT("summer morning world"), W.IsValid()))
+	{
+		return false;
+	}
+	float Hour = 5.5f;
+	float Height = -90.0f;
+	for (; Hour < 9.0f; Hour += 0.25f)
+	{
+		W.Clock->SetTimeOfDay(Hour);
+		W.Clock->Tick(0.016f);
+		Height = FMath::RadiansToDegrees(FMath::Asin(float(W.SkySubsystem->GetLighting().MainLightDirection.Z)));
+		if (Height > 15.0f && Height < 28.0f)
+		{
+			break;
+		}
+	}
+	if (!TestTrue(FString::Printf(TEXT("the sun some 15 to 28 degrees up (%.1f at %.2f)"), Height, Hour), Height > 15.0f && Height < 28.0f))
+	{
+		return false;
+	}
+	UDreamSkyStyle* Live = W.Sky->GetEffectiveStyle();
+	const float HighCoverWas = Live->CloudHighCover;
+	ON_SCOPE_EXIT { Live->CloudHighCover = HighCoverWas; };
+	Live->CloudHighCover = 0.9f;
+	W.Clock->Tick(0.016f);
+	const FLinearColor Sheet = W.Parameter(DreamSky::Names::MPC_Halo3);
+	TestNearlyEqual(FString::Printf(TEXT("a sheet of high cloud: the 46 degree halo (high cover %.2f, the 22 degree ring %.3f)"), W.SkySubsystem->GetLook().HighCover, W.Parameter(DreamSky::Names::MPC_Halo).R), Sheet.R, Live->Halos.Halo46, 1e-4f);
+	TestTrue(FString::Printf(TEXT("and the circumzenithal arc (%.3f)"), Sheet.G), Sheet.G > 0.5f * Live->Halos.CircumzenithalArc);
+	Live->CloudHighCover = 0.0f;
+	W.Clock->Tick(0.016f);
+	const FLinearColor Clear = W.Parameter(DreamSky::Names::MPC_Halo3);
+	TestEqual(TEXT("no sheet: no 46"), Clear.R, 0.0f);
+	TestEqual(TEXT("nor the arc"), Clear.G, 0.0f);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyIridescenceTest, "DreamSky.Optics.Iridescence", DreamSky::OpticsTests::Flags)
+bool FDreamSkyIridescenceTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::OpticsTests;
+
+	const FDreamSkyIridescence Rules;
+	TestTrue(TEXT("the air's own: on by default"), Rules.bEnabled && Rules.Intensity > 0.0f);
+	TestTrue(TEXT("near the sun only"), Rules.Radius > 2.0f && Rules.Radius < 20.0f);
+	{
+		FOpticsWorld W(FDateTime(2026, 7, 20, 10, 0, 0), 35.68, 139.69, 9.0f);
+		if (!TestTrue(TEXT("summer morning world"), W.IsValid()))
+		{
+			return false;
+		}
+		W.Clock->Tick(0.016f);
+		const FLinearColor Day = W.Parameter(DreamSky::Names::MPC_Iridescence);
+		TestNearlyEqual(TEXT("the sun up: the clouds are told how strongly"), Day.R, W.Sky->GetEffectiveStyle()->Iridescence.Intensity, 1e-4f);
+		TestNearlyEqual(TEXT("and how far from the sun"), Day.B, W.Sky->GetEffectiveStyle()->Iridescence.Radius, 1e-4f);
+		// (The cloud renderer reads it after the funnels, as DreamSkyCloudRender.usf's P_Iridescence has it.)
+		const TArray<FName>& Names = FDreamSkyCloudViewExtension::GetParameterNames();
+		TestTrue(TEXT("the cloud renderer reads it at 40"), Names.Num() == FDreamSkyCloudViewExtension::NumParameters && Names.Num() == 41 && Names[40] == DreamSky::Names::MPC_Iridescence);
+	}
+	{
+		FOpticsWorld W(FDateTime(2026, 7, 20, 23, 0, 0), 35.68, 139.69, 9.0f);
+		if (TestTrue(TEXT("summer night world"), W.IsValid()))
+		{
+			W.Clock->Tick(0.016f);
+			TestEqual(TEXT("no sun, none"), W.Parameter(DreamSky::Names::MPC_Iridescence).R, 0.0f);
+		}
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyAnticrepuscularTest, "DreamSky.Optics.AnticrepuscularRays", DreamSky::OpticsTests::Flags)
+bool FDreamSkyAnticrepuscularTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::OpticsTests;
+
+	// The haze's light sent back: the shafts opposite the sun several times as bright as forward scattering alone gives,
+	// those toward the sun as they were.
+	const FDreamSkyLightShafts Shafts;
+	TestTrue(TEXT("on by default"), Shafts.Backscatter > 0.0f);
+	const float ForwardOnly = FDreamSkyLightShafts::ShaftPhase(-1.0f, Shafts.Anisotropy);
+	TestTrue(FString::Printf(TEXT("opposite the sun several times brighter (%.3f against %.3f)"), Shafts.Phase(-1.0f), ForwardOnly), Shafts.Phase(-1.0f) > 3.0f * ForwardOnly);
+	const float TowardSun = FDreamSkyLightShafts::ShaftPhase(1.0f, Shafts.Anisotropy);
+	TestTrue(FString::Printf(TEXT("toward the sun as it was (%.3f against %.3f)"), Shafts.Phase(1.0f), TowardSun), FMath::Abs(Shafts.Phase(1.0f) / TowardSun - 1.0f) < 0.03f);
+	TestTrue(TEXT("still brightest toward the sun"), Shafts.Phase(1.0f) > Shafts.Phase(-1.0f));
+	TestTrue(TEXT("dimmest across the light"), Shafts.Phase(0.0f) < Shafts.Phase(-1.0f));
+	FDreamSkyLightShafts None = Shafts;
+	None.Backscatter = 0.0f;
+	TestNearlyEqual(TEXT("none sent back: forward alone"), None.Phase(-1.0f), ForwardOnly, 1e-6f);
+	// (The phase integrates to one over the sphere: a lobe's light, not more of it.)
+	float Sum = 0.0f;
+	for (int32 I = 0; I < 2000; ++I)
+	{
+		const float Cos = -1.0f + (float(I) + 0.5f) * (2.0f / 2000.0f);
+		Sum += FDreamSkyLightShafts::ShaftPhase(Cos, -Shafts.BackAnisotropy) * 2.0f * PI * (2.0f / 2000.0f);
+	}
+	TestNearlyEqual(TEXT("the back lobe is a phase function"), Sum, 1.0f, 0.01f);
 	return true;
 }
 

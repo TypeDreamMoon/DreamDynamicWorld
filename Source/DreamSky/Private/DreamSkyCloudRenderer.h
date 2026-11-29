@@ -42,7 +42,7 @@ public:
 
 	/** The shared parameter collection's vectors the march reads, in this order (DreamSkyCloudRender.usf's DSKY_V_*). */
 	static const TArray<FName>& GetParameterNames();
-	static constexpr int32 NumParameters = 40;
+	static constexpr int32 NumParameters = 41;
 	/** The realistic and painted looks' settings (FDreamSkyCloudLookParameters), packed for the shaders. */
 	static constexpr int32 NumLookParameters = 18 + 128 + 7 + 4 + 5 + 1; // (the toon ramps: FDreamSkyToonBaked::RampSize / 2; its finer settings; the painted look's; the clouds' colour scales)
 	static void PackLookParameters(const FDreamSkyCloudLookParameters& Look, FVector4f Out[NumLookParameters]);
@@ -79,7 +79,7 @@ private:
 		FVector4f ShadowPlacement = FVector4f(0.0f, 0.0f, 1.0f, 0.0f);
 		/** The light shafts (DreamSkyCloudRender.usf's SH_*); drawn while bShafts. */
 		bool bShafts = false;
-		FVector4f Shafts[2];
+		FVector4f Shafts[3] = { FVector4f::Zero(), FVector4f::Zero(), FVector4f::Zero() };
 		/** The sun's lens flare (drawn whether or not the clouds are). */
 		DreamSky::LensFlare::FSettings Flare;
 		/** The glare from the bright points in the picture (drawn whether or not the clouds are). */

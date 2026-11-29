@@ -18,6 +18,13 @@ nothing builds up over frames: a cinematic frame or a cut shows them as they are
 them (0 leaves them out); `DreamSky.LightShafts.Debug 1` shows in grey how much of the sun the air along each ray
 gets. They cost some 0.04 ms at 1080p, nothing under a clear sky or with the sun down.
 
+The shafts that pass overhead meet again in the sky opposite the sun -- the anticrepuscular rays, closing on the
+point straight away from it as the shafts toward the sun open from the sun. The march is the same either way (the
+perspective draws them together); what shows them is the haze's light sent back: on top of the forward scattering
+(`Anisotropy`) the style's `LightShafts.Backscatter` (0.15) adds a lobe sent back away from the sun, `BackAnisotropy`
+(0.5) how tightly, so the shafts opposite the sun come out some four times as bright as forward scattering alone gives
+and those toward it as they were (`FDreamSkyLightShafts::Phase`). 0 leaves them as faint as before.
+
 ## Lens flare
 
 With the sun in view the sky draws its lens flare over the scene after the depth of field, in one of
@@ -266,6 +273,14 @@ corona: the style's own thin cirrus, 0.35, shows neither) and how bright (`Inten
 modifier's *High Cloud Cover* brings a sheet over (the showcase's clear morning has one from 8 to 9). A closing
 overcast hides them.
 
+In the same sheet the dome draws the 46 degree halo, round the light outside the 22 degree one -- fainter and
+broader, red on its inner edge, its colours parted more by the crystals' 90 degree prisms (`Halo46`, 0.12; its fade
+`Halo46Width`, 3 degrees) -- and the circumzenithal arc, the brightest of the halos: a short, vivid band round the
+zenith over a light under some 32 degrees, red toward the light, each colour as high as the plate crystals send it (in
+through the top face, out through a side: sin E = sqrt(n^2 - cos^2 h), some 68 degrees up over a light 22 up), at its
+best with the light some 22 degrees up and faint with it low (`CircumzenithalArc`, 0.8; `ArcSpread`, 40 degrees of
+azimuth either side of the light before it fades). Both show with the halos' cover and go with `DreamSky.SkyDetail 0`.
+
 ## Sun pillar
 
 With ice in the cold air, a low sun draws a column of its own light straight up from its disk, and a
@@ -298,3 +313,15 @@ as bright as the disk was, as far as `Intensity` (0.9) says. How far into a flas
 whatever the horizon, the air and the clock say -- on a stopped clock too, while the sun's upper edge is under a third
 of a degree over the horizon (0 = none, -1 = as the sky and the style say). The dome's horizon is the view's level,
 as for the disks; a view far above the sea sees its horizon lower than that.
+
+## Iridescent clouds
+
+Thin cloud near the sun -- its edges and veils, where the droplets are small and alike -- shines in soft
+pastel bands of pink and green, the droplets' diffraction. Every cloud the sky draws shows it: the sky cloud
+renderer's (on its composite), the high cloud and the flat clouds (on the dome), the same under every look. The
+colour goes round the cloud's own brightness, so the cloud keeps its tone; it is strongest where the cloud is half
+transparent and gone where it is solid or clear. The style's `Iridescence` sets how strongly (`Intensity`, 0.5, of the
+cloud's light), how far from the sun (`Radius`, 10 degrees) and how many bands a degree (`Bands`, 0.35), the bands
+broken where the droplets' size changes from patch to patch; it shows while the sun is up, not in the sky light.
+`DreamSky.Iridescence <intensity>` draws it whatever the style says (-1 = the style's). It costs the cloud composite and
+the dome a few operations near the sun, nothing they read.

@@ -40,6 +40,11 @@ static TAutoConsoleVariable<float> CVarDreamSkySunPillar(
 	TEXT("The sun pillar at this intensity whatever the style says (0 = none); -1 = the style's SunPillar."),
 	ECVF_Default);
 
+static TAutoConsoleVariable<float> CVarDreamSkyIridescence(
+	TEXT("DreamSky.Iridescence"), -1.0f,
+	TEXT("Iridescent clouds at this intensity whatever the style says (0 = none); -1 = the style's Iridescence."),
+	ECVF_Default);
+
 static TAutoConsoleVariable<float> CVarDreamSkyHorizonRefraction(
 	TEXT("DreamSky.HorizonRefraction"), -1.0f,
 	TEXT("The sun's and the moon's disks lifted and squashed near the horizon this many times the air's own, whatever the style says (0 = round, where they are); -1 = the style's HorizonRefraction."),
@@ -1030,6 +1035,19 @@ void UDreamSkySubsystem::WriteParameters(UDreamWorldSubsystem& Clock, const UDre
 			FMath::Max(H.Corona, 0.0f) * Shows.Y, FMath::Clamp(H.Milkiness, 0.0f, 1.0f) * Shows.X));
 		Clock.SetVectorParameter(MPC_Halo2, FLinearColor(FMath::Clamp(H.Radius, 10.0f, 40.0f), FMath::Max(H.Width, 0.2f), FMath::Max(H.CoronaRadius, 0.5f),
 			FMath::Max(Style.MoonDiskSize * Look.MoonDiskScale, 0.0f)));
+		// (The 46 degree halo, and the circumzenithal arc as strongly as the light's height lets it show.)
+		const float LightHeight = FMath::RadiansToDegrees(FMath::Asin(FMath::Clamp(float(Applied.MainLightDirection.Z), -1.0f, 1.0f)));
+		Clock.SetVectorParameter(MPC_Halo3, FLinearColor(FMath::Max(H.Halo46, 0.0f) * Shows.X,
+			FMath::Max(H.CircumzenithalArc, 0.0f) * Shows.X * UDreamSkyStyle::CircumzenithalArcStrength(LightHeight),
+			FMath::Max(H.Halo46Width, 0.2f), FMath::Max(H.ArcSpread, 5.0f)));
+	}
+	// Iridescent clouds: the sun up, its thin cloud near it (the shaders find the thin cloud).
+	{
+		const FDreamSkyIridescence& I = Style.Iridescence;
+		const float Forced = CVarDreamSkyIridescence.GetValueOnGameThread();
+		const float Strength = Forced >= 0.0f ? Forced : (I.bEnabled ? FMath::Max(I.Intensity, 0.0f) : 0.0f);
+		const float SunUp = FMath::SmoothStep(-1.0f, 2.0f, Clock.GetCelestial().SunElevation);
+		Clock.SetVectorParameter(MPC_Iridescence, FLinearColor(Strength * SunUp, 0.0f, FMath::Max(I.Radius, 1.0f), FMath::Max(I.Bands, 0.05f)));
 	}
 	// The sun pillar: a low light in the cold air's ice.
 	{

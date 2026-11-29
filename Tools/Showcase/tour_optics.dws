@@ -142,3 +142,71 @@ shot SHOW_Optics_Mirage_Off
 DreamSky.Mirage -1
 fov 0
 home
+# The 46 degree halo and the circumzenithal arc: the clear morning's sheet of high ice cloud (8:00, the sun some 26
+# degrees up), the arc high over the sun, the 46 wide round it; each with the sky's detail on and off.
+DreamWeather.Set WP_Clear 0
+DreamSky.Modifier.Add /DreamDynamicWorld/Showcase/DSM_ShowcaseHalo.DSM_ShowcaseHalo 0
+move 200 -300 320
+time 8
+settle 20
+wait 60
+aim sun 40
+wait 3
+aim sun 40
+settle 8
+shot SHOW_Optics_Arc
+DreamSky.SkyDetail 0
+wait 3
+shot SHOW_Optics_Arc_Off
+DreamSky.SkyDetail 2
+fov 120
+aim sun 12
+wait 3
+settle 8
+shot SHOW_Optics_Halo46
+DreamSky.SkyDetail 0
+wait 3
+shot SHOW_Optics_Halo46_Off
+DreamSky.SkyDetail 2
+fov 0
+DreamSky.Modifier.Clear 0
+home
+# Iridescent clouds: the cloudy morning (10:00), looking toward the sun over the broken cumulus, a little narrow; the
+# style's, none, and three times as strong.
+DreamWeather.Set WP_Cloudy 0
+move 200 -300 320
+time 10
+settle 20
+wait 120
+fov 50
+aim sun
+wait 3
+aim sun
+settle 8
+shot SHOW_Optics_Iridescence
+DreamSky.Iridescence 0
+wait 3
+shot SHOW_Optics_Iridescence_Off
+DreamSky.Iridescence 1.5
+wait 3
+shot SHOW_Optics_Iridescence_x3
+DreamSky.Iridescence -1
+fov 0
+home
+# The anticrepuscular rays: the cloudy late afternoon (16:30), looking away from the low sun, a little over the horizon;
+# with the haze's light sent back and without.
+DreamWeather.Set WP_Cloudy 0
+move 200 -300 320
+time 16.5
+settle 20
+wait 120
+aim antisun 8
+wait 3
+aim antisun 8
+settle 8
+shot SHOW_Optics_Anticrepuscular
+DreamSky.LightShafts 0
+wait 3
+shot SHOW_Optics_Anticrepuscular_Off
+DreamSky.LightShafts 1
+home
