@@ -164,12 +164,14 @@ $Features = @(
     (Feature GlassDispersion3 'Window glass with its drops'' dispersion, 3 samples (its draws)' 'off (a switch)' events 12.3 '' Glass -Setup @('DreamSurface.Dispersion.Samples 3') `
         -Reset @('DreamSurface.Dispersion.Samples 7') -Event 'MI_DreamGlassDispersionDemo')
     (Feature GlassDispersion7 'Window glass with its drops'' dispersion, 7 samples (its draws)' 'off (a switch)' events 12.3 '' Glass -Setup @('DreamSurface.Dispersion.Samples 7') -Event 'MI_DreamGlassDispersionDemo')
-    (Feature DiamondDust 'Diamond dust (its particles, frame)' 'yes, in hard frost' toggle 10.5 WP_DiamondDust DustSun -Off @('ShowFlag.Particles 0') `
+    (Feature DiamondDust 'Diamond dust (its particles, frame)' 'yes, in hard frost' toggle 8.3 WP_DiamondDust DustSun `
+        -Setup @('DreamWorld.DayLength 0.5', 'DreamWorld.Pause 0', 'wait 30', 'DreamWorld.Pause 1', 'DreamWorld.DayLength 12') -Off @('ShowFlag.Particles 0') `
         -On @('ShowFlag.Particles 1') -Reset @('ShowFlag.Particles 1'))
-    (Feature RainAgainstSun 'Rain against a low sun (its drops'' draws, forward scatter)' 'yes, in rain' events 16.6 WP_Sunshower RainSun -Event 'M_DreamRainDrop')
+    (Feature RainAgainstSun 'Rain against a low sun (its drops'' draws, forward scatter)' 'yes, in rain' events 16.3 WP_Sunshower RainSun `
+        -Setup @('DreamWorld.Pause 0', 'wait 20', 'DreamWorld.Pause 1') -Event 'M_DreamRainDrop')
     (Feature CrystalFire 'Frost crystals'' fire (surface materials'' draws)' 'yes, sunlit frost' toggle 6.9 WP_Frost FrostGround `
-        -Setup @('DreamWorld.DayLength 0.5', 'DreamWorld.Pause 0', 'wait 445', 'DreamWorld.Pause 1', 'time 6.9', 'DreamWorld.DayLength 12') `
-        -Off @('time 6.9') -On @('time 9.2') -Event 'DreamSurface(Terrain|Toon)?Demo|MI_DreamSurface' -Under 'BasePass')
+        -Setup @('DreamWorld.DayLength 0.5', 'DreamWorld.Pause 0', 'wait 445', 'DreamWorld.Pause 1', 'time 6.9') `
+        -On @('time 7.3') -Reset @('DreamWorld.DayLength 12') -Event 'DreamSurface(Terrain|Toon)?Demo|MI_DreamSurface' -Under 'BasePass')
     # (The control: the base pass at the surfaces' view, against which a run's load shows.)
     (Feature BasePass 'Base pass (the control)' 'yes' events 12.3 '' Wide -Event '^BasePass$')
 )

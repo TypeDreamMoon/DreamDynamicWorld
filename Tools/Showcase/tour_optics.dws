@@ -143,9 +143,12 @@ DreamSky.Mirage -1
 fov 0
 home
 DreamWeather.Set WP_Sunshower 0
-time 16.6
+time 16.3
+DreamWorld.Pause 0
+wait 20
+DreamWorld.Pause 1
 settle 20
-wait 240
+wait 120
 move 200 -300 200
 aim sun -2 0
 wait 3
