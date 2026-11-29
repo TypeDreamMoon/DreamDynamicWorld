@@ -27,7 +27,11 @@ and a crisp ring, for the toon and painted looks); *None*, the default, draws no
 choice to turn on. It is as bright as the sun shows on screen over
 `LensFlare.Threshold` (1 = white), times `Intensity`, in the sun's own colour times `Tint`: the brightness is measured
 from the frame itself over the sun's disk, so clouds drifting over the sun, a wall in front of it or an eclipse weaken
-it or take it away, and it fades as the sun leaves the view. Nothing builds up over frames. A sky modifier's *Lens
+it or take it away, and it fades as the sun leaves the view (or, with the lens leak on, hands over to it). Each ghost
+sits at its own share of the way along that line and fades toward the rim of the picture, where the aperture cuts it;
+the glass parts its colours a little, red a touch further out and larger than blue, and the halo's the same way
+(`Dispersion`, 0.5; 0 none). `Ghosts` and `Halo` scale the preset's own, `HaloRadius` the halo's size. Nothing builds
+up over frames. A sky modifier's *Lens
 Flare* scales it; `DreamSky.LensFlare` multiplies it (0 = none) and `DreamSky.LensFlare.Preset` forces a preset. It
 costs some 0.03 ms at 1080p, whatever draws the clouds.
 
