@@ -261,8 +261,12 @@ going under the horizon or -- in a style whose disk fades as it sets -- its colo
 the style's `GreenFlash.Seconds` (1.2, seconds of the world) at the pace it moves -- fully the last third of that --
 so it lasts as long whatever pace the clock keeps; a stopped clock, a jump of it or a cinematic frame shows none. Clean
 air: the weather's fog and dust (or the sky's haze) under `CleanBelow` (0.1, none over `DirtyAbove` 0.3) and the cloud
-cover under `CoverBelow` (0.7). The dome turns the top `Band` (0.25 disk radii) of the disk the `Tint` (a pale green),
-as bright as the disk shows on the horizon (by then a style may have faded its disk away), as far as `Intensity` (0.8) says. How far into a flash the sun is,
+cover under `CoverBelow` (0.7). The dome turns only the top of the part of the disk still showing the `Tint` (a soft,
+pale blue-green), the rest keeping the disk's own red-orange: wholly green over the top 60% of `Band` (0.35) of that
+part's height, the disk's colour again by 140% of it, as strongly as `Intensity` (0.6) says; both colours `Brightness` (0.15)
+of the disk on the horizon -- the limb is dimmer than its middle, a colour as bright as the disk would only show white,
+and by then a style may have faded its disk away. The part showing is measured down to where the dome stops drawing
+the disk, some 1.15 degrees under the horizon. How far into a flash the sun is,
 `UDreamSkySubsystem::GetGreenFlash`, is kept whether or not it is drawn; `DreamSky.GreenFlash <strength>` draws it
 whatever the style's switch, the horizon, the air and the clock say -- on a stopped clock too, while the sun's upper edge is under a third
 of a degree over the horizon (0 = none, -1 = as the sky and the style say). The dome's horizon is the view's level,
