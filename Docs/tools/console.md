@@ -57,6 +57,7 @@ what the [quality levels](../quality.md) set; most `-1` values mean "the style's
 | `DreamSky.HeatHaze`, `DreamSky.Rainbow`, `DreamSky.Glory`, `DreamSky.SunPillar` | the heat haze / the rainbow (and the fogbow) / the glory / the sun pillar at this intensity whatever the style says (-1 the style's) |
 | `DreamSky.HorizonRefraction` | the sun's and the moon's disks lifted and squashed near the horizon this many times the air's own (0 round, -1 the style's) |
 | `DreamSky.GreenFlash` | the green flash at this strength whatever the horizon, the air and the clock say -- on a stopped clock too, while the sun's upper edge is under a third of a degree over the horizon (0 none, -1 as the sky and style say) |
+| `DreamSky.Mirage` | the road mirage at this strength (0..1) whatever the style and the weather say (0 none, -1 the style's, as hot as it is) |
 | `DreamSky.LogLighting <seconds>` | logs the lighting the sky applies every this many seconds (0 off) |
 | `DreamSky.Modifier.Add <asset \| name> [seconds]` | fades a sky modifier in; ready-made names: `Gloom`, `Crimson`, `Clear`, `Aurora`, `City`, `Eclipse`, `BloodMoon`, `ToonSteps`, `ToonSoft`, `PaintedCrisp` |
 | `DreamSky.Modifier.Remove`, `.Alpha <asset> <alpha> [seconds]`, `.Clear`, `.List` | fades one out, holds one at a strength, fades every scripted one out, lists the stack ([sky modifiers](../sky/modifiers.md)) |

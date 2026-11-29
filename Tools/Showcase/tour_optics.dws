@@ -122,3 +122,23 @@ shot SHOW_Optics_GreenFlash_Off
 DreamSky.GreenFlash -1
 fov 0
 home
+# The road mirage: from head height on the paved square at noon, looking low over the flat land to the south-west hills
+# (forced: the showcase's January is never hot), seen a little narrow; with it and without.
+DreamWeather.Set WP_Clear 0
+move 200 -300 170
+time 13
+settle 20
+wait 60
+fov 30
+aim -0.3 225
+wait 3
+DreamSky.Mirage 1
+wait 3
+settle 8
+shot SHOW_Optics_Mirage
+DreamSky.Mirage 0
+wait 3
+shot SHOW_Optics_Mirage_Off
+DreamSky.Mirage -1
+fov 0
+home

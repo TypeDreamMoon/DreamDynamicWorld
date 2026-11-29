@@ -178,6 +178,13 @@ public:
 	float GetHeatHaze() const { return HeatHaze; }
 
 	/**
+	 * How strongly far hot ground shows a road mirage, 0..1: as hot (the style's HeatHaze), the sun as high, the air as
+	 * clear and dry as for the shimmer, the wind or not. Kept whether or not it is drawn.
+	 */
+	UFUNCTION(BlueprintPure, Category = "Dream Sky")
+	float GetMirage() const { return Mirage; }
+
+	/**
 	 * How strongly a rainbow shows, 0..1: rain in the air (as it falls, and the style's Rainbow.LingerSeconds after)
 	 * or fog (a fogbow), the main light low (below 42 degrees) and not behind the clouds. Kept whether or not it is drawn.
 	 */
@@ -325,6 +332,7 @@ private:
 	float ScreenFrost = 0.0f;
 	float LensSunReach = 1.0f;
 	float HeatHaze = 0.0f;
+	float Mirage = 0.0f;
 	/** The rain in the air, 0..1: as it falls, lingering once it stops. */
 	float RainInAir = 0.0f;
 	float Rainbow = 0.0f;
