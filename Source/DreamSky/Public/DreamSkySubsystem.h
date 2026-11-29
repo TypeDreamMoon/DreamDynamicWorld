@@ -343,6 +343,8 @@ private:
 	float GreenFlash = 0.0f;
 	/** The sun's upper edge as drawn (degrees over the horizon) the tick before, for how fast it moves. */
 	float LastSunEdge = 0.0f;
+	/** How bright the style draws the sun's disk (luminance) the tick before, for how fast it fades. */
+	float LastSunShown = 0.0f;
 	bool bHasSunEdge = false;
 	float MilkyWayVisibility = 0.0f;
 	float NightSkyThroughShare = 1.0f;

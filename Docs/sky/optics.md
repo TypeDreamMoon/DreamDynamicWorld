@@ -21,8 +21,8 @@ gets. They cost some 0.04 ms at 1080p, nothing under a clear sky or with the sun
 The shafts that pass overhead meet again in the sky opposite the sun -- the anticrepuscular rays, closing on the
 point straight away from it as the shafts toward the sun open from the sun. The march is the same either way (the
 perspective draws them together); what shows them is the haze's light sent back: on top of the forward scattering
-(`Anisotropy`) the style's `LightShafts.Backscatter` (0.15) adds a lobe sent back away from the sun, `BackAnisotropy`
-(0.5) how tightly, so the shafts opposite the sun come out some four times as bright as forward scattering alone gives
+(`Anisotropy`) the style's `LightShafts.Backscatter` (0.3) adds a lobe sent back away from the sun, `BackAnisotropy`
+(0.5) how tightly, so the shafts opposite the sun come out some seven times as bright as forward scattering alone gives
 and those toward it as they were (`FDreamSkyLightShafts::Phase`). 0 leaves them as faint as before.
 
 ## Lens flare
@@ -230,7 +230,7 @@ broader, red on its inner edge, its colours parted more by the crystals' 90 degr
 `Halo46Width`, 3 degrees) -- and the circumzenithal arc, the brightest of the halos: a short, vivid band round the
 zenith over a light under some 32 degrees, red toward the light, each colour as high as the plate crystals send it (in
 through the top face, out through a side: sin E = sqrt(n^2 - cos^2 h), some 68 degrees up over a light 22 up), at its
-best with the light some 22 degrees up and faint with it low (`CircumzenithalArc`, 0.8; `ArcSpread`, 40 degrees of
+best with the light some 22 degrees up and faint with it low (`CircumzenithalArc`, 0.6; `ArcSpread`, 40 degrees of
 azimuth either side of the light before it fades). Both show with the halos' cover and go with `DreamSky.SkyDetail 0`.
 
 ## Sun pillar
@@ -243,7 +243,7 @@ is `SetsBelow` (4 degrees) under the horizon, and with ice in the air: a sheet o
 `HighCoverFrom` 0.4 to `HighCoverFull` 0.75: the style's own thin cirrus, 0.35, shows none), or the cold (from `ColdFrom`
 -2 C down to `ColdFull` -10 C) with fog, falling snow or, colder still (`DiamondDustFrom` -15 C to `DiamondDustFull`
 -25 C), the diamond dust of a clear frozen morning. A closing overcast hides it. `Height` (7 degrees) and `Depth` (2.5)
-are how far up and down it reaches before it has faded to a third, `Width` (0.7 degrees, about the disk's) how wide,
+are how far up and down it reaches before it has faded to a third, `Width` (0.8 of the disk's diameter as it is drawn, however large the style draws it) how wide,
 `Intensity` (0.6, of the high cloud's lit colour) how bright. How strongly it shows is
 `UDreamSkySubsystem::GetSunPillar`; `DreamSky.SunPillar <intensity>` draws it whatever the style says (-1 = the style's);
 `DreamSky.SkyDetail 0` leaves it out with the halos. The column of light over a street lamp on a cold night is the
@@ -255,12 +255,13 @@ Over a sea horizon in clean air the air parts the sun's colours as it bends its 
 little above the red: the setting sun's last sliver turns green for a second or so before it is gone, and the rising
 sun's first after it shows. A level whose horizon is open sea (or as flat and far) says so with the sky's
 `bSeaHorizon` (off by default: where hills or buildings stand on the horizon the sun goes behind them first). The flash
-comes as the sun's upper edge, as it is drawn (lifted and squashed by the air, see above), stands over the horizon for
+comes as the disk is last seen (or first): its upper edge, as it is drawn (lifted and squashed by the air, see above),
+going under the horizon or -- in a style whose disk fades as it sets -- its colour going, whichever comes first, over
 the style's `GreenFlash.Seconds` (1.2, seconds of the world) at the pace it moves -- fully the last third of that --
 so it lasts as long whatever pace the clock keeps; a stopped clock, a jump of it or a cinematic frame shows none. Clean
 air: the weather's fog and dust (or the sky's haze) under `CleanBelow` (0.1, none over `DirtyAbove` 0.3) and the cloud
-cover under `CoverBelow` (0.7). The dome turns the top `Band` (0.35 disk radii) of the disk the `Tint` (a pale green),
-as bright as the disk was, as far as `Intensity` (0.9) says. How far into a flash the sun is,
+cover under `CoverBelow` (0.7). The dome turns the top `Band` (0.25 disk radii) of the disk the `Tint` (a pale green),
+as bright as the disk shows on the horizon (by then a style may have faded its disk away), as far as `Intensity` (0.8) says. How far into a flash the sun is,
 `UDreamSkySubsystem::GetGreenFlash`, is kept whether or not it is drawn; `DreamSky.GreenFlash <strength>` draws it
 whatever the horizon, the air and the clock say -- on a stopped clock too, while the sun's upper edge is under a third
 of a degree over the horizon (0 = none, -1 = as the sky and the style say). The dome's horizon is the view's level,
@@ -272,7 +273,7 @@ Thin cloud near the sun -- its edges and veils, where the droplets are small and
 pastel bands of pink and green, the droplets' diffraction. Every cloud the sky draws shows it: the sky cloud
 renderer's (on its composite), the high cloud and the flat clouds (on the dome), the same under every look. The
 colour goes round the cloud's own brightness, so the cloud keeps its tone; it is strongest where the cloud is half
-transparent and gone where it is solid or clear. The style's `Iridescence` sets how strongly (`Intensity`, 0.5, of the
+transparent and gone where it is solid or clear. The style's `Iridescence` sets how strongly (`Intensity`, 0.8, of the
 cloud's light), how far from the sun (`Radius`, 10 degrees) and how many bands a degree (`Bands`, 0.35), the bands
 broken where the droplets' size changes from patch to patch; it shows while the sun is up, not in the sky light.
 `DreamSky.Iridescence <intensity>` draws it whatever the style says (-1 = the style's). It costs the cloud composite and
