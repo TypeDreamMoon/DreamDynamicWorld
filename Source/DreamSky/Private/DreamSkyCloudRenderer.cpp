@@ -91,16 +91,6 @@ static TAutoConsoleVariable<int32> CVarDreamSkyLightShaftSamples(
 	TEXT("How many samples of the air below the clouds a ray of the light shafts takes (4..128)."),
 	ECVF_RenderThreadSafe);
 
-static TAutoConsoleVariable<float> CVarDreamSkyLensFlare(
-	TEXT("DreamSky.LensFlare"), 1.0f,
-	TEXT("Multiplies how bright the sun's lens flare is drawn (the style's LensFlare); 0 = none."),
-	ECVF_RenderThreadSafe);
-
-static TAutoConsoleVariable<int32> CVarDreamSkyLensFlarePreset(
-	TEXT("DreamSky.LensFlare.Preset"), -1,
-	TEXT("The sun's lens flare as this preset whatever the style says: 0 none, 1 natural, 2 anamorphic, 3 stylized; -1 = the style's."),
-	ECVF_RenderThreadSafe);
-
 static TAutoConsoleVariable<int32> CVarDreamSkyCloudRenderAtmosphere(
 	TEXT("DreamSky.CloudRender.Atmosphere"), 1,
 	TEXT("1: the clouds' light through the air from the atmosphere's tables (DreamAtmosphere) once built; 0: the analytic air."),
@@ -766,17 +756,17 @@ void FDreamSkyCloudViewExtension::SetupViewFamily(FSceneViewFamily& InViewFamily
 	// The sun's lens flare: whatever draws the clouds.
 	if (const UDreamSkyStyle* Style = Actor ? Actor->GetEffectiveStyle() : nullptr)
 	{
-		const FDreamSkyLensFlare& F = Style->LensFlare;
-		const int32 Forced = CVarDreamSkyLensFlarePreset.GetValueOnGameThread();
-		const EDreamSkyLensFlarePreset Preset = Forced >= 0 ? EDreamSkyLensFlarePreset(FMath::Min(Forced, 3)) : F.Preset;
-		const float Strength = FMath::Max(CVarDreamSkyLensFlare.GetValueOnGameThread(), 0.0f) * FMath::Max(Sky->GetLook().LensFlare, 0.0f);
-		if (Clock && Preset != EDreamSkyLensFlarePreset::None && Strength > 0.0f)
+		// (And the sun's light leaking in from outside the view, and the dirt it lights: through the clouds' shadow at the lens
+		// while the renderer draws them.)
+		if (Clock)
 		{
-			const FVector Sun = Clock->GetCelestial().SunDirection;
-			Settings.Flare.bEnabled = Sun.Z > -0.05;
-			Settings.Flare.SunDirection = FVector4f(float(Sun.X), float(Sun.Y), float(Sun.Z), FMath::DegreesToRadians(FMath::Max(Style->SunDiskSize * Sky->GetLook().SunDiskScale, 0.05f)));
-			Settings.Flare.Flare = FVector4f(Strength, FMath::Max(F.Threshold, 0.0f), float(uint8(Preset)), 0.0f);
-			Settings.Flare.Tint = FVector4f(F.Tint.R, F.Tint.G, F.Tint.B, 1.0f);
+			DreamSky::LensFlare::MakeSettings(Settings.Flare, *Style, *Sky, *Clock);
+			if (Settings.Flare.bEnabled && Settings.bClouds && Settings.Shadow)
+			{
+				Settings.Flare.CloudShadow = Settings.Shadow;
+				Settings.Flare.CloudShadowPlacement = Settings.ShadowPlacement;
+				Settings.Flare.CloudBase = Settings.Parameters[13].X;
+			}
 		}
 
 		// The drops on the lens, while it is wet.

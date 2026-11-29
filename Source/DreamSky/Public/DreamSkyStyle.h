@@ -11,6 +11,8 @@
 #include "DreamSkyGrade.h"
 #include "DreamSkyStyle.generated.h"
 
+class UTexture2D;
+
 /**
  * The aurora: curtains of light along the magnetic latitude, some 100 to 300 kilometres up, toward the pole (green
  * low down, red and violet higher), folding and drifting. It shows at night where the world lies far enough north or
@@ -337,6 +339,103 @@ struct DREAMSKY_API FDreamSkyLensFlare
 	/** Over the sun's own colour. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Flare", meta = (HideAlphaChannel))
 	FLinearColor Tint = FLinearColor::White;
+};
+
+/**
+ * The sun's light leaking into the lens from outside the view: the side toward the sun washed pale and flat (veiling
+ * glare), the flare's ghosts still in the picture along the line from where the sun stands past the view's edge through
+ * its middle, and a faint arc of light along that edge. It follows the angle between the sun and the view, not the
+ * picture, as bright as the dome draws the sun's disk and halo, and takes over from the lens flare as the sun leaves the
+ * view (the two blend across the view's edge). What
+ * stands between the sun and the lens is told by the clouds' transmittance toward the sun and by whether the lens
+ * itself stands in a shadow (traces from the view toward the sun). A lens effect, so off unless the project turns it on.
+ */
+USTRUCT(BlueprintType)
+struct DREAMSKY_API FDreamSkyLensLeak
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Leak")
+	bool bEnabled = false;
+
+	/** How bright all of it is drawn, for the sun's brightness over the lens flare's Threshold (as the flare is). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Leak", meta = (ClampMin = "0", UIMax = "8"))
+	float Intensity = 1.0f;
+
+	/** The pale wash over the side toward the sun. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Leak", meta = (ClampMin = "0", UIMax = "4"))
+	float Veil = 1.0f;
+
+	/** The flare's ghosts while the sun is out of view (in the lens flare's preset; none with the preset None). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Leak", meta = (ClampMin = "0", UIMax = "4"))
+	float Ghosts = 1.0f;
+
+	/** The arc along the view's edge toward the sun. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Leak", meta = (ClampMin = "0", UIMax = "4"))
+	float Arc = 1.0f;
+
+	/** How far (degrees) past the view's edge the sun still leaks into the lens: the lens hood's cut-off. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Leak", meta = (ClampMin = "1", UIMax = "90"))
+	float FieldDegrees = 35.0f;
+
+	/** How far (degrees) inside the view's edge the lens flare starts handing over to the leak. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Leak", meta = (ClampMin = "0.1", UIMax = "10"))
+	float HandoverDegrees = 2.0f;
+
+	/** How far (m) toward the sun the view looks for anything that shades the lens; 0 = never shaded. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Leak", meta = (ClampMin = "0", UIMax = "5000"))
+	float ShadeDistance = 500.0f;
+
+	/** How fast (s) the leak follows the lens into and out of a shadow. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Leak", meta = (ClampMin = "0", UIMax = "2"))
+	float ShadeSeconds = 0.15f;
+};
+
+/**
+ * Dust and smudges on the lens, lit up by light striking it at a slant: brightest with the sun (or, through the flare's
+ * measure, with the sun in view) near the view's edge, from inside the view to the lens leak's field past it. While the
+ * lens is wet the smudges give way to water marks. Drawn procedurally unless the style gives textures. A lens effect,
+ * so off unless the project turns it on.
+ */
+USTRUCT(BlueprintType)
+struct DREAMSKY_API FDreamSkyLensDirt
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Dirt")
+	bool bEnabled = false;
+
+	/** How bright the dirt shows for the sun's brightness over the lens flare's Threshold. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Dirt", meta = (ClampMin = "0", UIMax = "8"))
+	float Intensity = 1.0f;
+
+	/** How bright it shows with the sun straight ahead, against its brightest near the view's edge (0..1). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Dirt", meta = (ClampMin = "0", ClampMax = "1"))
+	float AheadShare = 0.3f;
+
+	/** How far (degrees) past the view's edge the sun still lights it. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Dirt", meta = (ClampMin = "1", UIMax = "90"))
+	float FieldDegrees = 45.0f;
+
+	/** How big the procedural smudges and specks are drawn. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Dirt", meta = (ClampMin = "0.25", UIMax = "4"))
+	float Scale = 1.0f;
+
+	/** How wet the lens (UDreamSkySubsystem::GetScreenWetness) has to be for the water marks to take over fully. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Dirt", meta = (ClampMin = "0.01", ClampMax = "1"))
+	float WetFull = 0.4f;
+
+	/** Over the light's own colour. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Dirt", meta = (HideAlphaChannel))
+	FLinearColor Tint = FLinearColor(0.95f, 0.93f, 0.9f);
+
+	/** The dirt as a picture over the view (its brightness, stretched over the view), instead of the procedural. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Dirt")
+	TObjectPtr<UTexture2D> Texture;
+
+	/** The water marks the same way, instead of the procedural. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Dirt")
+	TObjectPtr<UTexture2D> WetTexture;
 };
 
 /**
@@ -1102,6 +1201,12 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Flare", meta = (ShowOnlyInnerProperties))
 	FDreamSkyLensFlare LensFlare;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Leak", meta = (ShowOnlyInnerProperties))
+	FDreamSkyLensLeak LensLeak;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Dirt", meta = (ShowOnlyInnerProperties))
+	FDreamSkyLensDirt LensDirt;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Screen Droplets", meta = (ShowOnlyInnerProperties))
 	FDreamSkyScreenDroplets ScreenDroplets;

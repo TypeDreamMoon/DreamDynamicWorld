@@ -162,6 +162,15 @@ public:
 	float GetScreenFrost() const { return ScreenFrost; }
 
 	/**
+	 * How much of the sun reaches the camera's lens past what stands round the view, 0..1: traces from the view toward
+	 * the sun over the style's LensLeak.ShadeDistance (the sun's disk and a little round it), eased over its ShadeSeconds
+	 * (at once in cinematic updates and on clock jumps); 0 with the sun under the horizon. The clouds are not in it (the
+	 * lens leak reads their transmittance on the GPU). Traced while the lens leak or the lens dirt is drawn, else 1.
+	 */
+	UFUNCTION(BlueprintPure, Category = "Dream Sky")
+	float GetLensSunReach() const { return LensSunReach; }
+
+	/**
 	 * How strongly hot air shimmers near the horizon, 0..1: the hotter (the style's HeatHaze), the higher the sun, the
 	 * clearer and drier the air, the stiller the wind. Kept whether or not the shimmer is drawn.
 	 */
@@ -262,6 +271,8 @@ private:
 	 * coverage a modifier set gets the moon (or the umbra) a place to stand at.
 	 */
 	void UpdateScreen(const UDreamWorldSubsystem& Clock, const UDreamSkyStyle& Style, float DeltaTime, bool bAtOnce);
+	/** LensSunReach: the traces from the view toward the sun, while the lens leak or dirt is drawn. */
+	void UpdateLensSunReach(const UDreamWorldSubsystem& Clock, const UDreamSkyStyle& Style, float DeltaTime, bool bAtOnce);
 	void ApplyEclipses(FDreamSkyLighting& Lighting, FDreamSkyLook& InOutLook, const UDreamSkyStyle& Style, const FDreamCelestialState& Celestial) const;
 	/** The modifiers' post processes on the sky actor, weighted by their alpha (made and dropped as they come and go). */
 	void UpdateModifierPostProcess(ADreamSky* Sky);
@@ -285,6 +296,7 @@ private:
 	FDreamSkyLook Look;
 	float ScreenWetness = 0.0f;
 	float ScreenFrost = 0.0f;
+	float LensSunReach = 1.0f;
 	float HeatHaze = 0.0f;
 	/** The rain in the air, 0..1: as it falls, lingering once it stops. */
 	float RainInAir = 0.0f;

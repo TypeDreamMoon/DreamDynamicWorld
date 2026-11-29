@@ -2,11 +2,12 @@
 .SYNOPSIS
     Shot tour of the showcase levels (Setup -WorldShowcase): every weather of the schedule, snow and dust by day, frost,
     black ice and rime on a winter morning, a storm by night, the far land with the aerial perspective and the height fog each on and off,
-    the sky's optics, and the dusk sequence, off screen at 1920x1080.
+    the sky's optics, the dusk sequence, and (part lens, on request) the sun walking out of the view with the lens leak and the dirt on,
+    off screen at 1920x1080.
 
 .DESCRIPTION
-    Runs tour_schedule.dws, tour_forced.dws, tour_cold.dws, tour_far.dws and tour_optics.dws on Lvl_DreamWorldShowcase and
-    tour_dusk.dws on Lvl_DreamWorldShowcaseDusk through Tools/TestHost/Invoke-DreamSkyScript.ps1. The shots land in
+    Runs tour_schedule.dws, tour_forced.dws, tour_cold.dws, tour_far.dws and tour_optics.dws (and tour_lens.dws with -Parts lens) on
+    Lvl_DreamWorldShowcase and tour_dusk.dws on Lvl_DreamWorldShowcaseDusk through Tools/TestHost/Invoke-DreamSkyScript.ps1. The shots land in
     <host>/Saved/Screenshots/<platform>/DreamWorld as SHOW_<weather>_<view>.png, SHOW_Far_<weather>_<Ap..>_<Fog..>.png,
     SHOW_Optics_<name>[_Off].png and SHOW_Dusk_<nn>.png; Make-ShowcaseSheet.py tiles them into overviews.
 
