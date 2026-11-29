@@ -133,7 +133,9 @@ finer octave frays the edges near the view (`CloudDetail`). The clouds grow and 
 (`CloudFormationSpeed`: at 1 a cloud builds and dissolves over some 20 game minutes, 0 holds every shape), following
 the world clock, so a given moment always shows the same clouds. Fair-weather cumulus follow the hour
 (`CloudDiurnal`): fewer and flat in the morning, building into the tall cumulus of the mid-afternoon, sinking and
-fraying toward evening. Under storm darkness the strongest cells climb out of the deck into cumulonimbus, up to 10 km, and
+fraying toward evening -- by the sun, not the clock: as it sinks under `CloudEveningFrom` (20 degrees) in the afternoon
+they thin toward `CloudEveningGrowth` (0.45 of the day's growth) by sunset, fewer and flatter, the sky round a low sun
+left open, a winter's early sunset as well as a summer's late one. Under storm darkness the strongest cells climb out of the deck into cumulonimbus, up to 10 km, and
 spread into anvils there. Each lives `StormCellLife` game minutes (60; 0 keeps them fully grown), each at its own
 point of it: a narrow domed tower climbs out of the deck, flattens as it nears the tropopause and spreads its anvil
 downwind, holds, then its column erodes away under the anvil, which thins and goes, and another grows in its place

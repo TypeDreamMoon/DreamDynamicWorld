@@ -107,6 +107,23 @@ bool FDreamSkyStyleContinuityTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyCumulusEveningTest, "DreamSky.Style.CumulusFallApartAsTheSunSinks", DreamSky::Tests::Flags)
+bool FDreamSkyCumulusEveningTest::RunTest(const FString& Parameters)
+{
+	using DreamSky::CumulusGrowth;
+	using DreamSky::CumulusGrowthAt;
+	// A summer afternoon, the sun high: as the hour has it.
+	TestNearlyEqual(TEXT("a high afternoon sun changes nothing"), CumulusGrowthAt(17.5f, 30.0f), CumulusGrowth(17.5f), 1e-5f);
+	TestNearlyEqual(TEXT("nor does the morning"), CumulusGrowthAt(8.0f, 3.0f), CumulusGrowth(8.0f), 1e-5f);
+	// A winter's late afternoon, the sun a few degrees up: the afternoon's cumulus mostly gone.
+	TestTrue(TEXT("a low afternoon sun: fewer, flatter"), CumulusGrowthAt(17.5f, 5.0f) < 0.65f);
+	TestTrue(TEXT("lower still at sunset"), CumulusGrowthAt(17.5f, 0.0f) <= CumulusGrowthAt(17.5f, 5.0f));
+	// No jump through the night: at the evening level the sun changes nothing, midnight the same from either side.
+	TestNearlyEqual(TEXT("the night unchanged"), CumulusGrowthAt(23.9f, -30.0f), CumulusGrowth(23.9f), 1e-5f);
+	TestNearlyEqual(TEXT("midnight joins up"), CumulusGrowthAt(23.999f, -30.0f), CumulusGrowthAt(0.0f, -30.0f), 1e-3f);
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyCumulusGrowthTest, "DreamSky.Style.CumulusFollowTheHour", DreamSky::Tests::Flags)
 bool FDreamSkyCumulusGrowthTest::RunTest(const FString& Parameters)
 {
