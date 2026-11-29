@@ -104,3 +104,21 @@ DreamSurface.Walker.Frame 320 260 -32 -130
 wait 2
 DreamSurface.Walker.Frame 320 260 -32 -130
 shot SHOW_Rime_Walker
+DreamWeather.Set WP_DiamondDust 0
+time 10.5
+settle 20
+wait 240
+move 200 -300 200
+aim sun -12 -25
+wait 3
+settle 8
+shot SHOW_DiamondDust_TowardSun
+aim sun -10 60
+wait 3
+settle 8
+shot SHOW_DiamondDust_Side
+move 2680 850 160
+aim -6 -140
+wait 60
+settle 8
+shot SHOW_DiamondDust_Indoors
