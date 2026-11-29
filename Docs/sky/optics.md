@@ -103,7 +103,9 @@ dust of a clear night far below freezing, as the sun pillar's ice is told (`SunP
 column of its own light straight up, and a shorter one down: the flat crystals drifting level in the air reflect it.
 Street lamps, lit windows and headlights take them, nothing placed by hand: they are drawn from the picture's bright
 points as the lens glare gathers them (over its `Threshold`) in the same pass, whether or not the lens glare itself is
-on, `Length` (0.18 of the view's height) up and `DownShare` (0.35) of that down, in the light's own colour times `Tint`.
+on, `Length` (0.18 of the view's height) up and `DownShare` (0.35) of that down, spread `Width` (0.01 of the view's
+height) either side of the light -- the plates' tilts draw a pillar wider than the lamp -- in the light's own colour times
+`Tint`.
 It is the air's own light, so the style's `LightPillars` is on by default; it shows only in the ice, as strongly as
 there is of it (`Intensity` in the thickest), and only in the dark: from the sun's setting (`DarkFrom`, 0 degrees) to
 full once it is `DarkBelow` (-6) -- by day the sky outshines a lamp's pillar. The showcase's street lamps along the

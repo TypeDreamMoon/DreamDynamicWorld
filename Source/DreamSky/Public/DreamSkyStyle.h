@@ -556,6 +556,10 @@ struct DREAMSKY_API FDreamSkyLightPillars
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Light Pillars", meta = (ClampMin = "0", ClampMax = "1"))
 	float DownShare = 0.35f;
 
+	/** How far either side of its light (a share of the view's height) a pillar spreads: the plates' tilts draw it wider than the light. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Light Pillars", meta = (ClampMin = "0", UIMax = "0.05"))
+	float Width = 0.01f;
+
 	/** Over the light's own colour. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Light Pillars", meta = (HideAlphaChannel))
 	FLinearColor Tint = FLinearColor::White;
