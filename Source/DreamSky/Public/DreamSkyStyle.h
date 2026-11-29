@@ -233,7 +233,7 @@ struct DREAMSKY_API FDreamSkyLightShafts
 	 * goes back (0 every way .. toward 1 straight back).
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Light Shafts", meta = (ClampMin = "0", UIMax = "1"))
-	float Backscatter = 0.3f;
+	float Backscatter = 0.0f;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Light Shafts", meta = (ClampMin = "0", ClampMax = "0.9"))
 	float BackAnisotropy = 0.5f;
 
@@ -1103,12 +1103,16 @@ struct DREAMSKY_API FDreamSkyIridescence
 {
 	GENERATED_BODY()
 
+	/**
+	 * Off by default: it needs thin cloud within some ten degrees of the sun, which a sky seldom draws, and then shows
+	 * faintly in the sun's glare -- a project that wants it turns it on (it costs next to nothing).
+	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Iridescence")
-	bool bEnabled = true;
+	bool bEnabled = false;
 
-	/** How strongly the colours show, of the cloud's own light. */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Iridescence", meta = (ClampMin = "0", UIMax = "2"))
-	float Intensity = 0.8f;
+	/** How strongly the colours show, of the cloud's own light (on a day that brings them: OpticsDays). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Iridescence", meta = (ClampMin = "0", UIMax = "3"))
+	float Intensity = 1.6f;
 
 	/** How far (degrees) from the sun the cloud shows them. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Iridescence", meta = (ClampMin = "1", UIMax = "30"))

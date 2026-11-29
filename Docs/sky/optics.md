@@ -21,9 +21,11 @@ gets. They cost some 0.04 ms at 1080p, nothing under a clear sky or with the sun
 The shafts that pass overhead meet again in the sky opposite the sun -- the anticrepuscular rays, closing on the
 point straight away from it as the shafts toward the sun open from the sun. The march is the same either way (the
 perspective draws them together); what shows them is the haze's light sent back: on top of the forward scattering
-(`Anisotropy`) the style's `LightShafts.Backscatter` (0.3) adds a lobe sent back away from the sun, `BackAnisotropy`
-(0.5) how tightly, so the shafts opposite the sun come out some seven times as bright as forward scattering alone gives
-and those toward it as they were (`FDreamSkyLightShafts::Phase`). 0 leaves them as faint as before.
+(`Anisotropy`) the style's `LightShafts.Backscatter` adds a lobe sent back away from the sun, `BackAnisotropy`
+(0.5) how tightly: at 0.3 the shafts opposite the sun come out some seven times as bright as forward scattering alone
+gives and those toward it as they were (`FDreamSkyLightShafts::Phase`). It is 0 by default -- off: even so they showed
+too faintly to read in the showcase's best evening view (broken cloud in the west, the shafts overhead), and in life
+they are a rare sight; a project that wants them sets it (it costs nothing more, the march is the same).
 
 ## Lens flare
 
@@ -342,10 +344,13 @@ as for the disks; a view far above the sea sees its horizon lower than that.
 ## Iridescent clouds
 
 Thin cloud near the sun -- its edges and veils, where the droplets are small and alike -- shines in soft
-pastel bands of pink and green, the droplets' diffraction. Every cloud the sky draws shows it: the sky cloud
+pastel bands of pink and green, the droplets' diffraction. It is off by default (`Iridescence.bEnabled`): it needs
+thin cloud within some ten degrees of the sun, which a sky seldom draws, and then shows faintly in the sun's glare --
+the showcase gave no view where it read; a project that wants it turns it on, and a day brings it or not
+(*The rarer optics by the day*). Every cloud the sky draws shows it: the sky cloud
 renderer's (on its composite), the high cloud and the flat clouds (on the dome), the same under every look. The
 colour goes round the cloud's own brightness, so the cloud keeps its tone; it is strongest where the cloud is half
-transparent and gone where it is solid or clear. The style's `Iridescence` sets how strongly (`Intensity`, 0.8, of the
+transparent and gone where it is solid or clear. The style's `Iridescence` sets how strongly (`Intensity`, 1.6, of the
 cloud's light), how far from the sun (`Radius`, 10 degrees) and how many bands a degree (`Bands`, 0.35), the bands
 broken where the droplets' size changes from patch to patch; it shows while the sun is up, not in the sky light.
 `DreamSky.Iridescence <intensity>` draws it whatever the style says (-1 = the style's). It costs the cloud composite and

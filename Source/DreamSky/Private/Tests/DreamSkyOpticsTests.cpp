@@ -516,7 +516,7 @@ bool FDreamSkyIridescenceTest::RunTest(const FString& Parameters)
 	using namespace DreamSky::OpticsTests;
 
 	const FDreamSkyIridescence Rules;
-	TestTrue(TEXT("the air's own: on by default"), Rules.bEnabled && Rules.Intensity > 0.0f);
+	TestTrue(TEXT("off by default (seldom seen, faint in the glare): a project turns it on"), !Rules.bEnabled && Rules.Intensity > 0.0f);
 	TestTrue(TEXT("near the sun only"), Rules.Radius > 2.0f && Rules.Radius < 20.0f);
 	{
 		FOpticsWorld W(FDateTime(2026, 7, 20, 10, 0, 0), 35.68, 139.69, 9.0f);
@@ -524,6 +524,11 @@ bool FDreamSkyIridescenceTest::RunTest(const FString& Parameters)
 		{
 			return false;
 		}
+		// (Turned on, as a project would.)
+		UDreamSkyStyle* Live = W.Sky->GetEffectiveStyle();
+		const bool bWas = Live->Iridescence.bEnabled;
+		ON_SCOPE_EXIT { Live->Iridescence.bEnabled = bWas; };
+		Live->Iridescence.bEnabled = true;
 		W.Clock->Tick(0.016f);
 		const FLinearColor Day = W.Parameter(DreamSky::Names::MPC_Iridescence);
 		TestNearlyEqual(TEXT("the sun up: the clouds are told how strongly"), Day.R, W.Sky->GetEffectiveStyle()->Iridescence.Intensity, 1e-4f);
@@ -550,8 +555,10 @@ bool FDreamSkyAnticrepuscularTest::RunTest(const FString& Parameters)
 
 	// The haze's light sent back: the shafts opposite the sun several times as bright as forward scattering alone gives,
 	// those toward the sun as they were.
-	const FDreamSkyLightShafts Shafts;
-	TestTrue(TEXT("on by default"), Shafts.Backscatter > 0.0f);
+	// (Off by default -- faint, seldom seen -- and here at the strength a project would give it.)
+	TestEqual(TEXT("off by default: a project turns it on"), FDreamSkyLightShafts().Backscatter, 0.0f);
+	FDreamSkyLightShafts Shafts;
+	Shafts.Backscatter = 0.3f;
 	const float ForwardOnly = FDreamSkyLightShafts::ShaftPhase(-1.0f, Shafts.Anisotropy);
 	TestTrue(FString::Printf(TEXT("opposite the sun several times brighter (%.3f against %.3f)"), Shafts.Phase(-1.0f), ForwardOnly), Shafts.Phase(-1.0f) > 3.0f * ForwardOnly);
 	const float TowardSun = FDreamSkyLightShafts::ShaftPhase(1.0f, Shafts.Anisotropy);
