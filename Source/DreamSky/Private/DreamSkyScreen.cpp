@@ -30,11 +30,11 @@ class FDreamSkyScreenPS : public FGlobalShader
 		SHADER_PARAMETER(FVector4f, RainbowLight)
 		SHADER_PARAMETER(FVector4f, RainbowRange)
 		SHADER_PARAMETER(FVector4f, RainbowRain)
-		SHADER_PARAMETER(FVector4f, RainMap)
 		SHADER_PARAMETER(FVector4f, OpticsTone)
-		SHADER_PARAMETER(FVector2f, ViewPlace)
-		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, WeatherMap)
-		SHADER_PARAMETER_SAMPLER(SamplerState, WeatherMapSampler)
+		SHADER_PARAMETER_RDG_TEXTURE(Texture2D<float>, RainAround)
+		SHADER_PARAMETER_SAMPLER(SamplerState, RainAroundSampler)
+		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, FrostLayer)
+		SHADER_PARAMETER_SAMPLER(SamplerState, FrostLayerSampler)
 		SHADER_PARAMETER(FVector4f, Fogbow)
 		SHADER_PARAMETER(FVector4f, Glory)
 		SHADER_PARAMETER(FVector4f, GloryAxis)
@@ -64,6 +64,56 @@ class FDreamSkyScreenPS : public FGlobalShader
 
 IMPLEMENT_GLOBAL_SHADER(FDreamSkyScreenPS, "/Plugin/DreamDynamicWorld/Private/DreamSkyScreen.usf", "ScreenPS", SF_Pixel);
 
+/** The rain every way round the view, read off the weather map once a frame for the rainbow (DreamSkyScreen.usf). */
+class FDreamSkyRainAroundCS : public FGlobalShader
+{
+	DECLARE_GLOBAL_SHADER(FDreamSkyRainAroundCS);
+	SHADER_USE_PARAMETER_STRUCT(FDreamSkyRainAroundCS, FGlobalShader);
+
+	BEGIN_SHADER_PARAMETER_STRUCT(FParameters, )
+		SHADER_PARAMETER(FVector4f, RainbowRain)
+		SHADER_PARAMETER(FVector4f, RainMap)
+		SHADER_PARAMETER(FVector2f, ViewPlace)
+		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, WeatherMap)
+		SHADER_PARAMETER_SAMPLER(SamplerState, WeatherMapSampler)
+		SHADER_PARAMETER_RDG_TEXTURE_UAV(RWTexture2D<float>, OutRainAround)
+	END_SHADER_PARAMETER_STRUCT()
+
+	static bool ShouldCompilePermutation(const FGlobalShaderPermutationParameters& Parameters)
+	{
+		return IsFeatureLevelSupported(Parameters.Platform, ERHIFeatureLevel::SM5);
+	}
+};
+
+IMPLEMENT_GLOBAL_SHADER(FDreamSkyRainAroundCS, "/Plugin/DreamDynamicWorld/Private/DreamSkyScreen.usf", "RainAroundCS", SF_Compute);
+
+/** The frost on the lens at half the picture's resolution (DreamSkyScreen.usf). */
+class FDreamSkyFrostCS : public FGlobalShader
+{
+	DECLARE_GLOBAL_SHADER(FDreamSkyFrostCS);
+	SHADER_USE_PARAMETER_STRUCT(FDreamSkyFrostCS, FGlobalShader);
+
+	BEGIN_SHADER_PARAMETER_STRUCT(FParameters, )
+		SHADER_PARAMETER(FVector4f, Frost)
+		SHADER_PARAMETER(FVector2f, FrostSize)
+		SHADER_PARAMETER(float, Seconds)
+		SHADER_PARAMETER_RDG_TEXTURE_UAV(RWTexture2D<float4>, OutFrostLayer)
+	END_SHADER_PARAMETER_STRUCT()
+
+	static bool ShouldCompilePermutation(const FGlobalShaderPermutationParameters& Parameters)
+	{
+		return IsFeatureLevelSupported(Parameters.Platform, ERHIFeatureLevel::SM5);
+	}
+};
+
+IMPLEMENT_GLOBAL_SHADER(FDreamSkyFrostCS, "/Plugin/DreamDynamicWorld/Private/DreamSkyScreen.usf", "FrostCS", SF_Compute);
+
+namespace DreamSkyScreenPrivate
+{
+	/** The directions round the view the rain table holds (RAIN_AROUND in DreamSkyScreen.usf). */
+	constexpr int32 RainAround = 64;
+}
+
 FScreenPassTexture DreamSky::Screen::AddPasses(FRDGBuilder& GraphBuilder, const FSceneView& View, const FPostProcessMaterialInputs& Inputs, const FSettings& Settings,
 	const FCloudsBelow& Clouds, FRDGTextureRef RainMap)
 {
@@ -84,6 +134,24 @@ FScreenPassTexture DreamSky::Screen::AddPasses(FRDGBuilder& GraphBuilder, const 
 	Params->Screen = Settings.Screen;
 	Params->Frost = Settings.Frost;
 	Params->FrostTint = Settings.FrostTint;
+	// (The frost's pattern at half resolution first, while there is any.)
+	FRDGTextureRef FrostLayer = nullptr;
+	if (Settings.Frost.X > 0.0f)
+	{
+		const FIntPoint FrostSize = FIntPoint::DivideAndRoundUp(Output.ViewRect.Size(), 2);
+		FrostLayer = GraphBuilder.CreateTexture(FRDGTextureDesc::Create2D(FrostSize, PF_FloatRGBA, FClearValueBinding::None,
+			TexCreate_ShaderResource | TexCreate_UAV), TEXT("DreamSky.LensFrost"));
+		FDreamSkyFrostCS::FParameters* FrostParams = GraphBuilder.AllocParameters<FDreamSkyFrostCS::FParameters>();
+		FrostParams->Frost = Settings.Frost;
+		FrostParams->FrostSize = FVector2f(FrostSize);
+		FrostParams->Seconds = View.Family ? float(FMath::Fmod(View.Family->Time.GetWorldTimeSeconds(), 3600.0)) : 0.0f;
+		FrostParams->OutFrostLayer = GraphBuilder.CreateUAV(FrostLayer);
+		TShaderMapRef<FDreamSkyFrostCS> FrostShader(ShaderMap);
+		FComputeShaderUtils::AddPass(GraphBuilder, RDG_EVENT_NAME("Frost %dx%d", FrostSize.X, FrostSize.Y), FrostShader, FrostParams,
+			FComputeShaderUtils::GetGroupCount(FrostSize, 8));
+	}
+	Params->FrostLayer = FrostLayer ? FrostLayer : GSystemTextures.GetBlackDummy(GraphBuilder);
+	Params->FrostLayerSampler = TStaticSamplerState<SF_Bilinear, AM_Clamp, AM_Clamp, AM_Clamp>::GetRHI();
 	Params->Haze = Settings.Haze;
 	Params->HazeMotion = Settings.HazeMotion;
 	Params->Mirage = Settings.Mirage;
@@ -92,12 +160,26 @@ FScreenPassTexture DreamSky::Screen::AddPasses(FRDGBuilder& GraphBuilder, const 
 	Params->RainbowLight = Settings.RainbowLight;
 	Params->RainbowRange = Settings.RainbowRange;
 	Params->RainbowRain = Settings.RainbowRain;
-	Params->RainbowRain.Y = RainMap ? Params->RainbowRain.Y : 0.0f;
-	Params->RainMap = Settings.RainMap;
+	const bool bRainAround = RainMap && Settings.RainbowRain.Y > 0.0f && Settings.Rainbow.X > 0.0f;
+	Params->RainbowRain.Y = bRainAround ? Params->RainbowRain.Y : 0.0f;
+	FRDGTextureRef RainAround = nullptr;
+	if (bRainAround)
+	{
+		RainAround = GraphBuilder.CreateTexture(FRDGTextureDesc::Create2D(FIntPoint(DreamSkyScreenPrivate::RainAround, 1), PF_R16F,
+			FClearValueBinding::None, TexCreate_ShaderResource | TexCreate_UAV), TEXT("DreamSky.RainAround"));
+		FDreamSkyRainAroundCS::FParameters* RainParams = GraphBuilder.AllocParameters<FDreamSkyRainAroundCS::FParameters>();
+		RainParams->RainbowRain = Settings.RainbowRain;
+		RainParams->RainMap = Settings.RainMap;
+		RainParams->ViewPlace = FVector2f(float(View.ViewLocation.X), float(View.ViewLocation.Y));
+		RainParams->WeatherMap = RainMap;
+		RainParams->WeatherMapSampler = TStaticSamplerState<SF_Bilinear, AM_Clamp, AM_Clamp, AM_Clamp>::GetRHI();
+		RainParams->OutRainAround = GraphBuilder.CreateUAV(RainAround);
+		TShaderMapRef<FDreamSkyRainAroundCS> RainShader(GetGlobalShaderMap(View.GetFeatureLevel()));
+		FComputeShaderUtils::AddPass(GraphBuilder, RDG_EVENT_NAME("RainAround"), RainShader, RainParams, FIntVector(1, 1, 1));
+	}
+	Params->RainAround = RainAround ? RainAround : GSystemTextures.GetBlackDummy(GraphBuilder);
+	Params->RainAroundSampler = TStaticSamplerState<SF_Bilinear, AM_Wrap, AM_Clamp, AM_Clamp>::GetRHI();
 	Params->OpticsTone = Settings.OpticsTone;
-	Params->ViewPlace = FVector2f(float(View.ViewLocation.X), float(View.ViewLocation.Y));
-	Params->WeatherMap = RainMap ? RainMap : GSystemTextures.GetBlackDummy(GraphBuilder);
-	Params->WeatherMapSampler = TStaticSamplerState<SF_Bilinear, AM_Clamp, AM_Clamp, AM_Clamp>::GetRHI();
 	Params->Fogbow = Settings.Fogbow;
 	Params->Glory = Settings.Glory;
 	Params->GloryAxis = Settings.GloryAxis;

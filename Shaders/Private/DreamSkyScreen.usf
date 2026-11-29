@@ -26,9 +26,18 @@ float4 RainbowRange;    // x/y the distance (cm) the rain that shows it starts /
 float4 RainbowRain;     // the rain it stands in: x in the air at the view (or fog), y 1 to ask the weather map too, z the rain off the map
 float4 RainMap;         // the weather map's placing: xy offset (cm), z 1 / its size (cm), w 1 in use
 float4 OpticsTone;      // x how much colour the bows and the glory keep, y how much darker the sky between the bows
-float2 ViewPlace;       // the view's place (world cm, x y)
-Texture2D WeatherMap;   // x cover, y darkness, z rain
+float2 ViewPlace;       // the view's place (world cm, x y) -- RainAroundCS
+Texture2D WeatherMap;   // x cover, y darkness, z rain -- RainAroundCS
 SamplerState WeatherMapSampler;
+Texture2D<float> RainAround;  // the rain each way round the view, RAIN_AROUND texels from +x toward +y (RainAroundCS)
+SamplerState RainAroundSampler;
+RWTexture2D<float> OutRainAround;
+Texture2D FrostLayer;   // the frost at half the picture's resolution: x how thick, yz its bend, w its sheen (FrostCS)
+SamplerState FrostLayerSampler;
+float2 FrostSize;       // FrostCS: the layer's size (texels)
+RWTexture2D<float4> OutFrostLayer;
+
+#define RAIN_AROUND 64
 float4 Fogbow;          // x how fine the drops are (0 rain .. 1 fog), y where a fogbow is brightest (degrees), z how much wider, w how white
 float4 Glory;           // x the glory's strength on fog, y on the clouds below, z the first red ring's radius (degrees), w how far its rings reach (radii)
 float4 GloryAxis;       // xyz away from the main light, w its illuminance (lux)
@@ -179,6 +188,24 @@ float DSkyS_Frost(float2 UV, float2 P, float Amount, float Size, inout float2 Of
 	return Density;
 }
 
+// The frost's pattern at half the picture's resolution, once a frame: its crystals are a few pixels across at the least,
+// and the dozen noises it takes are the pass's cost at full resolution. The glints stay at full resolution (ScreenPS).
+[numthreads(8, 8, 1)]
+void FrostCS(uint3 Id : SV_DispatchThreadID)
+{
+	if (any(float2(Id.xy) >= FrostSize))
+	{
+		return;
+	}
+	float2 UV = (float2(Id.xy) + 0.5) / FrostSize;
+	float2 P = float2(UV.x * FrostSize.x / FrostSize.y, UV.y);
+	float2 Offset = 0.0;
+	float Sheen = 0.0;
+	float Sparkle = 0.0;
+	float Density = DSkyS_Frost(UV, P, saturate(Frost.x), max(Frost.z, 0.1), Offset, Sheen, Sparkle);
+	OutFrostLayer[Id.xy] = float4(Density, Offset, Sheen);
+}
+
 // The view's ray through this point of the picture, in the world, and how far off (cm) what it meets lies.
 void DSkyS_ViewRay(float2 UV, out float3 Ray, out float Distance)
 {
@@ -224,16 +251,11 @@ float3 DSkyS_Tone(float3 C)
 	return lerp(dot(C, float3(0.2126, 0.7152, 0.0722)), C, OpticsTone.x);
 }
 
-// The rain the way Ray looks, out over the ground: the most of it the weather map has along it from 1.5 to 30 km off
-// (off the map, the rain the view's weather has), each distance read a little either side too -- a shower's edge thins
-// the bow out over some degrees rather than cutting it.
-float DSkyS_RainToward(float3 Ray)
+// The rain one way round the view (Dir, level), out over the ground: the most of it the weather map has along it from
+// 1.5 to 30 km off (off the map, the rain the view's weather has), each distance read a little either side too -- a
+// shower's edge thins the bow out over some degrees rather than cutting it.
+float DSkyS_RainAlong(float2 Dir)
 {
-	if (RainbowRain.y <= 0.0 || dot(Ray.xy, Ray.xy) < 1.0e-6)
-	{
-		return 0.0;
-	}
-	float2 Dir = normalize(Ray.xy);
 	float2 Side = float2(-Dir.y, Dir.x);
 	float Rain = 0.0;
 	const float Probes[5] = { 150000.0, 400000.0, 800000.0, 1500000.0, 3000000.0 };
@@ -253,6 +275,26 @@ float DSkyS_RainToward(float3 Ray)
 		Rain = max(Rain, Here / 9.0);
 	}
 	return smoothstep(0.0, 0.6, Rain);
+}
+
+// Once a frame, the rain every way round the view into a small table (RAIN_AROUND directions), so the bow's pixels read
+// it once each rather than the weather map 25 times.
+[numthreads(RAIN_AROUND, 1, 1)]
+void RainAroundCS(uint3 Id : SV_DispatchThreadID)
+{
+	float Angle = (float(Id.x) + 0.5) / float(RAIN_AROUND) * 2.0 * PI;
+	OutRainAround[uint2(Id.x, 0)] = DSkyS_RainAlong(float2(cos(Angle), sin(Angle)));
+}
+
+// The rain the way Ray looks, from the table.
+float DSkyS_RainToward(float3 Ray)
+{
+	if (RainbowRain.y <= 0.0 || dot(Ray.xy, Ray.xy) < 1.0e-6)
+	{
+		return 0.0;
+	}
+	float Around = frac(atan2(Ray.y, Ray.x) / (2.0 * PI) + 1.0);
+	return RainAround.SampleLevel(RainAroundSampler, float2(Around, 0.5), 0);
 }
 
 // What the rain beyond adds to the picture for the rainbow (the light it sends back), and how much darker the sky
@@ -422,9 +464,13 @@ void ScreenPS(float4 SvPosition : SV_POSITION, out float4 Out : SV_Target0)
 	float Sparkle = 0.0;
 	if (Frost.x > 0.0)
 	{
-		float2 FrostOffset = 0.0;
-		Frosted = saturate(DSkyS_Frost(UV, P, saturate(Frost.x), max(Frost.z, 0.1), FrostOffset, Sheen, Sparkle) * Frost.y);
-		Bend += FrostOffset * FrostTint.w;
+		// (The pattern from the half resolution layer; its grains' glints here, a few pixels each.)
+		float4 Layer = FrostLayer.SampleLevel(FrostLayerSampler, UV, 0);
+		Frosted = saturate(Layer.x * Frost.y);
+		Sheen = Layer.w;
+		float4 Grit = DSkyS_Hash42(floor(P * 260.0 / max(Frost.z, 0.1)) + 0.5);
+		Sparkle = step(0.985, Grit.x) * step(frac(Grit.y + Seconds * (0.2 + 0.3 * Grit.z)), 0.25) * smoothstep(0.05, 0.35, Layer.x);
+		Bend += Layer.yz * FrostTint.w;
 	}
 	float2 Bent = InPixel + Bend * float2(1.0 / Aspect, 1.0) * InputRectSize;
 	float3 Ray = float3(0.0, 0.0, 1.0);
