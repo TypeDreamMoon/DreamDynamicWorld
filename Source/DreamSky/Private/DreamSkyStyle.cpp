@@ -382,6 +382,18 @@ float FDreamSkyGreenFlash::Envelope(float UpperEdge, float Rate) const
 	return 1.0f - FMath::SmoothStep(0.35f * Span, Span, Time);
 }
 
+float FDreamSkyLightShafts::ShaftPhase(float CosTheta, float G)
+{
+	const float G2 = G * G;
+	return (1.0f - G2) / (4.0f * PI * FMath::Pow(FMath::Max(1.0f + G2 - 2.0f * G * CosTheta, 1.0e-4f), 1.5f));
+}
+
+float FDreamSkyLightShafts::Phase(float CosTheta) const
+{
+	return ShaftPhase(CosTheta, FMath::Clamp(Anisotropy, -0.9f, 0.9f))
+		+ FMath::Clamp(Backscatter, 0.0f, 2.0f) * ShaftPhase(CosTheta, -FMath::Clamp(BackAnisotropy, 0.0f, 0.9f));
+}
+
 float FDreamSkyRainbow::FogInAir(float Fog) const
 {
 	return FMath::SmoothStep(FMath::Min(FogFrom, FogFull - 0.01f), FogFull, FMath::Clamp(Fog, 0.0f, 1.0f));

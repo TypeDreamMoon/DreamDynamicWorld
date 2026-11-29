@@ -79,7 +79,7 @@ glory on the fog from 30 m up at 9:00 and on an overcast from 4 km up at 10:00 (
 over the sunrise at 6:36 under a sheet of high ice cloud, the sun squashed on the horizon at 6:02 from 3 km up
 (the air's own, none, three times), and the green flash on its last sliver at 5:46 (forced), the road mirage from head height at 13:00 (forced), the circumzenithal arc and
 the 46 degree halo under the clear morning's sheet of high cloud at 8:00, iridescent cloud toward the sun on the
-cloudy morning at 10:00
+cloudy morning at 10:00, the anticrepuscular rays away from the low sun on the cloudy afternoon at 16:30
 (`-Parts optics`, `SHOW_Optics_<name>[_Off].png`) -- and takes a frame every three seconds of the dusk sequence:
 `Tools/Showcase/Invoke-ShowcaseTour.ps1 -Project <host>.uproject`, then `python Tools/Showcase/Make-ShowcaseSheet.py
 <screenshots> <out>` for the overviews (rows the weathers, columns the views — the cars and the walker going round the square among them; the cold's, the far land's and the tornado's own sheets). The tour is plain `DreamWorld.Script`

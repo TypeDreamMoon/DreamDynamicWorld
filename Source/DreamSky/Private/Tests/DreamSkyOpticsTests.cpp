@@ -517,4 +517,33 @@ bool FDreamSkyIridescenceTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyAnticrepuscularTest, "DreamSky.Optics.AnticrepuscularRays", DreamSky::OpticsTests::Flags)
+bool FDreamSkyAnticrepuscularTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::OpticsTests;
+
+	// The haze's light sent back: the shafts opposite the sun several times as bright as forward scattering alone gives,
+	// those toward the sun as they were.
+	const FDreamSkyLightShafts Shafts;
+	TestTrue(TEXT("on by default"), Shafts.Backscatter > 0.0f);
+	const float ForwardOnly = FDreamSkyLightShafts::ShaftPhase(-1.0f, Shafts.Anisotropy);
+	TestTrue(FString::Printf(TEXT("opposite the sun several times brighter (%.3f against %.3f)"), Shafts.Phase(-1.0f), ForwardOnly), Shafts.Phase(-1.0f) > 3.0f * ForwardOnly);
+	const float TowardSun = FDreamSkyLightShafts::ShaftPhase(1.0f, Shafts.Anisotropy);
+	TestTrue(FString::Printf(TEXT("toward the sun as it was (%.3f against %.3f)"), Shafts.Phase(1.0f), TowardSun), FMath::Abs(Shafts.Phase(1.0f) / TowardSun - 1.0f) < 0.03f);
+	TestTrue(TEXT("still brightest toward the sun"), Shafts.Phase(1.0f) > Shafts.Phase(-1.0f));
+	TestTrue(TEXT("dimmest across the light"), Shafts.Phase(0.0f) < Shafts.Phase(-1.0f));
+	FDreamSkyLightShafts None = Shafts;
+	None.Backscatter = 0.0f;
+	TestNearlyEqual(TEXT("none sent back: forward alone"), None.Phase(-1.0f), ForwardOnly, 1e-6f);
+	// (The phase integrates to one over the sphere: a lobe's light, not more of it.)
+	float Sum = 0.0f;
+	for (int32 I = 0; I < 2000; ++I)
+	{
+		const float Cos = -1.0f + (float(I) + 0.5f) * (2.0f / 2000.0f);
+		Sum += FDreamSkyLightShafts::ShaftPhase(Cos, -Shafts.BackAnisotropy) * 2.0f * PI * (2.0f / 2000.0f);
+	}
+	TestNearlyEqual(TEXT("the back lobe is a phase function"), Sum, 1.0f, 0.01f);
+	return true;
+}
+
 #endif

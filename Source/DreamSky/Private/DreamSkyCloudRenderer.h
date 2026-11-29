@@ -78,7 +78,7 @@ private:
 		FVector4f ShadowPlacement = FVector4f(0.0f, 0.0f, 1.0f, 0.0f);
 		/** The light shafts (DreamSkyCloudRender.usf's SH_*); drawn while bShafts. */
 		bool bShafts = false;
-		FVector4f Shafts[2];
+		FVector4f Shafts[3] = { FVector4f::Zero(), FVector4f::Zero(), FVector4f::Zero() };
 		/** The sun's lens flare (drawn whether or not the clouds are). */
 		DreamSky::LensFlare::FSettings Flare;
 		/** The glare from the bright points in the picture (drawn whether or not the clouds are). */

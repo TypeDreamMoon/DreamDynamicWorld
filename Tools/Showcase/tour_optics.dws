@@ -193,3 +193,20 @@ shot SHOW_Optics_Iridescence_x3
 DreamSky.Iridescence -1
 fov 0
 home
+# The anticrepuscular rays: the cloudy late afternoon (16:30), looking away from the low sun, a little over the horizon;
+# with the haze's light sent back and without.
+DreamWeather.Set WP_Cloudy 0
+move 200 -300 320
+time 16.5
+settle 20
+wait 120
+aim antisun 8
+wait 3
+aim antisun 8
+settle 8
+shot SHOW_Optics_Anticrepuscular
+DreamSky.LightShafts 0
+wait 3
+shot SHOW_Optics_Anticrepuscular_Off
+DreamSky.LightShafts 1
+home
