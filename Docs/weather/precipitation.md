@@ -24,6 +24,18 @@ deviation its particles take. On the surfaces the sleet lands half as rain, half
 own layer ([surfaces: hail](../surfaces/index.md#hail)); the split of what falls is one function both use, `DWX_SplitPrecipitation` in
 `Shaders/Shared/DreamWeatherShared.h`.
 
+## Rain and snow against the light
+
+A drop or a flake sends most of the sun's (or the moon's) light on forward, so rain seen against a low sun glows in
+bright streaks and with the sun behind the eye goes dim. The drops' and flakes' materials scatter the main light so
+(`DWX_ForwardScatter` in `Shaders/Shared/DreamWeatherShared.h`, a Henyey–Greenstein lobe that averages to an even
+scatter over every direction, so they bring no light of their own): `M_DreamRainDrop` (rain and sleet)
+`ForwardScatterG` 0.6, some ten times an even scatter looking into the light, capped at `ForwardScatterCap` 6, a
+sixth of it with the light behind; `M_DreamSnowFlake` (snow and hail) 0.35, capped at 4: snow scatters more evenly.
+The ambient part is as it was. The preset `WP_Sunshower` (rain from a broken sky with the sun out) shows it; the optics
+tour's *Sunshower* views look toward the sun, away from it and across it. `DreamWeather.FX.ForwardScatter` checks the
+lobe and the materials' defaults.
+
 ## Dust and debris
 
 The weather's effects have a third layer of fall paths, the **dust layer** (*Dream Weather Effects ▸ Dust and
