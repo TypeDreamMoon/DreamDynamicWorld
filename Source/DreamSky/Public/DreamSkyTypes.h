@@ -53,7 +53,8 @@ enum class EDreamSkyCloudLook : uint8
 UENUM(BlueprintType)
 enum class EDreamSkyMultipleScattering : uint8
 {
-	/** Octaves of the single scattering, each through less of the depth (Wrenninge), brightened by CloudSunScattering. */
+	/** Octaves of the single scattering, each through less of the depth (Wrenninge), brightened by CloudSunScattering
+	 *  (the default). */
 	Octaves,
 	/** A diffuse field of two exponential tails over the depth toward the light, built up by the local density. */
 	DualExponential,
@@ -129,25 +130,25 @@ struct DREAMSKY_API FDreamSkyRealisticClouds
 
 	/** The diffuse field's short tail: its strength (of the light over pi) and how fast it falls with the depth toward the light. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Multiple Scattering", meta = (ClampMin = "0", UIMax = "3"))
-	float ShortTail = 0.7f;
+	float ShortTail = 0.9f;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Multiple Scattering", meta = (ClampMin = "0", UIMax = "0.5"))
-	float ShortTailFalloff = 0.1f;
+	float ShortTailFalloff = 0.06f;
 
 	/** Its long tail, deep into the cloud. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Multiple Scattering", meta = (ClampMin = "0", UIMax = "3"))
-	float LongTail = 0.35f;
+	float LongTail = 0.75f;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Multiple Scattering", meta = (ClampMin = "0", UIMax = "0.1"))
-	float LongTailFalloff = 0.015f;
+	float LongTailFalloff = 0.004f;
 
 	/** How much the clouds' envelope toward the light (gaps filled) dims each tail: the crevices between towers darker. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Multiple Scattering", meta = (ClampMin = "0", UIMax = "0.05"))
-	float ShortTailOcclusion = 0.004f;
+	float ShortTailOcclusion = 0.02f;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Multiple Scattering", meta = (ClampMin = "0", UIMax = "0.05"))
-	float LongTailOcclusion = 0.002f;
+	float LongTailOcclusion = 0.01f;
 
 	/** How fast the field builds up with the local density (per 100 m of it): thin wisps take little of it. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Multiple Scattering", meta = (ClampMin = "0", UIMax = "4"))
-	float BuildUp = 0.5f;
+	float BuildUp = 0.6f;
 
 	/** DiffuseField: its strength, and how fast it fades through the cloud (sqrt(3 (1 - single scattering albedo))). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Multiple Scattering", meta = (ClampMin = "0", UIMax = "4"))
@@ -155,12 +156,13 @@ struct DREAMSKY_API FDreamSkyRealisticClouds
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Multiple Scattering", meta = (ClampMin = "0", UIMax = "0.3"))
 	float FieldFade = 0.055f;
 
-	/** DiffuseField, Combined: how far round the shaded side the sunlit boundary is still trusted (wrap), and how high
+	/** DiffuseField, Combined: how steeply the clouds may rise toward the light (height over distance, some 250 m on)
+	 *  before the field here is halved -- the lee of a taller tower, its boundary toward the light shaded -- and how high
 	 *  over the base the field recovers (of the cloud's height). */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Multiple Scattering", meta = (ClampMin = "0", UIMax = "2"))
-	float BoundaryWrap = 0.5f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Multiple Scattering", meta = (ClampMin = "0.01", UIMax = "2"))
+	float LeeSlope = 0.5f;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Multiple Scattering", meta = (ClampMin = "0.01", UIMax = "1"))
-	float BaseRecovery = 0.2f;
+	float BaseRecovery = 0.4f;
 };
 
 /**
@@ -523,17 +525,17 @@ struct FDreamSkyCloudLookParameters
 	float MultiScatterOcclusion = 0.5f;
 	float MultiScatterEccentricity = 0.5f;
 	EDreamSkyMultipleScattering MultipleScattering = EDreamSkyMultipleScattering::Octaves;
-	float ShortTail = 0.7f;
-	float ShortTailFalloff = 0.1f;
-	float LongTail = 0.35f;
-	float LongTailFalloff = 0.015f;
-	float ShortTailOcclusion = 0.004f;
-	float LongTailOcclusion = 0.002f;
-	float BuildUp = 0.5f;
+	float ShortTail = 0.9f;
+	float ShortTailFalloff = 0.06f;
+	float LongTail = 0.75f;
+	float LongTailFalloff = 0.004f;
+	float ShortTailOcclusion = 0.02f;
+	float LongTailOcclusion = 0.01f;
+	float BuildUp = 0.6f;
 	float FieldStrength = 0.8f;
 	float FieldFade = 0.055f;
-	float BoundaryWrap = 0.5f;
-	float BaseRecovery = 0.2f;
+	float LeeSlope = 0.5f;
+	float BaseRecovery = 0.4f;
 	float SunScattering = 2.5f;        // ADreamSky::CloudSunScattering
 	float ShadowTracingDistance = 6.0f; // ADreamSky::CloudShadowTracingDistance, km: how far toward the sun a sample's shadow looks
 	float ShadowReach = 6000000.0f;    // UDreamSkyStyle::CloudShadowReach, cm: the clouds' shading toward the light fades out by where their shadow lands, from a quarter of this on

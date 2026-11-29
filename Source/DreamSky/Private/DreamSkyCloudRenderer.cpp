@@ -104,7 +104,7 @@ static TAutoConsoleVariable<int32> CVarDreamSkyCloudRenderMultipleScattering(
 
 static TAutoConsoleVariable<FString> CVarDreamSkyCloudRenderMultipleScatteringTune(
 	TEXT("DreamSky.CloudRender.MultipleScatteringTune"), TEXT(""),
-	TEXT("(Tuning) up to 12 numbers over the style's multiple scattering, in order: short tail, its falloff, long tail, its falloff, their occlusions (short, long), build-up, (model, ignored), field strength, its fade, boundary wrap, base recovery; '-' keeps one."),
+	TEXT("(Tuning, while the models are compared) up to 12 numbers over the style's multiple scattering, in order: short tail, its falloff, long tail, its falloff, their occlusions (short, long), build-up, (model, ignored), field strength, its fade, lee slope, base recovery; '-' keeps one."),
 	ECVF_Default);
 
 static TAutoConsoleVariable<int32> CVarDreamSkyCloudRenderColours(
@@ -649,7 +649,7 @@ void FDreamSkyCloudViewExtension::PackLookParameters(const FDreamSkyCloudLookPar
 	// The realistic look's multiple scattering (DreamSkyCloudRender.usf's LP_Ms*).
 	Out[163] = FVector4f(L.ShortTail, L.ShortTailFalloff, L.LongTail, L.LongTailFalloff);
 	Out[164] = FVector4f(L.ShortTailOcclusion, L.LongTailOcclusion, L.BuildUp, float(uint8(L.MultipleScattering)));
-	Out[165] = FVector4f(L.FieldStrength, L.FieldFade, L.BoundaryWrap, FMath::Max(L.BaseRecovery, 0.01f));
+	Out[165] = FVector4f(L.FieldStrength, L.FieldFade, FMath::Max(L.LeeSlope, 0.01f), FMath::Max(L.BaseRecovery, 0.01f));
 }
 
 FDreamSkyCloudViewExtension::FDreamSkyCloudViewExtension(const FAutoRegister& AutoRegister, UWorld* InWorld, UDreamSkySubsystem* InSubsystem)

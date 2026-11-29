@@ -84,7 +84,7 @@ float4 Parameters[41];
 // The realistic, painted and toon looks' settings (FDreamSkyCloudViewExtension::PackLookParameters): the volumetric cloud
 // materials' parameters, the sky's overrides over them; the toon tones and their ramps (FDreamSkyToonClouds, baked), which
 // the stylized include's toon painting reads (DSKY_TOON_*).
-float4 LookParameters[163];
+float4 LookParameters[166]; // (FDreamSkyCloudViewExtension::NumLookParameters: grown with it, or what lies past the end reads as 0)
 
 // A toon ramp (0 the tone by the light, 1 an underside's by its glow) at X, between its 256 samples (two to a vector,
 // from LookParameters[18]).
@@ -156,7 +156,7 @@ float DSkyR_ToonRamp(float X, int Channel)
 #define LP_ShadowTracing        LookParameters[7].z   // cm toward the sun a sample's shadow looks (CloudShadowTracingDistance)
 #define LP_MsTails              LookParameters[163]   // the diffuse field's tails: short strength, falloff, long strength, falloff
 #define LP_MsShape              LookParameters[164]   // their envelope occlusion (short, long), the build-up, the model (0..3)
-#define LP_MsField              LookParameters[165]   // the field's strength, its fade, the boundary's wrap, the base's recovery
+#define LP_MsField              LookParameters[165]   // the field's strength, its fade, the lee slope, the base's recovery
 
 float3 CameraWorld;   // the view in the world (cm)
 float SkyDepth;       // view depth (cm) beyond which a pixel is sky
@@ -768,25 +768,26 @@ float4 DSkyR_Toon(float3 V, int2 Ray, float SceneT, out float SurfaceDepth)
 // illuminance): what the realistic look adds to the single scattering by the style's MultipleScattering (LP_MsShape.w:
 // 1 two tails, 2 a diffuse field, 3 the tails with the field's confidence; 0, the octaves, is not this). Tau: the depth
 // toward the light; Coarse: the clouds' envelope's (gaps filled) on the same way; Local: the extinction here over 100 m;
-// Height: 0 the cloud's base .. 1 its top; Facing: its top's slope toward the light (the cosine of its normal with the
-// light); Seg, Mid, TapHeight: the depth of each of the three stretches toward the light, how far its middle lies (cm), the
-// cloud's height there.
+// Height: 0 the cloud's base .. 1 its top; Lee: how steeply the clouds rise toward the light (their column some 250 m on
+// against the one here, over the distance across); Seg, Mid, TapHeight: the depth of each of the three stretches toward
+// the light, how far its middle lies (cm), the cloud's height there.
 //
 // The two tails (after CCHorizon's double exponential diffuse field): a short one, bright on the faces, and a long one
 // deep into the body, each through the depth toward the light and, slower, the envelope's (the crevices between towers
 // darker), built up by the local density (a thin wisp has no field). The diffuse field (after the derivation of HanPi
 // Volume Cloud's phi_fwd, AshenOneArt): in the diffusion limit the light deposited along the way toward the light, which
 // a cloud of nearly no absorption keeps, turns isotropic after an optical depth or so, and spreads back to the point by
-// the kernel exp(-kappa r) / r (kappa = sqrt(3 (1 - albedo)) per optical depth); a source is trusted by its boundary --
-// a top facing the light, wrapped round (it lets light in), more than a shaded one (it lets light out) -- and by its
-// height over the base (the light escapes down through a base).
-float DSkyR_MultipleScattering(uint Model, float Tau, float Coarse, float Local, float Height, float Facing, float3 Seg,
+// the kernel exp(-kappa r) / r (kappa = sqrt(3 (1 - albedo)) per optical depth); a source is trusted by its boundary
+// toward the light -- open (it lets light in) more than in the lee of a taller tower (it lets light out) -- and by its
+// height over the base (the light escapes down through a base). (Not by the slope of the top toward the light: under a
+// low sun every top faced it but little, and a sunset's sunlit towers lost their pink.)
+float DSkyR_MultipleScattering(uint Model, float Tau, float Coarse, float Local, float Height, float Lee, float3 Seg,
 	float3 Mid, float3 TapHeight)
 {
 	float Build = 1.0 - exp(-LP_MsShape.z * Local);
 	float Tails = LP_MsTails.x * exp(-LP_MsTails.y * Tau - LP_MsShape.x * Coarse)
 		+ LP_MsTails.z * exp(-LP_MsTails.w * Tau - LP_MsShape.y * Coarse);
-	float Boundary = saturate((Facing + LP_MsField.z) / (1.0 + LP_MsField.z));
+	float Boundary = 1.0 / (1.0 + Lee / LP_MsField.z);
 	if (Model == 1u)
 	{
 		return Build * Tails;
@@ -1084,7 +1085,10 @@ float4 DSkyR_Realistic(float3 V, int2 Ray, float SceneT, out float SurfaceDepth)
 			DCM_Integrate(M, SigmaT, SigmaT * L.Albedo * Paint * LP_PaintGain, Dt);
 #else
 			float3 Sun;
-			const uint Multiple = uint(LP_MsShape.w + 0.5);
+			// (Under the moon the cloud hardly shades itself, nothing is deposited on the way toward it: the diffuse field
+			// takes the two tails there, as Combined does.)
+			uint Multiple = uint(LP_MsShape.w + 0.5);
+			Multiple = Multiple == 2u && P_MainLightColor.a > 0.5 ? 3u : Multiple;
 			if (Multiple == 0u)
 			{
 				Sun = SunColor * DSkyR_AirTransmittance(World.z, LightDir.z) * DCL_SunScatter(Tau, Cos, L) * EarthLit;
@@ -1093,10 +1097,9 @@ float4 DSkyR_Realistic(float3 V, int2 Ray, float SceneT, out float SurfaceDepth)
 			{
 				// The single scattering and the diffuse field over it, at the light as it is (no CloudSunScattering): the
 				// field isotropic but for a little of the lobes' anisotropy (MultiScatterEccentricity of it).
-				float Rise = (Ahead - C.Column) / max(Mid.y, 1.0);
 				float Across = sqrt(max(1.0 - LightDir.z * LightDir.z, 0.0));
-				float Facing = (LightDir.z - Rise) * rsqrt(1.0 + DSky_Square(Rise / max(Across, 0.1)));
-				float Field = DSkyR_MultipleScattering(Multiple, Tau, Coarse, DSkyR_Extinction(C) * 10000.0, C.Height, Facing,
+				float Lee = max(Ahead - C.Column, 0.0) / max(Mid.y * max(Across, 0.2), 1.0);
+				float Field = DSkyR_MultipleScattering(Multiple, Tau, Coarse, DSkyR_Extinction(C) * 10000.0, C.Height, Lee,
 					Seg, Mid, TapHeight);
 				float Lobes = 4.0 * DCL_PI * DCL_DualHG(Cos, L.G1 * L.MsEccentricity, L.G2 * L.MsEccentricity, L.Blend);
 				Sun = LP_LightIlluminance * DSkyR_AirTransmittance(World.z, LightDir.z) * EarthLit
