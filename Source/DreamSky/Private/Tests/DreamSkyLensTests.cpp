@@ -382,4 +382,58 @@ bool FDreamSkyLensSeenSunTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyLightPillarsTest, "DreamSky.LightPillars", DreamSky::LensTests::Flags)
+bool FDreamSkyLightPillarsTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::LensTests;
+	FLensWorld W(FDateTime(2026, 1, 20, 22, 0, 0));
+	if (!TestTrue(TEXT("winter night world"), W.IsValid()))
+	{
+		return false;
+	}
+	const UDreamSkyStyle* Style = W.Sky->GetEffectiveStyle();
+	TestTrue(TEXT("the air's own light: on by default"), Style->LightPillars.bEnabled);
+	TestEqual(TEXT("with no weather, no ice and no pillars"), DreamSky::LensGlare::PillarStrength(*Style, *W.Clock), 0.0f);
+	{
+		DreamSky::LensGlare::FSettings None;
+		DreamSky::LensGlare::MakeSettings(None, *Style, *W.SkySubsystem, *W.Clock);
+		TestFalse(TEXT("so nothing is drawn (the lens glare being off)"), None.bEnabled);
+	}
+	auto Weather = [&W](float Temperature, float Fog, float Snow)
+	{
+		FDreamWorldEnvironment Env;
+		Env.bActive = true;
+		Env.Temperature = Temperature;
+		Env.Fog = Fog;
+		Env.Precipitation = Snow;
+		Env.SnowRatio = 1.0f;
+		W.Clock->SetEnvironment(Env);
+		W.Clock->Tick(0.016f);
+	};
+	Weather(-12.0f, 1.0f, 0.0f);
+	if (!W.Clock->GetEnvironment().bActive || W.Clock->GetEnvironment().Temperature != -12.0f)
+	{
+		AddWarning(TEXT("the world's weather was set over the test's: the pillars are not checked"));
+		return true;
+	}
+	const float FreezingFog = DreamSky::LensGlare::IceNearGround(*Style, *W.Clock);
+	TestTrue(FString::Printf(TEXT("a freezing fog is full of ice (%.3f)"), FreezingFog), FreezingFog > 0.95f);
+	DreamSky::LensGlare::FSettings Cold;
+	DreamSky::LensGlare::MakeSettings(Cold, *Style, *W.SkySubsystem, *W.Clock);
+	TestTrue(TEXT("the lamps stand in pillars, the lens glare off or not"), Cold.bEnabled && Cold.Pillar.X > 0.9f * Style->LightPillars.Intensity);
+	TestEqual(TEXT("and only pillars: no spikes, no streak"), Cold.Star.X + Cold.Streak.X, 0.0f);
+	TestTrue(TEXT("shorter down than up"), Cold.Pillar.Z < 1.0f);
+	TestTrue(TEXT("the sun's disk left out of them (its pillar is the sky's)"), Cold.SunMask.W > 0.0f);
+	Weather(5.0f, 1.0f, 0.0f);
+	TestEqual(TEXT("a fog in the warm holds no ice"), DreamSky::LensGlare::IceNearGround(*Style, *W.Clock), 0.0f);
+	Weather(-4.0f, 0.0f, 0.0f);
+	TestTrue(FString::Printf(TEXT("a little frost on a clear night: not enough (%.3f)"), DreamSky::LensGlare::IceNearGround(*Style, *W.Clock)),
+		DreamSky::LensGlare::IceNearGround(*Style, *W.Clock) < 0.05f);
+	Weather(-28.0f, 0.0f, 0.0f);
+	TestTrue(TEXT("a frozen clear night's diamond dust is"), DreamSky::LensGlare::IceNearGround(*Style, *W.Clock) > 0.95f);
+	Weather(-12.0f, 0.0f, 0.6f);
+	TestTrue(TEXT("and so is falling snow in the cold"), DreamSky::LensGlare::IceNearGround(*Style, *W.Clock) > 0.95f);
+	return true;
+}
+
 #endif

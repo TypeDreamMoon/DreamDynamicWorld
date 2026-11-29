@@ -24,6 +24,7 @@ Texture2D InputTexture;
 float2 Direction;      // the line, in texels
 float Step;            // texels between taps
 float Falloff;         // per texel along it
+float FalloffBack;     // per texel back the other way (the same for a streak even both ways)
 
 float4 Tint;           // AccumulateCS: rgb, w the streak's weight
 
@@ -83,7 +84,7 @@ void StreakCS(uint2 Id : SV_DispatchThreadID)
 	float Weights = 0.0;
 	for (int S = -3; S <= 3; ++S)
 	{
-		float W = exp(-Falloff * Step * abs(float(S)));
+		float W = exp(-(S >= 0 ? Falloff : FalloffBack) * Step * abs(float(S)));
 		Sum += InputTexture.SampleLevel(LinearSampler, (P + Direction * Step * float(S)) * InvSize, 0).rgb * W;
 		Weights += W;
 	}

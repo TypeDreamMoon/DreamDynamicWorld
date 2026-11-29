@@ -125,6 +125,8 @@ $Features = @(
         -Reset @('DreamSky.LensLeak -1', 'DreamSky.LensDirt -1', 'DreamSky.LensFlare.Preset -1') -Event '^DreamSky\.LensFlare')
     (Feature LensGlare 'Lens glare (spikes and streak from bright points, night)' 'by style' toggle 21.5 WP_Clear NightHut `
         -Off @('DreamSky.LensGlare 0') -On @('DreamSky.LensGlare 1') -Reset @('DreamSky.LensGlare -1') -Event '^DreamSky\.LensGlare')
+    (Feature LightPillars 'Light pillars (bright points, freezing fog at night)' 'yes, in the ice' toggle 21.5 WP_FreezingFog NightHut `
+        -Off @('DreamSky.LightPillars 0') -On @('DreamSky.LightPillars 1') -Reset @('DreamSky.LightPillars -1') -Event '^DreamSky\.LensGlare')
     (Feature ScreenDroplets 'Rain drops on the lens' 'by style, in rain' toggle 12 WP_Rain Wide -Off @('DreamSky.ScreenDroplets 0') -On @('DreamSky.ScreenDroplets 1') `
         -Reset @('DreamSky.ScreenDroplets -1') -Event '^DreamSky\.Screen')
     (Feature Frost 'Frost on the lens' 'by style, in the cold' toggle 12 WP_Snow Wide -Off @('DreamSky.ScreenFrost 0') -On @('DreamSky.ScreenFrost 1') `

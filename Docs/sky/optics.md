@@ -85,6 +85,20 @@ the flare measures it (or, past the view's edge, as the lens leak takes it): cri
 (`SunRays`, 0.5); its disk is left out of the glare. `DreamSky.LensGlare <intensity>` draws it whatever the style
 says (-1 = the style's). The lens tour shoots it by night and with the sun in view.
 
+## Light pillars
+
+On a freezing night with ice in the air near the ground -- a freezing fog, snow falling in the cold, or the diamond
+dust of a clear night far below freezing, as the sun pillar's ice is told (`SunPillar`'s `ColdFrom`/`ColdFull` and
+`DiamondDustFrom`/`DiamondDustFull`; its high cloud is too far up for a street lamp's) -- every bright light stands in a
+column of its own light straight up, and a shorter one down: the flat crystals drifting level in the air reflect it.
+Street lamps, lit windows and headlights take them, nothing placed by hand: they are drawn from the picture's bright
+points as the lens glare gathers them (over its `Threshold`) in the same pass, whether or not the lens glare itself is
+on, `Length` (0.3 of the view's height) up and `DownShare` (0.35) of that down, in the light's own colour times `Tint`.
+It is the air's own light, so the style's `LightPillars` is on by default; it shows only in the ice, as strongly as
+there is of it (`Intensity` in the thickest). The sun's and the moon's own pillar is the sky's (*Sun pillar*), and
+their disks are left out of these. `DreamSky.LightPillars <intensity>` draws them whatever the style says (-1 = the
+style's); `DreamSky.LightPillars.Ice <0..1>` holds the ice whatever the weather says.
+
 ## Rain on the lens
 
 With the style's `ScreenDroplets.bEnabled` (off by default: a lens effect is the project's
