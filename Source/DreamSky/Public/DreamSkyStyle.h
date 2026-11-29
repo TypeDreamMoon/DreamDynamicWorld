@@ -599,6 +599,51 @@ struct DREAMSKY_API FDreamSkyLensFog
 };
 
 /**
+ * How what a game throws at the lens looks and lasts (UDreamLensSplashSubsystem::Splash): splashed water bends the
+ * picture behind it and runs down as it dries, mud covers it and stays until the rain or the game washes it off, snow
+ * whitens and blurs it and melts into water in the warm. Nothing shows until the game splashes the lens.
+ */
+USTRUCT(BlueprintType)
+struct DREAMSKY_API FDreamSkyLensSplash
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Splash")
+	bool bEnabled = true;
+
+	/** How long (s) each lasts, about (each splat a little more or less): water as it dries, mud, snow in the cold. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Splash", meta = (ClampMin = "0.1", UIMax = "30"))
+	float WaterSeconds = 5.0f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Splash", meta = (ClampMin = "0.1", UIMax = "600"))
+	float MudSeconds = 45.0f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Splash", meta = (ClampMin = "0.1", UIMax = "300"))
+	float SnowSeconds = 20.0f;
+
+	/** How long (s) snow takes to melt into water above MeltsAbove (degrees C). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Splash", meta = (ClampMin = "0.1", UIMax = "30"))
+	float SnowMeltSeconds = 3.0f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Splash", meta = (UIMin = "-5", UIMax = "10"))
+	float MeltsAbove = 0.5f;
+
+	/** How many times faster mud and snow wash off a lens wet through with rain (UDreamSkySubsystem::GetScreenWetness). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Splash", meta = (ClampMin = "0", UIMax = "20"))
+	float RainWashes = 4.0f;
+
+	/** How far water bends the picture behind it. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Splash", meta = (ClampMin = "0", UIMax = "3"))
+	float Refraction = 1.0f;
+
+	/** Mud's colour (lit by the light round it) and how much it hides at its thickest. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Splash", meta = (HideAlphaChannel))
+	FLinearColor MudTint = FLinearColor(0.22f, 0.16f, 0.1f);
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Splash", meta = (ClampMin = "0", ClampMax = "1"))
+	float MudOpacity = 0.9f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Splash", meta = (HideAlphaChannel))
+	FLinearColor SnowTint = FLinearColor(0.95f, 0.97f, 1.0f);
+};
+
+/**
  * Rain drops on the camera's lens, over the finished picture: they gather while the view is out in the rain facing
  * into it (looking up catches more than looking down; a roof overhead or a room keeps them off) and dry off indoors
  * or once the rain stops. A lens effect, so off unless the project turns it on.
@@ -1581,6 +1626,9 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Fog", meta = (ShowOnlyInnerProperties))
 	FDreamSkyLensFog LensFog;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Splash", meta = (ShowOnlyInnerProperties))
+	FDreamSkyLensSplash LensSplash;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Screen Droplets", meta = (ShowOnlyInnerProperties))
 	FDreamSkyScreenDroplets ScreenDroplets;

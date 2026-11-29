@@ -5,6 +5,7 @@
 #include "DreamAtmosphereTables.h"
 #include "Engine/TextureRenderTargetVolume.h"
 #include "DreamSky.h"
+#include "DreamSkyLensSplash.h"
 #include "DreamSkyModule.h"
 #include "DreamSkyStyle.h"
 #include "DreamSkySubsystem.h"
@@ -773,6 +774,7 @@ void FDreamSkyCloudViewExtension::SetupViewFamily(FSceneViewFamily& InViewFamily
 			DreamSky::LensFlare::MakeSettings(Settings.Flare, *Style, *Sky, *Clock);
 			DreamSky::LensGlare::MakeSettings(Settings.Glare, *Style, *Sky, *Clock);
 			DreamSky::LensFog::MakeSettings(Settings.Fog, *Style, *Sky);
+			DreamSky::LensSplash::MakeSettings(Settings.Splash, *Style, ViewWorld ? ViewWorld->GetSubsystem<UDreamLensSplashSubsystem>() : nullptr);
 			if (Settings.Flare.bEnabled && Settings.bClouds && Settings.Shadow)
 			{
 				Settings.Flare.CloudShadow = Settings.Shadow;
@@ -1340,6 +1342,10 @@ void FDreamSkyCloudViewExtension::SubscribeToPostProcessingPass(EPostProcessingP
 	{
 		InOutPassCallbacks.Add(FPostProcessingPassDelegate::CreateRaw(this, &FDreamSkyCloudViewExtension::DrawLensFog));
 	}
+	if (Pass == EPostProcessingPass::MotionBlur && RenderSettings.Splash.bEnabled)
+	{
+		InOutPassCallbacks.Add(FPostProcessingPassDelegate::CreateRaw(this, &FDreamSkyCloudViewExtension::DrawLensSplash));
+	}
 	if (Pass == EPostProcessingPass::AfterDOF && RenderSettings.Glare.bEnabled)
 	{
 		InOutPassCallbacks.Add(FPostProcessingPassDelegate::CreateRaw(this, &FDreamSkyCloudViewExtension::DrawLensGlare));
@@ -1375,6 +1381,11 @@ FScreenPassTexture FDreamSkyCloudViewExtension::DrawScreen(FRDGBuilder& GraphBui
 		Clouds.Downsample = Entry->Downsample;
 	}
 	return DreamSky::Screen::AddPasses(GraphBuilder, InView, Inputs, RenderSettings.Screen, Clouds);
+}
+
+FScreenPassTexture FDreamSkyCloudViewExtension::DrawLensSplash(FRDGBuilder& GraphBuilder, const FSceneView& InView, const FPostProcessMaterialInputs& Inputs)
+{
+	return DreamSky::LensSplash::AddPasses(GraphBuilder, InView, Inputs, RenderSettings.Splash);
 }
 
 FScreenPassTexture FDreamSkyCloudViewExtension::DrawLensFog(FRDGBuilder& GraphBuilder, const FSceneView& InView, const FPostProcessMaterialInputs& Inputs)
