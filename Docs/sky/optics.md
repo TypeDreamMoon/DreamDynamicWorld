@@ -99,6 +99,22 @@ there is of it (`Intensity` in the thickest). The sun's and the moon's own pilla
 their disks are left out of these. `DreamSky.LightPillars <intensity>` draws them whatever the style says (-1 = the
 style's); `DreamSky.LightPillars.Ice <0..1>` holds the ice whatever the weather says.
 
+## Mist on the lens
+
+With the style's `LensFog.bEnabled` (off by default) a lens carried from the cold into warm air mists over: out of
+the frost into a heated room, the whole picture goes milky and soft at once, then clears from the rim inward, along an
+uneven front, as the lens warms. The lens has a temperature of its own, `UDreamSkySubsystem::GetLensTemperature`, that
+follows the air round it over `WarmSeconds` (20); the mist forms over `FormSeconds` (1.5) when the air is warmer than
+the lens by `FogsAbove` (4 C), full by `FullAbove` (14 C), and goes as the difference does -- so a minute or so after
+stepping in from a hard frost. The air round the lens is the weather's at the view (a temperature volume's warmth in it)
+and, as far as the view probe finds the view indoors, at least the room's `IndoorTemperature` (20 C). A warm lens
+going out into the cold does not mist (the frost on the lens is its own). How misted it is,
+`UDreamSkySubsystem::GetLensFog`, is kept whether or not it is drawn; a cinematic frame or a jump of the clock shows
+the lens settled and clear. It is drawn over the finished picture after the drops and the frost, in its own pass: `Blur`
+sets how far it blurs, `Whiten` how far it turns the picture toward the light round each point, in `Tint`; `Intensity`
+how thick. `DreamSky.LensFog <intensity>` draws it whatever the style says (-1 = the style's) and
+`DreamSky.LensFog.Amount <0..1>` holds the mist whatever the lens's temperature says.
+
 ## Rain on the lens
 
 With the style's `ScreenDroplets.bEnabled` (off by default: a lens effect is the project's

@@ -3,6 +3,7 @@
 #include "DreamSky.h"
 #include "DreamSkyLensFlare.h"
 #include "DreamSkyLensGlare.h"
+#include "DreamSkyLensFog.h"
 #include "DreamSkyModule.h"
 #include "DreamSkyStyle.h"
 #include "DreamSkySubsystem.h"
@@ -433,6 +434,74 @@ bool FDreamSkyLightPillarsTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("a frozen clear night's diamond dust is"), DreamSky::LensGlare::IceNearGround(*Style, *W.Clock) > 0.95f);
 	Weather(-12.0f, 0.0f, 0.6f);
 	TestTrue(TEXT("and so is falling snow in the cold"), DreamSky::LensGlare::IceNearGround(*Style, *W.Clock) > 0.95f);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyLensFogTest, "DreamSky.LensFog", DreamSky::LensTests::Flags)
+bool FDreamSkyLensFogTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::LensTests;
+	FLensWorld W(FDateTime(2026, 1, 20, 12, 0, 0));
+	if (!TestTrue(TEXT("winter world"), W.IsValid()))
+	{
+		return false;
+	}
+	const UDreamSkyStyle* Style = W.Sky->GetEffectiveStyle();
+	const FDreamSkyLensFog& F = Style->LensFog;
+	TestTrue(TEXT("a lens effect: off unless the project turns it on"), !F.bEnabled);
+	TestNearlyEqual(TEXT("indoors the air is the room's"), F.AirAtLens(-12.0f, 1.0f), F.IndoorTemperature, 1e-5f);
+	TestNearlyEqual(TEXT("out in the open the weather's"), F.AirAtLens(-12.0f, 0.0f), -12.0f, 1e-5f);
+	TestNearlyEqual(TEXT("and a hot day's indoors too (no cooling)"), F.AirAtLens(32.0f, 1.0f), 32.0f, 1e-5f);
+	TestEqual(TEXT("with no weather the lens is clear"), W.SkySubsystem->GetLensFog(), 0.0f);
+
+	auto Air = [&W](float Temperature)
+	{
+		FDreamWorldEnvironment Env;
+		Env.bActive = true;
+		Env.Temperature = Temperature;
+		W.Clock->SetEnvironment(Env);
+	};
+	auto Run = [&W](float Seconds)
+	{
+		for (float T = 0.0f; T < Seconds; T += 0.25f)
+		{
+			W.Clock->Tick(0.25f);
+		}
+	};
+	// Out in the frost a while: the lens takes its cold.
+	Air(-12.0f);
+	Run(5.0f);
+	if (!W.Clock->GetEnvironment().bActive || W.Clock->GetEnvironment().Temperature != -12.0f)
+	{
+		AddWarning(TEXT("the world's weather was set over the test's: the lens is not checked"));
+		return true;
+	}
+	TestNearlyEqual(TEXT("the lens as cold as the frost"), W.SkySubsystem->GetLensTemperature(), -12.0f, 0.1f);
+	TestEqual(TEXT("and clear"), W.SkySubsystem->GetLensFog(), 0.0f);
+	// Into a heated house (its temperature volume warms the air at the view).
+	Air(20.0f);
+	Run(3.0f);
+	const float Misted = W.SkySubsystem->GetLensFog();
+	TestTrue(FString::Printf(TEXT("in the warm the cold lens mists over at once (%.3f)"), Misted), Misted > 0.8f);
+	const FScopedConsole Drawn(TEXT("DreamSky.LensFog"), 1.0f);
+	DreamSky::LensFog::FSettings Settings;
+	DreamSky::LensFog::MakeSettings(Settings, *Style, *W.SkySubsystem);
+	TestTrue(TEXT("and it is drawn so"), Settings.bEnabled && FMath::IsNearlyEqual(Settings.Fog.X, Misted, 1e-4f));
+	Run(25.0f);
+	const float Clearing = W.SkySubsystem->GetLensFog();
+	TestTrue(FString::Printf(TEXT("as the lens warms it clears little by little (%.3f)"), Clearing), Clearing > 0.0f && Clearing < Misted);
+	Run(60.0f);
+	TestEqual(TEXT("warmed through, it is clear"), W.SkySubsystem->GetLensFog(), 0.0f);
+	// Back out into the frost: a warm lens in the cold does not mist.
+	Air(-12.0f);
+	Run(10.0f);
+	TestEqual(TEXT("a warm lens in the cold stays clear"), W.SkySubsystem->GetLensFog(), 0.0f);
+	// A cinematic frame: the lens has long taken the air's temperature.
+	Air(20.0f);
+	W.Clock->SetCinematicModeOverride(true);
+	W.Clock->Tick(0.016f);
+	TestEqual(TEXT("a cinematic frame shows the lens settled, clear"), W.SkySubsystem->GetLensFog(), 0.0f);
+	W.Clock->SetCinematicModeOverride(false);
 	return true;
 }
 

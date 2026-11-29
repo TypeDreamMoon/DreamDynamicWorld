@@ -541,6 +541,64 @@ struct DREAMSKY_API FDreamSkyLightPillars
 };
 
 /**
+ * The lens fogging up: carried from the cold into warm air -- out of the frost into a heated room -- the cold lens
+ * gathers a mist over the whole picture, whitening and blurring it, that clears from the rim inward as the lens warms.
+ * The lens has a temperature of its own that follows the air round it slowly; the mist forms when the air is warmer than
+ * the lens by FogsAbove and is full by FullAbove. Indoors (the view probe) the air is the room's (IndoorTemperature, or
+ * a temperature volume's if warmer). A lens effect, so off unless the project turns it on.
+ */
+USTRUCT(BlueprintType)
+struct DREAMSKY_API FDreamSkyLensFog
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Fog")
+	bool bEnabled = false;
+
+	/** How thick the mist is drawn (1 = as the warmth gives). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Fog", meta = (ClampMin = "0", UIMax = "2"))
+	float Intensity = 1.0f;
+
+	/** How much warmer (degrees C) than the lens the air has to be for the mist to form, and to be full. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Fog", meta = (ClampMin = "0", UIMax = "20"))
+	float FogsAbove = 4.0f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Fog", meta = (ClampMin = "0.1", UIMax = "40"))
+	float FullAbove = 14.0f;
+
+	/** The air indoors (degrees C), where no temperature volume says otherwise. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Fog", meta = (UIMin = "0", UIMax = "30"))
+	float IndoorTemperature = 20.0f;
+
+	/** How fast (s) the lens takes the air's temperature (to some two thirds of the way), and how fast the mist forms. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Fog", meta = (ClampMin = "1", UIMax = "120"))
+	float WarmSeconds = 20.0f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Fog", meta = (ClampMin = "0", UIMax = "10"))
+	float FormSeconds = 1.5f;
+
+	/** How much it blurs the picture, and how far it whitens it toward the light round each point. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Fog", meta = (ClampMin = "0", UIMax = "3"))
+	float Blur = 1.0f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Fog", meta = (ClampMin = "0", ClampMax = "1"))
+	float Whiten = 0.55f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Fog", meta = (HideAlphaChannel))
+	FLinearColor Tint = FLinearColor(0.93f, 0.95f, 0.97f);
+
+	/** The air round the lens (degrees C): the weather's at the view (Outside), toward the room's as far as the view is
+	 *  indoors (Interior, 0..1). */
+	float AirAtLens(float Outside, float Interior) const
+	{
+		return FMath::Lerp(Outside, FMath::Max(Outside, IndoorTemperature), FMath::Clamp(Interior, 0.0f, 1.0f));
+	}
+
+	/** How thick the mist is for air so much warmer (degrees C) than the lens, 0..1. */
+	float MistFor(float Warmer) const
+	{
+		return FMath::SmoothStep(FogsAbove, FMath::Max(FullAbove, FogsAbove + 0.1f), Warmer);
+	}
+};
+
+/**
  * Rain drops on the camera's lens, over the finished picture: they gather while the view is out in the rain facing
  * into it (looking up catches more than looking down; a roof overhead or a room keeps them off) and dry off indoors
  * or once the rain stops. A lens effect, so off unless the project turns it on.
@@ -1549,6 +1607,9 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Light Pillars", meta = (ShowOnlyInnerProperties))
 	FDreamSkyLightPillars LightPillars;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Fog", meta = (ShowOnlyInnerProperties))
+	FDreamSkyLensFog LensFog;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Screen Droplets", meta = (ShowOnlyInnerProperties))
 	FDreamSkyScreenDroplets ScreenDroplets;
