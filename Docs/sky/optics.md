@@ -148,6 +148,24 @@ bow are, 0 rain to 1 fog, is `UDreamSkySubsystem::GetRainbowFineness`; `GetRainb
 `DreamSky.Rainbow` turns both. It costs some 0.04 ms at 1080p -- the pass it shares with the rainbow, the heat haze and
 the lens's drops and frost, which in a fog bank only it runs -- and nothing without fog or rain in the air.
 
+## Glory
+
+Looking down on fog or onto a sea of clouds with the sun behind, the point straight away from it is
+ringed by the glory: a bright middle and a few small rings, red outermost in each, the light the cloud's droplets send
+straight back (the Brocken spectre's rings; the shadow they ring is the game's own). It is drawn in the same pass,
+round that point, only where the view meets what shows it: fog -- the weather's fog from the style's `Glory.FogFrom`
+(0.3) to fully at `FogFull` (0.7), with the light reaching it as for the rainbow, and from `FogNearDistance` (5 m) to
+fully at `FogFullDistance` (50 m) of it in front of what the view meets, so it shows looking down from a height into a
+fog bank, not on the ground at one's feet -- or the clouds the sky cloud renderer draws below the view, once the view
+is over their base (their cover there from `CloudCoverFrom` 0.1 to `CloudCoverFull` 0.4; an overcast below does not
+hide the sun from their tops). Each pixel takes it as far as it is cloud, so it lies on the clouds and not in their
+gaps. With the toon look the clouds are the dome's, and the glory shows in fog only. Its first red ring stands at
+`Radius` (2 degrees; smaller drops, wider rings), its rings fade out over `Fade` (2) radii, `Intensity` sets how bright;
+it shows at any height of the light, the moon's too. How strongly it can show is `UDreamSkySubsystem::GetGlory`
+(`GetGloryInFog` and `GetGloryOnClouds` for each); `DreamSky.Glory <intensity>` draws it whatever the style says
+(-1 = the style's). On the clouds below it costs some 0.03 ms at 1080p (the pass on its own); in fog, beside the
+fogbow, too little to tell from the pass the two share.
+
 ## The sun and the moon larger near the horizon
 
 The disks are drawn larger as they near the horizon -- the moon

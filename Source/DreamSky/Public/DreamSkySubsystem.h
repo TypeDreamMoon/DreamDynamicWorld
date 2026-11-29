@@ -192,6 +192,18 @@ public:
 	float GetRainbowFineness() const { return RainbowFineness; }
 
 	/**
+	 * How strongly a glory can show round the point away from the main light, 0..1: on the fog (the style's Glory.FogFrom
+	 * to FogFull) the light reaches, or on the clouds below once the view is over their base. Where it shows is the
+	 * view's: only where it looks down on the fog or the clouds. Kept whether or not it is drawn.
+	 */
+	UFUNCTION(BlueprintPure, Category = "Dream Sky")
+	float GetGlory() const { return FMath::Max(GloryInFog, GloryOnClouds); }
+
+	/** Of that, the fog's share and the clouds'. */
+	float GetGloryInFog() const { return GloryInFog; }
+	float GetGloryOnClouds() const { return GloryOnClouds; }
+
+	/**
 	 * How much of the Milky Way shows, 0..1 of the darkest night's: the night's darkness, the moon's light, a city's,
 	 * the haze, fog and cloud. Kept whether or not it is drawn.
 	 */
@@ -302,6 +314,8 @@ private:
 	float RainInAir = 0.0f;
 	float Rainbow = 0.0f;
 	float RainbowFineness = 0.0f;
+	float GloryInFog = 0.0f;
+	float GloryOnClouds = 0.0f;
 	float MilkyWayVisibility = 0.0f;
 	float NightSkyThroughShare = 1.0f;
 	FDreamSkyShowerActivity MeteorShower;

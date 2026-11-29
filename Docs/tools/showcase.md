@@ -74,7 +74,8 @@ clear, still night — frost and black ice at dawn, the thaw by late morning, th
 its own sheet) — looks at the far land from beside the hut (9 m
 up, to the south-west) at noon, in the evening, overcast and in fog with the aerial perspective and the height fog each
 on and off (`-Parts far`), shoots the sky's optics from the shot camera at an hour and in a weather that shows each,
-drawn and not -- the fogbow in a fog bank at 16:00 looking north-east, and a rainbow as a shower clears beside it
+drawn and not -- the fogbow in a fog bank at 16:00 looking north-east, a rainbow as a shower clears beside it, the
+glory on the fog from 30 m up at 9:00 and on an overcast from 4 km up at 10:00 (the realistic clouds)
 (`-Parts optics`, `SHOW_Optics_<name>[_Off].png`) -- and takes a frame every three seconds of the dusk sequence:
 `Tools/Showcase/Invoke-ShowcaseTour.ps1 -Project <host>.uproject`, then `python Tools/Showcase/Make-ShowcaseSheet.py
 <screenshots> <out>` for the overviews (rows the weathers, columns the views — the cars and the walker going round the square among them; the cold's, the far land's and the tornado's own sheets). The tour is plain `DreamWorld.Script`
@@ -89,7 +90,7 @@ tornado half way through its life at the hour the tour shoots it, whose stages' 
 `Tools/Showcase/Measure-ShowcaseGpu.ps1` times the GPU features one at a time on the showcase level at
 1920x1080, each at a fixed view and weather: the surface maps, the surface materials, trails, ripples, window glass,
 the rain, snow, dust and debris particles, the cloud renderer, light shafts, the aurora, the star map, the lens flare,
-drops and frost on the lens, heat haze, the rainbow, the fogbow and an eclipse; the base pass, as a control (a run whose base pass
+drops and frost on the lens, heat haze, the rainbow, the fogbow, the glory (on fog, on the clouds below) and an eclipse; the base pass, as a control (a run whose base pass
 reads well above the usual had the GPU shared); and the fogs by their own GPU events -- the ground fog's draws
 (`M_DreamGroundFog`), the wind fog's pass (`M_DreamWindFog`) and the height fog's volumetric fog -- in three views
 (`MorningMist`, the terrain fog held full over the set at dawn; `ValleyFog`, the fog bank in the pond's dip;

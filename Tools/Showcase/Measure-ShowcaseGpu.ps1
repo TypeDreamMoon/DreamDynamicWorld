@@ -22,7 +22,7 @@
       Measure-ShowcaseGpu.ps1 -Only LensFlare,Rain -Samples 1
 
     Features (-Only takes the keys): SurfaceMaps, SurfaceMaterial, Trails, Ripples, Glass, Rain, Snow, Dust, Debris,
-    Clouds, LightShafts, Aurora, StarMap, LensFlare, LensLeak, LensGlare, ScreenDroplets, Frost, HeatHaze, Rainbow, Fogbow, Eclipse, BasePass (the
+    Clouds, LightShafts, Aurora, StarMap, LensFlare, LensLeak, LensGlare, ScreenDroplets, Frost, HeatHaze, Rainbow, Fogbow, GloryFog, GloryClouds, Eclipse, BasePass (the
     control), and the fogs by their own events, <View><Part><Q> for the views MorningMist, ValleyFog, WindFog, the parts
     Ground (M_DreamGroundFog's draws), Wind (M_DreamWindFog's pass), Volumetric (the height fog's) and the quality levels
     1 medium, 2 high, 3 epic (MorningMistGround2, WindFogWind3, ...).
@@ -78,6 +78,8 @@ $Views = @{
     NightHut = @('move 1600 600 170', 'aim -4 0')
     NightUp = @('move 200 -300 320', 'aim 45 18')
     Rainbow = @('move 200 -300 320', 'aim 15 60')
+    GloryFog    = @('move 200 -300 3000', 'aim antisun')
+    GloryClouds = @('move 200 -300 400000', 'aim antisun')
     Glass   = @('move 400 820 150', 'aim -2 0')
     Grove   = @('move 200 1300 250', 'aim -8 69')
     # The fogs: the terrain fog held full on a frosty morning over the set, the fog bank in the pond's dip on a foggy
@@ -128,6 +130,11 @@ $Features = @(
         -Reset @('DreamSky.Rainbow -1'))
     (Feature Fogbow 'Fogbow (the rainbow in fog)' 'by style, in fog' toggle 16 WP_Fog Rainbow -Off @('DreamSky.Rainbow 0') -On @('DreamSky.Rainbow 1') `
         -Reset @('DreamSky.Rainbow -1') -Event '^DreamSky\.Screen')
+    (Feature GloryFog 'Glory on fog (from 30 m up)' 'by style, in fog' toggle 9 WP_Fog GloryFog -Off @('DreamSky.Glory 0') -On @('DreamSky.Glory 1') `
+        -Reset @('DreamSky.Glory -1') -Event '^DreamSky\.Screen')
+    (Feature GloryClouds 'Glory on the clouds below (4 km up, realistic clouds)' 'by style, over the clouds' toggle 10 WP_Overcast GloryClouds `
+        -Setup @('DreamSky.CloudRender.Look 1') -Off @('DreamSky.Glory 0') -On @('DreamSky.Glory 1') -Reset @('DreamSky.Glory -1', 'DreamSky.CloudRender.Look -1') `
+        -Event '^DreamSky\.Screen')
     (Feature Eclipse 'Solar eclipse' 'by date (realistic sky) or modifier' toggle 12 WP_Clear Sun -Off @('DreamSky.Modifier.Clear 0') `
         -On @('DreamSky.Modifier.Add Eclipse 0') -Reset @('DreamSky.Modifier.Clear 0'))
     # (The control: the base pass at the surfaces' view, against which a run's load shows.)

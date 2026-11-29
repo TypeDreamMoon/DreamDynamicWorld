@@ -125,4 +125,56 @@ bool FDreamSkyFogbowTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyGloryTest, "DreamSky.Optics.Glory", DreamSky::OpticsTests::Flags)
+bool FDreamSkyGloryTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::OpticsTests;
+
+	{
+		// (A summer morning, the sun well up: a glory shows at any height of the light, looking down.)
+		FOpticsWorld W(FDateTime(2026, 7, 20, 9, 30, 0), 35.68, 139.69, 9.0f);
+		if (!TestTrue(TEXT("summer morning world"), W.IsValid()))
+		{
+			return false;
+		}
+		const UDreamSkyStyle* Style = W.Sky->GetEffectiveStyle();
+		TestTrue(TEXT("the air's own light, drawn unless the project turns it off"), Style->Glory.bEnabled);
+		W.Clock->ReportViewLocation(FVector(0.0, 0.0, 200.0), true);
+		W.Hold(0.0f, 0.9f, 0.3f, 1.0f);
+		if (W.Clock->GetEnvironment().Fog < 0.89f)
+		{
+			AddWarning(TEXT("the world's weather was set over the test's: the glory is not checked"));
+			return true;
+		}
+		TestTrue(FString::Printf(TEXT("on a fog bank in the sun (%.3f)"), W.SkySubsystem->GetGloryInFog()), W.SkySubsystem->GetGloryInFog() > 0.9f);
+		TestEqual(TEXT("on the ground, no clouds below"), W.SkySubsystem->GetGloryOnClouds(), 0.0f);
+		W.Hold(0.0f, 0.1f, 0.3f, 1.0f);
+		TestEqual(TEXT("a thin haze shows none"), W.SkySubsystem->GetGlory(), 0.0f);
+		W.Hold(0.0f, 0.9f, 1.0f, 1.0f);
+		TestTrue(TEXT("nor a fog under an overcast"), W.SkySubsystem->GetGlory() < 0.01f);
+
+		// Over the clouds' base, looking down on them: the overcast below does not hide the sun from their tops.
+		W.Clock->ReportViewLocation(FVector(0.0, 0.0, Style->CloudLayerHeight + 150000.0), true);
+		W.Hold(0.0f, 0.0f, 0.9f, 1.0f);
+		TestTrue(FString::Printf(TEXT("on a sea of clouds below (%.3f)"), W.SkySubsystem->GetGloryOnClouds()), W.SkySubsystem->GetGloryOnClouds() > 0.9f);
+		W.Hold(0.0f, 0.0f, 0.0f, 1.0f);
+		TestEqual(TEXT("no clouds below, none"), W.SkySubsystem->GetGlory(), 0.0f);
+	}
+	{
+		FOpticsWorld W(FDateTime(2026, 7, 20, 23, 0, 0), 35.68, 139.69, 9.0f);
+		if (TestTrue(TEXT("summer night world"), W.IsValid()))
+		{
+			const UDreamSkyStyle* Style = W.Sky->GetEffectiveStyle();
+			W.Clock->ReportViewLocation(FVector(0.0, 0.0, Style->CloudLayerHeight + 150000.0), true);
+			W.Hold(0.0f, 0.0f, 0.9f, 1.0f);
+			const bool bMoonUp = W.SkySubsystem->GetLighting().bMainLightIsMoon && W.SkySubsystem->GetLighting().MainLightDirection.Z > 0.05;
+			if (!bMoonUp)
+			{
+				TestEqual(TEXT("no light up, no glory"), W.SkySubsystem->GetGlory(), 0.0f);
+			}
+		}
+	}
+	return true;
+}
+
 #endif
