@@ -548,6 +548,54 @@ struct DREAMSKY_API FDreamSkyRainbow
 };
 
 /**
+ * The glory (the Brocken spectre's rings): small coloured rings round the point straight away from the sun (or the
+ * moon), where the view looks down on fog or onto the clouds below it -- the light the cloud's droplets send straight
+ * back. The shadow it rings is the game's own.
+ */
+USTRUCT(BlueprintType)
+struct DREAMSKY_API FDreamSkyGlory
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Glory")
+	bool bEnabled = true;
+
+	/** How bright it is drawn (1 = as the light gives). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Glory", meta = (ClampMin = "0", UIMax = "4"))
+	float Intensity = 1.0f;
+
+	/** The first red ring's radius (degrees): smaller drops, wider rings. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Glory", meta = (ClampMin = "0.5", UIMax = "5"))
+	float Radius = 2.0f;
+
+	/** How far out the rings reach before they fade, in first-ring radii (drops of many sizes blur the outer ones). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Glory", meta = (ClampMin = "0.5", UIMax = "4"))
+	float Fade = 2.0f;
+
+	/** The weather's fog that shows it, from FogFrom to fully at FogFull. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Glory", meta = (ClampMin = "0", ClampMax = "1"))
+	float FogFrom = 0.3f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Glory", meta = (ClampMin = "0", ClampMax = "1"))
+	float FogFull = 0.7f;
+
+	/** How much fog (m along the view) it needs in front of what the view meets: from FogNearDistance to fully at FogFullDistance. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Glory", meta = (ClampMin = "0", UIMax = "1000"))
+	float FogNearDistance = 5.0f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Glory", meta = (ClampMin = "1", UIMax = "5000"))
+	float FogFullDistance = 50.0f;
+
+	/**
+	 * The cloud cover below that shows it once the view is over the clouds' base, from CloudCoverFrom to fully at
+	 * CloudCoverFull. (Only on what the sky cloud renderer draws -- the realistic and painted looks; the toon look's
+	 * clouds are the dome's, so there it shows in fog only.)
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Glory", meta = (ClampMin = "0", ClampMax = "1"))
+	float CloudCoverFrom = 0.1f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Glory", meta = (ClampMin = "0", ClampMax = "1"))
+	float CloudCoverFull = 0.4f;
+};
+
+/**
  * The ice halos and the corona: under a sheet of high ice cloud (cirrostratus) a 22 degree ring round the sun or the moon
  * and the sun dogs either side of it at its height; in thin cloud round the moon the corona's coloured rings. Drawn on
  * the dome, in the light the high cloud is lit by (the style's CloudLitColor), as the real ones look whatever the look.
@@ -1114,6 +1162,9 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rainbow", meta = (ShowOnlyInnerProperties))
 	FDreamSkyRainbow Rainbow;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Glory", meta = (ShowOnlyInnerProperties))
+	FDreamSkyGlory Glory;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Halos", meta = (ShowOnlyInnerProperties))
 	FDreamSkyHalos Halos;

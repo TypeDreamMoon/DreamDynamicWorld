@@ -305,6 +305,17 @@ void UDreamSkySubsystem::UpdateScreen(const UDreamWorldSubsystem& Clock, const U
 	RainbowFineness = Rb.Fineness(FogAir, RainAir, Rain);
 	Rainbow = FMath::Max(RainAir, FogAir) * Low * LightOut;
 
+	// The glory: the light up, round the point away from it -- on the fog it lights, or on the clouds' tops with the view
+	// over their base (the light on their tops is not behind them).
+	const FDreamSkyGlory& Gl = Style.Glory;
+	const float LightUp = FMath::SmoothStep(-0.02f, 0.03f, LightZ);
+	const float GloryFogAir = Env.bActive ? FMath::SmoothStep(FMath::Min(Gl.FogFrom, Gl.FogFull - 0.01f), Gl.FogFull, Env.Fog) : 0.0f;
+	GloryInFog = GloryFogAir * LightUp * LightOut;
+	const float ViewZ = Clock.HasViewLocation() ? float(Clock.GetViewLocation().Z) : -UE_BIG_NUMBER;
+	const float OverBase = FMath::SmoothStep(Style.CloudLayerHeight - 20000.0f, Style.CloudLayerHeight, ViewZ);
+	const float Cover = Env.bActive ? Env.CloudCoverage : Look.CloudCoverage;
+	GloryOnClouds = FMath::SmoothStep(FMath::Min(Gl.CloudCoverFrom, Gl.CloudCoverFull - 0.01f), Gl.CloudCoverFull, Cover) * OverBase * LightUp;
+
 	if (bAtOnce)
 	{
 		ScreenWetness = Target;

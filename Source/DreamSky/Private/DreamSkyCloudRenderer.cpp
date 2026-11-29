@@ -131,6 +131,11 @@ static TAutoConsoleVariable<float> CVarDreamSkyRainbow(
 	TEXT("The rainbow at this intensity whatever the style says (0 = none); -1 = the style's Rainbow."),
 	ECVF_RenderThreadSafe);
 
+static TAutoConsoleVariable<float> CVarDreamSkyGlory(
+	TEXT("DreamSky.Glory"), -1.0f,
+	TEXT("The glory at this intensity whatever the style says (0 = none); -1 = the style's Glory."),
+	ECVF_RenderThreadSafe);
+
 namespace DreamSkyCloudRender
 {
 	BEGIN_SHADER_PARAMETER_STRUCT(FCommonParameters, )
@@ -837,6 +842,24 @@ void FDreamSkyCloudViewExtension::SetupViewFamily(FSceneViewFamily& InViewFamily
 			Settings.Screen.Rainbow.X *= FMath::Lerp(1.0f, FMath::Max(Rb.FogIntensity, 0.0f), Fine);
 			Settings.Screen.Fogbow = FVector4f(Fine, FMath::Clamp(Rb.FogRadius, 30.0f, 42.0f), FMath::Max(Rb.FogWidth, 1.0f), FMath::Clamp(Rb.FogWhiteness, 0.0f, 1.0f));
 		}
+
+		// And the glory, round the point away from the light, on the fog or the clouds below.
+		const FDreamSkyGlory& Gl = Style->Glory;
+		const float ForcedGlory = CVarDreamSkyGlory.GetValueOnGameThread();
+		const float GloryStrength = ForcedGlory >= 0.0f ? ForcedGlory : (Gl.bEnabled ? FMath::Max(Gl.Intensity, 0.0f) : 0.0f);
+		const float GloryFog = Sky->GetGloryInFog() * GloryStrength;
+		const float GloryClouds = Sky->GetGloryOnClouds() * GloryStrength;
+		if (FMath::Max(GloryFog, GloryClouds) > 1.0e-3f)
+		{
+			const FDreamSkyLighting& L = Sky->GetLighting();
+			const FVector Away = -L.MainLightDirection.GetSafeNormal();
+			Settings.Screen.bEnabled = true;
+			Settings.Screen.Glory = FVector4f(GloryFog, GloryClouds, FMath::Max(Gl.Radius, 0.5f), FMath::Max(Gl.Fade, 0.5f));
+			Settings.Screen.GloryAxis = FVector4f(float(Away.X), float(Away.Y), float(Away.Z), FMath::Max(L.MainLightIlluminance, 0.0f));
+			Settings.Screen.GloryLight = FVector4f(L.MainLightColor.R, L.MainLightColor.G, L.MainLightColor.B, 0.0f);
+			const float Near = FMath::Max(Gl.FogNearDistance, 0.0f) * 100.0f;
+			Settings.Screen.GloryRange = FVector4f(Near, FMath::Max(Gl.FogFullDistance * 100.0f, Near + 100.0f), 0.0f, 0.0f);
+		}
 	}
 
 	TSharedRef<FDreamSkyCloudViewExtension, ESPMode::ThreadSafe> Self = StaticCastSharedRef<FDreamSkyCloudViewExtension>(AsShared());
@@ -1325,7 +1348,16 @@ void FDreamSkyCloudViewExtension::SubscribeToPostProcessingPass(EPostProcessingP
 
 FScreenPassTexture FDreamSkyCloudViewExtension::DrawScreen(FRDGBuilder& GraphBuilder, const FSceneView& InView, const FPostProcessMaterialInputs& Inputs)
 {
-	return DreamSky::Screen::AddPasses(GraphBuilder, InView, Inputs, RenderSettings.Screen);
+	// (The clouds below the view, for the glory on them.)
+	DreamSky::Screen::FCloudsBelow Clouds;
+	const DreamSkyCloudRender::FGraphClouds* Graph = GraphBuilder.Blackboard.Get<DreamSkyCloudRender::FGraphClouds>();
+	if (const DreamSkyCloudRender::FBelow* Entry = Graph && IsOverCloudBase(InView) ? Graph->Below.Find(&InView) : nullptr)
+	{
+		Clouds.Color = Entry->Color;
+		Clouds.Depth = Entry->Depth;
+		Clouds.Downsample = Entry->Downsample;
+	}
+	return DreamSky::Screen::AddPasses(GraphBuilder, InView, Inputs, RenderSettings.Screen, Clouds);
 }
 
 FScreenPassTexture FDreamSkyCloudViewExtension::DrawLensFlare(FRDGBuilder& GraphBuilder, const FSceneView& InView, const FPostProcessMaterialInputs& Inputs)
