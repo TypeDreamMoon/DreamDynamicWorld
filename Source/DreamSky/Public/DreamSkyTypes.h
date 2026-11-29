@@ -439,6 +439,10 @@ struct DREAMSKY_API FDreamSkyPaintedClouds
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tones|Advanced", AdvancedDisplay, meta = (ClampMin = "0", ClampMax = "1"))
 	float FloorInStorm = 0.5f;
 
+	/** A deck's top seen from above: how much its swells take the light by their slope toward it (0: one flat tone). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tones|Advanced", AdvancedDisplay, meta = (ClampMin = "0", ClampMax = "1"))
+	float DeckTopRelief = 1.0f;
+
 	/** Blends toward another set (a sky modifier's), by Alpha. */
 	static FDreamSkyPaintedClouds Lerp(const FDreamSkyPaintedClouds& A, const FDreamSkyPaintedClouds& B, float Alpha);
 };
@@ -499,6 +503,7 @@ struct FDreamSkyCloudLookParameters
 	float PaintStormTopDarkening = 0.3f;
 	float PaintFloorAtTop = 0.3f;
 	float PaintFloorInStorm = 0.5f;
+	float PaintDeckTopRelief = 1.0f;
 	// Toon (FDreamSkyToonClouds, baked; the sky modifiers' blend of it).
 	FDreamSkyToonBaked Toon;
 	// The clouds' colours from the physical sky's light (UDreamSkyStyle::bCloudColorsAbsolute, CloudLitScale, CloudShadeScale).

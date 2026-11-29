@@ -496,6 +496,7 @@ void ADreamSky::GetCloudLookParameters(FDreamSkyCloudLookParameters& Out) const
 		Out.PaintStormTopDarkening = P.StormTopDarkening;
 		Out.PaintFloorAtTop = P.FloorAtTop;
 		Out.PaintFloorInStorm = P.FloorInStorm;
+		Out.PaintDeckTopRelief = P.DeckTopRelief;
 		Effective->ToonClouds.Bake(Out.Toon);
 		// (The colour scales at this moment's sun.)
 		const UDreamWorldSubsystem* ColourClock = GetWorld() ? GetWorld()->GetSubsystem<UDreamWorldSubsystem>() : nullptr;
