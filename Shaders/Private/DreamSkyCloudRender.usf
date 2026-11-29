@@ -1607,6 +1607,25 @@ void CompositePS(float4 SvPosition : SV_POSITION, out float4 Out : SV_Target0)
 		return;
 	}
 	Out = CloudColor.SampleLevel(CloudSampler, (Local / float(Downsample)) * CloudInvExtent, 0);
+	// Seen from over the clouds, a round planet's horizon falls away under the eye's level by sqrt(2 h / R) -- some 2.3
+	// degrees from 5 km up -- and between the two a ray passes over the clouds and the planet's curve into the sky's haze;
+	// the dome below its horizon is painted as ground, and it showed there, a dark seam between the clouds and the sky.
+	// Behind the clouds, that stretch takes the sky at the horizon. (Only over the clouds' base: from the ground the dip
+	// is a hair, and whatever stands at the horizon there is the scene's.)
+	{
+		float3 Vd = DSkyR_ViewDir(Pixel);
+		float Dip = sqrt(2.0 * max(CameraWorld.z, 0.0) / DSky_PlanetRadius);
+		if (CameraWorld.z > P_CloudLayer.x - 20000.0 && Vd.z < 0.0 && Vd.z > -Dip - 0.002)
+		{
+			float3 Halo;
+			float3 Tone;
+			float3 SkyBehind;
+			DSkyR_Sky(normalize(float3(Vd.xy, 1.0e-4)), Halo, Tone, SkyBehind);
+			float Over = smoothstep(-Dip - 0.002, -Dip, Vd.z);
+			Out.rgb += SkyBehind * View.PreExposure * P_CloudShadow.a * Out.a * Over;
+			Out.a *= 1.0 - Over;
+		}
+	}
 	// (Their thin edges near the sun iridescent.)
 	Out.rgb += DSky_Iridescence(DSkyR_ViewDir(Pixel), normalize(P_SunDir.xyz), Out.rgb, 1.0 - Out.a, P_Iridescence);
 	// Lightning lights the clouds toward the strike, their solid middles more than their edges, as the dome lights its
