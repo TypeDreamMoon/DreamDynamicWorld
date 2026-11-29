@@ -244,8 +244,8 @@ float DSkyS_RainToward(float3 Ray)
 		UNROLL
 		for (int s = -2; s <= 2; ++s)
 		{
-			// (Some 3 degrees apart.)
-			float2 Point = ViewPlace + (Dir + Side * (0.055 * float(s))) * Probes[i];
+			// (Some 6 degrees apart.)
+			float2 Point = ViewPlace + (Dir + Side * (0.1 * float(s))) * Probes[i];
 			float2 UV = (RainMap.xy + Point) * RainMap.z + 0.5;
 			float Inside = RainMap.w < 0.5 ? 0.0 : saturate(min(min(UV.x, 1.0 - UV.x), min(UV.y, 1.0 - UV.y)) * 8.0);
 			Here += lerp(RainbowRain.z, WeatherMap.SampleLevel(WeatherMapSampler, saturate(UV), 0).z, Inside) * (3.0 - abs(float(s)));
@@ -257,8 +257,9 @@ float DSkyS_RainToward(float3 Ray)
 
 // What the rain beyond adds to the picture for the rainbow (the light it sends back), and how much darker the sky
 // between the two bows is (into Shade).
-float3 DSkyS_Rainbow(float3 Ray, float Distance, inout float Shade)
+float3 DSkyS_Rainbow(float3 Ray, float Distance, inout float Shade, out float BowPeakOut)
 {
+	BowPeakOut = 0.0;
 	float3 Axis = RainbowAxis.xyz;
 	float Angle = acos(clamp(dot(Ray, Axis), -1.0, 1.0)) * (180.0 / PI);
 	if (Angle > 56.0)
@@ -297,6 +298,8 @@ float3 DSkyS_Rainbow(float3 Ray, float Distance, inout float Shade)
 	Shade *= 1.0 - OpticsTone.y * saturate(Strength) * (1.0 - Fine) * smoothstep(42.3, 43.5, Angle) * smoothstep(50.4, 49.2, Angle);
 	// (As bright as the light it sends back, at the view's exposure.)
 	float Light = RainbowAxis.w * View.PreExposure * 0.05;
+	// (How bright the first bow is at its peak this way round: what the band between the bows is measured against.)
+	BowPeakOut = dot(RainbowLight.rgb, float3(0.2126, 0.7152, 0.0722)) * Light * Strength * 0.5;
 	return RainbowLight.rgb * Light * Strength * (DSkyS_Tone(Bows) + Inside);
 }
 
@@ -440,9 +443,10 @@ void ScreenPS(float4 SvPosition : SV_POSITION, out float4 Out : SV_Target0)
 	}
 	float3 Bow = 0.0;
 	float BowShade = 1.0;
+	float BowPeak = 0.0;
 	if (Rainbow.x > 0.0)
 	{
-		Bow = DSkyS_Rainbow(Ray, Distance, BowShade);
+		Bow = DSkyS_Rainbow(Ray, Distance, BowShade, BowPeak);
 	}
 	if (Glory.x > 0.0 || Glory.y > 0.0)
 	{
@@ -471,6 +475,10 @@ void ScreenPS(float4 SvPosition : SV_POSITION, out float4 Out : SV_Target0)
 		C = 0.4 * C + 0.15 * (DSkyS_Sample(Bent + float2(S, 0)) + DSkyS_Sample(Bent - float2(S, 0))
 			+ DSkyS_Sample(Bent + float2(0, S)) + DSkyS_Sample(Bent - float2(0, S)));
 	}
+	// (Alexander's band is the bows' own contrast: as dark as the bows stand out against the sky here, no darker -- a
+	// faint bow over a shower's edge leaves no dark patch behind it.)
+	float SceneLuma = dot(C, float3(0.2126, 0.7152, 0.0722));
+	BowShade = lerp(1.0, BowShade, saturate(BowPeak / max(SceneLuma, 1.0e-4)));
 	// (The rainbow is in the air beyond: blurred by the frost no more than it is soft already.)
 	C = C * BowShade + Bow;
 	float Luma = dot(C, float3(0.2126, 0.7152, 0.0722));

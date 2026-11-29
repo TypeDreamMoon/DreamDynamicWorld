@@ -838,7 +838,7 @@ struct DREAMSKY_API FDreamSkyRainbow
 
 	/** How much darker the sky between the two bows is (Alexander's band), 0 none .. 1 black. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rainbow", meta = (ClampMin = "0", ClampMax = "1"))
-	float AlexanderBand = 0.3f;
+	float AlexanderBand = 0.2f;
 
 	/**
 	 * Whether it stands only where there is rain to show it: looking away from the light, the weather map's rain that way
