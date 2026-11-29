@@ -461,6 +461,18 @@ void ADreamSky::GetCloudLookParameters(FDreamSkyCloudLookParameters& Out) const
 		Out.MultiScatter = R.MultiScatter;
 		Out.MultiScatterOcclusion = R.MultiScatterOcclusion;
 		Out.MultiScatterEccentricity = R.MultiScatterEccentricity;
+		Out.MultipleScattering = R.MultipleScattering;
+		Out.ShortTail = R.ShortTail;
+		Out.ShortTailFalloff = R.ShortTailFalloff;
+		Out.LongTail = R.LongTail;
+		Out.LongTailFalloff = R.LongTailFalloff;
+		Out.ShortTailOcclusion = R.ShortTailOcclusion;
+		Out.LongTailOcclusion = R.LongTailOcclusion;
+		Out.BuildUp = R.BuildUp;
+		Out.FieldStrength = R.FieldStrength;
+		Out.FieldFade = R.FieldFade;
+		Out.BoundaryWrap = R.BoundaryWrap;
+		Out.BaseRecovery = R.BaseRecovery;
 		// (The painted settings as the sky modifiers have blended them, else the style's.)
 		const UDreamSkySubsystem* SkySubsystem = GetWorld() ? GetWorld()->GetSubsystem<UDreamSkySubsystem>() : nullptr;
 		const FDreamSkyPaintedClouds& P = SkySubsystem && SkySubsystem->HasLighting() ? SkySubsystem->GetLook().Painted : Effective->PaintedClouds;
