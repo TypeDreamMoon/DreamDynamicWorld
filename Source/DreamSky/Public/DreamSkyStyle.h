@@ -1870,6 +1870,21 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Clouds", meta = (ClampMin = "0", ClampMax = "1"))
 	float CloudDiurnal = 0.6f;
 
+	/**
+	 * Toward sunset the afternoon's cumulus fall apart with the sun, not the clock (a winter's early sunset has no
+	 * midsummer afternoon's towers under it): from this sun elevation (degrees) down to the horizon they thin toward
+	 * CloudEveningGrowth. Higher = the evening's thinning starts earlier.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Clouds", meta = (ClampMin = "1", UIMin = "5", UIMax = "40"))
+	float CloudEveningFrom = 20.0f;
+
+	/**
+	 * How much of the afternoon's cumulus is left at sunset (of the day's growth: 1 = all of it, as the hour has it).
+	 * Lower = fewer, flatter clouds at golden hour, more open sky round the sun.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Clouds", meta = (ClampMin = "0", ClampMax = "1"))
+	float CloudEveningGrowth = 0.45f;
+
 	/** Size of the cloud shapes; larger = bigger clouds. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Clouds", meta = (ClampMin = "0.05", UIMax = "8"))
 	float CloudScale = 1.0f;
@@ -2198,6 +2213,14 @@ namespace DreamSky
 	 * in the mid-afternoon and fall apart toward evening; a few hang on through the night.
 	 */
 	DREAMSKY_API float CumulusGrowth(float Hours);
+
+	/**
+	 * CumulusGrowth at this hour with the sun at this elevation (degrees): in the afternoon, as the sun sinks under
+	 * EveningFrom degrees, the convection that built them dies and they fall apart toward EveningGrowth -- fewer,
+	 * flatter, spread out -- whatever the clock says, so a winter's early sunset has no midsummer afternoon's towers
+	 * under it (UDreamSkyStyle::CloudEveningFrom, CloudEveningGrowth).
+	 */
+	DREAMSKY_API float CumulusGrowthAt(float Hours, float SunElevation, float EveningFrom = 20.0f, float EveningGrowth = 0.45f);
 
 	/**
 	 * How far the clouds have changed their shapes by this moment of the world clock (game seconds) at a formation
