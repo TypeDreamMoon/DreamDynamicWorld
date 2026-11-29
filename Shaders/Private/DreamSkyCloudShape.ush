@@ -132,7 +132,12 @@ float DCS_AirVeil(float Distance, float Up, float Altitude, float Cover, float4 
 	// everything in the last degrees over it. From among the clouds the near ones at eye level stay: it goes by distance,
 	// not by the angle alone, or they would be cut off in a band along the horizon.)
 	float Horizon = (1.0 - smoothstep(0.004, 0.03, abs(Up))) * smoothstep(1000000.0, 3000000.0, Distance);
-	return max(Veil, Horizon);
+	// (Seen from high up -- from 1.5 km, wholly from 4 km -- whatever lies past some 40 km sinks into it as well, nine
+	// tenths by 120 km: a deck shows out to its own horizon some 100 to 160 km off, well under the eye's level, and with
+	// the haze thin up there its far edge stood crisp and bright, its cells' tops a row of blocks against the haze along
+	// the horizon. From the ground what lies that far is in the horizon's own haze already.)
+	float Far = 0.9 * smoothstep(4000000.0, 12000000.0, Distance) * smoothstep(150000.0, 400000.0, Altitude);
+	return max(max(Veil, Horizon), Far);
 }
 
 // Integer hash of a cell, 4 values 0..1 (a float hash loses its low bits at the coordinates drifting clouds reach).
@@ -188,7 +193,8 @@ float DCS_Cumulonimbus(float2 Offset, float Z, float Size, float2 Downwind, floa
 	float Spread = (Life < 0.0 ? 1.0 : smoothstep(0.22, 0.45, Life)) * Reaches;
 	float Fade = Life < 0.0 ? 0.0 : smoothstep(0.7, 1.0, Life);
 	float Rc = 330000.0 * Size;
-	float AnvilTop = min(950000.0 * (0.85 + 0.15 * Size), 980000.0);
+	// (Under 9.4 km: the overshooting top over the column stands up to 500 m above it, under the storms' ceiling.)
+	float AnvilTop = min(930000.0 * (0.85 + 0.15 * Size), 940000.0);
 	float h = saturate(Z / AnvilTop);
 	Height = h;
 	float2 Across = float2(-Downwind.y, Downwind.x);
@@ -208,7 +214,10 @@ float DCS_Cumulonimbus(float2 Offset, float Z, float Size, float2 Downwind, floa
 	float R = RGrown * lerp(0.55, 1.0, Grow);
 	float Wall = length(Offset - Lean) - R;
 	float Radial = saturate(length(Offset - Lean) / max(R, 1.0));
-	float Climbed = ColumnTop * Grow - 250000.0 * (1.0 - Spread) * Radial * Radial;
+	// (Once it has reached the tropopause, the updraft's overshooting top: a dome over the column's middle standing up
+	// to 500 m over the anvil, gone as it dies.)
+	float Overshoot = 110000.0 * Spread * (1.0 - Fade) * saturate(1.0 - Radial * Radial / 0.36);
+	float Climbed = ColumnTop * Grow - 250000.0 * (1.0 - Spread) * Radial * Radial + Overshoot;
 	float Column = min(-Wall / Rc, (Climbed - Z) / 150000.0) - 0.6 * Fade;
 
 	// The anvil, measured from a point over the column's top: Lu upwind, Ld downwind, W0 across (half widths), the width
@@ -216,7 +225,8 @@ float DCS_Cumulonimbus(float2 Offset, float Z, float Size, float2 Downwind, floa
 	// kilometres and one across, so it is no ellipse: the notches' noise is the pouches' own, its smooth and its fine
 	// channel. The fraying never pushes the rim out by more than 1 / 0.85, which keeps the anvil inside the storm search's
 	// reach and the bound below tight.)
-	float Lu = 1.0 * Rc;
+	// (Hardly upwind of the column: the outflow streams downwind, an anvil no saucer round the top.)
+	float Lu = 0.45 * Rc;
 	float Ld = 3.0 * Rc;
 	float W0 = 1.7 * Rc;
 	float2 A = Offset - Downwind * (0.6 * Rc);
@@ -238,7 +248,8 @@ float DCS_Cumulonimbus(float2 Offset, float Z, float Size, float2 Downwind, floa
 	float Mammatus = smoothstep(-0.15, 0.3, Along / Ld) * (1.0 - smoothstep(0.75, 0.97, Rr)) * saturate(Thick / 60000.0)
 		* smoothstep(0.0, 0.25 * Rc, Wall);
 	float Lobe = smoothstep(0.25, 0.8, Pouch);
-	float Bottom = Top - Thick - 120000.0 * Mammatus * Lobe * sqrt(Lobe) - 90000.0 * (Ragged - 0.5) * saturate(Thick / 40000.0);
+	// (Its underside one flat sheet from below, but for the pouches and a slight sag.)
+	float Bottom = Top - Thick - 120000.0 * Mammatus * Lobe * sqrt(Lobe) - 30000.0 * (Ragged - 0.5) * saturate(Thick / 40000.0);
 	// (Measured three times faster down from the top than up from the underside: billows eat into the underside and
 	// leave the top flat.)
 	float AnvilShape = min(3.0 * (Top - Z), Z - Bottom) / 280000.0;
@@ -252,7 +263,7 @@ float DCS_Cumulonimbus(float2 Offset, float Z, float Size, float2 Downwind, floa
 	// with height (sums of the largest slopes of R and Lean per unit of h: (1.3 tiers + 0.16 broadening) x 1.12 lobes +
 	// 0.08 x 6 swell, 0.9 lean + 0.15 x 6 swell), and above its top. (WallGrown from the widest lobe.)
 	float Slope = 4.42 * Rc / AnvilTop;
-	float ColumnOut = max(WallGrown * rsqrt(1.0 + Slope * Slope), Z - ColumnTop);
+	float ColumnOut = max(WallGrown * rsqrt(1.0 + Slope * Slope), Z - ColumnTop - 110000.0);
 	// The anvil: inside it only where the unfrayed, unnarrowed ellipse scaled by 1 / 0.85 holds the point (a convex
 	// shape around the measuring point with an inscribed radius of min(Lu, W0) / 0.85), and between its highest top and
 	// its lowest possible underside (the rim's droop, the thickest lens, the deepest pouch and sag).

@@ -1,6 +1,6 @@
 # The far land from beside the hut, a little above it: aerial perspective and the height fog, each on and off,
 # in four weathers (Invoke-ShowcaseTour.ps1 -Parts far; Make-ShowcaseSheet.py tiles them).
-ShowFlag.EyeAdaptation 0
+ShowFlag.EyeAdaptation 1
 DreamWorld.Pause 1
 move 2100 300 900
 aim 0 225

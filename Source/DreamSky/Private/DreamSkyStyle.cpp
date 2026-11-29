@@ -130,8 +130,9 @@ UDreamSkyStyle::UDreamSkyStyle()
 	SetKeys(AmbientScale, { { -12.0f, 1.0f }, { 60.0f, 1.0f } });
 	SetKeys(SkyLightIntensity, { { -12.0f, 1.0f }, { 0.0f, 0.9f }, { 60.0f, 1.0f } });
 	SetKeys(FogDensity, { { -10.0f, 0.020f }, { 0.0f, 0.025f }, { 5.0f, 0.020f }, { 60.0f, 0.015f } });
-	// A white surface in full sun sits near 0.6 and the zenith near 0.17 (linear) at noon; night stays readable.
-	SetKeys(ExposureEV100, { { -10.0f, 0.6f }, { -4.0f, 0.7f }, { 0.0f, 0.85f }, { 3.0f, 1.25f }, { 10.0f, 1.8f }, { 60.0f, 2.1f } });
+	// The day as bright as the showcase's look walkthrough was judged by (its summer noon the reference): the zenith near
+	// 0.4 (linear) at noon, the low sun's hours opened a little less than the day's; night stays readable.
+	SetKeys(ExposureEV100, { { -10.0f, 0.6f }, { -4.0f, 0.2f }, { 0.0f, -0.35f }, { 3.0f, -0.15f }, { 10.0f, 0.15f }, { 60.0f, 0.4f } });
 }
 
 FDreamSkyLook UDreamSkyStyle::EvaluateLook(const FDreamCelestialState& Celestial) const
