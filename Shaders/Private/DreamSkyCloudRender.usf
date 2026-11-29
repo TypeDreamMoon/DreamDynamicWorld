@@ -836,13 +836,20 @@ float4 DSkyR_Realistic(float3 V, int2 Ray, float SceneT, out float SurfaceDepth)
 	PP.Softness = LP_ToneSoftness;
 #endif
 
-	float Jitter = MarchDebug == 2u ? 0.5 : DCM_InterleavedGradientNoise(float2(Ray), View.StateFrameIndex);
+	// (The fine samples' offset within a step: the interleaved gradient noise across the screen, turned on by the golden ratio
+	// each frame, so each pixel's offsets over a few frames spread evenly over the step and the history averages a surface
+	// falling between two samples into its true depth. The noise shifted across the screen each frame instead, a pixel's
+	// offsets bunched, and a cloud's side seen aslant in long steps kept a woven waffle of its terraces.)
+	float Jitter = MarchDebug == 2u ? 0.5 : frac(DCM_InterleavedGradientNoise(float2(Ray), 0) + 0.618034 * float(View.StateFrameIndex % 97u));
 	float SkipJitter = frac(Jitter + 0.618034 * float(View.StateFrameIndex % 97u) + 0.5);
 	FDCloudMarchParams P0 = DSkyR_Params(V, T0, T1, MaxSamples, Jitter, F, false);
 	FDCloudMarch M = DCM_Begin(T0, T1, P0);
 	FDCloudAnchor Anchor = (FDCloudAnchor)0;
 	// How much of the cover the funnels make (they are seen through the height fog only, not the clouds' air veil).
 	float FunnelCover = 0.0;
+	// The sample before (its shape's signed value and where it stood), for where a surface entered crosses.
+	float EnterSigned = 1.0;
+	float EnterT = -1.0e30;
 	[loop]
 	for (int i = 0; i < MaxSamples && DCM_Running(M); ++i)
 	{
@@ -858,6 +865,16 @@ float4 DSkyR_Realistic(float3 V, int2 Ray, float SceneT, out float SurfaceDepth)
 		Fd.Density = C.Volume;
 		Fd.Distance = DSkyR_Distance(C, T, P, SkipJitter, CameraWorld.xy + V.xy * T);
 		float Dt = DCM_Advance(M, Fd, P);
+		// (Entering a cloud from the clear sample a step before: only the part of the step past where its surface crosses
+		// counts, the crossing found between the two samples' shapes. A whole step taken at once, the long steps a ray
+		// under a deck walks made the opacity jump by a step's worth wherever the surface fell between two samples: a
+		// cloud's side seen aslant came out in terraces, which the jitter and the history wove into a waffle.)
+		if (Dt > 0.0 && C.Volume > 0.0 && EnterSigned < 0.0 && T - EnterT < 1.5 * P.FineStep)
+		{
+			Dt *= saturate(Fd.Signed / max(Fd.Signed - EnterSigned, 1.0e-4) + 0.5);
+		}
+		EnterSigned = Fd.Signed;
+		EnterT = T;
 		if (Dt > 0.0 && C.Volume > 0.0)
 		{
 			float3 At = V * T;
