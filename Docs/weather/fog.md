@@ -86,19 +86,25 @@ low sun and its depths go grey; inside it the sun is a dim disc.
 The engine's unit cube is drawn over the box, its back faces only with the depth test off (as the cloud volumes are),
 so the fog shows from outside and from in it, and the scene cuts the march where its depth says; it draws under the
 other translucency (rain, snow). No limit on how many: each is one translucent draw over the part of the screen its box
-covers, the box kept round the fog there is. A ray takes `DreamWeather.Fog.Samples` fine steps (never longer than an
-optical depth of 1.5 in the densest fog; clear air above the fog is skipped; the noise read at a level of detail to the
-step); `DreamWeather.Fog.Volumetric 0` draws the local fog volumes instead. The fog quality level (`sg.ShadowQuality`, or
-`r.DreamWorld.Quality`) sets both: low the local fog volumes, then 16, 24, 32 (epic) and 64 samples. An actor's
+covers, the box kept round the fog there is. A ray takes `DreamWeather.Fog.Samples` fine steps (none longer than an
+optical depth of 1.5 in the fog it is in -- the densest fog's at first, then the last sample's, growing at most twice a
+step, so through the thin mist it strides four times as far as through the pooled fog; clear air above the fog is
+skipped; it stops once 2 % of what lies behind shows through; the noise read at a level of detail to the step; the
+clouds' shadow read at the ray's two ends and between along it); `DreamWeather.Fog.Volumetric 0` draws the local fog
+volumes instead. The fog quality level (`sg.ShadowQuality`, or `r.DreamWorld.Quality`) sets both: low the local fog
+volumes, then 16, 18, 32 (epic) and 64 samples. An actor's
 *Density* (and *Mist Density*) times 0.04 is the extinction per metre (1: some 75 m of sight inside it).
 `DreamWeather.Fog.Debug 1` paints the map under what each ray meets (ground in 2 m bands, hollow, ground there), `2` the
-fog's opacity alone.
+fog's opacity alone, `3` how many steps each ray took (green few .. red the most it may take, twice the samples and 8).
 
 What it costs (1400 x 788 internal, the showcase's morning mist with the camera in it, so every pixel marches): 0.41,
 0.53, 0.68 and 0.94 ms at 16, 24, 32 and 48 samples; the valley fog seen from the set 0.11 ms; the local fog volumes
 0.06 ms. `Measure-ShowcaseGpu.ps1` times the fogs by their own draws (2026-11-29, medium / high / epic): the ground fog
 0.37 / 0.53 / 0.68 ms in the morning mist, 0.40 / 0.51 / 0.58 ms looking into the fog bank in the pond's dip, 0.25 /
-0.30 / 0.31 ms in the freezing fog; the wind fog's pass 0.10 -- 0.13 ms at every level.
+0.30 / 0.31 ms in the freezing fog; the wind fog's pass 0.10 -- 0.13 ms at every level. Since (2026-11-30: the steps by
+the fog they are in, the clouds' shadow at the ray's ends, 18 samples at high, the picture the same at the three views):
+high 0.39 ms in the morning mist, 0.40 ms over the pond's fog bank, 0.24 ms in the freezing fog (thinner since);
+epic 0.63 ms in the morning mist.
 
 ## Lamps and headlights in a fog
 
