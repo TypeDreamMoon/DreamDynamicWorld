@@ -171,6 +171,18 @@ public:
 	float GetLensSunReach() const { return LensSunReach; }
 
 	/**
+	 * How misted the camera's lens is, 0..1: carried from the cold into warm air, the cold lens fogs up, and clears as it
+	 * takes the air's temperature (the style's LensFog; none while the weather is not running; at once clear in cinematic
+	 * updates and on clock jumps). Kept whether or not the mist is drawn.
+	 */
+	UFUNCTION(BlueprintPure, Category = "Dream Sky")
+	float GetLensFog() const { return LensFog; }
+
+	/** The camera's lens's own temperature (degrees C), following the air round it over the style's LensFog.WarmSeconds. */
+	UFUNCTION(BlueprintPure, Category = "Dream Sky")
+	float GetLensTemperature() const { return LensTemperature; }
+
+	/**
 	 * How strongly hot air shimmers near the horizon, 0..1: the hotter (the style's HeatHaze), the higher the sun, the
 	 * clearer and drier the air, the stiller the wind. Kept whether or not the shimmer is drawn.
 	 */
@@ -307,6 +319,8 @@ private:
 	void UpdateScreen(const UDreamWorldSubsystem& Clock, const UDreamSkyStyle& Style, float DeltaTime, bool bAtOnce);
 	/** LensSunReach: the traces from the view toward the sun, while the lens leak or dirt is drawn. */
 	void UpdateLensSunReach(const UDreamWorldSubsystem& Clock, const UDreamSkyStyle& Style, float DeltaTime, bool bAtOnce);
+	/** LensTemperature and LensFog: the lens following the air round it, the mist over the difference. */
+	void UpdateLensFog(const UDreamWorldSubsystem& Clock, const UDreamSkyStyle& Style, float DeltaTime, bool bAtOnce);
 	void ApplyEclipses(FDreamSkyLighting& Lighting, FDreamSkyLook& InOutLook, const UDreamSkyStyle& Style, const FDreamCelestialState& Celestial) const;
 	/** The modifiers' post processes on the sky actor, weighted by their alpha (made and dropped as they come and go). */
 	void UpdateModifierPostProcess(ADreamSky* Sky);
@@ -331,6 +345,9 @@ private:
 	float ScreenWetness = 0.0f;
 	float ScreenFrost = 0.0f;
 	float LensSunReach = 1.0f;
+	float LensFog = 0.0f;
+	float LensTemperature = 20.0f;
+	bool bLensTemperatureSet = false;
 	float HeatHaze = 0.0f;
 	float Mirage = 0.0f;
 	/** The rain in the air, 0..1: as it falls, lingering once it stops. */

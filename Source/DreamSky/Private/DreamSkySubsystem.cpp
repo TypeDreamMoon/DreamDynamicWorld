@@ -287,6 +287,7 @@ void UDreamSkySubsystem::Update(UDreamWorldSubsystem& Clock, float DeltaTime)
 	ApplyEclipses(Applied, Look, *Style, Celestial);
 	UpdateScreen(Clock, *Style, DeltaTime, bJumped || Clock.IsCinematicMode());
 	UpdateLensSunReach(Clock, *Style, DeltaTime, bJumped || Clock.IsCinematicMode());
+	UpdateLensFog(Clock, *Style, DeltaTime, bJumped || Clock.IsCinematicMode());
 	UpdateModifierPostProcess(Sky);
 
 	// A lightning flash goes on top, so it is as sudden as it should be.
@@ -444,6 +445,28 @@ void UDreamSkySubsystem::UpdateLensSunReach(const UDreamWorldSubsystem& Clock, c
 	const float Seconds = FMath::Max(L.ShadeSeconds, 0.0f);
 	LensSunReach = (bAtOnce || Seconds <= 0.0f) ? Target
 		: FMath::Lerp(LensSunReach, Target, 1.0f - FMath::Exp(-FMath::Max(DeltaTime, 0.0f) / FMath::Max(Seconds, 0.001f)));
+}
+
+void UDreamSkySubsystem::UpdateLensFog(const UDreamWorldSubsystem& Clock, const UDreamSkyStyle& Style, float DeltaTime, bool bAtOnce)
+{
+	const FDreamSkyLensFog& F = Style.LensFog;
+	const FDreamWorldEnvironment& Env = Clock.GetEnvironment();
+	const FDreamViewOcclusion& Occlusion = Clock.GetViewOcclusion();
+	// (With no weather there is no air to tell: the lens is as warm as a room and clear.)
+	const float Air = Env.bActive ? F.AirAtLens(Env.Temperature, Occlusion.bValid ? Occlusion.Interior : 0.0f) : F.IndoorTemperature;
+	if (!Env.bActive || bAtOnce || !bLensTemperatureSet)
+	{
+		// (A cinematic frame or a jump of the clock: the lens has long taken the air's temperature.)
+		LensTemperature = Air;
+		LensFog = 0.0f;
+		bLensTemperatureSet = Env.bActive;
+		return;
+	}
+	const float Step = FMath::Max(DeltaTime, 0.0f);
+	LensTemperature = FMath::Lerp(LensTemperature, Air, 1.0f - FMath::Exp(-Step / FMath::Max(F.WarmSeconds, 1.0f)));
+	const float Target = F.MistFor(Air - LensTemperature);
+	// (It forms over FormSeconds, and goes as the lens warms.)
+	LensFog = Target > LensFog ? FMath::Lerp(LensFog, Target, 1.0f - FMath::Exp(-Step / FMath::Max(F.FormSeconds, 0.01f))) : Target;
 }
 
 float UDreamSkySubsystem::GetLightShaftStrength() const
