@@ -121,6 +121,24 @@ DreamSky.LightPillars 0
 wait 3
 shot LENS_Pillars_FreezingFog_Off
 DreamSky.LightPillars -1
+DreamSky.LensFog 1
+DreamWeather.Set WP_Snow 0
+time 12
+settle 20
+move 2120 700 165
+aim -6 0
+wait 90
+move 2680 850 160
+aim -6 -140
+wait 45
+shot LENS_Fog_Inside_01s
+wait 300
+shot LENS_Fog_Inside_10s
+wait 600
+shot LENS_Fog_Inside_30s
+wait 900
+shot LENS_Fog_Inside_60s
+DreamSky.LensFog -1
 DreamSky.LensFlare.Preset -1
 DreamSky.LensLeak -1
 DreamSky.LensDirt -1
