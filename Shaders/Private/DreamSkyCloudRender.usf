@@ -836,13 +836,20 @@ float4 DSkyR_Realistic(float3 V, int2 Ray, float SceneT, out float SurfaceDepth)
 	PP.Softness = LP_ToneSoftness;
 #endif
 
-	float Jitter = MarchDebug == 2u ? 0.5 : DCM_InterleavedGradientNoise(float2(Ray), View.StateFrameIndex);
+	// (The fine samples' offset within a step: the interleaved gradient noise across the screen, turned on by the golden ratio
+	// each frame, so each pixel's offsets over a few frames spread evenly over the step and the history averages a surface
+	// falling between two samples into its true depth. The noise shifted across the screen each frame instead, a pixel's
+	// offsets bunched, and a cloud's side seen aslant in long steps kept a woven waffle of its terraces.)
+	float Jitter = MarchDebug == 2u ? 0.5 : frac(DCM_InterleavedGradientNoise(float2(Ray), 0) + 0.618034 * float(View.StateFrameIndex % 97u));
 	float SkipJitter = frac(Jitter + 0.618034 * float(View.StateFrameIndex % 97u) + 0.5);
 	FDCloudMarchParams P0 = DSkyR_Params(V, T0, T1, MaxSamples, Jitter, F, false);
 	FDCloudMarch M = DCM_Begin(T0, T1, P0);
 	FDCloudAnchor Anchor = (FDCloudAnchor)0;
 	// How much of the cover the funnels make (they are seen through the height fog only, not the clouds' air veil).
 	float FunnelCover = 0.0;
+	// The sample before (its shape's signed value and where it stood), for where a surface entered crosses.
+	float EnterSigned = 1.0;
+	float EnterT = -1.0e30;
 	[loop]
 	for (int i = 0; i < MaxSamples && DCM_Running(M); ++i)
 	{
@@ -858,6 +865,16 @@ float4 DSkyR_Realistic(float3 V, int2 Ray, float SceneT, out float SurfaceDepth)
 		Fd.Density = C.Volume;
 		Fd.Distance = DSkyR_Distance(C, T, P, SkipJitter, CameraWorld.xy + V.xy * T);
 		float Dt = DCM_Advance(M, Fd, P);
+		// (Entering a cloud from the clear sample a step before: only the part of the step past where its surface crosses
+		// counts, the crossing found between the two samples' shapes. A whole step taken at once, the long steps a ray
+		// under a deck walks made the opacity jump by a step's worth wherever the surface fell between two samples: a
+		// cloud's side seen aslant came out in terraces, which the jitter and the history wove into a waffle.)
+		if (Dt > 0.0 && C.Volume > 0.0 && EnterSigned < 0.0 && T - EnterT < 1.5 * P.FineStep)
+		{
+			Dt *= saturate(Fd.Signed / max(Fd.Signed - EnterSigned, 1.0e-4) + 0.5);
+		}
+		EnterSigned = Fd.Signed;
+		EnterT = T;
 		if (Dt > 0.0 && C.Volume > 0.0)
 		{
 			float3 At = V * T;
@@ -906,6 +923,7 @@ float4 DSkyR_Realistic(float3 V, int2 Ray, float SceneT, out float SurfaceDepth)
 			// eroded surface) -- not by the optical depth on the way: through a low sun's long path in a cloud that came out
 			// all shade, and a sunset's clouds went the lavender of their shade where the engine's were lit orange.
 			float Depth = 0.0;
+			float Ahead = C.Column;
 			[unroll]
 			for (int k = 0; k < 3; ++k)
 			{
@@ -914,6 +932,7 @@ float4 DSkyR_Realistic(float3 V, int2 Ray, float SceneT, out float SurfaceDepth)
 				FDSkyCloudSample Tap = DSky_CloudAt(At + LightDir * Reach, F, true, C.Anchor, P_MapParams, WeatherMap,
 					WeatherMapSampler, CloudNoise, CloudNoiseSampler, 0.0);
 				Depth += saturate((Tap.Form - 0.15) * 4.0) * saturate(Tap.Signed * 2.0 + 1.0) * Weight;
+				Ahead = k == 1 ? Tap.Column : Ahead;
 			}
 			// The billows: the full shape some 60 m on (a turret's own sunlit side).
 			FDSkyCloudSample Billow = DSky_CloudAt(At + LightDir * 6000.0, F, true, C.Anchor, P_MapParams, WeatherMap,
@@ -960,6 +979,15 @@ float4 DSkyR_Realistic(float3 V, int2 Ray, float SceneT, out float SurfaceDepth)
 			// little darker (in its own shade, seeing little of the sky), the earth's shadow. (The core bands it at the
 			// look's thresholds.)
 			float Key = (1.0 - Depth) * lerp(1.0, Turret, LP_BillowShade) * lerp(PA1.x, 1.0, saturate(C.Height * 2.0)) * EarthLit;
+			// A deck's top seen from above: every tap toward the light leaves the cloud there, and by the key alone the whole top
+			// took one flat tone. Its swells (the deck's top rises with its thickness) take the light by their slope toward
+			// it instead: the deck's thickness 600 m on toward the light (the middle tap's) against its own here, three
+			// quarters of the difference the top's (the base sinks a little where the top swells).
+			float TopW = C.Deck * smoothstep(0.6, 0.9, C.Height) * PA3.w;
+			float Rise = 0.75 * (Ahead - C.Column) / 60000.0;
+			float Across = sqrt(max(1.0 - LightDir.z * LightDir.z, 0.0));
+			float Facing = saturate((LightDir.z - Rise) * rsqrt(1.0 + DSky_Square(Rise / max(Across, 0.1))));
+			Key *= lerp(1.0, saturate(Facing / max(LightDir.z, 0.35)), TopW);
 			float3 Shade = PaintShade * lerp(LookParameters[17].x, 1.0, saturate(C.Height));
 			float3 Lit = PaintLit + Halo * P_Extra.y * saturate(Key);
 			float3 Half = lerp(Shade, Lit, LookParameters[16].w) * LookParameters[16].rgb;
@@ -967,7 +995,10 @@ float4 DSkyR_Realistic(float3 V, int2 Ray, float SceneT, out float SurfaceDepth)
 				Shade, Half, Lit, PP);
 			// An overcast deck is painted soft: no bands, the gradient from its thick shade to the half tone where it thins.
 			float Through = exp(-C.Column / PA1.w) * (1.0 - PA2.x * C.Dark);
-			Paint = lerp(Paint, lerp(Shade, Half, smoothstep(PA2.y, PA2.z, max(Key, Through))), C.Deck);
+			float3 Soft = lerp(Shade, Half, smoothstep(PA2.y, PA2.z, max(Key, Through)));
+			// (Its top from the half tone up to the lit one, as soft.)
+			Soft = lerp(Soft, lerp(Half, Lit, smoothstep(0.35, 0.95, Key)), TopW * smoothstep(0.3, 0.6, Key));
+			Paint = lerp(Paint, Soft, C.Deck);
 			// Storm clouds are dark below, their lit tops much less so.
 			float Storm = P_CloudLayer.z * C.Dark;
 			Paint *= saturate(1.0 - Storm * lerp(PA2.w, 1.0, 1.0 - Key) * lerp(1.0, PA3.x, saturate(C.Height)));

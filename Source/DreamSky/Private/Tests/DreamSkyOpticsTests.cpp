@@ -322,7 +322,7 @@ bool FDreamSkyGreenFlashTest::RunTest(const FString& Parameters)
 	// The style's rules: the last second or so before the upper edge is down (or the first after it shows), whatever
 	// pace the sun keeps; clean air.
 	const FDreamSkyGreenFlash Rules;
-	TestTrue(TEXT("on by default: the air's own light"), Rules.bEnabled);
+	TestFalse(TEXT("off by default: a project turns it on"), Rules.bEnabled);
 	TestNearlyEqual(TEXT("a fifth of a second before it is gone"), Rules.Envelope(0.002f, -0.01f), 1.0f, 1e-4f);
 	TestNearlyEqual(TEXT("as the first sliver shows"), Rules.Envelope(0.002f, 0.01f), 1.0f, 1e-4f);
 	TestEqual(TEXT("five seconds before, not yet"), Rules.Envelope(0.05f, -0.01f), 0.0f);
@@ -337,7 +337,7 @@ bool FDreamSkyGreenFlashTest::RunTest(const FString& Parameters)
 
 	// A world: a winter sunset over the sea, the clock running sixty times as fast. The flash comes once, as the sun's
 	// last sliver goes, for about the style's seconds; the dome is told; and not over hills.
-	auto Sunset = [](bool bSea, float& Peak, float& SecondsShown, float& DomePeak)
+	auto Sunset = [](bool bSea, bool bOn, float& Peak, float& SecondsShown, float& DomePeak)
 	{
 		Peak = 0.0f;
 		SecondsShown = 0.0f;
@@ -348,6 +348,11 @@ bool FDreamSkyGreenFlashTest::RunTest(const FString& Parameters)
 			return false;
 		}
 		W.Sky->bSeaHorizon = bSea;
+		// (The live style is the shared default: its switch put back after.)
+		FDreamSkyGreenFlash& Live = W.Sky->GetEffectiveStyle()->GreenFlash;
+		const bool bWas = Live.bEnabled;
+		ON_SCOPE_EXIT { Live.bEnabled = bWas; };
+		Live.bEnabled = bOn;
 		FDreamWorldEnvironment Env;
 		Env.bActive = true;
 		Env.CloudCoverage = 0.1f;
@@ -364,15 +369,19 @@ bool FDreamSkyGreenFlashTest::RunTest(const FString& Parameters)
 		return W.Clock->GetCelestial().SunElevation < -1.0f;
 	};
 	float Peak, Shown, Dome;
-	if (!TestTrue(TEXT("the sun set within the run"), Sunset(true, Peak, Shown, Dome)))
+	if (!TestTrue(TEXT("the sun set within the run"), Sunset(true, true, Peak, Shown, Dome)))
 	{
 		return false;
 	}
 	TestTrue(FString::Printf(TEXT("a flash as the sun went over the sea (%.2f)"), Peak), Peak > 0.9f);
 	TestTrue(FString::Printf(TEXT("for about a second (%.2f s)"), Shown), Shown > 0.3f && Shown < 1.5f);
 	TestTrue(TEXT("the dome is told"), Dome > 0.0f);
-	Sunset(false, Peak, Shown, Dome);
+	Sunset(false, true, Peak, Shown, Dome);
 	TestEqual(TEXT("not over hills"), Peak, 0.0f);
+	TestEqual(TEXT("nor drawn"), Dome, 0.0f);
+	// (Off by default: none over the sea either, until a project turns it on.)
+	Sunset(true, false, Peak, Shown, Dome);
+	TestEqual(TEXT("the style's default: none over the sea"), Peak, 0.0f);
 	TestEqual(TEXT("nor drawn"), Dome, 0.0f);
 	return true;
 }
@@ -543,6 +552,32 @@ bool FDreamSkyAnticrepuscularTest::RunTest(const FString& Parameters)
 		Sum += FDreamSkyLightShafts::ShaftPhase(Cos, -Shafts.BackAnisotropy) * 2.0f * PI * (2.0f / 2000.0f);
 	}
 	TestNearlyEqual(TEXT("the back lobe is a phase function"), Sum, 1.0f, 0.01f);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyPaintedSkySlotTest, "DreamSky.Optics.PaintedSkySlot", DreamSky::OpticsTests::Flags)
+bool FDreamSkyPaintedSkySlotTest::RunTest(const FString& Parameters)
+{
+	// The reserved slot: empty by default (the style's own sky), and what the dome is to read once a painting is set.
+	const UDreamSkyStyle* Default = GetDefault<UDreamSkyStyle>();
+	TestFalse(TEXT("no painting by default"), Default->PaintedSky.IsSet());
+	FVector4f Flow;
+	TestEqual(TEXT("so it takes none of the sky"), Default->PaintedSky.DomeParameters(Flow).X, 0.0f);
+
+	FDreamSkyPaintedSky Painted;
+	Painted.Panorama = TSoftObjectPtr<UTexture2D>(FSoftObjectPath(TEXT("/Engine/EngineResources/DefaultTexture.DefaultTexture")));
+	Painted.Coverage = 0.75f;
+	Painted.Yaw = 190.0f;
+	Painted.FlowStrength = 1.0f;
+	Painted.FlowScale = 30.0f;
+	TestTrue(TEXT("a painting set"), Painted.IsSet());
+	const FVector4f Dome = Painted.DomeParameters(Flow);
+	TestNearlyEqual(TEXT("as much of the sky as it says"), Dome.X, 0.75f, 1e-6f);
+	TestNearlyEqual(TEXT("its turn unwound"), Dome.Z, FMath::DegreesToRadians(-170.0f), 1e-5f);
+	TestNearlyEqual(TEXT("the flow's push in radians"), Dome.W, FMath::DegreesToRadians(1.0f), 1e-6f);
+	TestNearlyEqual(TEXT("its swirls' size in radians"), Flow.Y, FMath::DegreesToRadians(30.0f), 1e-6f);
+	Painted.Coverage = 0.0f;
+	TestFalse(TEXT("no coverage: not set"), Painted.IsSet());
 	return true;
 }
 

@@ -169,6 +169,11 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Water|Caustics", meta = (ClampMin = "1", Units = "cm"))
 	float CausticFadeDepth = 250.0f;
 
+	/** How far the caustics split into colour: the spread between red's and blue's refractive index (water some 0.005; a
+	 *  little more shows a faint warm and cool edge on each line, wider the deeper the water; 0 none). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Water|Caustics", meta = (ClampMin = "0", UIMax = "0.2"))
+	float CausticDispersion = 0.03f;
+
 	/** The caustics' decal (when bCaustics), and its material. */
 	UDecalComponent* GetCausticsDecal() const { return CausticsDecal; }
 	UMaterialInstanceDynamic* GetCausticsMaterial() const { return CausticsMaterial; }

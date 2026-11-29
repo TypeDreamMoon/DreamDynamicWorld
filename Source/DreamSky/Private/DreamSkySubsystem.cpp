@@ -52,7 +52,7 @@ static TAutoConsoleVariable<float> CVarDreamSkyHorizonRefraction(
 
 static TAutoConsoleVariable<float> CVarDreamSkyGreenFlash(
 	TEXT("DreamSky.GreenFlash"), -1.0f,
-	TEXT("The green flash at this strength (0..1) whatever the horizon, the air and the clock say -- also on a stopped clock, while the sun's upper edge is")
+	TEXT("The green flash at this strength (0..1) whatever the style's switch, the horizon, the air and the clock say -- also on a stopped clock, while the sun's upper edge is")
 	TEXT(" within a third of a degree over the horizon (0 = none); -1 = as the sky's bSeaHorizon and the style's GreenFlash say."),
 	ECVF_Default);
 
@@ -362,24 +362,30 @@ void UDreamSkySubsystem::UpdateScreen(const UDreamWorldSubsystem& Clock, const U
 	const float Cover = Env.bActive ? Env.CloudCoverage : Look.CloudCoverage;
 	GloryOnClouds = FMath::SmoothStep(FMath::Min(Gl.CloudCoverFrom, Gl.CloudCoverFull - 0.01f), Gl.CloudCoverFull, Cover) * OverBase * LightUp;
 
-	// The green flash: the sun's upper edge as drawn (lifted and squashed by the air) over the horizon, and how fast it
-	// moves -- a second or so before it is gone, or after it shows, whatever pace the clock keeps. (A jump of the clock
-	// or a cinematic frame gives no pace: none then.)
+	// The green flash: the sun's disk as it is last seen (or first) -- its upper edge, as drawn (lifted and squashed by
+	// the air), going under the horizon, or, in a style whose disk fades as it sets, its colour going -- whichever comes
+	// first: a second or so before, or after it shows, whatever pace the clock keeps. (A jump of the clock or a cinematic
+	// frame gives no pace: none then.)
 	{
 		const FDreamSkyGreenFlash& G = Style.GreenFlash;
 		const float SunElevation = Clock.GetCelestial().SunElevation;
 		const FVector2f Air = DreamSky::Subsystem::DiskAir(Style, SunElevation);
 		const float Edge = SunElevation + Air.X + Style.SunDiskSize * FMath::Max(Look.SunDiskScale, 0.05f) * Air.Y;
-		const float Rate = !bAtOnce && bHasSunEdge && Step > 0.0f ? (Edge - LastSunEdge) / Step : 0.0f;
+		const float Shown = Style.SunDiskColor.GetLinearColorValue(SunElevation).GetLuminance();
+		const bool bPace = !bAtOnce && bHasSunEdge && Step > 0.0f;
+		const float Rate = bPace ? (Edge - LastSunEdge) / Step : 0.0f;
+		const float ShownRate = bPace ? (Shown - LastSunShown) / Step : 0.0f;
 		LastSunEdge = Edge;
+		LastSunShown = Shown;
 		bHasSunEdge = true;
+		const float Flash = Edge > 0.0f && Shown > 0.0f ? FMath::Max(G.Envelope(Edge, Rate), G.Envelope(Shown, ShownRate)) : 0.0f;
 		const ADreamSky* SkyActor = GetSky();
 		const float Clean = Env.bActive ? G.CleanAir(Env.Fog, Env.Dust, Look.Haze.A, Env.CloudCoverage) : G.CleanAir(0.0f, 0.0f, Look.Haze.A, Look.CloudCoverage);
-		GreenFlash = G.bEnabled && SkyActor && SkyActor->bSeaHorizon ? G.Envelope(Edge, Rate) * Clean : 0.0f;
+		GreenFlash = G.bEnabled && SkyActor && SkyActor->bSeaHorizon ? Flash * Clean : 0.0f;
 		const float Forced = CVarDreamSkyGreenFlash.GetValueOnGameThread();
 		if (Forced >= 0.0f)
 		{
-			GreenFlash = FMath::Clamp(Forced, 0.0f, 1.0f) * FMath::Max(G.Envelope(Edge, Rate), Edge > 0.0f && Edge < 0.3f ? 1.0f : 0.0f);
+			GreenFlash = FMath::Clamp(Forced, 0.0f, 1.0f) * FMath::Max(Flash, Edge > 0.0f && Edge < 0.3f ? 1.0f : 0.0f);
 		}
 	}
 
@@ -869,11 +875,17 @@ void UDreamSkySubsystem::WriteParameters(UDreamWorldSubsystem& Clock, const UDre
 		const FVector2f MoonAir = DreamSky::Subsystem::DiskAir(Style, Clock.GetCelestial().MoonElevation);
 		Clock.SetVectorParameter(MPC_DiskRefraction, FLinearColor(SunAir.X, SunAir.Y, MoonAir.X, MoonAir.Y));
 	}
-	// The green flash on the sun's last (or first) sliver: the tint, as far as it shows; how far down from the edge.
+	// The green flash on the sun's last (or first) sliver: its green and the disk's red-orange under it, both as bright as the
+	// disk on the horizon and as far as the flash shows; how far down the showing part, how strongly.
 	{
 		const FDreamSkyGreenFlash& G = Style.GreenFlash;
-		const FLinearColor Tint = G.Tint * (FMath::Clamp(G.Intensity, 0.0f, 1.0f) * GreenFlash / FMath::Max3(G.Tint.R, G.Tint.G, FMath::Max(G.Tint.B, 1.0e-3f)));
-		Clock.SetVectorParameter(MPC_GreenFlash, FLinearColor(Tint.R, Tint.G, Tint.B, FMath::Max(G.Band, 0.05f)));
+		// (By the disk on the horizon -- by the time of the flash a style may have faded its disk away --, dimmer, its limb.)
+		const float Dim = FMath::Clamp(G.Brightness, 0.01f, 1.0f);
+		const float Bright = Dim * Style.SunDiskColor.GetLinearColorValue(0.0f).GetLuminance() / FMath::Max(G.Tint.GetLuminance(), 1.0e-3f);
+		const FLinearColor Tint = G.Tint * (GreenFlash * Bright);
+		const FLinearColor Base = Style.SunDiskColor.GetLinearColorValue(0.0f) * (Dim * GreenFlash);
+		Clock.SetVectorParameter(MPC_GreenFlash, FLinearColor(Tint.R, Tint.G, Tint.B, FMath::Clamp(G.Band, 0.05f, 1.0f)));
+		Clock.SetVectorParameter(MPC_GreenFlashBase, FLinearColor(Base.R, Base.G, Base.B, FMath::Clamp(G.Intensity, 0.0f, 1.0f)));
 	}
 	Clock.SetVectorParameter(MPC_MoonLook, FLinearColor(FMath::Max(Style.MoonTerminatorSoftness, 0.002f), FMath::Max(Style.MoonEarthshine, 0.0f),
 		FMath::Clamp(Style.MoonMaria, 0.0f, 1.0f), FMath::Clamp(Style.MoonFace, 0.0f, 1.0f)));

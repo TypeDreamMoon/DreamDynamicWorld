@@ -382,6 +382,13 @@ float FDreamSkyGreenFlash::Envelope(float UpperEdge, float Rate) const
 	return 1.0f - FMath::SmoothStep(0.35f * Span, Span, Time);
 }
 
+FVector4f FDreamSkyPaintedSky::DomeParameters(FVector4f& OutFlow) const
+{
+	OutFlow = FVector4f(FMath::Max(FlowSpeed, 0.0f), FMath::DegreesToRadians(FMath::Max(FlowScale, 1.0f)), 0.0f, 0.0f);
+	return FVector4f(IsSet() ? FMath::Clamp(Coverage, 0.0f, 1.0f) : 0.0f, FMath::Clamp(HorizonRow, 0.3f, 1.0f),
+		FMath::DegreesToRadians(FMath::UnwindDegrees(Yaw)), FMath::DegreesToRadians(FMath::Max(FlowStrength, 0.0f)));
+}
+
 float FDreamSkyLightShafts::ShaftPhase(float CosTheta, float G)
 {
 	const float G2 = G * G;
@@ -764,6 +771,7 @@ FDreamSkyPaintedClouds FDreamSkyPaintedClouds::Lerp(const FDreamSkyPaintedClouds
 	Out.StormTopDarkening = FMath::Lerp(A.StormTopDarkening, B.StormTopDarkening, Alpha);
 	Out.FloorAtTop = FMath::Lerp(A.FloorAtTop, B.FloorAtTop, Alpha);
 	Out.FloorInStorm = FMath::Lerp(A.FloorInStorm, B.FloorInStorm, Alpha);
+	Out.DeckTopRelief = FMath::Lerp(A.DeckTopRelief, B.DeckTopRelief, Alpha);
 	Out.LitTint = FMath::Lerp(A.LitTint, B.LitTint, Alpha);
 	Out.ShadeTint = FMath::Lerp(A.ShadeTint, B.ShadeTint, Alpha);
 	Out.HalfToneTint = FMath::Lerp(A.HalfToneTint, B.HalfToneTint, Alpha);

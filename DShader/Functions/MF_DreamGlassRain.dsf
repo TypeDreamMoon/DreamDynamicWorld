@@ -70,12 +70,12 @@ Function float DreamGlassRain_Snow(in float3 LocalPos, in float3 LocalNormal, in
 	return DSM_GlassSnow(Snow, Up, Swept, Vehicle > 0.5f ? Wipers.z : 0.0f);
 }
 
-Function float3 DreamGlassRain_Through(in float3 Emissive, in float Opacity, in float2 ViewportUV, in float3 Behind, in float3 Bend, in float Ior, in float Spread, in float Depth, in float3 Right, in float3 Up, in float2 Proj, in float Distance, in float Count, in float Bands, in float Step)
+Function float3 DreamGlassRain_Through(in float3 Emissive, in float Opacity, in float2 ViewportUV, in float3 Behind, in float3 Bend, in float Ior, in float Spread, in float Depth, in float3 Right, in float3 Up, in float2 Proj, in float Distance, in float BackDepth, in float Count, in float Bands, in float Step)
 {
 	// The drops seen through as lenses (a thin lens turns light by its slope times n - 1, each sample of the spectrum by
 	// its own n; DSM_ThroughSpectral), and the pane drawn whole over that view: its emissive (DSF_ThroughEmissive).
 	#include "/Plugin/DreamDynamicWorld/Private/DreamSurfaceMaterial.ush"
-	float3 Seen = DSM_ThroughSpectral(ViewportUV, Behind, float3(0.0f, 0.0f, 1.0f), float3(0.0f, 0.0f, 1.0f), Bend, 1.0f, Ior, Spread, Depth, Right, Up, Proj, Distance, Count, Bands, Step);
+	float3 Seen = DSM_ThroughSpectral(ViewportUV, Behind, float3(0.0f, 0.0f, 1.0f), float3(0.0f, 0.0f, 1.0f), Bend, 1.0f, Ior, Spread, Depth, Right, Up, Proj, Distance, BackDepth, Count, Bands, Step);
 	return DSF_ThroughEmissive(Emissive, Seen, Opacity);
 }
 
@@ -160,7 +160,7 @@ ShaderFunction(Name="Surface/MaterialFunctions/MF_DreamGlassRain", Root="Plugin.
 		float3 DropBend = BendWS * (1.0 - Snow);
 		// The scene straight behind (this node also binds the scene colour the drops' samples read).
 		float4 Behind = UE.Expression(Class = "SceneColor", InputMode = OffsetFraction, Input = float2(0.0, 0.0));
-		float3 Through = DreamGlassRain_Through(Attributes.EmissiveColor, Result.Opacity, UE.ScreenPosition().ViewportUV, Behind.rgb, DropBend, DropIor, DropDispersion, DropRefraction, ViewRight, ViewUp, Proj, Distance, Optics.x, GlassToonBands, GlassToonStep);
+		float3 Through = DreamGlassRain_Through(Attributes.EmissiveColor, Result.Opacity, UE.ScreenPosition().ViewportUV, Behind.rgb, DropBend, DropIor, DropDispersion, DropRefraction, ViewRight, ViewUp, Proj, Distance, UE.SceneDepth(), Optics.x, GlassToonBands, GlassToonStep);
 		// The pane then drawn whole over that view (DSF_ThroughEmissive): its colour and specular scaled by its opacity, the
 		// view in its emissive. w: 1 with the switch on.
 		float4 Seen = UE.StaticSwitchParameter(Name = "Glass Dispersion", True = float4(Through, 1.0), False = float4(Attributes.EmissiveColor, 0.0), Default = false, Group = "DreamSurface");

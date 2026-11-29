@@ -364,7 +364,7 @@ float3 DSM_CrystalFacet(float3 WorldPos, float3 Normal, float Cell, float Tilt, 
 // size (cm), each crystal with two facets of its own (DSM_CrystalFacet); Sharp = how tight its beam is
 // (DSF_CrystalFire). ToEye = from the point to the eye (unit); SunDir = DDW_SunDir (direction, w the sun's height / 90
 // degrees); LookFire = (green's index, the spread between red's and blue's, -, -).
-float4 DSM_CrystalFire(float3 WorldPos, float3 Normal, float3 ToEye, float4 SunDir, float4 LookFire, float Cell, float Sharp)
+float4 DSM_CrystalFire(float3 WorldPos, float3 Normal, float3 ToEye, float4 SunDir, float4 LookFire, float Cell, float Sharp, float Sparse)
 {
 	float Up = smoothstep(-0.01f, 0.05f, SunDir.w);
 	[branch] if (LookFire.y <= 0.0f || Up <= 0.0f)
@@ -376,7 +376,17 @@ float4 DSM_CrystalFire(float3 WorldPos, float3 Normal, float3 ToEye, float4 SunD
 	float3 Exit = DSM_CrystalFacet(WorldPos, N, Cell, 0.6f, 57.3f);
 	float3 Weights = DSF_CrystalFire(normalize(SunDir.xyz), normalize(ToEye), Entry, Exit, N, DSF_DispersionIors(LookFire.x, LookFire.y), Sharp);
 	float4 Tint = DSF_FireTint(Weights);
-	return float4(Tint.xyz, Tint.w * Up);
+	// Sparse > 0: only that share of the cells hold a crystal, a small round point in it (a frost's sparkles, not a
+	// mosaic of tinted cells); 0: the whole cell (the toon's glint dots, which are points already).
+	float Here = 1.0f;
+	[branch] if (Sparse > 0.0f)
+	{
+		float2 Q = DSM_FacePlane(WorldPos, N) / Cell;
+		float2 C = floor(Q);
+		float2 Centre = C + 0.25f + 0.5f * float2(DSF_Hash(C.x + 4.1f, C.y), DSF_Hash(C.x, C.y + 6.3f));
+		Here = step(DSF_Hash(C.x + 9.7f, C.y - 3.3f), Sparse) * (1.0f - smoothstep(0.15f, 0.25f, length(Q - Centre)));
+	}
+	return float4(Tint.xyz, Tint.w * Up * Here);
 }
 
 // The toon frost's glint dots in their fire's colour: the colour a dot takes (rgb, white where it takes none), in hard
@@ -385,7 +395,7 @@ float4 DSM_CrystalFire(float3 WorldPos, float3 Normal, float3 ToEye, float4 SunD
 // the tint, Bands).
 float3 DSM_ToonCrystalFire(float3 WorldPos, float3 Normal, float3 ToEye, float4 SunDir, float4 LookFire)
 {
-	float4 Fire = DSM_CrystalFire(WorldPos, Normal, ToEye, SunDir, LookFire, 5.0f, 200.0f);
+	float4 Fire = DSM_CrystalFire(WorldPos, Normal, ToEye, SunDir, LookFire, 5.0f, 200.0f, 0.0f);
 	float3 Tint = DSF_ToonTint(Fire.xyz, LookFire.w);
 	return lerp(float3(1.0f, 1.0f, 1.0f), Tint, step(0.25f, Fire.w) * saturate(LookFire.z));
 }
@@ -412,12 +422,18 @@ float3 DSM_ThroughBend(float3 Ray, float3 N, float3 Bend, float Lens, float Ior,
 // read straight behind it (the material's own SceneColor node, which also has the scene colour bound). Only where it is
 // needed: where the view is bent by less than a tenth of a pixel the pixel shows Behind and reads nothing more; where
 // the colours part by less than half a pixel it reads once, green's. Bands, Step = the toon look's hard fringe
-// (DSF_ThroughView). Ior = green's index, Spread = blue's over red's; the rest as DSM_ThroughBend and DSM_ScreenOffset.
+// (DSF_ThroughView). Ior = green's index, Spread = blue's over red's; PixelDepth = the surface's depth, BackDepth =
+// the scene's behind it (SceneDepth); the rest as DSM_ThroughBend and DSM_ScreenOffset.
 float3 DSM_ThroughSpectral(float2 ViewportUV, float3 Behind, float3 Ray, float3 N, float3 Bend, float Lens, float Ior,
-	float Spread, float Depth, float3 Right, float3 Up, float2 Proj, float Distance, float Count, float Bands, float Step)
+	float Spread, float Depth, float3 Right, float3 Up, float2 Proj, float PixelDepth, float BackDepth, float Count, float Bands, float Step)
 {
 #if SHADING_PATH_DEFERRED || MOBILE_DEFERRED_SHADING
 	float2 Pixels = View.ViewSizeAndInvSize.xy;
+	// What is seen through lies at the scene behind (BackDepth, the opaque depth there): the bent ray goes no further than
+	// it, and its offset shows on the screen at its distance, not the surface's (close to a piece, the background does not
+	// swing across the screen).
+	float Distance = max(BackDepth, PixelDepth + 1.0f);
+	Depth = min(Depth, Distance - PixelDepth);
 	float2 Middle = DSM_ScreenOffset(DSM_ThroughBend(Ray, N, Bend, Lens, Ior, Depth), Right, Up, Proj, Distance);
 	[branch] if (length(Middle * Pixels) < 0.1f)
 	{
@@ -771,9 +787,9 @@ FDreamSurfaceLook DSM_RealisticCold(FDreamSurfaceLook L, float4 Ice, float3 Worl
 	// splits off there, changing as the eye moves.
 	[branch] if (White > 0.0f && LookFire.y > 0.0f)
 	{
-		float4 Fire = DSM_CrystalFire(WorldPos, NormalWS, ToEye, SunDir, LookFire, 1.5f, 600.0f);
+		float4 Fire = DSM_CrystalFire(WorldPos, NormalWS, ToEye, SunDir, LookFire, 1.5f, 600.0f, 0.2f);
 		float Bright = max(L.Color.x, max(L.Color.y, L.Color.z));
-		L.Color = lerp(L.Color, Fire.xyz * Bright, saturate(Fire.w * LookFire.z) * White);
+		L.Color = lerp(L.Color, Fire.xyz * min(Bright * 1.5f, 1.0f), saturate(Fire.w * LookFire.z) * White);
 	}
 	return L;
 }

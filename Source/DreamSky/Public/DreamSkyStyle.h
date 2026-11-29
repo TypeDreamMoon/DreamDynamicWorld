@@ -233,7 +233,7 @@ struct DREAMSKY_API FDreamSkyLightShafts
 	 * goes back (0 every way .. toward 1 straight back).
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Light Shafts", meta = (ClampMin = "0", UIMax = "1"))
-	float Backscatter = 0.15f;
+	float Backscatter = 0.3f;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Light Shafts", meta = (ClampMin = "0", ClampMax = "0.9"))
 	float BackAnisotropy = 0.5f;
 
@@ -1010,9 +1010,62 @@ struct DREAMSKY_API FDreamSkyHalos
 	 * side of the light it reaches before it has faded.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Halos", meta = (ClampMin = "0", UIMax = "4"))
-	float CircumzenithalArc = 0.8f;
+	float CircumzenithalArc = 0.6f;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Halos", meta = (ClampMin = "5", UIMax = "90"))
 	float ArcSpread = 40.0f;
+};
+
+/**
+ * A hand-painted sky, reserved: a painted panorama the dome is to lay over its own sky, with a flow stirring the paint.
+ * Only the slot and its settings so far -- the dome does not read it yet, nor blend it with the hour or the weather
+ * (see Docs/sky/optics.md, "Painted sky"). Ground reflections need nothing of their own: the reflection captures take
+ * the dome as it is drawn.
+ */
+USTRUCT(BlueprintType)
+struct DREAMSKY_API FDreamSkyPaintedSky
+{
+	GENERATED_BODY()
+
+	/**
+	 * The painting: an equirectangular (latitude-longitude) panorama, sRGB, +X (north) at its middle column with east to
+	 * the right, the zenith along its top row and the horizon at HorizonRow; what lies under the horizon may be left
+	 * empty.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Painted Sky")
+	TSoftObjectPtr<UTexture2D> Panorama;
+
+	/** How much of the sky it is to take over, 0 the style's own sky .. 1 the painting alone. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Painted Sky", meta = (ClampMin = "0", ClampMax = "1"))
+	float Coverage = 1.0f;
+
+	/** The painting's row (0 top .. 1 bottom) the horizon runs along. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Painted Sky", meta = (ClampMin = "0.3", ClampMax = "1"))
+	float HorizonRow = 0.5f;
+
+	/** Turned about the vertical (degrees), to set where its sun or its brightest part stands. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Painted Sky", meta = (UIMin = "-180", UIMax = "180"))
+	float Yaw = 0.0f;
+
+	/** A tint over it (times its colours). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Painted Sky")
+	FLinearColor Tint = FLinearColor::White;
+
+	/** The flow stirring the paint: how far (degrees) it pushes the painting about, how fast, and how large its swirls (degrees). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Painted Sky|Flow", meta = (ClampMin = "0", UIMax = "5"))
+	float FlowStrength = 0.6f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Painted Sky|Flow", meta = (ClampMin = "0", UIMax = "4"))
+	float FlowSpeed = 0.3f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Painted Sky|Flow", meta = (ClampMin = "1", UIMax = "90"))
+	float FlowScale = 20.0f;
+
+	/** Whether there is a painting to lay over the sky (a panorama set and some coverage). */
+	bool IsSet() const { return !Panorama.IsNull() && Coverage > 0.0f; }
+
+	/**
+	 * What the dome is to read, x how much of the sky it takes (0 none), y the horizon's row, z the turn (radians), w how
+	 * far the flow pushes it (radians); and Flow: x how fast, y the swirls' size (radians), zw unused.
+	 */
+	FVector4f DomeParameters(FVector4f& OutFlow) const;
 };
 
 /**
@@ -1030,7 +1083,7 @@ struct DREAMSKY_API FDreamSkyIridescence
 
 	/** How strongly the colours show, of the cloud's own light. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Iridescence", meta = (ClampMin = "0", UIMax = "2"))
-	float Intensity = 0.5f;
+	float Intensity = 0.8f;
 
 	/** How far (degrees) from the sun the cloud shows them. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Iridescence", meta = (ClampMin = "1", UIMax = "30"))
@@ -1064,9 +1117,9 @@ struct DREAMSKY_API FDreamSkySunPillar
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sun Pillar", meta = (ClampMin = "0", UIMax = "15"))
 	float Depth = 2.5f;
 
-	/** How wide (degrees, across its middle); about the disk's. */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sun Pillar", meta = (ClampMin = "0.1", UIMax = "4"))
-	float Width = 0.7f;
+	/** How wide across its middle, of the disk as it is drawn (its diameter, however large the style draws it). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sun Pillar", meta = (ClampMin = "0.1", UIMax = "2"))
+	float Width = 0.8f;
 
 	/** The light's height (degrees) it shows below, fully below LowFull; it lingers until the light is SetsBelow under the horizon. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sun Pillar", meta = (UIMin = "0", UIMax = "30"))
@@ -1142,23 +1195,34 @@ struct DREAMSKY_API FDreamSkyGreenFlash
 {
 	GENERATED_BODY()
 
+	/** Off by default: a flash of green on the sun suits few games -- a project turns it on. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Green Flash")
-	bool bEnabled = true;
+	bool bEnabled = false;
 
-	/** How green the sliver turns, 0 none .. 1 wholly the tint. */
+	/** How strongly the top of the sliver turns the tint, 0 none .. 1 wholly. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Green Flash", meta = (ClampMin = "0", ClampMax = "1"))
-	float Intensity = 0.9f;
+	float Intensity = 0.6f;
 
-	/** Its colour (times the disk's brightness). */
+	/** Its colour: a soft, pale blue-green by default. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Green Flash")
-	FLinearColor Tint = FLinearColor(0.32f, 1.0f, 0.5f, 1.0f);
+	FLinearColor Tint = FLinearColor(0.55f, 0.92f, 0.8f, 1.0f);
+
+	/**
+	 * How bright the sliver is drawn while it flashes, its green and the red-orange under it, of the disk on the horizon:
+	 * the limb is dimmer than the disk's middle, and a colour as bright as the disk would only show white.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Green Flash", meta = (ClampMin = "0.01", UIMax = "1"))
+	float Brightness = 0.15f;
 
 	/** How long it lasts (seconds of the world): the last this long before the sun is gone, the first after it shows. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Green Flash", meta = (ClampMin = "0.1", UIMax = "5"))
 	float Seconds = 1.2f;
 
-	/** How far down from its upper edge the disk turns green, in disk radii. */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Green Flash", meta = (ClampMin = "0.05", UIMax = "1"))
+	/**
+	 * How far down the part of the disk still showing turns green, of that part's height: wholly green over the top 60% of
+	 * this, back to the disk's own red-orange by 140% of it.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Green Flash", meta = (ClampMin = "0.05", ClampMax = "1"))
 	float Band = 0.35f;
 
 	/** Clean air: the weather's fog, dust and haze together below CleanBelow (none above DirtyAbove), and the cloud cover under CoverBelow. */
@@ -1735,6 +1799,10 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Iridescence", meta = (ShowOnlyInnerProperties))
 	FDreamSkyIridescence Iridescence;
+
+	/** A hand-painted sky to lay over the style's own: reserved, the dome does not read it yet. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Painted Sky", meta = (ShowOnlyInnerProperties))
+	FDreamSkyPaintedSky PaintedSky;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Horizon Refraction", meta = (ShowOnlyInnerProperties))
 	FDreamSkyHorizonRefraction HorizonRefraction;

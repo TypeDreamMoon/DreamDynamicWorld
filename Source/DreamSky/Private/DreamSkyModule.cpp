@@ -76,6 +76,7 @@ void FDreamSkyModule::StartupModule()
 	FDreamWorldParameters::RegisterVector(Owner, MPC_SunPillar, FLinearColor(0.0f, 7.0f, 2.5f, 0.7f));
 	FDreamWorldParameters::RegisterVector(Owner, MPC_DiskRefraction, FLinearColor(0.0f, 1.0f, 0.0f, 1.0f));
 	FDreamWorldParameters::RegisterVector(Owner, MPC_GreenFlash, FLinearColor(0.0f, 0.0f, 0.0f, 0.35f));
+	FDreamWorldParameters::RegisterVector(Owner, MPC_GreenFlashBase, FLinearColor(0.0f, 0.0f, 0.0f, 0.6f));
 	FDreamWorldParameters::RegisterVector(Owner, MPC_AuroraShape, FLinearColor(900.0f, 260.0f, 13.0f, 45.0f));
 	FDreamWorldParameters::RegisterVector(Owner, MPC_AuroraShape2, FLinearColor(1.4f, 1.5f, 0.22f, 0.33f));
 	FDreamWorldParameters::RegisterVector(Owner, MPC_AuroraShape3, FLinearColor(95.0f, 320.0f, 0.7f, 3.5f));

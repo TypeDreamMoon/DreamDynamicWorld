@@ -213,4 +213,26 @@ bool FDreamSurfaceDispersionCompositeTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSurfaceDispersionCausticsTest, "DreamSurface.Dispersion.Caustics", DreamSurface::DispersionTests::Flags)
+bool FDreamSurfaceDispersionCausticsTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSurface::DispersionTests;
+
+	// A low sun from +x: red's light lands further along the light (toward -x) than green's, blue's short of it.
+	const float3 Low = normalize(float3(1.0f, 0.0f, 0.6f));
+	const float4 Split = DSF_CausticSplit(Low, 100.0f, 1.33f, 0.03f);
+	AddInfo(FString::Printf(TEXT("a sun some 30 degrees up, 1 m deep, spread 0.03: red %.2f cm, blue %.2f cm along the light"), -Split.x, -Split.z));
+	TestTrue(TEXT("red lands further along the light"), Split.x < 0.0f && FMath::Abs(Split.y) < 1.0e-4f);
+	TestTrue(TEXT("blue short of green"), Split.z > 0.0f && FMath::Abs(Split.w) < 1.0e-4f);
+	TestTrue(TEXT("a few centimetres apart at a metre: a fringe on lines tens of cm apart"), Split.z - Split.x > 1.0f && Split.z - Split.x < 8.0f);
+	const float4 Deeper = DSF_CausticSplit(Low, 200.0f, 1.33f, 0.03f);
+	TestTrue(TEXT("twice as deep, twice as far apart"), FMath::IsNearlyEqual(Deeper.z - Deeper.x, 2.0f * (Split.z - Split.x), 1.0e-3f));
+	TestTrue(TEXT("no spread: no colour"), Near(float3(DSF_CausticSplit(Low, 100.0f, 1.33f, 0.0f).x, DSF_CausticSplit(Low, 100.0f, 1.33f, 0.0f).z, 0.0f), float3(0.0f, 0.0f, 0.0f), 1.0e-5f));
+	TestTrue(TEXT("on the surface: none"), Near(float3(DSF_CausticSplit(Low, 0.0f, 1.33f, 0.03f).x, DSF_CausticSplit(Low, 0.0f, 1.33f, 0.03f).z, 0.0f), float3(0.0f, 0.0f, 0.0f), 1.0e-5f));
+	// The sun overhead bends nothing sideways; the colours still focus apart (the floor), red and blue opposite.
+	const float4 Overhead = DSF_CausticSplit(float3(0.0f, 0.0f, 1.0f), 100.0f, 1.33f, 0.03f);
+	TestTrue(TEXT("overhead: red and blue apart, opposite"), FMath::Abs(Overhead.x) > 0.5f && FMath::IsNearlyEqual(Overhead.x, -Overhead.z, 1.0e-5f));
+	return true;
+}
+
 #endif // WITH_DEV_AUTOMATION_TESTS

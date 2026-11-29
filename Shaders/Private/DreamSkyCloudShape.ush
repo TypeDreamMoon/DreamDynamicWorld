@@ -66,6 +66,30 @@ float3 DCS_ViewWeather(float4 Cloud0, float4 CloudLayer)
 	return float3(Cloud0.x, CloudLayer.y, saturate(CloudLayer.y * 1.5 - 0.3));
 }
 
+// The noise across x and y read through a cubic B-spline (z as the sampler has it): smooth to its second derivative, where
+// the sampler's own interpolation is straight between texels and keeps the field's creases. Four reads, each the bilinear
+// mix of a 2 x 2 block weighted so that together they make the 4 x 4 B-spline (GPU Gems 2, ch. 20).
+float4 DCS_NoiseBSpline(Texture3D Noise, SamplerState NoiseSampler, float3 UVW)
+{
+	float3 Size;
+	Noise.GetDimensions(Size.x, Size.y, Size.z);
+	float2 T = UVW.xy * Size.xy - 0.5;
+	float2 I = floor(T);
+	float2 F = T - I;
+	float2 F2 = F * F;
+	float2 F3 = F2 * F;
+	float2 W0 = (1.0 - 3.0 * F + 3.0 * F2 - F3) / 6.0;
+	float2 W1 = (4.0 - 6.0 * F2 + 3.0 * F3) / 6.0;
+	float2 W2 = (1.0 + 3.0 * F + 3.0 * F2 - 3.0 * F3) / 6.0;
+	float2 W3 = F3 / 6.0;
+	float2 G0 = W0 + W1;
+	float2 G1 = W2 + W3;
+	float2 H0 = (I - 1.0 + W1 / G0 + 0.5) / Size.xy;
+	float2 H1 = (I + 1.0 + W3 / G1 + 0.5) / Size.xy;
+	return G0.y * (G0.x * Noise.SampleLevel(NoiseSampler, float3(H0.x, H0.y, UVW.z), 0) + G1.x * Noise.SampleLevel(NoiseSampler, float3(H1.x, H0.y, UVW.z), 0))
+		+ G1.y * (G0.x * Noise.SampleLevel(NoiseSampler, float3(H0.x, H1.y, UVW.z), 0) + G1.x * Noise.SampleLevel(NoiseSampler, float3(H1.x, H1.y, UVW.z), 0));
+}
+
 // How high the cloud type of a coverage reaches, as a share of the layer (X = coverage / 3): small cumulus a fifth,
 // towering cumulus all of it from a coverage of 1.5 up.
 float DCS_ProfileTop(float X)
@@ -268,15 +292,17 @@ struct FDCloudShape
 // (Shut < 1) it cracks open along the borders between its cells (Gap: the cells' Worley value, low on a border, wandered): the
 // deck thins toward a crack from above and below alike, so a hole's rim is a tapering lip, not a cut wall, and the
 // holes are narrow and many (a few percent of the deck at an overcast) rather than one large blot. Cell = 0 between
-// the cells .. 1 in a cell's middle. Formed (0..1) = how far the deck has formed: its strongest cells condense first,
+// the cells .. 1 in a cell's middle; Round the same rounded off (the base and the top go by it: a Worley value creases along
+// the cells' borders, and a top seen from above along the light, nothing else shading it, showed the creases as a field of
+// diamonds). Formed (0..1) = how far the deck has formed: its strongest cells condense first,
 // as rounded lenses (each thickening gradually from its rim to its middle, not a flat-topped slab), and spread until
 // it closes at 1. Lift (in the layer) raises its base: a thunderstorm's, between the rolls it hangs in. Returns (how far
 // inside it the point is: 1 at 200 m in, below 0 outside; how near a crack or an edge it is, 0..1; the deck's base and
 // top here, both in the layer).
-float4 DCS_Deck(float Cell, float Gap, float Shut, float Formed, float Thick, float Lift, float H)
+float4 DCS_Deck(float Cell, float Round, float Gap, float Shut, float Formed, float Thick, float Lift, float H)
 {
-	float Bottom = lerp(0.03 + 0.06 * pow(1.0 - Cell, 1.5), 0.004 + 0.06 * pow(1.0 - Cell, 1.5), Thick) + Lift;
-	float Top = lerp(0.13 + 0.19 * Cell, 0.5 + 0.25 * Cell, Thick);
+	float Bottom = lerp(0.03 + 0.06 * pow(1.0 - Round, 1.5), 0.004 + 0.06 * pow(1.0 - Round, 1.5), Thick) + Lift;
+	float Top = lerp(0.13 + 0.19 * Round, 0.5 + 0.25 * Round, Thick);
 	float Open = 0.26 * (1.0 - Shut);
 	float Emerge = 1.45 * (1.0 - Formed);
 	float Crack = max(1.0 - smoothstep(Open - 0.05, Open + 0.09, Gap), 1.0 - smoothstep(Emerge - 0.35, Emerge + 0.1, Cell));
@@ -388,6 +414,10 @@ FDCloudShape DCS_Field(float2 P, float2 World2, float3 Rel, float Z, float2 Weat
 	{
 		float4 C = Noise.SampleLevel(NoiseSampler, float3(P / (1200000.0 * Scale), 0.29 + Phase), 0);
 		float Cell = saturate((0.65 * C.g + 0.2 * C.r + 0.15 * C.b - 0.2) / 0.6);
+		// (Rounded off for the deck's base and top: the same field read through a cubic B-spline across the noise's texels -- the
+		// Worley value's creases along the cells' borders worn smooth over a texel or two, the cells as they were.)
+		float4 Worn = DCS_NoiseBSpline(Noise, NoiseSampler, float3(P / (1200000.0 * Scale), 0.29 + Phase));
+		float Round = saturate((0.65 * Worn.g + 0.2 * Worn.r + 0.15 * Worn.b - 0.2) / 0.6);
 		// (Where it cracks: along the cells' borders, wandered off them by the smooth and the fine channel -- a Worley
 		// border alone runs in straight lines between corners, and a crack along it read as cut with a knife.)
 		float Gap = C.g + 0.18 * (C.r - 0.5) + 0.12 * (C.b - 0.5);
@@ -414,7 +444,7 @@ FDCloudShape DCS_Field(float2 P, float2 World2, float3 Rel, float Z, float2 Weat
 		float Roll = smoothstep(0.0, 0.3, Saw) * (1.0 - smoothstep(0.45, 1.0, Saw));
 		float Hang = max(Roll * smoothstep(0.2, 0.45, 0.6 * Wide.b + 0.4 * C.r), 0.6 * smoothstep(0.45, 0.8, 0.6 * Wide.g + 0.4 * Wide.b));
 		float Raise = 0.12 * (1.0 - Hang) * Tempest;
-		float4 D = DCS_Deck(Cell, Gap, Shut, DeckW, Thick, Raise, H);
+		float4 D = DCS_Deck(Cell, Round, Gap, Shut, DeckW, Thick, Raise, H);
 		// (Under a storm none of the cumulus within the deck is left: its lifted base would bare them.)
 		float CumulusU = BaseU - smoothstep(0.75, 1.0, DeckW) - 2.0 * Tempest;
 		float DeckU = min(D.x, 1.0);
