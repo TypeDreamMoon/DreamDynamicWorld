@@ -67,6 +67,23 @@ drops leave. They are drawn procedurally at `Scale`, in `Tint` over the light's 
 `Texture` (and a `WetTexture`), stretched over the view. `DreamSky.LensDirt <intensity>` draws it whatever the style
 says (-1 = the style's).
 
+## Glare from bright points
+
+With the style's `LensGlare.bEnabled` (off by default) every bright point in the picture glares as a lens draws it:
+star spikes, as the aperture's blades diffract it -- as many spikes as `Blades` (6) when they are even, twice as many
+when odd -- turned `Rotation` (15) degrees from upright, `StarLength` (0.08 of the view's height) long; and a long
+horizontal streak in `StreakTint`, as an anamorphic lens draws it (`Streak`, 0.5; `StreakLength`, a quarter of the
+view's width). Street lamps, headlights and lit windows at night take them, and the sun's glints by day. What glares
+is the picture's own brightness over `Threshold` (4, where 1 is white on screen), soft over its `Knee` and held to
+`MaxBrightness`, so nothing is placed by hand and nothing builds up over frames. It is drawn at a quarter of the
+picture's resolution: the bright points are gathered there, and each spike or streak is drawn out from them in a
+few passes whose taps lie further apart each time (1, 4, 16, 64 texels), so a long one costs little more than a short
+one. The sun takes its own instead, drawn round its disk in the lens flare's pass at full resolution and as bright as
+the flare measures it (or, past the view's edge, as the lens leak takes it): crisp spikes (`SunStar`, `SunStarLength`,
+0.35 of the view's height) and fine rays of uneven brightness all round, from a ring of random values about it
+(`SunRays`, 0.5); its disk is left out of the glare. `DreamSky.LensGlare <intensity>` draws it whatever the style
+says (-1 = the style's). The lens tour shoots it by night and with the sun in view.
+
 ## Rain on the lens
 
 With the style's `ScreenDroplets.bEnabled` (off by default: a lens effect is the project's
