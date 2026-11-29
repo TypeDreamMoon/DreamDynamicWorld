@@ -55,6 +55,7 @@ what the [quality levels](../quality.md) set; most `-1` values mean "the style's
 | `DreamSky.LensFlare`, `DreamSky.LensFlare.Preset` | multiplies the lens flare (0 none); forces a preset: 0 none, 1 natural, 2 anamorphic, 3 stylized (-1 the style's) |
 | `DreamSky.ScreenDroplets`, `DreamSky.ScreenFrost` | rain drops / frost on the lens at this intensity whatever the style says (-1 the style's) |
 | `DreamSky.HeatHaze`, `DreamSky.Rainbow`, `DreamSky.Glory`, `DreamSky.SunPillar` | the heat haze / the rainbow (and the fogbow) / the glory / the sun pillar at this intensity whatever the style says (-1 the style's) |
+| `DreamSky.HorizonRefraction` | the sun's and the moon's disks lifted and squashed near the horizon this many times the air's own (0 round, -1 the style's) |
 | `DreamSky.LogLighting <seconds>` | logs the lighting the sky applies every this many seconds (0 off) |
 | `DreamSky.Modifier.Add <asset \| name> [seconds]` | fades a sky modifier in; ready-made names: `Gloom`, `Crimson`, `Clear`, `Aurora`, `City`, `Eclipse`, `BloodMoon`, `ToonSteps`, `ToonSoft`, `PaintedCrisp` |
 | `DreamSky.Modifier.Remove`, `.Alpha <asset> <alpha> [seconds]`, `.Clear`, `.List` | fades one out, holds one at a strength, fades every scripted one out, lists the stack ([sky modifiers](../sky/modifiers.md)) |

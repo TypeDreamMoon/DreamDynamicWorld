@@ -76,7 +76,8 @@ up, to the south-west) at noon, in the evening, overcast and in fog with the aer
 on and off (`-Parts far`), shoots the sky's optics from the shot camera at an hour and in a weather that shows each,
 drawn and not -- the fogbow in a fog bank at 16:00 looking north-east, a rainbow as a shower clears beside it, the
 glory on the fog from 30 m up at 9:00 and on an overcast from 4 km up at 10:00 (the realistic clouds), the sun pillar
-over the sunrise at 6:36 under a sheet of high ice cloud
+over the sunrise at 6:36 under a sheet of high ice cloud, the sun squashed on the horizon at 6:02 from 3 km up
+(the air's own, none, three times)
 (`-Parts optics`, `SHOW_Optics_<name>[_Off].png`) -- and takes a frame every three seconds of the dusk sequence:
 `Tools/Showcase/Invoke-ShowcaseTour.ps1 -Project <host>.uproject`, then `python Tools/Showcase/Make-ShowcaseSheet.py
 <screenshots> <out>` for the overviews (rows the weathers, columns the views — the cars and the walker going round the square among them; the cold's, the far land's and the tornado's own sheets). The tour is plain `DreamWorld.Script`
