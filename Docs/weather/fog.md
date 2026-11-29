@@ -125,8 +125,14 @@ next frame. At low and medium the fog is the height fog alone, and lights do not
 level, or on at every level, tick *Volumetric Fog* in the sky's *Ambient Overrides* (it wins over the levels);
 `DreamSky.VolumetricFog 0` turns it off by hand where the overrides do not set it, -1 leaves it to the height fog
 component's own setting. It costs the engine's volumetric fog passes (light injection and integration over its froxel
-grid), whatever the weather: in clear air with the physical sky there is next to no fog in it, but the passes still
-run. (Measured when the GPU timings are next taken.) A fog bank's or the marched ground fog's own fog does not scatter
+grid), only where there is fog: with the physical sky's aerial perspective on (*Dream Atmosphere ▸ Aerial
+Perspective*, the default) the height fog holds only the weather's fog, none at all in clear air, and the engine leaves
+a height fog of no density out of the scene -- its volumetric fog with it. So a clear day or night costs nothing even
+at high and epic (the frosty morning's mist, the terrain fog's own, ran no volumetric fog pass at either); with the
+aerial perspective off, the clear air's haze stays in the height fog and the passes run whatever the weather.
+`Measure-ShowcaseGpu.ps1` (2026-11-30, its passes): 0.28 ms on a foggy night at the porch lantern (epic); 0.32 / 0.27
+ms (high / epic) in the fog bank's valley on a foggy morning, 0.30 / 0.32 ms in a freezing fog's wind; nothing at
+medium, where it is off. A fog bank's or the marched ground fog's own fog does not scatter
 the lights either: the local fog volumes go into the volumetric fog where it is on
 (`r.LocalFogVolume.RenderIntoVolumetricFog`), the marched fog is a pass of its own. `DreamSky.Fog.*` checks the chain,
 the levels, a level set while playing and the overrides winning.
