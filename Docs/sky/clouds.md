@@ -69,6 +69,31 @@ turn), at once on a jump of the clock, and every frame in the cinematic mode. On
 1280×720 (rays at half resolution) the clouds take some 0.83 ms toon and 0.97 ms realistic (the march 0.68 and 0.82 of
 it, a sun map slice 0.08), `ProfileGPU` on an RTX 4070 Ti SUPER.
 
+### Multiple scattering in the realistic clouds
+
+The light a cloud scatters many times inside is what makes it white: `RealisticClouds.MultipleScattering` says how the
+realistic look takes it (the console's `DreamSky.CloudRender.MultipleScattering` 0..3 over the style, -1 the style's).
+
+- **Octaves** (the default, the look as it was): the single scattering again through less of the depth toward the sun,
+  a few times, brightened by the actor's `CloudSunScattering`.
+- **DualExponential**: a diffuse field of two tails over the depth toward the sun -- a short one bright on the faces
+  (`ShortTail`, `ShortTailFalloff`) and a long one deep into the body (`LongTail`, `LongTailFalloff`) -- each dimmed,
+  more slowly, by the clouds' envelope on the same way (`ShortTailOcclusion`, `LongTailOcclusion`: the crevices between
+  towers darker) and built up by the local density (`BuildUp`: a thin wisp has none of it).
+- **DiffuseField**: the light deposited along the way toward the sun, which a cloud of nearly no absorption keeps,
+  turned isotropic after an optical depth or so and spread back by a diffusion kernel (`FieldStrength`, `FieldFade`);
+  a source counts as far as its boundary lets light in -- a top facing the sun, wrapped round its shaded side
+  (`BoundaryWrap`) -- and by its height over the base (`BaseRecovery`: light escapes down through a base).
+- **Combined**: the two tails, with the diffuse field's boundary and base confidence.
+
+All but Octaves take the light as it is, without `CloudSunScattering`: the field carries the brightness. They read
+the same three taps toward the sun as the octaves (no more samples). `DreamSky.CloudRender.MultipleScatteringTune`
+(up to 12 numbers in the order above, `-` keeps one) is a tuning aid over the style's values.
+
+The two tails follow CCHorizon's double exponential diffuse field; the diffuse field follows the derivation in HanPi
+Volume Cloud by AshenOneArt (https://github.com/AshenOneArt/HPVolumeCloud, `Docs/PhiFwd_FromRTE.md`). No code was
+taken from either.
+
 ## The cloud field
 
 The field (`Shaders/Private/DreamSkyCloudShape.ush`, from the 3D noise `T_DreamCloudNoise` that Setup generates) is
