@@ -289,6 +289,21 @@ float UDreamSkyStyle::NightSkyThrough(float Haze, float Fog, float CloudCover) c
 		* (1.0f - FMath::Clamp(NightSkyCloudHides, 0.0f, 1.0f) * FMath::Clamp(CloudCover, 0.0f, 1.0f));
 }
 
+float FDreamSkyRainbow::FogInAir(float Fog) const
+{
+	return FMath::SmoothStep(FMath::Min(FogFrom, FogFull - 0.01f), FogFull, FMath::Clamp(Fog, 0.0f, 1.0f));
+}
+
+float FDreamSkyRainbow::Fineness(float FogAir, float RainAir, float Rain) const
+{
+	// (A drizzle: rain falling, but lighter than DrizzleBelow -- fine at its lightest, rain's own drops at DrizzleBelow.)
+	const float Below = FMath::Max(DrizzleBelow, 0.01f);
+	const float Drizzle = FMath::SmoothStep(0.0f, 0.02f, Rain) * (1.0f - FMath::SmoothStep(0.5f * Below, Below, Rain));
+	const float RainFine = FMath::Clamp(DrizzleFineness, 0.0f, 1.0f) * Drizzle;
+	const float Sum = FogAir + RainAir;
+	return Sum > 1.0e-4f ? FMath::Clamp((FogAir + RainAir * RainFine) / Sum, 0.0f, 1.0f) : 0.0f;
+}
+
 float UDreamSkyStyle::AuroraNight(float SunElevation)
 {
 	// (It shows once the sky is dark enough: from the end of the civil twilight, in full by the nautical's end.)

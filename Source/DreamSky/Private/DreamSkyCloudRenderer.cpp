@@ -818,9 +818,14 @@ void FDreamSkyCloudViewExtension::SetupViewFamily(FSceneViewFamily& InViewFamily
 			Settings.Screen.bEnabled = true;
 			Settings.Screen.Rainbow = FVector4f(Bow, FMath::Clamp(Rb.SecondBow, 0.0f, 1.0f), FMath::Clamp(Rb.Patchiness, 0.0f, 1.0f), FMath::Max(Rb.Width, 0.5f));
 			Settings.Screen.RainbowAxis = FVector4f(float(Away.X), float(Away.Y), float(Away.Z), FMath::Max(L.MainLightIlluminance, 0.0f));
-			Settings.Screen.RainbowLight = FVector4f(L.MainLightColor.R, L.MainLightColor.G, L.MainLightColor.B, 0.0f);
+			Settings.Screen.RainbowLight = FVector4f(L.MainLightColor.R, L.MainLightColor.G, L.MainLightColor.B, FMath::Max(Rb.Supernumerary, 0.0f));
 			const float Near = FMath::Max(Rb.NearDistance, 0.0f) * 100.0f;
-			Settings.Screen.RainbowRange = FVector4f(Near, FMath::Max(Rb.FullDistance * 100.0f, Near + 100.0f), 0.0f, 0.0f);
+			const float FogNear = FMath::Max(Rb.FogNearDistance, 0.0f) * 100.0f;
+			Settings.Screen.RainbowRange = FVector4f(Near, FMath::Max(Rb.FullDistance * 100.0f, Near + 100.0f), FogNear, FMath::Max(Rb.FogFullDistance * 100.0f, FogNear + 100.0f));
+			// (In fog, a fogbow: as bright as the style's FogIntensity of the rainbow.)
+			const float Fine = Sky->GetRainbowFineness();
+			Settings.Screen.Rainbow.X *= FMath::Lerp(1.0f, FMath::Max(Rb.FogIntensity, 0.0f), Fine);
+			Settings.Screen.Fogbow = FVector4f(Fine, FMath::Clamp(Rb.FogRadius, 30.0f, 42.0f), FMath::Max(Rb.FogWidth, 1.0f), FMath::Clamp(Rb.FogWhiteness, 0.0f, 1.0f));
 		}
 	}
 

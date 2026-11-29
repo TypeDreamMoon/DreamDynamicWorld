@@ -22,7 +22,7 @@
       Measure-ShowcaseGpu.ps1 -Only LensFlare,Rain -Samples 1
 
     Features (-Only takes the keys): SurfaceMaps, SurfaceMaterial, Trails, Ripples, Glass, Rain, Snow, Dust, Debris,
-    Clouds, LightShafts, Aurora, StarMap, LensFlare, LensLeak, ScreenDroplets, Frost, HeatHaze, Rainbow, Eclipse, BasePass (the
+    Clouds, LightShafts, Aurora, StarMap, LensFlare, LensLeak, ScreenDroplets, Frost, HeatHaze, Rainbow, Fogbow, Eclipse, BasePass (the
     control), and the fogs by their own events, <View><Part><Q> for the views MorningMist, ValleyFog, WindFog, the parts
     Ground (M_DreamGroundFog's draws), Wind (M_DreamWindFog's pass), Volumetric (the height fog's) and the quality levels
     1 medium, 2 high, 3 epic (MorningMistGround2, WindFogWind3, ...).
@@ -123,6 +123,8 @@ $Features = @(
         -Reset @('DreamSky.HeatHaze -1'))
     (Feature Rainbow 'Rainbow' 'by style, after a shower' toggle 16 WP_Clear Rainbow -Off @('DreamSky.Rainbow 0') -On @('DreamSky.Rainbow 1') `
         -Reset @('DreamSky.Rainbow -1'))
+    (Feature Fogbow 'Fogbow (the rainbow in fog)' 'by style, in fog' toggle 16 WP_Fog Rainbow -Off @('DreamSky.Rainbow 0') -On @('DreamSky.Rainbow 1') `
+        -Reset @('DreamSky.Rainbow -1') -Event '^DreamSky\.Screen')
     (Feature Eclipse 'Solar eclipse' 'by date (realistic sky) or modifier' toggle 12 WP_Clear Sun -Off @('DreamSky.Modifier.Clear 0') `
         -On @('DreamSky.Modifier.Add Eclipse 0') -Reset @('DreamSky.Modifier.Clear 0'))
     # (The control: the base pass at the surfaces' view, against which a run's load shows.)
