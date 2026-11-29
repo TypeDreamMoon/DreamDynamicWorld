@@ -79,6 +79,17 @@ Function float2 DreamSurfaceToon_ColdMarks(in float3 WorldPos, in float3 Normal)
 	return float2(DSM_IceCracks(WorldPos), DSM_GlintDots(WorldPos, Normal));
 }
 
+Function float3 DreamSurfaceToon_GlintTint(in float3 WorldPos, in float3 Normal, in float3 ToEye, in float4 SunDir, in float4 LookFire, in float Dot)
+{
+	// The colour of a glint dot: its crystal's fire (dispersion) in hard levels, white where it has none.
+	#include "/Plugin/DreamDynamicWorld/Private/DreamSurfaceMaterial.ush"
+	[branch] if (Dot <= 0.0f || LookFire.y <= 0.0f)
+	{
+		return float3(1.0f, 1.0f, 1.0f);
+	}
+	return DSM_ToonCrystalFire(WorldPos, Normal, ToEye, SunDir, LookFire);
+}
+
 Function float4 DreamSurfaceToon_Hail(
 	in float3 WorldPos,
 	in float4 NearPlace, in float4 FarPlace, in float4 ViewHail, in float4 Params, in float3 Normal, in float Gain,
@@ -169,6 +180,7 @@ ShaderFunction(Name="Surface/MaterialFunctions/MF_DreamSurfaceWeatherToon", Root
 		UE.CollectionParam(Collection = Path(Plugin.DreamDynamicWorld, "MPC_DreamDynamicWorld"), Parameter = "DDW_Weather0") Weather0;
 		UE.CollectionParam(Collection = Path(Plugin.DreamDynamicWorld, "MPC_DreamDynamicWorld"), Parameter = "DDW_SkyZenith") Zenith;
 		UE.CollectionParam(Collection = Path(Plugin.DreamDynamicWorld, "MPC_DreamDynamicWorld"), Parameter = "DDW_SkyHorizon") Horizon;
+		UE.CollectionParam(Collection = Path(Plugin.DreamDynamicWorld, "MPC_DreamDynamicWorld"), Parameter = "DDW_SunDir") SunDir;
 
 		Group("Toon Weather Look|Wet") {
 			ScalarParameter ToonWetValueDrop       = 0.18 [Slider(0, 1); Description="How far a soaked block's value drops."];
@@ -217,6 +229,10 @@ ShaderFunction(Name="Surface/MaterialFunctions/MF_DreamSurfaceWeatherToon", Root
 			ScalarParameter ToonGlintBrightness    = 0.25 [Slider(0, 1); Description="How bright the frost's glint dots are."];
 			ScalarParameter ToonFrostAmount        = 0.5  [Slider(0, 1); Description="How far frost shifts the block toward its colour: a frost lets the block show through."];
 			ScalarParameter ToonRimeAmount         = 0.9  [Slider(0, 1); Description="How far rime shifts the block toward its colour (a crust)."];
+			ScalarParameter ToonCrystalIor         = 1.31 [Slider(1, 2.5); Description="The frost and rime crystals' refractive index (green's): 1.31 ice."];
+			ScalarParameter ToonCrystalDispersion  = 0.012 [Slider(0, 0.1); Description="How far the crystals split the sunlight into colours (the spread between red's and blue's index; 0 no colour): a glint dot turned toward the sun and the eye takes its fire's colour."];
+			ScalarParameter ToonCrystalFire        = 1.0  [Slider(0, 1); Description="How far a glint dot takes its fire's colour."];
+			ScalarParameter ToonFireBands          = 2.0  [Slider(0, 4); Description="The levels a dot's fire colour is set in: each channel one of Bands + 1 (0 smooth)."];
 		}
 		Group("Toon Weather Look|Silt") {
 			VectorParameter ToonSiltColor          = float4(0.2, 0.17, 0.13, 1.0) [Description="The mud a flood leaves."];
@@ -298,7 +314,8 @@ ShaderFunction(Name="Surface/MaterialFunctions/MF_DreamSurfaceWeatherToon", Root
 		Color = lerp(Color, ToonFrozenPuddleColor.rgb + smoothstep(0.45, 0.55, Marks.x) * ToonCrackBrightness, Frozen);
 		float FrostCover = smoothstep(ToonFrostThreshold - W, ToonFrostThreshold + W, Cold.z) * (1.0 - SnowCover);
 		float RimeCover = smoothstep(ToonFrostThreshold - W, ToonFrostThreshold + W, Cold.w) * (1.0 - SnowCover);
-		Color = lerp(Color, ToonFrostColor.rgb, max(FrostCover * ToonFrostAmount, RimeCover * ToonRimeAmount)) + Marks.y * ToonGlintBrightness * max(FrostCover, RimeCover);
+		float3 GlintTint = DreamSurfaceToon_GlintTint(WP, UE.VertexNormalWS(), UE.CameraVectorWS(), SunDir, float4(ToonCrystalIor, ToonCrystalDispersion, ToonCrystalFire, ToonFireBands), Marks.y * max(FrostCover, RimeCover));
+		Color = lerp(Color, ToonFrostColor.rgb, max(FrostCover * ToonFrostAmount, RimeCover * ToonRimeAmount)) + GlintTint * (Marks.y * ToonGlintBrightness * max(FrostCover, RimeCover));
 		Rough = lerp(Rough, ToonFrostRoughness, max(FrostCover, RimeCover));
 
 		// Hail under the snow: hard-edged white stones, each with a hard-edged shaded crescent; heaped up, a white cover.
