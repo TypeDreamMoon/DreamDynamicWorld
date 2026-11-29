@@ -1982,7 +1982,7 @@ float3 DSky_Shade(float3 V, float4 SunDir, float4 MoonDir, float4 Time, float4 Z
 	float4 SunHalo, float4 SunDisk, float4 MoonDisk, float4 MoonHalo, float4 Stars, float4 Cloud0, float4 Cloud1,
 	float4 Cloud2, float4 Cloud3, float4 CloudLit, float4 CloudShadow, float4 MainLight, float4 MainLightColor, float4 CloudLayer,
 	float4 MapParams, float4 Flash, float4 Extra, float4 Haze, float4 Aurora, float4 AuroraLow, float4 AuroraHigh, float4 NightGlow,
-	float4 LightPollution, float4 Eclipse, float4 LunarEclipse, float4 Halo4, float4 Halo2, float4 EarthShadow, float4 EarthBelt, float4 Noctilucent, float4 NoctilucentColor, float4 Meteors, float4 MeteorRadiant, float4 MeteorLook, float4 FlatClouds, float4 CloudClearing, float4 SunPillar, float4 DiskRefraction,
+	float4 LightPollution, float4 Eclipse, float4 LunarEclipse, float4 Halo4, float4 Halo2, float4 EarthShadow, float4 EarthBelt, float4 Noctilucent, float4 NoctilucentColor, float4 Meteors, float4 MeteorRadiant, float4 MeteorLook, float4 FlatClouds, float4 CloudClearing, float4 SunPillar, float4 DiskRefraction, float4 GreenFlash,
 	Texture2D WeatherMap, SamplerState WeatherMapSampler, Texture3D Noise, SamplerState NoiseSampler, Texture2D Panorama,
 	SamplerState PanoramaSampler, float4 AuroraTones, float4 AuroraShape, float4 AuroraShape2, float4 AuroraShape3, float4 MoonLook, float4 StarLook, float4 StarPole, float4 StarEquinox, Texture2D StarMap, float4 MilkyWay,
 	float4 MilkyWayDust, Texture2D Galaxy, SamplerState GalaxySampler, Texture2D MoonFace, SamplerState MoonFaceSampler, float3 Camera,
@@ -2073,7 +2073,20 @@ float3 DSky_Shade(float3 V, float4 SunDir, float4 MoonDir, float4 Time, float4 Z
 	// (In an eclipse the moon's disk masks the sun's; the corona shows round it at totality.)
 	float3 Corona;
 	float SunShows = DSky_Eclipse(VSun, SunSeen, SunDisk.a, Eclipse, SunDisk.rgb, Corona);
-	Sky += SunDisk.rgb * DSky_Disk(VSun, SunSeen, SunDisk.a) * smoothstep(-0.02, 0.0, V.z) * Clear * Clear * Clear * Clear * SunShare * SunShows;
+	// (The green flash: the sun's last or first sliver, its top Band radii, turning the tint, as bright as it was.)
+	float3 SunColor = SunDisk.rgb;
+	float Greening = max(GreenFlash.r, max(GreenFlash.g, GreenFlash.b));
+	if (Greening > 0.0)
+	{
+		float3 Across = normalize(cross(float3(0, 0, 1), SunSeen));
+		float Height = degrees(asin(clamp(dot(VSun, cross(SunSeen, Across)), -1.0, 1.0)));
+		float From = SunDisk.a * (1.0 - GreenFlash.a);
+		float Band = smoothstep(From - 0.15 * SunDisk.a, From, Height);
+		float3 Tint = GreenFlash.rgb / Greening;
+		float3 Green = Tint * dot(SunColor, float3(0.2126, 0.7152, 0.0722)) / max(dot(Tint, float3(0.2126, 0.7152, 0.0722)), 1.0e-3);
+		SunColor = lerp(SunColor, Green, saturate(Greening) * Band);
+	}
+	Sky += SunColor * DSky_Disk(VSun, SunSeen, SunDisk.a) * smoothstep(-0.02, 0.0, V.z) * Clear * Clear * Clear * Clear * SunShare * SunShows;
 	Sky += Corona * Clear * (1.0 - Capture);
 	// The aurora, in front of the stars and the moon, behind the high cloud (it lights the sky light a little too).
 	Sky += DSky_Aurora(V, Aurora, AuroraLow, AuroraHigh, AuroraTones, AuroraShape, AuroraShape2, AuroraShape3, Seconds, Noise, NoiseSampler, ScreenUV);

@@ -45,6 +45,29 @@ static TAutoConsoleVariable<float> CVarDreamSkyHorizonRefraction(
 	TEXT("The sun's and the moon's disks lifted and squashed near the horizon this many times the air's own, whatever the style says (0 = round, where they are); -1 = the style's HorizonRefraction."),
 	ECVF_Default);
 
+static TAutoConsoleVariable<float> CVarDreamSkyGreenFlash(
+	TEXT("DreamSky.GreenFlash"), -1.0f,
+	TEXT("The green flash at this strength (0..1) whatever the horizon, the air and the clock say -- also on a stopped clock, while the sun's upper edge is")
+	TEXT(" within a third of a degree over the horizon (0 = none); -1 = as the sky's bSeaHorizon and the style's GreenFlash say."),
+	ECVF_Default);
+
+namespace DreamSky::Subsystem
+{
+	/** For a disk at a true elevation (degrees): how far to draw it higher and how tall, by the style's HorizonRefraction or DreamSky.HorizonRefraction. */
+	static FVector2f DiskAir(const UDreamSkyStyle& Style, float Elevation)
+	{
+		FDreamSkyHorizonRefraction Air = Style.HorizonRefraction;
+		const float Forced = CVarDreamSkyHorizonRefraction.GetValueOnGameThread();
+		if (Forced >= 0.0f)
+		{
+			Air.bEnabled = true;
+			Air.Lift = Forced;
+			Air.Squash = Forced;
+		}
+		return Air.Evaluate(Elevation);
+	}
+}
+
 static TAutoConsoleVariable<float> CVarDreamSkyMeteors(
 	TEXT("DreamSky.Meteors"), -1.0f,
 	TEXT("Scales the meteors' and satellites' rates whatever the style says (its Meteors.RateScale for the meteors, 1 for the")
@@ -329,6 +352,27 @@ void UDreamSkySubsystem::UpdateScreen(const UDreamWorldSubsystem& Clock, const U
 	const float OverBase = FMath::SmoothStep(Style.CloudLayerHeight - 20000.0f, Style.CloudLayerHeight, ViewZ);
 	const float Cover = Env.bActive ? Env.CloudCoverage : Look.CloudCoverage;
 	GloryOnClouds = FMath::SmoothStep(FMath::Min(Gl.CloudCoverFrom, Gl.CloudCoverFull - 0.01f), Gl.CloudCoverFull, Cover) * OverBase * LightUp;
+
+	// The green flash: the sun's upper edge as drawn (lifted and squashed by the air) over the horizon, and how fast it
+	// moves -- a second or so before it is gone, or after it shows, whatever pace the clock keeps. (A jump of the clock
+	// or a cinematic frame gives no pace: none then.)
+	{
+		const FDreamSkyGreenFlash& G = Style.GreenFlash;
+		const float SunElevation = Clock.GetCelestial().SunElevation;
+		const FVector2f Air = DreamSky::Subsystem::DiskAir(Style, SunElevation);
+		const float Edge = SunElevation + Air.X + Style.SunDiskSize * FMath::Max(Look.SunDiskScale, 0.05f) * Air.Y;
+		const float Rate = !bAtOnce && bHasSunEdge && Step > 0.0f ? (Edge - LastSunEdge) / Step : 0.0f;
+		LastSunEdge = Edge;
+		bHasSunEdge = true;
+		const ADreamSky* SkyActor = GetSky();
+		const float Clean = Env.bActive ? G.CleanAir(Env.Fog, Env.Dust, Look.Haze.A, Env.CloudCoverage) : G.CleanAir(0.0f, 0.0f, Look.Haze.A, Look.CloudCoverage);
+		GreenFlash = G.bEnabled && SkyActor && SkyActor->bSeaHorizon ? G.Envelope(Edge, Rate) * Clean : 0.0f;
+		const float Forced = CVarDreamSkyGreenFlash.GetValueOnGameThread();
+		if (Forced >= 0.0f)
+		{
+			GreenFlash = FMath::Clamp(Forced, 0.0f, 1.0f) * FMath::Max(G.Envelope(Edge, Rate), Edge > 0.0f && Edge < 0.3f ? 1.0f : 0.0f);
+		}
+	}
 
 	if (bAtOnce)
 	{
@@ -789,17 +833,15 @@ void UDreamSkySubsystem::WriteParameters(UDreamWorldSubsystem& Clock, const UDre
 	Clock.SetVectorParameter(MPC_MoonHalo, With(Look.MoonHalo * MoonThrough, FMath::Max(Style.MoonHaloExponent / (MoonScale * MoonScale), 1.0f)));
 	// (The air's refraction near the horizon: each disk drawn higher and squashed, by its true elevation.)
 	{
-		FDreamSkyHorizonRefraction Air = Style.HorizonRefraction;
-		const float Forced = CVarDreamSkyHorizonRefraction.GetValueOnGameThread();
-		if (Forced >= 0.0f)
-		{
-			Air.bEnabled = true;
-			Air.Lift = Forced;
-			Air.Squash = Forced;
-		}
-		const FVector2f SunAir = Air.Evaluate(Clock.GetCelestial().SunElevation);
-		const FVector2f MoonAir = Air.Evaluate(Clock.GetCelestial().MoonElevation);
+		const FVector2f SunAir = DreamSky::Subsystem::DiskAir(Style, Clock.GetCelestial().SunElevation);
+		const FVector2f MoonAir = DreamSky::Subsystem::DiskAir(Style, Clock.GetCelestial().MoonElevation);
 		Clock.SetVectorParameter(MPC_DiskRefraction, FLinearColor(SunAir.X, SunAir.Y, MoonAir.X, MoonAir.Y));
+	}
+	// The green flash on the sun's last (or first) sliver: the tint, as far as it shows; how far down from the edge.
+	{
+		const FDreamSkyGreenFlash& G = Style.GreenFlash;
+		const FLinearColor Tint = G.Tint * (FMath::Clamp(G.Intensity, 0.0f, 1.0f) * GreenFlash / FMath::Max3(G.Tint.R, G.Tint.G, FMath::Max(G.Tint.B, 1.0e-3f)));
+		Clock.SetVectorParameter(MPC_GreenFlash, FLinearColor(Tint.R, Tint.G, Tint.B, FMath::Max(G.Band, 0.05f)));
 	}
 	Clock.SetVectorParameter(MPC_MoonLook, FLinearColor(FMath::Max(Style.MoonTerminatorSoftness, 0.002f), FMath::Max(Style.MoonEarthshine, 0.0f),
 		FMath::Clamp(Style.MoonMaria, 0.0f, 1.0f), FMath::Clamp(Style.MoonFace, 0.0f, 1.0f)));

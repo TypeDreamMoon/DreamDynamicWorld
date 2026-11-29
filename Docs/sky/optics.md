@@ -218,3 +218,20 @@ are how far up and down it reaches before it has faded to a third, `Width` (0.7 
 `UDreamSkySubsystem::GetSunPillar`; `DreamSky.SunPillar <intensity>` draws it whatever the style says (-1 = the style's);
 `DreamSky.SkyDetail 0` leaves it out with the halos. The column of light over a street lamp on a cold night is the
 lens's (the light pillars of the screen), not this. Its cost on the dome is to be measured.
+
+## Green flash
+
+Over a sea horizon in clean air the air parts the sun's colours as it bends its light, the green image a
+little above the red: the setting sun's last sliver turns green for a second or so before it is gone, and the rising
+sun's first after it shows. A level whose horizon is open sea (or as flat and far) says so with the sky's
+`bSeaHorizon` (off by default: where hills or buildings stand on the horizon the sun goes behind them first). The flash
+comes as the sun's upper edge, as it is drawn (lifted and squashed by the air, see above), stands over the horizon for
+the style's `GreenFlash.Seconds` (1.2, seconds of the world) at the pace it moves -- fully the last third of that --
+so it lasts as long whatever pace the clock keeps; a stopped clock, a jump of it or a cinematic frame shows none. Clean
+air: the weather's fog and dust (or the sky's haze) under `CleanBelow` (0.1, none over `DirtyAbove` 0.3) and the cloud
+cover under `CoverBelow` (0.7). The dome turns the top `Band` (0.35 disk radii) of the disk the `Tint` (a pale green),
+as bright as the disk was, as far as `Intensity` (0.9) says. How far into a flash the sun is,
+`UDreamSkySubsystem::GetGreenFlash`, is kept whether or not it is drawn; `DreamSky.GreenFlash <strength>` draws it
+whatever the horizon, the air and the clock say -- on a stopped clock too, while the sun's upper edge is under a third
+of a degree over the horizon (0 = none, -1 = as the sky and the style say). The dome's horizon is the view's level,
+as for the disks; a view far above the sea sees its horizon lower than that.

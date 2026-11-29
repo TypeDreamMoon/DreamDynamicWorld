@@ -907,6 +907,54 @@ struct DREAMSKY_API FDreamSkyHorizonRefraction
 };
 
 /**
+ * The green flash: over a sea horizon in clean air (the sky's bSeaHorizon), the air parts the sun's colours as it bends
+ * its light, the green image a little above the red -- the setting sun's last sliver turns green for a second or so,
+ * and the rising sun's first.
+ */
+USTRUCT(BlueprintType)
+struct DREAMSKY_API FDreamSkyGreenFlash
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Green Flash")
+	bool bEnabled = true;
+
+	/** How green the sliver turns, 0 none .. 1 wholly the tint. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Green Flash", meta = (ClampMin = "0", ClampMax = "1"))
+	float Intensity = 0.9f;
+
+	/** Its colour (times the disk's brightness). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Green Flash")
+	FLinearColor Tint = FLinearColor(0.32f, 1.0f, 0.5f, 1.0f);
+
+	/** How long it lasts (seconds of the world): the last this long before the sun is gone, the first after it shows. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Green Flash", meta = (ClampMin = "0.1", UIMax = "5"))
+	float Seconds = 1.2f;
+
+	/** How far down from its upper edge the disk turns green, in disk radii. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Green Flash", meta = (ClampMin = "0.05", UIMax = "1"))
+	float Band = 0.35f;
+
+	/** Clean air: the weather's fog, dust and haze together below CleanBelow (none above DirtyAbove), and the cloud cover under CoverBelow. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Green Flash", meta = (ClampMin = "0", ClampMax = "1"))
+	float CleanBelow = 0.1f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Green Flash", meta = (ClampMin = "0", ClampMax = "1"))
+	float DirtyAbove = 0.3f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Green Flash", meta = (ClampMin = "0", ClampMax = "1"))
+	float CoverBelow = 0.7f;
+
+	/** How clean the air is for it, 0..1, from the weather's fog, dust, the sky's haze and the cloud cover. */
+	float CleanAir(float Fog, float Dust, float Haze, float CloudCover) const;
+
+	/**
+	 * How far into the flash, 0..1, with the sun's upper edge UpperEdge degrees over the horizon and moving at Rate
+	 * degrees a second of the world (down while it sets): fully the last 35% of Seconds before it is gone, the first
+	 * after it shows; none while it stands still, under the horizon or well up.
+	 */
+	float Envelope(float UpperEdge, float Rate) const;
+};
+
+/**
  * The earth's shadow and the Belt of Venus: after sunset the low sky away from the sun lies in the earth's own shadow,
  * blue-grey up to some twice the sun's depression, with a pink band over it. The physical sky has them of itself; these
  * settings draw them over the style's own gradient, as far as the grade's GradientBlend shows it (none at 0).
@@ -1444,6 +1492,9 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Horizon Refraction", meta = (ShowOnlyInnerProperties))
 	FDreamSkyHorizonRefraction HorizonRefraction;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Green Flash", meta = (ShowOnlyInnerProperties))
+	FDreamSkyGreenFlash GreenFlash;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Earth Shadow", meta = (ShowOnlyInnerProperties))
 	FDreamSkyEarthShadow EarthShadow;
