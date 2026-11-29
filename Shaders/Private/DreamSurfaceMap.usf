@@ -55,7 +55,7 @@ StructuredBuffer<float4> ZoneTracks;
 StructuredBuffer<float4> Floods;      // the water bodies over each whole step, then the step in progress: NumFloodBodies records of two float4
 uint NumFloodBodies;
 float4 FloodBounds;     // the box (min x, y, max x, y) every water body's area lies in over the steps: no flood outside it
-uint HailWork;          // 0: no hail in any whole step or zone (the integral leaves the hail's part alone where no flood reaches)
+uint HailWork;          // where the integral steps the hail's part: bit 31 everywhere (hail in a whole step, a moving zone's or a ninth's); bit c (c < 8) where still zone c reaches (DSM_ZoneShapes)
 RWTexture2D<float4> StepStart;
 RWTexture2D<float4> IceStepStart;
 RWTexture2D<float4> HailStepStart;
@@ -81,46 +81,128 @@ struct FDreamSurfaceTexelDrive
 	float4 D2;
 };
 
+// The zones whose footprint stands still over the steps (bit i: zone i, of the first DSM_ZONE_CACHE): their shape at a
+// texel -- how much of a zone at full strength reaches it -- is the same at every step, so the integral works it out once
+// per texel (DSM_ZoneShapes) and each step only scales it by the zone's strength then. The weight is the same product
+// DWX_ZoneWeight makes.
+#define DSM_ZONE_CACHE 8
+uint StaticZones;
+
+struct FDreamSurfaceZoneShapes
+{
+	float S[DSM_ZONE_CACHE];
+};
+
+FDreamSurfaceZoneShapes DSM_ZoneShapes(float2 P)
+{
+	FDreamSurfaceZoneShapes Out;
+	[unroll] for (uint c = 0; c < DSM_ZONE_CACHE; ++c)
+	{
+		Out.S[c] = 0.0f;
+		if (c < NumZones && ((StaticZones >> c) & 1u) != 0u)
+		{
+			Out.S[c] = DWX_ZoneWeight(P, Zones[c * DSM_ZONE_FLOAT4S + 0], Zones[c * DSM_ZONE_FLOAT4S + 1], 1.0f, Zones);
+		}
+	}
+	return Out;
+}
+
+// The weight of zone i at the texel at a step (Step: a whole step, its footprint and strength from ZoneTracks; -1 the step
+// in progress, the records as they are).
+float DSM_ZoneWeightAt(uint i, float2 P, int Step)
+{
+	float4 Z0 = Zones[i * DSM_ZONE_FLOAT4S + 0];
+	float Strength = Zones[i * DSM_ZONE_FLOAT4S + 2].w;
+	if (Step >= 0)
+	{
+		float4 Track = ZoneTracks[i * NumSteps + (uint)Step];
+		Z0.xy = Track.xy;
+		Strength = Track.z;
+	}
+	return DWX_ZoneWeight(P, Z0, Zones[i * DSM_ZONE_FLOAT4S + 1], Strength, Zones);
+}
+
+// ...a zone that stands still, from its shape at the texel.
+float DSM_StaticZoneWeightAt(uint i, float Shape, int Step)
+{
+	return (Step >= 0 ? ZoneTracks[i * NumSteps + (uint)Step].z : Zones[i * DSM_ZONE_FLOAT4S + 2].w) * Shape;
+}
+
+struct FDreamSurfaceTexelWeather
+{
+	float3 V;
+	float SnowRatio;
+	float TempOffset;
+	float Dust;
+	float Wind;
+	float Fog;
+	float Freezing;
+	float Hail;
+	float Sleet;
+};
+
+// Zone i pulls the texel's weather toward its own by its weight there.
+void DSM_PullZone(inout FDreamSurfaceTexelWeather T, uint i, float W)
+{
+	// (Nothing of it here at this step: every channel stays as it is, lerp(a, b, 0) being a.)
+	[branch] if (W == 0.0f)
+	{
+		return;
+	}
+	float4 Z2 = Zones[i * DSM_ZONE_FLOAT4S + 2];
+	float4 Z3 = Zones[i * DSM_ZONE_FLOAT4S + 3];
+	float4 Z4 = Zones[i * DSM_ZONE_FLOAT4S + 4];
+	T.V = DWX_ApplyZoneWeight(T.V, Z2, W);
+	T.SnowRatio = DSM_Pull(T.SnowRatio, Z3.x, W);
+	T.TempOffset = DSM_Pull(T.TempOffset, Z3.y, W);
+	T.Dust = DSM_Pull(T.Dust, Z3.z, W);
+	T.Wind = DSM_Pull(T.Wind, Z3.w, W);
+	T.Fog = DSM_Pull(T.Fog, Z4.x, W);
+	T.Freezing = DSM_Pull(T.Freezing, Z4.y, W);
+	T.Hail = DSM_Pull(T.Hail, Z4.z, W);
+	T.Sleet = DSM_Pull(T.Sleet, Z4.w, W);
+}
+
 // A step's drive in the open at the texel: the zones there (in priority order), the cloud gate on the precipitation,
 // the temperature of the view's hour with the offset there, then DreamSurfaceShared.h's open drive. Step: the whole step
-// (its zones from ZoneTracks), or -1 for the step in progress (the records as they are).
-FDreamSurfaceTexelDrive DriveHere(float4 Global, float4 Channels, float4 Air, float4 Kinds, float2 P, int Step, float WindFactor)
+// (its zones from ZoneTracks), or -1 for the step in progress (the records as they are). Shapes: DSM_ZoneShapes here.
+FDreamSurfaceTexelDrive DriveHere(float4 Global, float4 Channels, float4 Air, float4 Kinds, float2 P, int Step, float WindFactor,
+	FDreamSurfaceZoneShapes Shapes)
 {
-	float Hail = Kinds.x;
-	float Sleet = Kinds.y;
-	float3 V = Global.xyz;
-	float SnowRatio = Global.w;
-	float TempOffset = Channels.x;
-	float Dust = Channels.y;
-	float Wind = Channels.z;
-	float Fog = Channels.w;
-	float Freezing = Air.w;
-	for (uint i = 0; i < NumZones; ++i)
+	FDreamSurfaceTexelWeather T;
+	T.Hail = Kinds.x;
+	T.Sleet = Kinds.y;
+	T.V = Global.xyz;
+	T.SnowRatio = Global.w;
+	T.TempOffset = Channels.x;
+	T.Dust = Channels.y;
+	T.Wind = Channels.z;
+	T.Fog = Channels.w;
+	T.Freezing = Air.w;
+	[unroll] for (uint c = 0; c < DSM_ZONE_CACHE; ++c)
 	{
-		float4 Z0 = Zones[i * DSM_ZONE_FLOAT4S + 0];
-		float4 Z1 = Zones[i * DSM_ZONE_FLOAT4S + 1];
-		float4 Z2 = Zones[i * DSM_ZONE_FLOAT4S + 2];
-		float4 Z3 = Zones[i * DSM_ZONE_FLOAT4S + 3];
-		float4 Z4 = Zones[i * DSM_ZONE_FLOAT4S + 4];
-		float Strength = Z2.w;
-		if (Step >= 0)
+		const bool bStill = ((StaticZones >> c) & 1u) != 0u;
+		// (A still zone that does not reach the texel weighs nothing at any step: its pull would leave every channel as
+		// it is -- lerp(a, b, 0) is a --, so it is passed over.)
+		[branch] if (c < NumZones && !(bStill && Shapes.S[c] <= 0.0f))
 		{
-			float4 Track = ZoneTracks[i * NumSteps + (uint)Step];
-			Z0.xy = Track.xy;
-			Strength = Track.z;
+			const float W = bStill ? DSM_StaticZoneWeightAt(c, Shapes.S[c], Step) : DSM_ZoneWeightAt(c, P, Step);
+			DSM_PullZone(T, c, W);
 		}
-		float W = DWX_ZoneWeight(P, Z0, Z1, Strength, Zones);
-		V = DWX_ApplyZoneWeight(V, Z2, W);
-		SnowRatio = DSM_Pull(SnowRatio, Z3.x, W);
-		TempOffset = DSM_Pull(TempOffset, Z3.y, W);
-		Dust = DSM_Pull(Dust, Z3.z, W);
-		Wind = DSM_Pull(Wind, Z3.w, W);
-		Fog = DSM_Pull(Fog, Z4.x, W);
-		Freezing = DSM_Pull(Freezing, Z4.y, W);
-		Hail = DSM_Pull(Hail, Z4.z, W);
-		Sleet = DSM_Pull(Sleet, Z4.w, W);
 	}
-	V = DWX_GatePrecipitation(V, PrecipitationGate);
+	for (uint i = DSM_ZONE_CACHE; i < NumZones; ++i)
+	{
+		DSM_PullZone(T, i, DSM_ZoneWeightAt(i, P, Step));
+	}
+	float3 V = DWX_GatePrecipitation(T.V, PrecipitationGate);
+	float SnowRatio = T.SnowRatio;
+	float TempOffset = T.TempOffset;
+	float Dust = T.Dust;
+	float Wind = T.Wind;
+	float Fog = T.Fog;
+	float Freezing = T.Freezing;
+	float Hail = T.Hail;
+	float Sleet = T.Sleet;
 	float4 Weather = float4(V.x, V.y, V.z, SnowRatio);
 	float4 Here = float4(Air.x - Air.z * saturate(V.x) + TempOffset, Wind, Dust, Air.y);
 	FDreamSurfaceTexelDrive D;
@@ -235,8 +317,16 @@ void StateCS(uint3 DispatchThreadId : SV_DispatchThreadID)
 	float2 P = TexelWorld(DispatchThreadId.xy);
 	// (the terrain map as it stands now, for every step of the memory: its lees move only as the wind turns)
 	const float WindFactor = WindFactorAt(P);
+	// (the still zones' shapes at the texel, for every step)
+	const FDreamSurfaceZoneShapes Shapes = DSM_ZoneShapes(P);
 	// (No water body's area reaches a texel outside FloodBounds in any step: no ground to ask, no flood to step.)
 	const bool bFloodHere = NumFloodBodies > 0 && all(P >= FloodBounds.xy) && all(P <= FloodBounds.zw);
+	// (Hail only where some step or zone can bring it: elsewhere the hail's part stays what it started as, none.)
+	bool bHailHere = (HailWork & 0x80000000u) != 0u;
+	[unroll] for (uint h = 0; h < DSM_ZONE_CACHE; ++h)
+	{
+		bHailHere = bHailHere || (((HailWork >> h) & 1u) != 0u && Shapes.S[h] > 0.0f);
+	}
 	const float Ground = bFloodHere ? GroundAt(P) : -1.0e7f;
 	float4 S;
 	float4 S2;
@@ -249,12 +339,12 @@ void StateCS(uint3 DispatchThreadId : SV_DispatchThreadID)
 		for (uint k = 0; k < NumSteps; ++k)
 		{
 			uint First = k * DSM_STEP_FLOAT4S;
-			FDreamSurfaceTexelDrive D = DriveHere(Steps[First + 0], Steps[First + 1], Steps[First + 2], Steps[First + 3], P, (int)k, WindFactor);
+			FDreamSurfaceTexelDrive D = DriveHere(Steps[First + 0], Steps[First + 1], Steps[First + 2], Steps[First + 3], P, (int)k, WindFactor, Shapes);
 			// Every part from the state at the start of the step.
 			float4 Next = DSF_Step(S, S2, S3, D.D0, D.D1, D.D2, Rates0, Rates1, Rates2, Rates3, Rates4, Rates5, StepHours);
 			float4 NextIce = DSF_StepIce(S, S2, D.D0, D.D1, Rates0, Rates3, Rates4, StepHours);
 			// (With no hail in any step or zone, and no flood here, the hail's part stays what it started as: none.)
-			[branch] if (HailWork != 0)
+			[branch] if (bHailHere)
 			{
 				S3 = DSF_StepHail(S3, D.D0, D.D1, D.D2, Rates4, Rates5, StepHours);
 			}
@@ -278,7 +368,7 @@ void StateCS(uint3 DispatchThreadId : SV_DispatchThreadID)
 		S2 = IceStepStart[DispatchThreadId.xy];
 		S3 = HailStepStart[DispatchThreadId.xy];
 	}
-	FDreamSurfaceTexelDrive D = DriveHere(PartialWeather, PartialChannels, PartialAir, PartialKinds, P, -1, WindFactor);
+	FDreamSurfaceTexelDrive D = DriveHere(PartialWeather, PartialChannels, PartialAir, PartialKinds, P, -1, WindFactor, Shapes);
 	const float2 Flood = FloodHere(NumSteps, P, Ground);
 	OutMap[DispatchThreadId.xy] = DSF_FloodWater(DSF_Step(S, S2, S3, D.D0, D.D1, D.D2, Rates0, Rates1, Rates2, Rates3, Rates4, Rates5, PartialHours), Flood.x);
 	OutIce[DispatchThreadId.xy] = DSF_StepIce(S, S2, D.D0, D.D1, Rates0, Rates3, Rates4, PartialHours);

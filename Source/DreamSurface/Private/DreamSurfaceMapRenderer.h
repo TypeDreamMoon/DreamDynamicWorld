@@ -60,8 +60,10 @@ public:
 		int32 NumFloodBodies = 0;
 		/** The box (min x, y, max x, y) every water body's area lies in over all the blocks of Floods. */
 		FVector4f FloodBounds = FVector4f(1.0e30f, 1.0e30f, -1.0e30f, -1.0e30f);
-		/** Hail in some whole step or zone: false lets the integral leave the hail's part alone where no flood reaches. */
-		bool bHailWork = true;
+		/** Where the integral steps the hail's part (DreamSurfaceMap.usf's HailWork; FDreamSurfaceMaps works it out): all of it by default. */
+		uint32 HailWork = 0x80000000u;
+		/** Bit i: zone i (of the first eight) stands still over the steps, its shape at a texel worked out once. */
+		uint32 StaticZones = 0;
 	};
 
 	struct FCoverArgs

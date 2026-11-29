@@ -66,6 +66,7 @@ class FDreamSurfaceStateCS : public FGlobalShader
 		SHADER_PARAMETER(uint32, NumFloodBodies)
 		SHADER_PARAMETER(FVector4f, FloodBounds)
 		SHADER_PARAMETER(uint32, HailWork)
+		SHADER_PARAMETER(uint32, StaticZones)
 		SHADER_PARAMETER_RDG_TEXTURE_UAV(RWTexture2D<float4>, StepStart)
 		SHADER_PARAMETER_RDG_TEXTURE_UAV(RWTexture2D<float4>, IceStepStart)
 		SHADER_PARAMETER_RDG_TEXTURE_UAV(RWTexture2D<float4>, HailStepStart)
@@ -244,7 +245,8 @@ void FDreamSurfaceMapRenderer::State_RenderThread(FRDGBuilder& GraphBuilder, int
 	Params->Floods = GraphBuilder.CreateSRV(FloodBuffer);
 	Params->NumFloodBodies = bFloods ? uint32(Args.NumFloodBodies) : 0u;
 	Params->FloodBounds = Args.FloodBounds;
-	Params->HailWork = Args.bHailWork ? 1u : 0u;
+	Params->HailWork = Args.HailWork;
+	Params->StaticZones = Args.StaticZones;
 	Params->StepStart = GraphBuilder.CreateUAV(Start);
 	Params->IceStepStart = GraphBuilder.CreateUAV(IceStart);
 	Params->HailStepStart = GraphBuilder.CreateUAV(HailStart);
