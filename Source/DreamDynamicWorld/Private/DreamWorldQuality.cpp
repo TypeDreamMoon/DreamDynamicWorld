@@ -41,7 +41,7 @@ namespace DreamWorld::Quality
 		{ TEXT("DreamSurface.Dispersion.Samples"),      { TEXT("3"), TEXT("3"), TEXT("5"), TEXT("7"), TEXT("7") } },
 	};
 	static const FDreamWorldQualitySetting Fog[] = {
-		{ TEXT("DreamSky.VolumetricFog"),               { TEXT("0"), TEXT("0"), TEXT("-1"), TEXT("-1"), TEXT("-1") } },
+		{ TEXT("DreamSky.VolumetricFog"),               { TEXT("0"), TEXT("0"), TEXT("1"), TEXT("1"), TEXT("1") } },
 		{ TEXT("DreamWeather.Fog.Volumetric"),          { TEXT("0"), TEXT("1"), TEXT("1"), TEXT("1"), TEXT("1") } },
 		{ TEXT("DreamWeather.Fog.Samples"),             { TEXT("16"), TEXT("16"), TEXT("24"), TEXT("32"), TEXT("64") } },
 	};
