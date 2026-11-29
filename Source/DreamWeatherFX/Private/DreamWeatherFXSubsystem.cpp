@@ -6,6 +6,7 @@
 #include "DreamSky.h"
 #include "DreamSkyStyle.h"
 #include "DreamSkySubsystem.h"
+#include "Components/ExponentialHeightFogComponent.h"
 #include "DreamWeatherSubsystem.h"
 #include "DreamWeatherTypes.h"
 #include "DreamWindSubsystem.h"
@@ -370,6 +371,32 @@ void UDreamWeatherFXSubsystem::HandleWeatherFrame(UDreamWorldSubsystem& Clock, U
 	UpdateLayer(DustLayer, S->Dust, Blown, Weather, ViewLocation, Forward, Wind, DeltaTime, Blown > 0.0f ? Dust / Blown : 0.0f);
 	UpdateDebris(Clock, Debris, ViewLocation);
 	UpdateDiamondDust(Clock, View, ViewLocation, DeltaTime);
+	UpdateFogScattering(FMath::Clamp(View.Fog, 0.0f, 1.0f));
+}
+
+float UDreamWeatherFXSubsystem::FogScattering(float Fog, float Clear, float Full)
+{
+	// (A little fog -- rain's haze -- hardly; a fog bank all of it.)
+	return FMath::Lerp(Clear, FMath::Max(Full, Clear), FMath::SmoothStep(0.15f, 0.7f, Fog));
+}
+
+void UDreamWeatherFXSubsystem::UpdateFogScattering(float Fog)
+{
+	const UDreamWeatherFXSettings* S = UDreamWeatherFXSettings::Get();
+	const UWorld* World = GetWorld();
+	const UDreamSkySubsystem* SkySubsystem = World ? World->GetSubsystem<UDreamSkySubsystem>() : nullptr;
+	ADreamSky* Sky = SkySubsystem ? SkySubsystem->GetSky() : nullptr;
+	UExponentialHeightFogComponent* HeightFog = Sky ? Sky->HeightFog.Get() : nullptr;
+	const UExponentialHeightFogComponent* DefaultFog = GetDefault<ADreamSky>()->HeightFog.Get();
+	if (!HeightFog || !DefaultFog || S->FogForwardScattering <= 0.0f)
+	{
+		return;
+	}
+	const float Wanted = FogScattering(Fog, DefaultFog->VolumetricFogScatteringDistribution, S->FogForwardScattering);
+	if (!FMath::IsNearlyEqual(HeightFog->VolumetricFogScatteringDistribution, Wanted, 0.005f))
+	{
+		HeightFog->SetVolumetricFogScatteringDistribution(Wanted);
+	}
 }
 
 UNiagaraComponent* UDreamWeatherFXSubsystem::EnsureEffect(int32 Index, const FDreamPrecipitationLayer& Layer, const FVector& ViewLocation)

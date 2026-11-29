@@ -72,6 +72,12 @@ public:
 	 */
 	static float BudgetedRate(float Rate, float FallSeconds, float Lifetime, int32 MaxParticles);
 
+	/**
+	 * The volumetric fog's scattering distribution (Henyey-Greenstein g) for a weather's fog, 0..1: Clear's (the clear
+	 * air's) under a light fog, Full's (FogForwardScattering) in a fog bank.
+	 */
+	static float FogScattering(float Fog, float Clear, float Full);
+
 	/** The clouds' base the precipitation falls from now (world cm): the sky's style's (its overrides'), else the default. */
 	float GetCloudBase() const;
 
@@ -153,6 +159,8 @@ private:
 		const FVector& ViewLocation, const FVector& Forward, const FVector& Wind, float DeltaTime, float DropShare = 1.0f);
 	void UpdateDebris(UDreamWorldSubsystem& Clock, float Strength, const FVector& ViewLocation);
 	void UpdateDiamondDust(UDreamWorldSubsystem& Clock, const FDreamWeatherSample& View, const FVector& ViewLocation, float DeltaTime);
+	/** The sky's height fog's volumetric scattering distribution by the weather's fog (FogForwardScattering). */
+	void UpdateFogScattering(float Fog);
 	UNiagaraComponent* EnsureEffect(int32 Index, const FDreamPrecipitationLayer& Layer, const FVector& ViewLocation);
 
 	FLayerState States[NumLayers];

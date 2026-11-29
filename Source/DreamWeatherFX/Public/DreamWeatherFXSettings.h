@@ -170,6 +170,16 @@ public:
 	UPROPERTY(Config, EditAnywhere, Category = "Diamond Dust", meta = (ClampMin = "0", UIMax = "10000"))
 	float DiamondDustPerSecond = 3000.0f;
 
+	/**
+	 * How strongly a fog's droplets scatter light forward (the volumetric fog's scattering distribution, the
+	 * Henyey-Greenstein g, -1..1) in a full fog: a fog's droplets send most of a lamp's light on in the way it was going,
+	 * so in a fog at night each lamp wears a bright halo with its light's cone round it, rather than lighting the whole
+	 * fog round it into a dome. The sky's height fog takes it as the weather's fog thickens (from its own setting, the
+	 * engine's 0.2, in clear air); 0 leaves the height fog's own.
+	 */
+	UPROPERTY(Config, EditAnywhere, Category = "Fog", meta = (ClampMin = "0", ClampMax = "0.95"))
+	float FogForwardScattering = 0.75f;
+
 	/** Fall paths kept per kind of precipitation. More = less visible repetition, more traces. */
 	UPROPERTY(Config, EditAnywhere, Category = "Fall Paths", meta = (ClampMin = "16", UIMax = "8192"))
 	int32 PathCount = 1024;
