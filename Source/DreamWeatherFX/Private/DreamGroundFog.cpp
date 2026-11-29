@@ -29,7 +29,8 @@ namespace DreamWeatherFX::GroundFog
 	static TAutoConsoleVariable<int32> CVarDebug(
 		TEXT("DreamWeather.Fog.Debug"), 0,
 		TEXT("The marched ground fog's debug view: 1 the layer under what each ray meets (r ground height, in bands of 2 m; ")
-		TEXT("g the hollow's depth, full at 4 m; b ground there), 2 the fog's opacity alone, 0 off."),
+		TEXT("g the hollow's depth, full at 4 m; b ground there), 2 the fog's opacity alone, 3 the steps each ray took (green few .. ")
+		TEXT("red the most it may take), 0 off."),
 		ECVF_Cheat);
 
 	bool UseVolumetric()

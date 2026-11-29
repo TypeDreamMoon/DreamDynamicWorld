@@ -101,7 +101,7 @@ float4 DreamGroundFog_Shade(float3 Camera, float3 World, float PixelDepth, float
 	Lt.CloudBase = CloudLayer.x;
 
 	// Debug (DreamWeather.Fog.Debug): 1 the layer under what the ray meets (r ground, g hollow, b ground there), 2 the
-	// fog's opacity alone.
+	// fog's opacity alone, 3 how many steps the march took (green few .. red the most it may take, 2 x samples + 8).
 	if (Layers.w > 0.5 && Layers.w < 1.5)
 	{
 		float3 Hit = Camera + Dir * T1;
@@ -109,14 +109,19 @@ float4 DreamGroundFog_Shade(float3 Camera, float3 World, float PixelDepth, float
 		return float4(frac(L.r / 200.0), saturate(L.g / 400.0), L.b, 1.0);
 	}
 	float Jitter = DCM_InterleavedGradientNoise(Pixel, View.StateFrameIndex);
+	float Iterations;
+	float4 C = DGF_Shade(F, Lt, Camera, Dir, T0, T1, LookP.z, LookP.w, Jitter, LayerMap, LayerMapSampler, Noise, NoiseSampler,
+		CloudMap, CloudMapSampler, Iterations);
+	if (Layers.w > 2.5)
+	{
+		float Share = saturate(Iterations / (2.0 * LookP.z + 8.0));
+		return float4(Share, 1.0 - Share, 0.0, 1.0);
+	}
 	if (Layers.w > 1.5)
 	{
-		float4 C = DGF_Shade(F, Lt, Camera, Dir, T0, T1, LookP.z, LookP.w, Jitter, LayerMap, LayerMapSampler, Noise, NoiseSampler,
-			CloudMap, CloudMapSampler);
 		return float4(C.aaa, 1.0);
 	}
-	return DGF_Shade(F, Lt, Camera, Dir, T0, T1, LookP.z, LookP.w, Jitter, LayerMap, LayerMapSampler, Noise, NoiseSampler,
-		CloudMap, CloudMapSampler);
+	return C;
 }
 
 export void M_DreamGroundFog(inout material m)
