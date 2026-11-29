@@ -35,6 +35,11 @@ static TAutoConsoleVariable<int32> CVarDreamSkySkyDetail(
 	TEXT(" satellites or noctilucent clouds; 0 none of those, nor the aurora or the ice halos."),
 	ECVF_Scalability);
 
+static TAutoConsoleVariable<float> CVarDreamSkySunPillar(
+	TEXT("DreamSky.SunPillar"), -1.0f,
+	TEXT("The sun pillar at this intensity whatever the style says (0 = none); -1 = the style's SunPillar."),
+	ECVF_Default);
+
 static TAutoConsoleVariable<float> CVarDreamSkyMeteors(
 	TEXT("DreamSky.Meteors"), -1.0f,
 	TEXT("Scales the meteors' and satellites' rates whatever the style says (its Meteors.RateScale for the meteors, 1 for the")
@@ -938,6 +943,20 @@ void UDreamSkySubsystem::WriteParameters(UDreamWorldSubsystem& Clock, const UDre
 		Clock.SetVectorParameter(MPC_Halo2, FLinearColor(FMath::Clamp(H.Radius, 10.0f, 40.0f), FMath::Max(H.Width, 0.2f), FMath::Max(H.CoronaRadius, 0.5f),
 			FMath::Max(Style.MoonDiskSize * Look.MoonDiskScale, 0.0f)));
 	}
+	// The sun pillar: a low light in the cold air's ice.
+	{
+		const FDreamSkySunPillar& P = Style.SunPillar;
+		const FDreamWorldEnvironment& Env = Clock.GetEnvironment();
+		const float Elevation = FMath::RadiansToDegrees(FMath::Asin(FMath::Clamp(float(Applied.MainLightDirection.Z), -1.0f, 1.0f)));
+		SunPillar = Env.bActive
+			? P.Evaluate(Elevation, Look.HighCover, Env.Temperature, Env.Fog, Env.Precipitation * Env.SnowRatio, Env.CloudCoverage)
+			: P.Evaluate(Elevation, Look.HighCover, 15.0f, 0.0f, 0.0f, Look.CloudCoverage);
+		const float Shown = SunPillar * (CVarDreamSkySkyDetail.GetValueOnGameThread() >= 1 ? 1.0f : 0.0f);
+		const float Forced = CVarDreamSkySunPillar.GetValueOnGameThread();
+		const float Intensity = Forced >= 0.0f ? Forced : FMath::Max(P.Intensity, 0.0f);
+		Clock.SetVectorParameter(MPC_SunPillar, FLinearColor(Intensity * Shown, FMath::Max(P.Height, 0.5f), FMath::Max(P.Depth, 0.0f),
+			FMath::Max(P.Width, 0.1f)));
+	}
 	Clock.SetVectorParameter(MPC_CloudLit, With(Look.CloudLit, Style.CloudRim));
 	Clock.SetVectorParameter(MPC_CloudShadow, With(Look.CloudShadow, Style.CloudOpacity));
 	// w: 1 while the sky cloud renderer draws the clouds (the dome's sky light capture then shows its panorama), 0 while
@@ -971,11 +990,13 @@ void UDreamSkySubsystem::LogLighting(UDreamWorldSubsystem& Clock)
 	const FDreamViewOcclusion& Indoors = Clock.GetViewOcclusion();
 	UE_LOG(LogDreamSky, Display,
 		TEXT("Lighting: EV100 %.2f | sun %.0f lx, moon %.2f lx, sky light %.2f | fog %.6f (%.2f, %.2f, %.2f), haze %.2f | interior %.2f overhead %.2f | flash %.2f x%.1f")
-		TEXT(" | weather %s: cover %.2f dark %.2f rain %.2f fog %.2f dust %.2f"),
+		TEXT(" | weather %s: cover %.2f dark %.2f rain %.2f fog %.2f dust %.2f %.1f C | light %.1f deg, high cover %.2f | bow %.2f glory %.2f pillar %.2f"),
 		Applied.ExposureEV100, Applied.SunIlluminance, Applied.MoonIlluminance, Applied.SkyLightIntensity,
 		Applied.FogDensity, Applied.FogColor.R, Applied.FogColor.G, Applied.FogColor.B, Look.Haze.A,
 		Indoors.Interior, Indoors.Overhead, Env.LightningFlash, Applied.FlashGain,
-		Env.bActive ? TEXT("on") : TEXT("off"), Env.CloudCoverage, Env.CloudDarkness, Env.Precipitation, Env.Fog, Env.Dust);
+		Env.bActive ? TEXT("on") : TEXT("off"), Env.CloudCoverage, Env.CloudDarkness, Env.Precipitation, Env.Fog, Env.Dust, Env.Temperature,
+		FMath::RadiansToDegrees(FMath::Asin(FMath::Clamp(float(Applied.MainLightDirection.Z), -1.0f, 1.0f))), Look.HighCover,
+		Rainbow, GetGlory(), SunPillar);
 }
 
 bool UDreamSkySubsystem::RecaptureIfChanged()

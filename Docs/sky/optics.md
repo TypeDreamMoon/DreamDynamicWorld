@@ -168,3 +168,19 @@ by, brightest in its veils, the same under every look. The style's `Halos` sets 
 corona: the style's own thin cirrus, 0.35, shows neither) and how bright (`Intensity`, `SunDogs`, `Corona`); a sky
 modifier's *High Cloud Cover* brings a sheet over (the showcase's clear morning has one from 8 to 9). A closing
 overcast hides them.
+
+## Sun pillar
+
+With ice in the cold air, a low sun draws a column of its own light straight up from its disk, and a
+shorter one down: plate crystals drifting flat reflect it off their faces. The dome draws it in the light the high
+cloud is lit by, as the halos, the same under every look -- the moon's too, when it is the main light. It shows with
+the light lower than the style's `SunPillar.LowFrom` (12 degrees), fully under `LowFull` (5), lingering until the light
+is `SetsBelow` (4 degrees) under the horizon, and with ice in the air: a sheet of high ice cloud (high cover from
+`HighCoverFrom` 0.4 to `HighCoverFull` 0.75: the style's own thin cirrus, 0.35, shows none), or the cold (from `ColdFrom`
+-2 C down to `ColdFull` -10 C) with fog, falling snow or, colder still (`DiamondDustFrom` -15 C to `DiamondDustFull`
+-25 C), the diamond dust of a clear frozen morning. A closing overcast hides it. `Height` (7 degrees) and `Depth` (2.5)
+are how far up and down it reaches before it has faded to a third, `Width` (0.7 degrees, about the disk's) how wide,
+`Intensity` (0.6, of the high cloud's lit colour) how bright. How strongly it shows is
+`UDreamSkySubsystem::GetSunPillar`; `DreamSky.SunPillar <intensity>` draws it whatever the style says (-1 = the style's);
+`DreamSky.SkyDetail 0` leaves it out with the halos. The column of light over a street lamp on a cold night is the
+lens's (the light pillars of the screen), not this. Its cost on the dome is to be measured.

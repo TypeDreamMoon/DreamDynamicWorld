@@ -1,11 +1,15 @@
 // Copyright DreamMoon. All Rights Reserved.
 
 #include "DreamSky.h"
+#include "DreamSkyModule.h"
 #include "DreamSkyStyle.h"
 #include "DreamSkySubsystem.h"
+#include "DreamWorldSettings.h"
 #include "DreamWorldSubsystem.h"
 
 #include "Engine/World.h"
+#include "Materials/MaterialParameterCollection.h"
+#include "Materials/MaterialParameterCollectionInstance.h"
 #include "Misc/AutomationTest.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -52,6 +56,19 @@ namespace DreamSky::OpticsTests
 			}
 		}
 		bool IsValid() const { return World && Clock && SkySubsystem && Sky; }
+
+		/** A vector of the shared parameter collection, as this world's instance holds it. */
+		FLinearColor Parameter(FName Name) const
+		{
+			FLinearColor Value = FLinearColor::Transparent;
+			const UMaterialParameterCollection* Collection = Cast<UMaterialParameterCollection>(UDreamWorldSettings::Get()->ParameterCollection.TryLoad());
+			const UMaterialParameterCollectionInstance* Instance = Collection ? World->GetParameterCollectionInstance(Collection) : nullptr;
+			if (Instance)
+			{
+				Instance->GetVectorParameterValue(Name, Value);
+			}
+			return Value;
+		}
 
 		/** The weather held for Seconds (in half second ticks). */
 		void Hold(float Rain, float Fog, float Coverage, float Seconds)
@@ -173,6 +190,72 @@ bool FDreamSkyGloryTest::RunTest(const FString& Parameters)
 				TestEqual(TEXT("no light up, no glory"), W.SkySubsystem->GetGlory(), 0.0f);
 			}
 		}
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkySunPillarTest, "DreamSky.Optics.SunPillar", DreamSky::OpticsTests::Flags)
+bool FDreamSkySunPillarTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::OpticsTests;
+
+	// The style's rules on their own: (the light's height, high cover, temperature, fog, snow, cloud cover).
+	const FDreamSkySunPillar Rules;
+	TestTrue(TEXT("on by default: the air's own light"), Rules.bEnabled);
+	TestNearlyEqual(TEXT("a low sun in the diamond dust of a frozen clear morning"), Rules.Evaluate(2.0f, 0.0f, -30.0f, 0.0f, 0.0f, 0.0f), 1.0f, 1e-4f);
+	TestNearlyEqual(TEXT("a low sun through a sheet of ice cloud, whatever the cold"), Rules.Evaluate(2.0f, 0.9f, 10.0f, 0.0f, 0.0f, 0.3f), 1.0f, 1e-4f);
+	TestNearlyEqual(TEXT("a cold fog"), Rules.Evaluate(2.0f, 0.0f, -12.0f, 1.0f, 0.0f, 0.3f), 1.0f, 1e-4f);
+	TestNearlyEqual(TEXT("light snow"), Rules.Evaluate(2.0f, 0.0f, -12.0f, 0.0f, 0.5f, 0.3f), 1.0f, 1e-4f);
+	TestEqual(TEXT("a warm fog has no ice"), Rules.Evaluate(2.0f, 0.0f, 5.0f, 1.0f, 0.0f, 0.3f), 0.0f);
+	TestEqual(TEXT("clear cold air without fog, snow or diamond dust has none"), Rules.Evaluate(2.0f, 0.0f, -8.0f, 0.0f, 0.0f, 0.0f), 0.0f);
+	TestEqual(TEXT("the light too high"), Rules.Evaluate(20.0f, 0.9f, -30.0f, 1.0f, 0.0f, 0.0f), 0.0f);
+	TestNearlyEqual(TEXT("it lingers just after sunset"), Rules.Evaluate(-2.0f, 0.9f, -30.0f, 1.0f, 0.0f, 0.0f), 1.0f, 1e-4f);
+	TestEqual(TEXT("and is gone once the light is well down"), Rules.Evaluate(-7.0f, 0.9f, -30.0f, 1.0f, 0.0f, 0.0f), 0.0f);
+	TestEqual(TEXT("a closing overcast hides the light"), Rules.Evaluate(2.0f, 0.9f, -30.0f, 1.0f, 0.0f, 1.0f), 0.0f);
+	FDreamSkySunPillar Off;
+	Off.bEnabled = false;
+	TestEqual(TEXT("off"), Off.Evaluate(2.0f, 0.9f, -30.0f, 1.0f, 0.0f, 0.0f), 0.0f);
+
+	// A world: a winter sunrise in a cold fog shows it, and the dome is told to draw it.
+	FOpticsWorld W(FDateTime(2026, 1, 20, 7, 0, 0), 35.68, 139.69, 9.0f);
+	if (!TestTrue(TEXT("winter morning world"), W.IsValid()))
+	{
+		return false;
+	}
+	FDreamWorldEnvironment Env;
+	Env.bActive = true;
+	Env.Temperature = -12.0f;
+	Env.Fog = 0.9f;
+	Env.CloudCoverage = 0.2f;
+	W.Clock->SetEnvironment(Env);
+	W.Clock->Tick(0.5f);
+	if (W.Clock->GetEnvironment().Temperature != -12.0f)
+	{
+		AddWarning(TEXT("the world's weather was set over the test's: the pillar is not checked"));
+		return true;
+	}
+	const float Elevation = FMath::RadiansToDegrees(FMath::Asin(float(W.SkySubsystem->GetLighting().MainLightDirection.Z)));
+	if (!TestTrue(FString::Printf(TEXT("the sun low (%.1f degrees)"), Elevation), Elevation > -1.0f && Elevation < 3.0f))
+	{
+		return false;
+	}
+	TestTrue(FString::Printf(TEXT("a pillar over the low sun (%.3f)"), W.SkySubsystem->GetSunPillar()), W.SkySubsystem->GetSunPillar() > 0.85f);
+	TestTrue(TEXT("the dome is told to draw it"), W.Parameter(DreamSky::Names::MPC_SunPillar).R > 0.0f);
+	Env.Temperature = 8.0f;
+	for (int32 Step = 0; Step < 20; ++Step)
+	{
+		W.Clock->SetEnvironment(Env);
+		W.Clock->Tick(0.5f);
+	}
+	// (A mild fog brings no ice: what shows is the high cloud's alone, whatever cover the sky has there.)
+	const float High = W.SkySubsystem->GetLook().HighCover;
+	const float Light = FMath::RadiansToDegrees(FMath::Asin(float(W.SkySubsystem->GetLighting().MainLightDirection.Z)));
+	const float HighOnly = W.Sky->GetEffectiveStyle()->SunPillar.Evaluate(Light, High, 8.0f, 0.0f, 0.0f, 0.2f);
+	TestNearlyEqual(FString::Printf(TEXT("a mild fog adds none (%.1f C, high cover %.2f)"), W.Clock->GetEnvironment().Temperature, High),
+		W.SkySubsystem->GetSunPillar(), HighOnly, 1e-3f);
+	if (HighOnly <= 0.0f)
+	{
+		TestEqual(TEXT("nor is drawn"), W.Parameter(DreamSky::Names::MPC_SunPillar).R, 0.0f);
 	}
 	return true;
 }
