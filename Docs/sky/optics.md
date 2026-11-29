@@ -175,6 +175,19 @@ any latitude and season. Only the disk as seen grows: its glow with it (its expo
 eclipse's corona and a lunar eclipse's shadow on the moon, the moon's corona and the lens flare; the lights' source
 angle, and so the shadows' softness, stays. A sky modifier's *Disk Scale* turns both toward its own.
 
+## The sun and the moon squashed on the horizon
+
+The air bends the light of what lies low: near the horizon the disks are drawn higher than they are --
+some half a degree on the horizon, so a setting sun still shows whole once it is already under it -- and, their lower
+edge lifted more than their upper, squashed, some 0.85 of their width tall on the horizon, round again a few degrees up.
+The amounts are the air's own refraction by each disk's true elevation (Saemundsson's formula for the standard air,
+`FDreamSkyHorizonRefraction::Refraction` and `Flattening`), as much of them as the style's `HorizonRefraction.Lift` and
+`Squash` say (1, 1: the air's own; more to make it read). It goes on top of the disks drawn larger near the horizon,
+and an eclipse on the sun's disk goes with it; only the disks as seen -- their light, its direction and the shadows
+stay where the sun and the moon are. `DreamSky.HorizonRefraction <times>` draws it that many times the air's own
+whatever the style says (0 = round, where they are; -1 = the style's). It costs the dome a few operations, nothing it
+reads.
+
 ## Halos and the corona
 
 Under a sheet of high ice cloud the dome draws the 22 degree halo round the main light (the

@@ -40,6 +40,11 @@ static TAutoConsoleVariable<float> CVarDreamSkySunPillar(
 	TEXT("The sun pillar at this intensity whatever the style says (0 = none); -1 = the style's SunPillar."),
 	ECVF_Default);
 
+static TAutoConsoleVariable<float> CVarDreamSkyHorizonRefraction(
+	TEXT("DreamSky.HorizonRefraction"), -1.0f,
+	TEXT("The sun's and the moon's disks lifted and squashed near the horizon this many times the air's own, whatever the style says (0 = round, where they are); -1 = the style's HorizonRefraction."),
+	ECVF_Default);
+
 static TAutoConsoleVariable<float> CVarDreamSkyMeteors(
 	TEXT("DreamSky.Meteors"), -1.0f,
 	TEXT("Scales the meteors' and satellites' rates whatever the style says (its Meteors.RateScale for the meteors, 1 for the")
@@ -782,6 +787,20 @@ void UDreamSkySubsystem::WriteParameters(UDreamWorldSubsystem& Clock, const UDre
 	Clock.SetVectorParameter(MPC_SunDisk, With(Look.SunDisk, Style.SunDiskSize * SunScale));
 	Clock.SetVectorParameter(MPC_MoonDisk, With(Look.MoonDisk * MoonThrough, Style.MoonDiskSize * MoonScale));
 	Clock.SetVectorParameter(MPC_MoonHalo, With(Look.MoonHalo * MoonThrough, FMath::Max(Style.MoonHaloExponent / (MoonScale * MoonScale), 1.0f)));
+	// (The air's refraction near the horizon: each disk drawn higher and squashed, by its true elevation.)
+	{
+		FDreamSkyHorizonRefraction Air = Style.HorizonRefraction;
+		const float Forced = CVarDreamSkyHorizonRefraction.GetValueOnGameThread();
+		if (Forced >= 0.0f)
+		{
+			Air.bEnabled = true;
+			Air.Lift = Forced;
+			Air.Squash = Forced;
+		}
+		const FVector2f SunAir = Air.Evaluate(Clock.GetCelestial().SunElevation);
+		const FVector2f MoonAir = Air.Evaluate(Clock.GetCelestial().MoonElevation);
+		Clock.SetVectorParameter(MPC_DiskRefraction, FLinearColor(SunAir.X, SunAir.Y, MoonAir.X, MoonAir.Y));
+	}
 	Clock.SetVectorParameter(MPC_MoonLook, FLinearColor(FMath::Max(Style.MoonTerminatorSoftness, 0.002f), FMath::Max(Style.MoonEarthshine, 0.0f),
 		FMath::Clamp(Style.MoonMaria, 0.0f, 1.0f), FMath::Clamp(Style.MoonFace, 0.0f, 1.0f)));
 	Clock.SetVectorParameter(MPC_Stars, FLinearColor(Look.StarIntensity * NightThrough, Style.StarDensity, Style.StarTwinkle, FMath::Clamp(Look.StarsHidden, 0.0f, 1.0f)));

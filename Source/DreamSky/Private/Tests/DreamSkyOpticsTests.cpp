@@ -260,4 +260,55 @@ bool FDreamSkySunPillarTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyHorizonRefractionTest, "DreamSky.Optics.HorizonRefraction", DreamSky::OpticsTests::Flags)
+bool FDreamSkyHorizonRefractionTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::OpticsTests;
+
+	// The air's own: some half a degree on the horizon, a tenth of one at ten degrees up, next to none overhead; the disk
+	// some 0.85 of its width tall on the horizon, round again high up.
+	const float OnHorizon = FDreamSkyHorizonRefraction::Refraction(0.0f);
+	TestTrue(FString::Printf(TEXT("about half a degree on the horizon (%.3f)"), OnHorizon), OnHorizon > 0.45f && OnHorizon < 0.52f);
+	TestTrue(FString::Printf(TEXT("more just under it (%.3f)"), FDreamSkyHorizonRefraction::Refraction(-0.5f)), FDreamSkyHorizonRefraction::Refraction(-0.5f) > OnHorizon);
+	TestNearlyEqual(TEXT("a tenth of a degree at ten degrees up"), FDreamSkyHorizonRefraction::Refraction(10.0f), 0.09f, 0.01f);
+	TestTrue(TEXT("next to none overhead"), FDreamSkyHorizonRefraction::Refraction(80.0f) < 0.005f);
+	const float Squashed = FDreamSkyHorizonRefraction::Flattening(0.0f);
+	TestTrue(FString::Printf(TEXT("squashed on the horizon (%.3f)"), Squashed), Squashed > 0.8f && Squashed < 0.9f);
+	TestTrue(FString::Printf(TEXT("more so as it sets (%.3f)"), FDreamSkyHorizonRefraction::Flattening(-0.5f)), FDreamSkyHorizonRefraction::Flattening(-0.5f) < Squashed);
+	TestTrue(TEXT("round high up"), FDreamSkyHorizonRefraction::Flattening(30.0f) > 0.995f);
+	TestTrue(TEXT("no runaway well under the horizon"), FMath::IsFinite(FDreamSkyHorizonRefraction::Refraction(-20.0f)) && FDreamSkyHorizonRefraction::Refraction(-20.0f) < 1.0f);
+
+	// The style's: as much of it as it says, none when off.
+	FDreamSkyHorizonRefraction Rules;
+	TestNearlyEqual(TEXT("the air's own lift by default"), Rules.Evaluate(0.0f).X, OnHorizon, 1e-5f);
+	TestNearlyEqual(TEXT("and its squash"), Rules.Evaluate(0.0f).Y, Squashed, 1e-5f);
+	Rules.Lift = 2.0f;
+	Rules.Squash = 2.0f;
+	TestNearlyEqual(TEXT("twice the lift"), Rules.Evaluate(0.0f).X, 2.0f * OnHorizon, 1e-5f);
+	TestNearlyEqual(TEXT("twice the squash"), Rules.Evaluate(0.0f).Y, 1.0f - 2.0f * (1.0f - Squashed), 1e-5f);
+	Rules.bEnabled = false;
+	TestTrue(TEXT("off: as it is"), Rules.Evaluate(0.0f).Equals(FVector2f(0.0f, 1.0f)));
+
+	// A world: the setting sun's disk is told to the dome lifted and squashed; at noon, as it is.
+	{
+		FOpticsWorld W(FDateTime(2026, 1, 20, 16, 45, 0), 35.68, 139.69, 9.0f);
+		if (!TestTrue(TEXT("winter sunset world"), W.IsValid()))
+		{
+			return false;
+		}
+		W.Clock->Tick(0.016f);
+		const float Elevation = W.Clock->GetCelestial().SunElevation;
+		const FLinearColor Air = W.Parameter(DreamSky::Names::MPC_DiskRefraction);
+		const FVector2f Expected = W.Sky->GetEffectiveStyle()->HorizonRefraction.Evaluate(Elevation);
+		TestNearlyEqual(FString::Printf(TEXT("the sun lifted (%.3f degrees at %.1f up)"), Air.R, Elevation), Air.R, Expected.X, 1e-4f);
+		TestNearlyEqual(TEXT("and squashed"), Air.G, Expected.Y, 1e-4f);
+		TestTrue(FString::Printf(TEXT("low enough to show it (%.1f degrees)"), Elevation), Elevation < 5.0f && Air.R > 0.15f && Air.G < 0.97f);
+		W.Clock->SetTimeOfDay(12.0f);
+		W.Clock->Tick(0.016f);
+		const FLinearColor Noon = W.Parameter(DreamSky::Names::MPC_DiskRefraction);
+		TestTrue(FString::Printf(TEXT("at noon next to nothing (%.4f, %.4f)"), Noon.R, Noon.G), Noon.R < 0.03f && Noon.G > 0.995f);
+	}
+	return true;
+}
+
 #endif

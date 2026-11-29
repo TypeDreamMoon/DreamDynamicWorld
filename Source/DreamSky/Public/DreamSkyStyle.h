@@ -876,6 +876,37 @@ struct DREAMSKY_API FDreamSkySunPillar
 };
 
 /**
+ * The air's refraction near the horizon: it lifts what lies low -- the sun and the moon show whole while they are
+ * already a little under the horizon -- and lifts their lower edge more than the upper, so their disks are drawn
+ * squashed as they set and rise. Only the disks as seen (and an eclipse on them); their light and its direction stay.
+ */
+USTRUCT(BlueprintType)
+struct DREAMSKY_API FDreamSkyHorizonRefraction
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Horizon Refraction")
+	bool bEnabled = true;
+
+	/** How far the disks are lifted, of the air's own refraction (some half a degree on the horizon). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Horizon Refraction", meta = (ClampMin = "0", UIMax = "3"))
+	float Lift = 1.0f;
+
+	/** How much they are squashed, of the air's own (some 0.85 of their height on the horizon). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Horizon Refraction", meta = (ClampMin = "0", UIMax = "3"))
+	float Squash = 1.0f;
+
+	/** The air's refraction (degrees) at a true elevation (degrees): Saemundsson's, for the standard air. */
+	static float Refraction(float Elevation);
+
+	/** How tall a disk at a true elevation (degrees) shows, of its width: one less how fast the refraction falls off. */
+	static float Flattening(float Elevation);
+
+	/** For a disk at a true elevation (degrees): x how far (degrees) to draw it higher, y how tall to draw it of its width. */
+	FVector2f Evaluate(float Elevation) const;
+};
+
+/**
  * The earth's shadow and the Belt of Venus: after sunset the low sky away from the sun lies in the earth's own shadow,
  * blue-grey up to some twice the sun's depression, with a pink band over it. The physical sky has them of itself; these
  * settings draw them over the style's own gradient, as far as the grade's GradientBlend shows it (none at 0).
@@ -1410,6 +1441,9 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sun Pillar", meta = (ShowOnlyInnerProperties))
 	FDreamSkySunPillar SunPillar;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Horizon Refraction", meta = (ShowOnlyInnerProperties))
+	FDreamSkyHorizonRefraction HorizonRefraction;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Earth Shadow", meta = (ShowOnlyInnerProperties))
 	FDreamSkyEarthShadow EarthShadow;
