@@ -167,9 +167,24 @@ float4 DCS_Hash4(int2 C, uint Salt)
 //     wide for a tower of size 1) that narrows and thins toward its far end, hanging out over clear air there. It thins
 //     out toward a frayed and notched rim. Its underside sags and lifts by some 450 m, and outside the column, away from
 //     the rim and most downwind, it hangs in pouches (mammatus) up to some 1.2 km deep.
-float DCS_Cumulonimbus(float2 Offset, float Z, float Size, float2 Downwind, float Seed, float Ragged, float4 Pouches,
-	out float Anvil, out float Under, out float Edge, out float Height, out float Outside)
+// Where a storm cell's cumulonimbus is in its life (0..1; < 0 always fully grown), from the storms' clock (Cloud1.w:
+// UDreamSkyStyle::StormCellLife's lives since the world began, each cell a part of one on by its seed; 10 and over, every
+// cell held at that less 10, DreamSky.StormCellStage).
+float DCS_StormLife(float Clock, float Seed)
 {
+	return Clock < 0.0 ? -1.0 : (Clock >= 10.0 ? saturate(Clock - 10.0) : frac(Clock + Seed * 3.7));
+}
+
+float DCS_Cumulonimbus(float2 Offset, float Z, float Size, float2 Downwind, float Seed, float Ragged, float4 Pouches,
+	float Life, out float Anvil, out float Under, out float Edge, out float Height, out float Outside)
+{
+	// Its life (Life 0..1): a tower climbs out of the clouds, narrower and domed while it grows (Grow); as it nears the
+	// tropopause the dome flattens and the anvil spreads out downwind (Spread); late on the column erodes away under the
+	// anvil, which thins and goes (Fade). It begins and ends as nothing, so the next one grows where the last went
+	// without a jump. (Every stage is inside the grown shape: the distance below, measured on that, still holds.)
+	float Grow = Life < 0.0 ? 1.0 : smoothstep(0.0, 0.3, Life);
+	float Spread = Life < 0.0 ? 1.0 : smoothstep(0.22, 0.45, Life);
+	float Fade = Life < 0.0 ? 0.0 : smoothstep(0.7, 1.0, Life);
 	float Rc = 330000.0 * Size;
 	float AnvilTop = min(950000.0 * (0.85 + 0.15 * Size), 980000.0);
 	float h = saturate(Z / AnvilTop);
@@ -178,11 +193,17 @@ float DCS_Cumulonimbus(float2 Offset, float Z, float Size, float2 Downwind, floa
 
 	// The column. (Out: near the top it swells and its middle moves downwind, into the anvil's upwind part.)
 	float Out = smoothstep(0.72, 0.97, h);
-	float R = Rc * ((1.0 - 0.06 * h) * (1.0 + 0.1 * sin(h * 13.0 + Seed * 6.283)) + 0.2 * Out);
+	float RGrown = Rc * ((1.0 - 0.06 * h) * (1.0 + 0.1 * sin(h * 13.0 + Seed * 6.283)) + 0.2 * Out);
 	float2 Lean = Downwind * Rc * (0.45 * h * h + 0.15 * Out);
-	float Wall = length(Offset - Lean) - R;
+	float WallGrown = length(Offset - Lean) - RGrown;
 	float ColumnTop = AnvilTop - 60000.0;
-	float Column = min(-Wall / Rc, (ColumnTop - Z) / 150000.0);
+	// (Growing: narrower, its top as high as it has climbed and domed -- lower toward its wall -- until the anvil
+	// spreads; dying: eroded away.)
+	float R = RGrown * lerp(0.55, 1.0, Grow);
+	float Wall = length(Offset - Lean) - R;
+	float Radial = saturate(length(Offset - Lean) / max(R, 1.0));
+	float Climbed = ColumnTop * Grow - 250000.0 * (1.0 - Spread) * Radial * Radial;
+	float Column = min(-Wall / Rc, (Climbed - Z) / 150000.0) - 0.6 * Fade;
 
 	// The anvil, measured from a point over the column's top: Lu upwind, Ld downwind, W0 across (half widths), the width
 	// narrowing to 55 % toward the far end. (Its rim is frayed slowly by Ragged and bitten into by notches a few
@@ -195,11 +216,14 @@ float DCS_Cumulonimbus(float2 Offset, float Z, float Size, float2 Downwind, floa
 	float2 A = Offset - Downwind * (0.6 * Rc);
 	float Along = dot(A, Downwind);
 	float Side = dot(A, Across);
-	float Down = saturate(Along / Ld);
+	// (As it spreads: from a cap over the column to its whole length and width.)
+	float Reach = lerp(0.35, 1.0, Spread);
+	float Down = saturate(Along / (Ld * Reach));
 	float Fray = max(lerp(0.8, 1.2, Ragged) * lerp(0.85, 1.3, 0.6 * Pouches.r + 0.4 * Pouches.b), 0.85);
-	float Rr = length(float2(Along / (Along > 0.0 ? Ld : Lu), Side / (W0 * (1.0 - 0.45 * Down)))) * Fray;
-	// A lens: thickest over the column, thin toward the rim and toward the far end; its top flat but for the rim.
-	float Thick = 240000.0 * Size * pow(saturate(1.0 - Rr * Rr), 0.35) * lerp(1.0, 0.6, Down);
+	float Rr = length(float2(Along / ((Along > 0.0 ? Ld : Lu) * Reach), Side / (W0 * Reach * (1.0 - 0.45 * Down)))) * Fray;
+	// A lens: thickest over the column, thin toward the rim and toward the far end; its top flat but for the rim. (None
+	// before it spreads; thinning away as the storm dies.)
+	float Thick = 240000.0 * Size * pow(saturate(1.0 - Rr * Rr), 0.35) * lerp(1.0, 0.6, Down) * Spread * (1.0 - Fade);
 	float Top = AnvilTop - 20000.0 * Rr * Rr * Rr * Rr;
 	// (The pouches hang wherever the anvil is thick enough to hold them, but outside the column itself and not under
 	// the rim, most downwind; each a rounded lobe, deepest in its cell's middle. The underside around them sags and
@@ -222,7 +246,7 @@ float DCS_Cumulonimbus(float2 Offset, float Z, float Size, float2 Downwind, floa
 	// with height (sums of the largest slopes of R and Lean per unit of h: 1.37 tiers + 0.2 x 6 swell, 0.9 lean +
 	// 0.15 x 6 swell), and above its top.
 	float Slope = 4.37 * Rc / AnvilTop;
-	float ColumnOut = max(Wall * rsqrt(1.0 + Slope * Slope), Z - ColumnTop);
+	float ColumnOut = max(WallGrown * rsqrt(1.0 + Slope * Slope), Z - ColumnTop);
 	// The anvil: inside it only where the unfrayed, unnarrowed ellipse scaled by 1 / 0.85 holds the point (a convex
 	// shape around the measuring point with an inscribed radius of min(Lu, W0) / 0.85), and between its highest top and
 	// its lowest possible underside (the rim's droop, the thickest lens, the deepest pouch and sag).
@@ -581,7 +605,8 @@ FDCloudShape DCS_Field(float2 P, float2 World2, float3 Rel, float Z, float2 Weat
 					float CellEdge;
 					float CellHeight;
 					float CellOut;
-					float D = DCS_Cumulonimbus(P - Centre, Z, Size, Downwind, Hc.z, F.r, M, CellAnvil, CellUnder, CellEdge, CellHeight, CellOut);
+					float D = DCS_Cumulonimbus(P - Centre, Z, Size, Downwind, Hc.z, F.r, M, DCS_StormLife(Cloud1.w, Hc.z), CellAnvil,
+						CellUnder, CellEdge, CellHeight, CellOut);
 					Nearest = min(Nearest, CellOut);
 					if (D > Best)
 					{
@@ -606,7 +631,8 @@ FDCloudShape DCS_Field(float2 P, float2 World2, float3 Rel, float Z, float2 Weat
 		{
 			// (The anchor's two nearest cells: with one only, the samples around a surface would see the other tower
 			// vanish where the nearest changes, a hard seam across the sky.)
-			Best = DCS_Cumulonimbus(P - Storm.xy, Z, Storm.z, Downwind, Storm.w, F.r, M, BestAnvil, BestUnder, BestEdge, BestHeight, Nearest);
+			Best = DCS_Cumulonimbus(P - Storm.xy, Z, Storm.z, Downwind, Storm.w, F.r, M, DCS_StormLife(Cloud1.w, Storm.w), BestAnvil,
+				BestUnder, BestEdge, BestHeight, Nearest);
 			BestCell = Storm;
 			if (Storm2.z > 0.0)
 			{
@@ -615,7 +641,8 @@ FDCloudShape DCS_Field(float2 P, float2 World2, float3 Rel, float Z, float2 Weat
 				float CellEdge;
 				float CellHeight;
 				float CellOut;
-				float D = DCS_Cumulonimbus(P - Storm2.xy, Z, Storm2.z, Downwind, Storm2.w, F.r, M, CellAnvil, CellUnder, CellEdge, CellHeight, CellOut);
+				float D = DCS_Cumulonimbus(P - Storm2.xy, Z, Storm2.z, Downwind, Storm2.w, F.r, M, DCS_StormLife(Cloud1.w, Storm2.w),
+					CellAnvil, CellUnder, CellEdge, CellHeight, CellOut);
 				Nearest = min(Nearest, CellOut);
 				SecondCell = Storm2;
 				if (D > Best)

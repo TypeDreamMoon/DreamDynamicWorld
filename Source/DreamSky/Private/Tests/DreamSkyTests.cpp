@@ -128,6 +128,24 @@ bool FDreamSkyCumulusGrowthTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyStormCellClockTest, "DreamSky.Clouds.StormCellsAge", DreamSky::Tests::Flags)
+bool FDreamSkyStormCellClockTest::RunTest(const FString& Parameters)
+{
+	using DreamSky::StormCellClock;
+	// Some game days in: a storm cell's life (an hour) still advances by the minute.
+	const double Start = 40.0 * 86400.0 + 16.0 * 3600.0;
+	auto Gap = [](float A, float B) { const float D = FMath::Abs(A - B); return FMath::Min(D, 1.0f - D); };
+	TestNearlyEqual(TEXT("a quarter of an hour's life in 15 minutes"), Gap(FMath::Frac(StormCellClock(Start, 60.0f)), FMath::Frac(StormCellClock(Start + 900.0, 60.0f))), 0.25f, 1e-3f);
+	TestNearlyEqual(TEXT("a game minute moves it a sixtieth"), Gap(FMath::Frac(StormCellClock(Start, 60.0f)), FMath::Frac(StormCellClock(Start + 60.0, 60.0f))), 1.0f / 60.0f, 1e-3f);
+	TestTrue(TEXT("no life: always grown"), StormCellClock(Start, 0.0f) < 0.0f);
+	TestNearlyEqual(TEXT("a stage held"), StormCellClock(Start, 60.0f, 0.3f), 10.3f, 1e-5f);
+	TestTrue(TEXT("within a float's reach"), StormCellClock(Start, 1.0f) < 1024.0f);
+	// The sky writes it beside the formation phase.
+	UDreamSkyStyle* Style = GetMutableDefault<UDreamSkyStyle>();
+	TestTrue(TEXT("cells live an hour by default"), FMath::IsNearlyEqual(Style->StormCellLife, 60.0f));
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyCloudFormationTest, "DreamSky.Clouds.FormationFollowsTheClock", DreamSky::Tests::Flags)
 bool FDreamSkyCloudFormationTest::RunTest(const FString& Parameters)
 {

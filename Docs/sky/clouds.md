@@ -112,7 +112,11 @@ finer octave frays the edges near the view (`CloudDetail`). The clouds grow and 
 the world clock, so a given moment always shows the same clouds. Fair-weather cumulus follow the hour
 (`CloudDiurnal`): fewer and flat in the morning, building into the tall cumulus of the mid-afternoon, sinking and
 fraying toward evening. Under storm darkness the strongest cells climb out of the deck into cumulonimbus, up to 10 km, and
-spread into anvils there, while the storm's base hangs low in broken rolls with ragged scud beneath; rain hangs
+spread into anvils there. Each lives `StormCellLife` game minutes (60; 0 keeps them fully grown), each at its own
+point of it: a narrow domed tower climbs out of the deck, flattens as it nears the tropopause and spreads its anvil
+downwind, holds, then its column erodes away under the anvil, which thins and goes, and another grows in its place
+(`DreamSky.StormCellStage 0..1` holds every one at a point of its life, to look at it). The storm's base hangs low in
+broken rolls with ragged scud beneath; rain hangs
 under a distant storm in grey curtains. The air between veils far clouds in
 the sky's own colour behind them, thicker low down (`CloudVisibility`, `CloudHazeHeight`): a tower's base sinks into
 the horizon while its top stays clear. Above it all lie thin cirrus streaks along the wind (`CloudHighCover`,

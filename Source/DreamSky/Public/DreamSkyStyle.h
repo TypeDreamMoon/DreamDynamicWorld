@@ -1925,6 +1925,15 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Clouds", meta = (ClampMin = "0", UIMax = "4"))
 	float CloudFormationSpeed = 1.0f;
 
+	/**
+	 * How long a storm cell's cumulonimbus lives, game minutes: it climbs out of the clouds as a narrow domed tower,
+	 * spreads its anvil downwind once it nears the tropopause, holds, then its column erodes away under the anvil,
+	 * which thins and goes; another grows in its place. Each cell is at its own point in its life. 0 = every one
+	 * always fully grown. Follows the world clock.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Clouds", meta = (ClampMin = "0", UIMax = "240"))
+	float StormCellLife = 60.0f;
+
 	/** Drift direction, degrees of yaw (until the wind drives it). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Clouds")
 	float CloudDirection = 30.0f;
@@ -2196,6 +2205,13 @@ namespace DreamSky
 	 * steadily with the clock and wraps where the noise repeats, so the clouds change smoothly and never jump.
 	 */
 	DREAMSKY_API float CloudFormation(double WorldSeconds, float Speed);
+
+	/**
+	 * The storm cells' clock at this moment of the world clock (game seconds): how many of their lives (LifeMinutes
+	 * game minutes each) have passed, wrapped where a shader's float still holds its fraction; < 0 when they do not
+	 * age (LifeMinutes 0). Stage 0..1 holds every cell at that point of its life instead (10 + Stage).
+	 */
+	DREAMSKY_API float StormCellClock(double WorldSeconds, float LifeMinutes, float Stage = -1.0f);
 
 	/** How far CloudFormation moves per game hour at a speed of 1 (a cloud grows and dissolves within about an eighth of it). */
 	inline constexpr double CloudFormationPerHour = 0.375;
