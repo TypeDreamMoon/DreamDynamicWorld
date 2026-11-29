@@ -59,6 +59,22 @@ public:
 	/** Drops the last fill put in the air at once (when the effect started or the view jumped). */
 	float GetFillCount(int32 Layer) const { return States[FMath::Clamp(Layer, 0, NumLayers - 1)].FillCount; }
 
+	/**
+	 * How much of the precipitation falls round a view at ViewZ (world cm), 0..1: all of it under the clouds' base
+	 * (CloudBase, world cm), none from the base up -- a view over the clouds has no rain or snow round it (it falls under
+	 * the clouds, where a view on the ground sees it). Faded over the last 50 m under the base.
+	 */
+	static float BelowClouds(float ViewZ, float CloudBase);
+
+	/**
+	 * The spawn rate a layer may have (per second): Rate, lowered so the drops in the air -- the rate times how long
+	 * each lives (FallSeconds, at most Lifetime) -- stay within MaxParticles.
+	 */
+	static float BudgetedRate(float Rate, float FallSeconds, float Lifetime, int32 MaxParticles);
+
+	/** The clouds' base the precipitation falls from now (world cm): the sky's style's (its overrides'), else the default. */
+	float GetCloudBase() const;
+
 	/** The drops' velocity now (down and downwind), cm/s. */
 	FVector GetFallVelocity(int32 Layer) const { return States[FMath::Clamp(Layer, 0, NumLayers - 1)].FallVelocity; }
 

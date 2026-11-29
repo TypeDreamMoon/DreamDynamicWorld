@@ -52,6 +52,19 @@ struct DREAMWEATHERFX_API FDreamPrecipitationLayer
 	 */
 	UPROPERTY(Config, EditAnywhere, Category = "Precipitation", meta = (ClampMin = "0", UIMax = "2"))
 	float WindResponse = 1.0f;
+
+	/**
+	 * The most drops in the air at once: a little short of what the effect's drop emitter has room for (its
+	 * PreAllocationCount: rain 40000, snow 65536, hail 32768, sleet 40000, dust 32768). The spawn rate is lowered so the
+	 * drops in the air -- the rate times how long each lives (its fall, at most Lifetime) -- stay within it: a long fall
+	 * (a high view, a slow snow) thins the fall rather than overflow the emitter.
+	 */
+	UPROPERTY(Config, EditAnywhere, Category = "Precipitation", meta = (ClampMin = "100"))
+	int32 MaxParticles = 36000;
+
+	/** How long a drop lives at the most, s: the effect's own lifetime (rain and hail 3, sleet 6, snow and dust 20). */
+	UPROPERTY(Config, EditAnywhere, Category = "Precipitation", meta = (ClampMin = "0.1", Units = "s"))
+	float Lifetime = 3.0f;
 };
 
 /**
