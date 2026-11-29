@@ -153,6 +153,34 @@ public:
 	UPROPERTY(Config, EditAnywhere, Category = "Trails", meta = (AllowedClasses = "/Script/Engine.TextureRenderTarget2D"))
 	FSoftObjectPath TrailMapTexture = FSoftObjectPath(TEXT("/DreamDynamicWorld/Surface/RT_DreamSurfaceTrails.RT_DreamSurfaceTrails"));
 
+	/** Glass and ice in the sun throw caustics in colour (a Dream Caustic Caster on the piece's actor). */
+	UPROPERTY(Config, EditAnywhere, Category = "Glass Caustics")
+	bool bGlassCaustics = true;
+
+	/** How many casters are drawn at once: the nearest the view in the sun. */
+	UPROPERTY(Config, EditAnywhere, Category = "Glass Caustics", meta = (ClampMin = "0", UIMax = "16"))
+	int32 CausticMaxCasters = 4;
+
+	/** The size of each caster's pictures and caustic map, texels a side. */
+	UPROPERTY(Config, EditAnywhere, Category = "Glass Caustics", meta = (ClampMin = "32", ClampMax = "1024"))
+	int32 CausticResolution = 256;
+
+	/** How far from the view a caster is drawn, cm. */
+	UPROPERTY(Config, EditAnywhere, Category = "Glass Caustics", meta = (ClampMin = "100", Units = "cm"))
+	float CausticMaxDistance = 3000.0f;
+
+	/** How wide the square under a piece the light may land on is, in the piece's widths. */
+	UPROPERTY(Config, EditAnywhere, Category = "Glass Caustics", meta = (ClampMin = "1", UIMax = "8"))
+	float CausticFootprint = 3.0f;
+
+	/** How far along the sun's way under a piece its light may land, cm (a low sun throws it far). */
+	UPROPERTY(Config, EditAnywhere, Category = "Glass Caustics", meta = (ClampMin = "100", Units = "cm"))
+	float CausticDepthRange = 2000.0f;
+
+	/** Real seconds after which a still caster's pictures are taken again (what lies under it may have moved). */
+	UPROPERTY(Config, EditAnywhere, Category = "Glass Caustics", meta = (ClampMin = "0.05", Units = "s"))
+	float CausticRefreshSeconds = 1.0f;
+
 	/** The mask brushes' map beside the cover: per texel the multipliers of wet, water, snow and dust (RGBA16F). */
 	UPROPERTY(Config, EditAnywhere, Category = "Surface Maps", meta = (AllowedClasses = "/Script/Engine.TextureRenderTarget2D"))
 	FSoftObjectPath MaskMapTexture = FSoftObjectPath(TEXT("/DreamDynamicWorld/Surface/RT_DreamSurfaceMask.RT_DreamSurfaceMask"));

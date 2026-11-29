@@ -1,0 +1,11 @@
+// M_DreamCausticNormal.dss -- a piece of glass or ice as the caustics see it: its world normal in the base colour
+// (0.5 + 0.5 n), on a proxy of its mesh only the subsystem's captures draw (UDreamSurfaceCausticsSubsystem). Opaque, so it
+// is in the picture the capture takes of the base colour; black there means no piece.
+#pragma material(ShadingModel = DefaultLit)
+
+export void M_DreamCausticNormal(inout material m)
+{
+	m.BaseColor = UE.VertexNormalWS() * 0.5 + 0.5;
+	m.Roughness = 1.0;
+	m.Specular = 0.0;
+}
