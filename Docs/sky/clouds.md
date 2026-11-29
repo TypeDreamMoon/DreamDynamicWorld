@@ -74,7 +74,7 @@ it, a sun map slice 0.08), `ProfileGPU` on an RTX 4070 Ti SUPER.
 The light a cloud scatters many times inside is what makes it white: `RealisticClouds.MultipleScattering` says how the
 realistic look takes it (the console's `DreamSky.CloudRender.MultipleScattering` 0..3 over the style, -1 the style's).
 
-- **Octaves** (the look before the diffuse field): the single scattering again through less of the depth toward the
+- **Octaves** (the default): the single scattering again through less of the depth toward the
   sun, a few times, brightened by the actor's `CloudSunScattering`.
 - **DualExponential**: a diffuse field of two tails over the depth toward the sun -- a short one bright on the faces
   (`ShortTail`, `ShortTailFalloff`) and a long one deep into the body (`LongTail`, `LongTailFalloff`) -- each dimmed,
@@ -85,7 +85,7 @@ realistic look takes it (the console's `DreamSky.CloudRender.MultipleScattering`
   a source counts as far as its boundary toward the sun lets light in -- less in the lee of a taller tower
   (`LeeSlope`: the rise toward the sun, height over distance, that halves it) -- and by its height over the base
   (`BaseRecovery`: light escapes down through a base).
-- **Combined** (the default): the two tails, with the diffuse field's boundary and base confidence -- the bodies of
+- **Combined**: the two tails, with the diffuse field's boundary and base confidence -- the bodies of
   the clouds bright and translucent, their bases and the towers' shaded sides darker. Under the moon the diffuse field
   takes this path too (nothing is deposited on the way toward the moon).
 

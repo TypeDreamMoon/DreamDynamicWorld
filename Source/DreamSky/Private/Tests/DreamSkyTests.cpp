@@ -772,7 +772,7 @@ bool FDreamSkyCloudLookParametersTest::RunTest(const FString& Parameters)
 	TestNearlyEqual(TEXT("its tone"), P.LitToneAt, Tuned.LitToneAt, 1e-6f);
 	TestTrue(TEXT("its shade tint"), P.PaintShadeTint.Equals(Tuned.PaintShadeTint, 1e-6f));
 	TestNearlyEqual(TEXT("the shading's reach"), P.ShadowReach, Tuned.ShadowReach, 1.0f);
-	TestTrue(TEXT("the multiple scattering: the tails with the field's confidence"), P.MultipleScattering == EDreamSkyMultipleScattering::Combined);
+	TestTrue(TEXT("the multiple scattering: the octaves"), P.MultipleScattering == EDreamSkyMultipleScattering::Octaves);
 
 	UDreamSkyStyle* Style = NewObject<UDreamSkyStyle>(GetTransientPackage());
 	Style->RealisticClouds.Extinction = 0.12f;

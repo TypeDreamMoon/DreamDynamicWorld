@@ -54,14 +54,14 @@ UENUM(BlueprintType)
 enum class EDreamSkyMultipleScattering : uint8
 {
 	/** Octaves of the single scattering, each through less of the depth (Wrenninge), brightened by CloudSunScattering
-	 *  (the look before the diffuse field). */
+	 *  (the default). */
 	Octaves,
 	/** A diffuse field of two exponential tails over the depth toward the light, built up by the local density. */
 	DualExponential,
 	/** A diffuse field from the light deposited along the way toward the light, spread by a diffusion kernel; the
 	 *  sunlit boundary trusted, the shaded one and the base not. */
 	DiffuseField,
-	/** The two tails, with the diffuse field's boundary and base confidence (the default). */
+	/** The two tails, with the diffuse field's boundary and base confidence. */
 	Combined,
 };
 
@@ -126,7 +126,7 @@ struct DREAMSKY_API FDreamSkyRealisticClouds
 	/** How the light scattered many times inside is taken (the console's DreamSky.CloudRender.MultipleScattering over it).
 	 *  All but Octaves take the light as it is, without CloudSunScattering: the diffuse field carries the brightness. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Multiple Scattering")
-	EDreamSkyMultipleScattering MultipleScattering = EDreamSkyMultipleScattering::Combined;
+	EDreamSkyMultipleScattering MultipleScattering = EDreamSkyMultipleScattering::Octaves;
 
 	/** The diffuse field's short tail: its strength (of the light over pi) and how fast it falls with the depth toward the light. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Multiple Scattering", meta = (ClampMin = "0", UIMax = "3"))
@@ -524,7 +524,7 @@ struct FDreamSkyCloudLookParameters
 	float MultiScatter = 0.85f;
 	float MultiScatterOcclusion = 0.5f;
 	float MultiScatterEccentricity = 0.5f;
-	EDreamSkyMultipleScattering MultipleScattering = EDreamSkyMultipleScattering::Combined;
+	EDreamSkyMultipleScattering MultipleScattering = EDreamSkyMultipleScattering::Octaves;
 	float ShortTail = 0.9f;
 	float ShortTailFalloff = 0.06f;
 	float LongTail = 0.75f;
