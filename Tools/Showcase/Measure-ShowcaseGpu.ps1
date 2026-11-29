@@ -22,7 +22,10 @@
       Measure-ShowcaseGpu.ps1 -Only LensFlare,Rain -Samples 1
 
     Features (-Only takes the keys): SurfaceMaps, SurfaceMaterial, Trails, Ripples, Glass, Rain, Snow, Dust, Debris,
-    Clouds, LightShafts, Aurora, StarMap, LensFlare, ScreenDroplets, Frost, HeatHaze, Rainbow, Eclipse.
+    Clouds, LightShafts, Aurora, StarMap, LensFlare, ScreenDroplets, Frost, HeatHaze, Rainbow, Eclipse, BasePass (the
+    control), and the fogs by their own events, <View><Part><Q> for the views MorningMist, ValleyFog, WindFog, the parts
+    Ground (M_DreamGroundFog's draws), Wind (M_DreamWindFog's pass), Volumetric (the height fog's) and the quality levels
+    1 medium, 2 high, 3 epic (MorningMistGround2, WindFogWind3, ...).
 
 .EXAMPLE
     pwsh -NoProfile -File Tools\Showcase\Measure-ShowcaseGpu.ps1 -Project <host>\DreamDynamicWorldTestHost.uproject
@@ -74,6 +77,11 @@ $Views = @{
     Rainbow = @('move 200 -300 320', 'aim 15 60')
     Glass   = @('move 400 820 150', 'aim -2 0')
     Grove   = @('move 200 1300 250', 'aim -8 69')
+    # The fogs: the terrain fog held full on a frosty morning over the set, the fog bank in the pond's dip on a foggy
+    # morning, the wisps blown over the set in a freezing fog.
+    MorningMist = @('move 200 -300 320', 'aim -10 18')
+    ValleyFog   = @('move 400 -600 250', 'aim -20 -45')
+    WindFog     = @('move 200 -300 320', 'aim -10 18')
 }
 # Weather '' = the schedule's (its history fills the puddles and the snow); a preset is forced at once.
 function Feature($Key, $Name, $Default, $Kind, $Hour, $Weather, $View, $Setup = @(), $Off = @(), $On = @(), $Reset = @(), $Event = '', $Under = '')
@@ -112,7 +120,32 @@ $Features = @(
         -Reset @('DreamSky.Rainbow -1'))
     (Feature Eclipse 'Solar eclipse' 'by date (realistic sky) or modifier' toggle 12 WP_Clear Sun -Off @('DreamSky.Modifier.Clear 0') `
         -On @('DreamSky.Modifier.Add Eclipse 0') -Reset @('DreamSky.Modifier.Clear 0'))
+    # (The control: the base pass at the surfaces' view, against which a run's load shows.)
+    (Feature BasePass 'Base pass (the control)' 'yes' events 12.3 '' Wide -Event '^BasePass$')
 )
+# The fogs by their own GPU events, in each of the three fog views at medium, high and epic (r.DreamWorld.Quality): the
+# ground fog's marched draws (the terrain fogs' and the fog banks' M_DreamGroundFog, in the translucency), the wind fog's
+# post process (M_DreamWindFog) and the height fog's volumetric fog (the engine's, which the fog quality turns on).
+$FogViews = @(
+    @{ Key = 'MorningMist'; Hour = 6.3; Weather = 'WP_Frost'; Setup = @('DreamWeather.TerrainFog 1 1'); Reset = @('DreamWeather.TerrainFog auto') }
+    @{ Key = 'ValleyFog'; Hour = 9; Weather = 'WP_Fog'; Setup = @(); Reset = @() }
+    @{ Key = 'WindFog'; Hour = 10; Weather = 'WP_FreezingFog'; Setup = @(); Reset = @() }
+)
+$FogTiers = @{ 1 = 'medium'; 2 = 'high'; 3 = 'epic' }
+foreach ($V in $FogViews)
+{
+    foreach ($Q in 1, 2, 3)
+    {
+        $Setup = @("r.DreamWorld.Quality $Q") + $V.Setup
+        $Reset = @('r.DreamWorld.Quality -1') + $V.Reset
+        $Features += Feature "$($V.Key)Ground$Q" "$($V.Key), $($FogTiers[$Q]): ground fog draws (M_DreamGroundFog)" 'by weather' events $V.Hour $V.Weather $V.Key `
+            -Setup $Setup -Reset $Reset -Event '^(MID_)?M_DreamGroundFog'
+        $Features += Feature "$($V.Key)Wind$Q" "$($V.Key), $($FogTiers[$Q]): wind fog pass (M_DreamWindFog)" 'by weather' events $V.Hour $V.Weather $V.Key `
+            -Setup $Setup -Reset $Reset -Event '^M_DreamWindFog$'
+        $Features += Feature "$($V.Key)Volumetric$Q" "$($V.Key), $($FogTiers[$Q]): height fog's volumetric fog (engine)" 'from high' events $V.Hour $V.Weather $V.Key `
+            -Setup $Setup -Reset $Reset -Event '^VolumetricFog'
+    }
+}
 if ($Scene -eq 'WindField')
 {
     # The wind on its test level: 40 000 blades of wind grass, a house, a wall, a corner, a burst every 4 s, a steady
