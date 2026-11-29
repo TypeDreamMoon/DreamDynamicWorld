@@ -3,10 +3,10 @@
 // Added to what lies behind (it only ever brightens): the particle colour carries the crystal's sparkle
 // (NS_DreamDiamondDust works out when a crystal turns its face to the sun and the eye), lit by the main light (the
 // sun's colour and strength, so a crystal glints warm in a low sun). Crystals within 30 cm of the lens fade out.
-#pragma material(ShadingModel = Unlit, BlendMode = Additive, TwoSided = true, bUsedWithNiagaraSprites = true)
+#pragma material(ShadingModel = Unlit, BlendMode = Additive, TwoSided = true, bUsedWithNiagaraSprites = true, bEnableResponsiveAA = true)
 
 /// @group Look @desc How bright a crystal at its full glint is: the main light's illuminance (lux) times this (a white surface it lights is some 0.32 times)
-uniform float Brightness = 1.5;
+uniform float Brightness = 3.0;
 
 /// @custom
 float GlintDot(float2 UV)
@@ -24,5 +24,5 @@ export void M_DreamDiamondDust(inout material m)
     float4 MainLight = UE.CollectionParameter(Collection = "/DreamDynamicWorld/MPC_DreamDynamicWorld.MPC_DreamDynamicWorld", Parameter = "DDW_MainLight");
     float4 MainColor = UE.CollectionParameter(Collection = "/DreamDynamicWorld/MPC_DreamDynamicWorld.MPC_DreamDynamicWorld", Parameter = "DDW_MainLightColor");
     float Near = saturate((UE.PixelDepth() - 30.0) / 40.0);
-    m.EmissiveColor = Particle.rgb * MainColor.rgb * (MainLight.w * Brightness * GlintDot(UV) * Particle.a * Near);
+    m.EmissiveColor = Particle.rgb * MainColor.rgb * (MainLight.w * Brightness * GlintDot(UV) * Near);
 }

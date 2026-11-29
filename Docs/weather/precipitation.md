@@ -49,16 +49,16 @@ wind field carries it. How much debris and its colour follow the season (`Debris
 
 ## Diamond dust
 
-On a clear, still day of hard frost the air holds a few ice crystals, too few to see until one turns its face to the
+On a clear, still day of frost the air holds a few ice crystals, too few to see until one turns its face to the
 sun and the eye and flashes. `NS_DreamDiamondDust` keeps them round the view (*Dream Weather Effects ▸ Diamond Dust*):
-small plates drifting with the wind and sinking slowly, most lying nearly flat, each wobbling a little, so a crystal
+small plates drifting with the wind and sinking slowly, some lying nearly flat, each wobbling a little, so a crystal
 glints for a moment where its face lies halfway between the sun and the eye (a mirror flash) and those seen toward the
-sun twinkle faintly; a point a pixel or so across, added to the scene and lit by the main light (`M_DreamDiamondDust`:
-warm in a low sun). How much the air holds (`UDreamWeatherFXSubsystem::DiamondDustAmount`) is the cold at the view —
+sun twinkle, the light bent through them (diamond dust is seen best toward the sun); a point a pixel or so across,
+added to the scene and lit by the main light (`M_DreamDiamondDust`: warm in a low sun). How much the air holds (`UDreamWeatherFXSubsystem::DiamondDustAmount`) is the cold at the view —
 none warmer than `DiamondDustTemperature`'s first value (−10 °C), all of it by its second (−20 °C) — times a clear sky
 (none above `DiamondDustMaxCloud`, 0.4; a little cloud thins it), nothing falling (snowflakes are not diamond dust), the
 sun up and the open air: none in a room that keeps the weather out or under a roof. What is flying fades with it in a
-few seconds (a cloud over the sun, a step indoors). `DiamondDustPerSecond` (600) crystals spawn at the most, each
+few seconds (a cloud over the sun, a step indoors). `DiamondDustPerSecond` (3000) crystals spawn at the most, each
 living some five seconds within 6 m of the view, fewer at a lower particle density. The preset `WP_DiamondDust` (clear,
 calm, −24 °C on the climate) makes it; the cold tour's *DiamondDust* views look toward the sun, across it and from
 inside the hut (none). `DreamWeather.FX.DiamondDust.*` checks when the air holds it and the effect at the view.
