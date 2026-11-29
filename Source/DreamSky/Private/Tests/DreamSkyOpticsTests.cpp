@@ -20,16 +20,27 @@ namespace DreamSky::OpticsTests
 {
 	constexpr EAutomationTestFlags Flags = EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter;
 
-	/** A world with a sky, its clock at Date and Latitude (realistic), stopped. */
+	/**
+	 * A world with a sky, its clock at Date and Latitude (realistic), stopped. The rarer optics each show whenever the air
+	 * allows them (not drawn for the day: what they need of the air is what these test).
+	 */
 	struct FOpticsWorld
 	{
 		UWorld* World = nullptr;
 		UDreamWorldSubsystem* Clock = nullptr;
 		UDreamSkySubsystem* SkySubsystem = nullptr;
 		ADreamSky* Sky = nullptr;
+		IConsoleVariable* Days = nullptr;
+		FString DaysWas;
 
 		FOpticsWorld(const FDateTime& Date, double Latitude, double Longitude, float UtcOffset, float RunningDayMinutes = 0.0f)
 		{
+			Days = IConsoleManager::Get().FindConsoleVariable(TEXT("DreamSky.OpticsDays"));
+			if (Days)
+			{
+				DaysWas = Days->GetString();
+				Days->Set(0, ECVF_SetByCode);
+			}
 			World = UWorld::CreateWorld(EWorldType::Game, false);
 			if (!World)
 			{
@@ -56,6 +67,10 @@ namespace DreamSky::OpticsTests
 			if (World)
 			{
 				World->DestroyWorld(false);
+			}
+			if (Days)
+			{
+				Days->Set(*DaysWas, ECVF_SetByCode);
 			}
 		}
 		bool IsValid() const { return World && Clock && SkySubsystem && Sky; }

@@ -864,17 +864,25 @@ void FDreamSkyCloudViewExtension::SetupViewFamily(FSceneViewFamily& InViewFamily
 			Settings.Screen.HazeMotion.X = FMath::Max(Hz.Speed, 0.0f);
 		}
 
-		// And the rainbow, while there is rain in the air in the low light.
+		// And the rainbow, while there is rain in the air in the low light -- at the view, or (following the rain) on the
+		// weather map the way the bow stands: the shader asks the map along each of its directions.
 		const FDreamSkyRainbow& Rb = Style->Rainbow;
 		const float ForcedBow = CVarDreamSkyRainbow.GetValueOnGameThread();
 		const float BowStrength = ForcedBow >= 0.0f ? ForcedBow : (Rb.bEnabled ? FMath::Max(Rb.Intensity, 0.0f) : 0.0f);
-		const float Bow = Sky->GetRainbow() * BowStrength;
+		const bool bFollowRain = Rb.bFollowRain && Settings.Map;
+		const float Bow = (bFollowRain ? Sky->GetRainbowLight() : Sky->GetRainbow()) * BowStrength;
+		const float Saturation = FMath::Clamp(Style->OpticsSaturation, 0.0f, 1.0f);
+		Settings.Screen.OpticsTone = FVector4f(Saturation, FMath::Clamp(Rb.AlexanderBand, 0.0f, 1.0f), 0.0f, 0.0f);
 		if (Bow > 1.0e-3f)
 		{
 			const FDreamSkyLighting& L = Sky->GetLighting();
 			const FVector Away = -L.MainLightDirection.GetSafeNormal();
 			Settings.Screen.bEnabled = true;
 			Settings.Screen.Rainbow = FVector4f(Bow, FMath::Clamp(Rb.SecondBow, 0.0f, 1.0f), FMath::Clamp(Rb.Patchiness, 0.0f, 1.0f), FMath::Max(Rb.Width, 0.5f));
+			// (The weather map's placing, and the rain off it as the view has it: DDW_WeatherMap, DDW_CloudLayer.y's darkness.)
+			Settings.Screen.RainbowRain = FVector4f(bFollowRain ? Sky->GetRainbowRainHere() : 1.0f, bFollowRain ? 1.0f : 0.0f,
+				FMath::Clamp(Settings.Parameters[13].Y * 1.5f - 0.3f, 0.0f, 1.0f), 0.0f);
+			Settings.Screen.RainMap = Settings.Parameters[14];
 			Settings.Screen.RainbowAxis = FVector4f(float(Away.X), float(Away.Y), float(Away.Z), FMath::Max(L.MainLightIlluminance, 0.0f));
 			Settings.Screen.RainbowLight = FVector4f(L.MainLightColor.R, L.MainLightColor.G, L.MainLightColor.B, FMath::Max(Rb.Supernumerary, 0.0f));
 			const float Near = FMath::Max(Rb.NearDistance, 0.0f) * 100.0f;
@@ -890,8 +898,9 @@ void FDreamSkyCloudViewExtension::SetupViewFamily(FSceneViewFamily& InViewFamily
 		const FDreamSkyGlory& Gl = Style->Glory;
 		const float ForcedGlory = CVarDreamSkyGlory.GetValueOnGameThread();
 		const float GloryStrength = ForcedGlory >= 0.0f ? ForcedGlory : (Gl.bEnabled ? FMath::Max(Gl.Intensity, 0.0f) : 0.0f);
-		const float GloryFog = Sky->GetGloryInFog() * GloryStrength;
-		const float GloryClouds = Sky->GetGloryOnClouds() * GloryStrength;
+		const float GloryToday = Sky->GetOpticsToday(FDreamSkyOpticsDays::EWhich::Glory);
+		const float GloryFog = Sky->GetGloryInFog() * GloryStrength * GloryToday;
+		const float GloryClouds = Sky->GetGloryOnClouds() * GloryStrength * GloryToday;
 		if (FMath::Max(GloryFog, GloryClouds) > 1.0e-3f)
 		{
 			const FDreamSkyLighting& L = Sky->GetLighting();
@@ -1412,7 +1421,10 @@ FScreenPassTexture FDreamSkyCloudViewExtension::DrawScreen(FRDGBuilder& GraphBui
 		Clouds.Depth = Entry->Depth;
 		Clouds.Downsample = Entry->Downsample;
 	}
-	return DreamSky::Screen::AddPasses(GraphBuilder, InView, Inputs, RenderSettings.Screen, Clouds);
+	// (The weather map, for the rain the rainbow stands in.)
+	FRDGTextureRef RainMap = RenderSettings.Screen.RainbowRain.Y > 0.0f && RenderSettings.Map && RenderSettings.Map->TextureRHI
+		? RegisterExternalTexture(GraphBuilder, RenderSettings.Map->TextureRHI, TEXT("DreamSky.WeatherMap")) : nullptr;
+	return DreamSky::Screen::AddPasses(GraphBuilder, InView, Inputs, RenderSettings.Screen, Clouds, RainMap);
 }
 
 FScreenPassTexture FDreamSkyCloudViewExtension::DrawLensSplash(FRDGBuilder& GraphBuilder, const FSceneView& InView, const FPostProcessMaterialInputs& Inputs)

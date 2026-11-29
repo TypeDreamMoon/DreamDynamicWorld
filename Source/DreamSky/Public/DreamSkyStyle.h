@@ -832,9 +832,21 @@ struct DREAMSKY_API FDreamSkyRainbow
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rainbow", meta = (ClampMin = "0", UIMax = "4"))
 	float Intensity = 1.0f;
 
-	/** The second bow's brightness, of the first's. */
+	/** The second bow's brightness, of the first's: much the fainter (and broader), as it looks. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rainbow", meta = (ClampMin = "0", UIMax = "1"))
-	float SecondBow = 0.43f;
+	float SecondBow = 0.22f;
+
+	/** How much darker the sky between the two bows is (Alexander's band), 0 none .. 1 black. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rainbow", meta = (ClampMin = "0", ClampMax = "1"))
+	float AlexanderBand = 0.3f;
+
+	/**
+	 * Whether it stands only where there is rain to show it: looking away from the light, the weather map's rain that way
+	 * (a shower moving off draws its bow over itself, a clear horizon none) as well as the rain in the air at the view.
+	 * Off, the rain at the view alone shows it all round.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rainbow")
+	bool bFollowRain = true;
 
 	/** How wide its colours spread (1 = as the sun's disc spreads them). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rainbow", meta = (ClampMin = "0.5", UIMax = "3"))
@@ -1012,7 +1024,7 @@ struct DREAMSKY_API FDreamSkyHalos
 	 * (degrees) its outer fade runs.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Halos", meta = (ClampMin = "0", UIMax = "2"))
-	float Halo46 = 0.12f;
+	float Halo46 = 0.07f;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Halos", meta = (ClampMin = "0.2", UIMax = "10"))
 	float Halo46Width = 3.0f;
 
@@ -1105,6 +1117,54 @@ struct DREAMSKY_API FDreamSkyIridescence
 	/** How many bands of colour a degree away from the sun (before the droplets' unevenness breaks them up). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Iridescence", meta = (ClampMin = "0.05", UIMax = "2"))
 	float Bands = 0.35f;
+};
+
+/**
+ * Which of the rarer optics a day brings: each its own chance of showing at all that day, and how strongly when it does --
+ * not the whole set whenever the air would allow it. The world's seed and the date decide (the same seed and day, the same
+ * sky). The air still rules: a day that brings the sun dogs shows none without its sheet of ice cloud.
+ */
+USTRUCT(BlueprintType)
+struct DREAMSKY_API FDreamSkyOpticsDays
+{
+	GENERATED_BODY()
+
+	/** Off, each shows in full whenever the air allows it. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Optics by the Day")
+	bool bEnabled = true;
+
+	/** The chance (0..1) a day brings each: the 22 degree halo, the sun dogs, the 46 degree halo, the circumzenithal arc, the moon's corona. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Optics by the Day", meta = (ClampMin = "0", ClampMax = "1"))
+	float Halo22 = 0.8f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Optics by the Day", meta = (ClampMin = "0", ClampMax = "1"))
+	float SunDogs = 0.5f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Optics by the Day", meta = (ClampMin = "0", ClampMax = "1"))
+	float Halo46 = 0.15f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Optics by the Day", meta = (ClampMin = "0", ClampMax = "1"))
+	float CircumzenithalArc = 0.25f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Optics by the Day", meta = (ClampMin = "0", ClampMax = "1"))
+	float Corona = 0.7f;
+
+	/** The chance a day brings the sun pillar, iridescent clouds, the glory. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Optics by the Day", meta = (ClampMin = "0", ClampMax = "1"))
+	float SunPillar = 0.5f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Optics by the Day", meta = (ClampMin = "0", ClampMax = "1"))
+	float Iridescence = 0.3f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Optics by the Day", meta = (ClampMin = "0", ClampMax = "1"))
+	float Glory = 0.7f;
+
+	/** How strongly one shows on a day that brings it: from this (of its full strength) to full, as the day draws. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Optics by the Day", meta = (ClampMin = "0", ClampMax = "1"))
+	float Weakest = 0.4f;
+
+	/** Which of them, for the draw (each draws on its own). */
+	enum class EWhich : int32 { Halo22, SunDogs, Halo46, CircumzenithalArc, Corona, SunPillar, Iridescence, Glory, Num };
+
+	/** The chance a day brings one. */
+	float ChanceOf(EWhich Which) const;
+
+	/** How strongly one shows on a day (Day: days since the calendar's start) for a world's Seed: 0 not that day, else Weakest..1. */
+	float Draw(int32 Seed, int32 Day, EWhich Which) const;
 };
 
 /**
@@ -1812,6 +1872,17 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Iridescence", meta = (ShowOnlyInnerProperties))
 	FDreamSkyIridescence Iridescence;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Optics by the Day", meta = (ShowOnlyInnerProperties))
+	FDreamSkyOpticsDays OpticsDays;
+
+	/**
+	 * How much colour the sky's optics are drawn with -- the rainbow and the fogbow, the glory, the halos and their arcs,
+	 * the moon's corona, iridescent clouds, the lens flare's fringes: 1 as their physics part the colours, lower toward the
+	 * picture's own tone (their light stays; only its colour fades), so they sit in the picture rather than over it.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Optics by the Day", meta = (ClampMin = "0", ClampMax = "1"))
+	float OpticsSaturation = 0.65f;
 
 	/** A hand-painted sky to lay over the style's own: reserved, the dome does not read it yet. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Painted Sky", meta = (ShowOnlyInnerProperties))

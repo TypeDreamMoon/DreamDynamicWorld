@@ -401,6 +401,42 @@ float FDreamSkyLightShafts::Phase(float CosTheta) const
 		+ FMath::Clamp(Backscatter, 0.0f, 2.0f) * ShaftPhase(CosTheta, -FMath::Clamp(BackAnisotropy, 0.0f, 0.9f));
 }
 
+float FDreamSkyOpticsDays::ChanceOf(EWhich Which) const
+{
+	switch (Which)
+	{
+	case EWhich::Halo22: return Halo22;
+	case EWhich::SunDogs: return SunDogs;
+	case EWhich::Halo46: return Halo46;
+	case EWhich::CircumzenithalArc: return CircumzenithalArc;
+	case EWhich::Corona: return Corona;
+	case EWhich::SunPillar: return SunPillar;
+	case EWhich::Iridescence: return Iridescence;
+	case EWhich::Glory: return Glory;
+	default: return 1.0f;
+	}
+}
+
+float FDreamSkyOpticsDays::Draw(int32 Seed, int32 Day, EWhich Which) const
+{
+	if (!bEnabled)
+	{
+		return 1.0f;
+	}
+	// (Two numbers for the day and the one asked about: whether it comes, and how strongly.)
+	const auto Unit = [](uint32 X)
+	{
+		X ^= X >> 16; X *= 0x7feb352dU; X ^= X >> 15; X *= 0x846ca68bU; X ^= X >> 16;
+		return float(X & 0xFFFFFFu) / 16777216.0f;
+	};
+	const uint32 Key = uint32(Seed) * 0x9E3779B1U ^ uint32(Day) * 0x85EBCA77U ^ (uint32(Which) + 1U) * 0xC2B2AE3DU;
+	if (Unit(Key) >= FMath::Clamp(ChanceOf(Which), 0.0f, 1.0f))
+	{
+		return 0.0f;
+	}
+	return FMath::Lerp(FMath::Clamp(Weakest, 0.0f, 1.0f), 1.0f, Unit(Key ^ 0x68E31DA4U));
+}
+
 float FDreamSkyRainbow::FogInAir(float Fog) const
 {
 	return FMath::SmoothStep(FMath::Min(FogFrom, FogFull - 0.01f), FogFull, FMath::Clamp(Fog, 0.0f, 1.0f));
