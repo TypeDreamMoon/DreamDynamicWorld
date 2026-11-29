@@ -2076,6 +2076,13 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Weather", meta = (ClampMin = "0", UIMax = "3"))
 	float OvercastExposureLift = 0.8f;
 
+	/**
+	 * How much darker (EV) the picture is taken under a storm-dark overcast (at full cover and darkness): a storm is
+	 * meant to look heavy, not adapted to a pale grey. Its lightning shows the brighter for it.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Weather", meta = (ClampMin = "0", UIMax = "4"))
+	float StormExposureDrop = 0.75f;
+
 	/** Fog density multiplier at full weather fog (it grows with the square of the weather's fog). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Weather", meta = (ClampMin = "1", UIMax = "200"))
 	float WeatherFogScale = 100.0f;

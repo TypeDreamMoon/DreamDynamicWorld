@@ -569,8 +569,11 @@ void UDreamSkyStyle::ApplyWeather(const FDreamWorldEnvironment& Env, FDreamSkyLi
 	Look.MoonHalo = Look.MoonHalo * FLinearColor(Reddened.R, Reddened.G, Reddened.B, 1.0f);
 	L.MoonColor = L.MoonColor * FLinearColor(Reddened.R, Reddened.G, Reddened.B, 1.0f);
 	L.MainLightColor = L.bMainLightIsMoon ? L.MoonColor : L.MainLightColor;
-	// The lift keeps a grey day from going murky; a storm's darkness is meant to show, so it fades out with it.
+	// The lift keeps a grey day from going murky; a storm's darkness is meant to show, so it fades out with it -- and
+	// past that the picture is taken darker (the eye does not wholly adapt to it: a storm looks heavy), the lightning's
+	// flash the brighter for it.
 	L.ExposureEV100 -= OvercastExposureLift * Overcast * (1.0f - Dark);
+	L.ExposureEV100 += StormExposureDrop * Overcast * Dark;
 	L.ExposureEV100 -= FogExposureLift * FMath::Clamp(Env.Fog, 0.0f, 1.0f) + DustExposureLift * FMath::Clamp(Env.Dust, 0.0f, 1.0f);
 }
 
