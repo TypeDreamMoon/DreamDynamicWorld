@@ -61,6 +61,9 @@ for them), and through what stands round the lens -- five traces from the view t
 part; the ghosts are the lens flare's own (none with its preset *None*), drawn as bright as the flare draws them.
 `DreamSky.LensLeak <intensity>` draws it whatever the style says (-1 = the style's); `DreamSky.LensFlare.Debug 1`
 shows, top left, the sun as measured on screen (red) against what the leak expects (green). The showcase's lens tour
+While it shows, the glass parts the picture's colours a little toward its rim, red out and blue in, more on
+the sun's side (`Fringe`, 0.2, faint: 1 is some 4 pixels at 1080p in the corner; `DreamSky.LensLeak.Fringe` over
+it), in a pass drawn only while the leak shows at the view's angle.
 (`Tools/Showcase/tour_lens.dws`, the part `lens` of `Invoke-ShowcaseTour.ps1`) walks the sun out of the view. The
 leak and the dirt are drawn in the lens flare's own pass, and add some 0.03 ms to it at 1080p.
 
