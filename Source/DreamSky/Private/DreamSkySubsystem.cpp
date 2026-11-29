@@ -947,7 +947,7 @@ void UDreamSkySubsystem::WriteParameters(UDreamWorldSubsystem& Clock, const UDre
 	Clock.SetVectorParameter(MPC_Cloud1, FLinearColor(float(FMath::Cos(Yaw) * Distance), float(FMath::Sin(Yaw) * Distance),
 		DreamSky::CloudFormation(Clock.GetWorldSeconds(), Style.CloudFormationSpeed),
 		DreamSky::StormCellClock(Clock.GetWorldSeconds(), Style.StormCellLife, CVarDreamSkyStormCellStage.GetValueOnGameThread())));
-	const float Grown = FMath::Lerp(1.0f, DreamSky::CumulusGrowth(Clock.GetTimeOfDay()), FMath::Clamp(Style.CloudDiurnal, 0.0f, 1.0f));
+	const float Grown = FMath::Lerp(1.0f, DreamSky::CumulusGrowthAt(Clock.GetTimeOfDay(), Applied.SunElevation, Style.CloudEveningFrom, Style.CloudEveningGrowth), FMath::Clamp(Style.CloudDiurnal, 0.0f, 1.0f));
 	Clock.SetVectorParameter(MPC_Cloud2, FLinearColor(Grown, Style.CloudErosion, Style.CloudDetail, 0.0f));
 	Clock.SetVectorParameter(MPC_Cloud3, FLinearColor(Style.CloudVisibility, Style.CloudHazeHeight, Look.HighCover, Style.CloudHighAltitude));
 	// The clouds clearing round the sun and the moon (the renderer and the dome read it).
