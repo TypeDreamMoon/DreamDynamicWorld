@@ -18,6 +18,7 @@
 #include "Materials/MaterialParameterCollection.h"
 #include "Materials/MaterialParameterCollectionInstance.h"
 #include "Misc/AutomationTest.h"
+#include "Misc/ScopeExit.h"
 #include "UObject/Package.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -791,6 +792,9 @@ bool FDreamSkyHalosTest::RunTest(const FString& Parameters)
 	}
 	UDreamSkyStyle* Live = W.Sky->GetEffectiveStyle();
 	TestTrue(TEXT("the default sky: nothing"), W.Parameter(MPC_Halo).Equals(FLinearColor::Transparent, 1e-6f));
+	// (The live style is the shared default: put its high cloud back for the tests after this one.)
+	const float HighCoverWas = Live->CloudHighCover;
+	ON_SCOPE_EXIT { Live->CloudHighCover = HighCoverWas; };
 	Live->CloudHighCover = 0.9f;
 	W.Clock->Tick(0.016f);
 	const FLinearColor H = W.Parameter(MPC_Halo);
@@ -1061,7 +1065,10 @@ bool FDreamWorldQualityTest::RunTest(const FString& Parameters)
 		FNightWorld W(FDateTime(2026, 8, 12, 23, 30, 0), 45.0, 10.0, 1.0f);
 		if (TestTrue(TEXT("world"), W.IsValid()))
 		{
-			W.Sky->GetEffectiveStyle()->CloudHighCover = 0.9f;
+			UDreamSkyStyle* Live = W.Sky->GetEffectiveStyle();
+			const float HighCoverWas = Live->CloudHighCover;
+			ON_SCOPE_EXIT { Live->CloudHighCover = HighCoverWas; };
+			Live->CloudHighCover = 0.9f;
 			W.Clock->Tick(0.016f);
 			TestEqual(TEXT("low: no meteors drawn"), W.Parameter(MPC_Meteors).G, 0.0f);
 			TestEqual(TEXT("low: no halos"), W.Parameter(MPC_Halo).R, 0.0f);
