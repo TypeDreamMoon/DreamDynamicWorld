@@ -25,13 +25,13 @@ class DREAMWINDEDITOR_API UDreamWindEditorLibrary : public UBlueprintFunctionLib
 
 public:
 	/**
-	 * Create (or repair) MPC_DreamWind and RT_DreamWindVolume. Existing assets keep their other
-	 * parameters; the wind parameters are added when missing. Returns false on any failure.
+	 * Create (or repair) the plugin's shared parameter collection, the wind render targets and the wind
+	 * presets. Existing assets keep their other parameters; missing ones are added. Returns false on any failure.
 	 */
 	UFUNCTION(BlueprintCallable, Category = "DreamWind|Editor")
 	static bool EnsureAssets(bool bSaveAssets = true);
 
-	/** The collection at the configured path, created when missing. */
+	/** The plugin's shared collection (Project Settings > Dream Dynamic World), created when missing. */
 	UFUNCTION(BlueprintCallable, Category = "DreamWind|Editor")
 	static UMaterialParameterCollection* EnsureParameterCollection(bool bSaveAsset = true);
 
@@ -49,6 +49,12 @@ public:
 	/** The shipped wind presets (/DreamDynamicWorld/Wind/Presets/DWP_Calm, DWP_Breeze, DWP_Storm); existing ones are left alone. */
 	UFUNCTION(BlueprintCallable, Category = "DreamWind|Editor")
 	static bool EnsurePresets(bool bSaveAssets = true);
+
+	/** The runtime terrain wind map's four render targets (near and far: derived map RGBA32F, top height R32F). */
+	static bool EnsureRuntimeTerrainTextures(bool bSaveAssets = true);
+
+	/** One of them: wrap addressing, UAV, 256 texels a side, in this format. */
+	static UTextureRenderTarget2D* EnsureRuntimeTerrainTexture(const FSoftObjectPath& Path, EPixelFormat Format, bool bSaveAsset);
 
 	/**
 	 * Bake a terrain map from the world's collision into Target. Bounds left invalid = the bounds of the

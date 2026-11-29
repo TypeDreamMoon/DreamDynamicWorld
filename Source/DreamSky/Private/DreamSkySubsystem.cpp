@@ -1,0 +1,932 @@
+// Copyright DreamMoon. All Rights Reserved.
+
+#include "DreamSkySubsystem.h"
+#include "DreamSkyAtmosphereBridge.h"
+#include "DreamSky.h"
+#include "DreamSkyCloudRenderer.h"
+#include "DreamSkyEclipse.h"
+#include "DreamSkyFunnels.h"
+#include "DreamSkyModifier.h"
+#include "DreamSkyModule.h"
+#include "DreamSkyStyle.h"
+#include "DreamWorldCelestial.h"
+#include "DreamWorldSubsystem.h"
+
+#include "Components/PostProcessComponent.h"
+#include "Engine/World.h"
+#include "HAL/IConsoleManager.h"
+#include "JsonObjectConverter.h"
+#include "Misc/App.h"
+#include "SceneViewExtension.h"
+
+#include UE_INLINE_GENERATED_CPP_BY_NAME(DreamSkySubsystem)
+
+static TAutoConsoleVariable<int32> CVarDreamSkyStarField(
+	TEXT("DreamSky.StarField"), -1,
+	TEXT("The dome's stars whatever the style says: 0 the stylized scatter, 1 the catalogue's; -1 = the style's StarField."),
+	ECVF_Default);
+
+static TAutoConsoleVariable<int32> CVarDreamSkySkyDetail(
+	TEXT("DreamSky.SkyDetail"), 2,
+	TEXT("How much of the night's and the high sky's detail the dome draws (the quality levels set it): 2 all of it; 1 no meteors,")
+	TEXT(" satellites or noctilucent clouds; 0 none of those, nor the aurora or the ice halos."),
+	ECVF_Scalability);
+
+static TAutoConsoleVariable<float> CVarDreamSkyMeteors(
+	TEXT("DreamSky.Meteors"), -1.0f,
+	TEXT("Scales the meteors' and satellites' rates whatever the style says (its Meteors.RateScale for the meteors, 1 for the")
+	TEXT(" satellites; 100 = a dense sky to look at); -1 = the style's."),
+	ECVF_Default);
+
+static TAutoConsoleVariable<float> CVarDreamSkyCloudClearing(
+	TEXT("DreamSky.CloudClearing"), -1.0f,
+	TEXT("Scales the clouds' clearing round the sun and the moon whatever the style says (0 = none, to compare); -1 = the style's."),
+	ECVF_Default);
+
+DECLARE_CYCLE_STAT(TEXT("DreamSky Update"), STAT_DreamSkyUpdate, STATGROUP_Game);
+
+namespace DreamSky::Subsystem
+{
+	static const FName SnapshotKey(TEXT("DreamSky"));
+}
+
+float FDreamSkyActiveModifier::GetAlpha() const
+{
+	if (!Modifier)
+	{
+		return 0.0f;
+	}
+	return bManual ? FMath::Clamp(Progress, 0.0f, 1.0f) * FMath::Clamp(Modifier->MaxAlpha, 0.0f, 1.0f) : Modifier->Shape(Progress);
+}
+
+static TAutoConsoleVariable<float> CVarDreamSkyLogLighting(
+	TEXT("DreamSky.LogLighting"), 0.0f,
+	TEXT("Log the lighting the sky applies (exposure, lights, fog, haze, indoors, the weather it came from) every this many seconds. 0 = off."),
+	ECVF_Default);
+
+UDreamSkySubsystem* UDreamSkySubsystem::Get(const UObject* WorldContextObject)
+{
+	const UWorld* World = WorldContextObject ? WorldContextObject->GetWorld() : nullptr;
+	return World ? World->GetSubsystem<UDreamSkySubsystem>() : nullptr;
+}
+
+UDreamSkyStyle* UDreamSkySubsystem::GetDefaultStyle()
+{
+	// The class defaults are the default style: its constructor writes the default curves.
+	return GetMutableDefault<UDreamSkyStyle>();
+}
+
+bool UDreamSkySubsystem::ShouldCreateSubsystem(UObject* Outer) const
+{
+	if (!Super::ShouldCreateSubsystem(Outer))
+	{
+		return false;
+	}
+	const UWorld* World = Cast<UWorld>(Outer);
+	return World && (World->WorldType == EWorldType::Game || World->WorldType == EWorldType::PIE || World->WorldType == EWorldType::Editor);
+}
+
+void UDreamSkySubsystem::Initialize(FSubsystemCollectionBase& Collection)
+{
+	Super::Initialize(Collection);
+	UDreamWorldSubsystem* Clock = Collection.InitializeDependency<UDreamWorldSubsystem>();
+	if (Clock)
+	{
+		ClockSubsystem = Clock;
+		TickHandle = Clock->OnWorldTick.AddUObject(this, &UDreamSkySubsystem::Update);
+		CaptureHandle = Clock->OnCaptureSnapshot.AddWeakLambda(this, [this](FDreamWorldSnapshot& Snapshot) { CaptureSnapshot(Snapshot); });
+		ApplyHandle = Clock->OnApplySnapshot.AddWeakLambda(this, [this](const FDreamWorldSnapshot& Snapshot) { ApplySnapshot(Snapshot); });
+		RecaptureTask = Clock->GetScheduler().Register(TEXT("DreamSky.Recapture"), 0, 0.5, 0.0, [this] { return RecaptureIfChanged(); });
+	}
+	if (FApp::CanEverRender())
+	{
+		CloudViewExtension = FSceneViewExtensions::NewExtension<FDreamSkyCloudViewExtension>(GetWorld(), this);
+	}
+}
+
+void UDreamSkySubsystem::Deinitialize()
+{
+	if (UDreamWorldSubsystem* Clock = ClockSubsystem.Get())
+	{
+		Clock->OnWorldTick.Remove(TickHandle);
+		Clock->OnCaptureSnapshot.Remove(CaptureHandle);
+		Clock->OnApplySnapshot.Remove(ApplyHandle);
+		Clock->GetScheduler().Unregister(RecaptureTask);
+	}
+	if (CloudViewExtension.IsValid())
+	{
+		CloudViewExtension->Detach();
+		CloudViewExtension.Reset();
+	}
+	for (FDreamSkyActiveModifier& M : Modifiers)
+	{
+		if (M.PostProcess)
+		{
+			M.PostProcess->DestroyComponent();
+		}
+	}
+	Modifiers.Reset();
+	Skies.Reset();
+	Super::Deinitialize();
+}
+
+void UDreamSkySubsystem::RegisterSky(ADreamSky* Sky)
+{
+	Skies.RemoveAll([](const TWeakObjectPtr<ADreamSky>& S) { return !S.IsValid(); });
+	if (Sky && !Skies.Contains(Sky))
+	{
+		Skies.Add(Sky);
+		if (Skies.Num() > 1)
+		{
+			UE_LOG(LogDreamSky, Warning, TEXT("%s: more than one Dream Sky in the level; %s is in charge."), *GetNameSafe(GetWorld()), *GetNameSafe(Skies[0].Get()));
+		}
+		bHasApplied = false;
+	}
+}
+
+void UDreamSkySubsystem::UnregisterSky(ADreamSky* Sky)
+{
+	Skies.RemoveAll([Sky](const TWeakObjectPtr<ADreamSky>& S) { return !S.IsValid() || S.Get() == Sky; });
+	bHasApplied = false;
+}
+
+ADreamSky* UDreamSkySubsystem::GetSky() const
+{
+	for (const TWeakObjectPtr<ADreamSky>& Sky : Skies)
+	{
+		if (ADreamSky* Alive = Sky.Get())
+		{
+			return Alive;
+		}
+	}
+	return nullptr;
+}
+
+FDreamSkyLighting UDreamSkySubsystem::BlendLighting(const FDreamSkyLighting& From, const FDreamSkyLighting& To, float Alpha)
+{
+	FDreamSkyLighting Out = To;
+	auto Mix = [Alpha](float A, float B) { return FMath::Lerp(A, B, Alpha); };
+	auto MixC = [Alpha](const FLinearColor& A, const FLinearColor& B) { return FMath::Lerp(A, B, Alpha); };
+	Out.SunColor = MixC(From.SunColor, To.SunColor);
+	Out.SunIlluminance = Mix(From.SunIlluminance, To.SunIlluminance);
+	Out.MoonColor = MixC(From.MoonColor, To.MoonColor);
+	Out.MoonIlluminance = Mix(From.MoonIlluminance, To.MoonIlluminance);
+	Out.MainLightColor = To.bMainLightIsMoon ? Out.MoonColor : Out.SunColor;
+	Out.MainLightIlluminance = FMath::Max(Out.SunIlluminance, Out.MoonIlluminance);
+	Out.SunOvercastScale = Mix(From.SunOvercastScale, To.SunOvercastScale);
+	Out.MoonShadow = Mix(From.MoonShadow, To.MoonShadow);
+	Out.AmbientSky = MixC(From.AmbientSky, To.AmbientSky);
+	Out.AmbientEquator = MixC(From.AmbientEquator, To.AmbientEquator);
+	Out.AmbientGround = MixC(From.AmbientGround, To.AmbientGround);
+	Out.SkyLightIntensity = Mix(From.SkyLightIntensity, To.SkyLightIntensity);
+	Out.FogColor = MixC(From.FogColor, To.FogColor);
+	Out.FogDensity = Mix(From.FogDensity, To.FogDensity);
+	Out.ExposureEV100 = Mix(From.ExposureEV100, To.ExposureEV100);
+	return Out;
+}
+
+void UDreamSkySubsystem::Update(UDreamWorldSubsystem& Clock, float DeltaTime)
+{
+	SCOPE_CYCLE_COUNTER(STAT_DreamSkyUpdate);
+	ADreamSky* Sky = GetSky();
+	if (!Sky)
+	{
+		bHasApplied = false;
+		return;
+	}
+	const UDreamSkyStyle* Style = Sky->GetEffectiveStyle();
+	if (!Style)
+	{
+		return;
+	}
+
+	const FDreamCelestialState& Celestial = Clock.GetCelestial();
+	FDreamSkyLighting Target = Style->EvaluateLighting(Celestial);
+	Look = Style->EvaluateLook(Celestial);
+	Look.Aurora = Style->EvaluateAuroraPresence(Clock.GetCelestialSettings());
+	Look.Noctilucent = Style->EvaluateNoctilucentPresence(Clock.GetCelestialSettings(), Clock.GetDateTime());
+	if (Style->Eclipse.bFromSunAndMoon && Clock.GetCelestialSettings().Mode == EDreamCelestialMode::Realistic)
+	{
+		FVector2D Offset;
+		Look.SolarEclipse = DreamSky::Eclipse::Solar(Celestial.SunDirection, Celestial.MoonDirection, Offset);
+		Look.SolarEclipseOffset = Offset;
+		Look.LunarEclipse = DreamSky::Eclipse::Lunar(Celestial.SunDirection, Celestial.MoonDirection, Offset);
+		Look.LunarEclipseOffset = Offset;
+	}
+	// (While the sky cloud renderer draws the clouds their shadow falls on the ground through the sun's light function:
+	// the overcast does not dim the sun light as well.)
+	Style->ApplyWeather(Clock.GetEnvironment(), Target, Look, (Sky->DrawsClouds() || Sky->DrawsFlatClouds()) && Sky->SunLight);
+	// The physical sky (DreamAtmosphere) over the style's curves, as far as its grade says.
+	DreamSky::AtmosphereBridge::Apply(Clock, *Sky, *Style, Target, Look);
+	// Indoors goes in before the easing, so walking through a door fades the exposure rather than cutting it.
+	Style->ApplyInterior(Clock.GetViewOcclusion(), Target);
+	// The level's own scales over the style's lighting (everything below, lights and parameters alike, sees them).
+	Sky->ApplyLightingOverrides(Target);
+
+	// Ease while the clock runs; snap on jumps (scrubbing, set time, snapshots; every frame in cinematic updates) and while
+	// it stands still.
+	const bool bJumped = !bHasApplied || Clock.GetTimeJumpSerial() != LastJumpSerial;
+	const bool bSnap = bJumped || !Clock.IsClockRunning() || Style->LightResponseTime <= 0.0f;
+	LastJumpSerial = Clock.GetTimeJumpSerial();
+	if (bSnap)
+	{
+		Eased = Target;
+	}
+	else
+	{
+		const float Alpha = 1.0f - FMath::Exp(-FMath::Max(DeltaTime, 0.0f) / Style->LightResponseTime);
+		Eased = BlendLighting(Eased, Target, Alpha);
+	}
+	bHasApplied = true;
+
+	// The sky modifiers over the eased lighting (they fade in and out themselves), the weather's and those the sky holds by
+	// a condition among them; and the sky's conditional post processes. (Those follow their conditions with the clock
+	// stopped as well: a door walked through still fades; a jump of the clock cuts them.)
+	++UpdateSerial;
+	TakeWeatherModifiers(Clock.GetEnvironment());
+	Sky->UpdateConditions(*this, Clock.GetTimeOfDay(), Clock.GetEnvironment(), Clock.GetViewOcclusion(), DeltaTime, bJumped);
+	Applied = Eased;
+	// (In cinematic updates every frame stands on its own: the fades are where they are heading.)
+	ApplyModifiers(Applied, Look, DeltaTime, Clock.IsCinematicMode());
+	ApplyEclipses(Applied, Look, *Style, Celestial);
+	UpdateScreen(Clock, *Style, DeltaTime, bJumped || Clock.IsCinematicMode());
+	UpdateModifierPostProcess(Sky);
+
+	// A lightning flash goes on top, so it is as sudden as it should be.
+	const FDreamSkyLighting Modified = Applied;
+	Style->ApplyFlash(Clock.GetEnvironment(), Applied);
+	Sky->ApplyLighting(Applied, *Style, bSnap);
+	Sky->UpdateDome(Clock.GetViewLocation(), Clock.HasViewLocation());
+	Sky->UpdateCloudShadow(Clock.GetViewLocation());
+	bStylizedClouds = Sky->GetEffectiveCloudLook() != EDreamSkyCloudLook::Realistic;
+	WriteParameters(Clock, *Style, Sky->DrawsClouds(), Sky->DrawsFlatClouds());
+	LogLighting(Clock);
+	Applied = Modified;
+}
+
+void UDreamSkySubsystem::UpdateScreen(const UDreamWorldSubsystem& Clock, const UDreamSkyStyle& Style, float DeltaTime, bool bAtOnce)
+{
+	// The rain (not the snow) where the view is out under the open sky, more of it looking up into it than down.
+	const FDreamWorldEnvironment& Env = Clock.GetEnvironment();
+	const float Rain = Env.bActive ? FMath::Clamp(Env.Precipitation, 0.0f, 1.0f) * (1.0f - FMath::Clamp(Env.SnowRatio, 0.0f, 1.0f)) : 0.0f;
+	const FDreamViewOcclusion& Occlusion = Clock.GetViewOcclusion();
+	const float Open = Occlusion.bValid ? 1.0f - FMath::Clamp(FMath::Max(Occlusion.Overhead, Occlusion.Interior), 0.0f, 1.0f) : 1.0f;
+	const float Facing = Clock.HasViewRotation() ? FMath::Clamp(0.55f + 0.75f * float(Clock.GetViewRotation().Vector().Z), 0.1f, 1.0f) : 0.6f;
+	const float Wind = FMath::Clamp(Env.Wind, 0.0f, 1.0f);
+	float Target = FMath::Clamp(Rain * Open * Facing * (1.0f + 0.5f * Wind), 0.0f, 1.0f);
+
+	// The frost: the snow out under the open sky in the cold. Indoors or in the warm it melts (to drops on the lens);
+	// out in the cold with the snow over it stays a long while.
+	const FDreamSkyScreenFrost& F = Style.ScreenFrost;
+	const float Cold = Env.bActive ? 1.0f - FMath::SmoothStep(F.FullBelow, FMath::Max(F.StartsBelow, F.FullBelow + 0.1f), Env.Temperature) : 0.0f;
+	const float Snow = Env.bActive ? FMath::Clamp(Env.Precipitation, 0.0f, 1.0f) * FMath::Clamp(Env.SnowRatio, 0.0f, 1.0f) : 0.0f;
+	const float FrostTarget = FMath::Clamp(Cold * Open * FMath::Min(2.0f * Snow, 1.0f) * (0.8f + 0.4f * Wind), 0.0f, 1.0f);
+	const float Thaw = FMath::Max(1.0f - Open, 1.0f - Cold);
+
+	// The hot air's shimmer follows the weather as it is (the temperature eases itself).
+	const FDreamSkyHeatHaze& Hz = Style.HeatHaze;
+	const float Hot = Env.bActive ? FMath::SmoothStep(Hz.StartsAbove, FMath::Max(Hz.FullAbove, Hz.StartsAbove + 0.1f), Env.Temperature) : 0.0f;
+	const float SunUp = FMath::SmoothStep(0.1f, 0.5f, float(Clock.GetCelestial().SunDirection.Z));
+	const float Clear = 1.0f - FMath::SmoothStep(0.4f, 0.9f, Env.CloudCoverage);
+	const float Dry = 1.0f - FMath::Clamp(Env.Precipitation, 0.0f, 1.0f);
+	HeatHaze = Hot * SunUp * Clear * Dry * (1.0f - 0.5f * Wind);
+
+	// The rainbow: rain in the air, the light low and out of the clouds. (Below the horizon its top would be too.)
+	const FDreamSkyRainbow& Rb = Style.Rainbow;
+	const float Step = FMath::Max(DeltaTime, 0.0f);
+	const float RainSeconds = Rain > RainInAir ? 5.0f : FMath::Max(Rb.LingerSeconds, 0.01f);
+	RainInAir = bAtOnce ? Rain : FMath::Lerp(RainInAir, Rain, 1.0f - FMath::Exp(-Step / RainSeconds));
+	const float LightZ = float(Applied.MainLightDirection.Z);
+	const float Low = (1.0f - FMath::SmoothStep(0.5f, 0.67f, LightZ)) * FMath::SmoothStep(-0.02f, 0.03f, LightZ);
+	const float LightOut = (1.0f - FMath::SmoothStep(0.55f, 0.95f, Env.bActive ? Env.CloudCoverage : 0.0f)) * (Applied.bMainLightIsMoon ? 1.0f : Applied.SunOvercastScale);
+	Rainbow = FMath::Min(2.0f * RainInAir, 1.0f) * Low * LightOut;
+
+	if (bAtOnce)
+	{
+		ScreenWetness = Target;
+		ScreenFrost = FrostTarget;
+		return;
+	}
+	const float FrostSeconds = FrostTarget > ScreenFrost ? F.FreezeSeconds : FMath::Lerp(F.LingerSeconds, F.MeltSeconds, Thaw);
+	const float Frost = FMath::Lerp(ScreenFrost, FrostTarget, 1.0f - FMath::Exp(-Step / FMath::Max(FrostSeconds, 0.01f)));
+	// (What melts is water on the lens a while.)
+	Target = FMath::Max(Target, 0.6f * ScreenFrost * Thaw);
+	ScreenFrost = Frost;
+
+	const FDreamSkyScreenDroplets& S = Style.ScreenDroplets;
+	const float Seconds = FMath::Max(Target > ScreenWetness ? S.WetSeconds : S.DrySeconds, 0.01f);
+	ScreenWetness = FMath::Lerp(ScreenWetness, Target, 1.0f - FMath::Exp(-Step / Seconds));
+}
+
+float UDreamSkySubsystem::GetLightShaftStrength() const
+{
+	const ADreamSky* Sky = GetSky();
+	const UDreamSkyStyle* Style = Sky ? Sky->GetEffectiveStyle() : nullptr;
+	if (!Style || !bHasApplied)
+	{
+		return 0.0f;
+	}
+	const FDreamSkyLightShafts& S = Style->LightShafts;
+	const float Broken = FMath::SmoothStep(FMath::Min(S.CoverStart, S.CoverFull - 0.01f), S.CoverFull, Look.CloudCoverage);
+	const float Up = FMath::SmoothStep(0.0f, 0.05f, float(Applied.MainLightDirection.Z));
+	return FMath::Max(Look.LightShafts, 0.0f) * Broken * Up;
+}
+
+void UDreamSkySubsystem::ApplyEclipses(FDreamSkyLighting& L, FDreamSkyLook& K, const UDreamSkyStyle& Style, const FDreamCelestialState& Celestial) const
+{
+	using namespace DreamSky::Eclipse;
+	// A coverage a modifier set (or turned) gets the moon, or the umbra, a place where it covers that much: along the
+	// way it stood, or from the lower left.
+	auto Place = [](float Coverage, FVector2D& Offset, float R)
+	{
+		if (Coverage <= 0.0f || FMath::Abs(DiskOverlap(float(Offset.Size()), R) - Coverage) <= 1.0e-3f)
+		{
+			return;
+		}
+		const FVector2D Way = Offset.Size() > 1.0e-3 && Offset.Size() < 100.0 ? Offset.GetSafeNormal() : FVector2D(-0.6, -0.8);
+		Offset = Way * DistanceForOverlap(Coverage, R);
+	};
+	K.SolarEclipse = FMath::Clamp(K.SolarEclipse, 0.0f, 1.0f);
+	K.LunarEclipse = FMath::Clamp(K.LunarEclipse, 0.0f, 1.0f);
+	Place(K.SolarEclipse, K.SolarEclipseOffset, float(MoonToSun));
+	Place(K.LunarEclipse, K.LunarEclipseOffset, float(UmbraRadius / MoonRadius));
+
+	// The sun's light goes with its disk. The sky, its light and the exposure hold (the eye makes up for the failing light)
+	// until DarkensFrom, then go toward a deep twilight -- the style's own with the sun TotalityTwilight under the
+	// horizon --, the horizon all round glowing orange (the far air outside the moon's shadow), the brightest stars out.
+	if (K.SolarEclipse > 0.0f)
+	{
+		const FDreamSkyEclipse& E = Style.Eclipse;
+		L.SunIlluminance *= 1.0f - K.SolarEclipse;
+		const float Dark = FMath::SmoothStep(FMath::Min(E.DarkensFrom, 0.99f), 1.0f, K.SolarEclipse);
+		if (Dark > 0.0f)
+		{
+			FDreamCelestialState Dusk = Celestial;
+			Dusk.SunElevation = FMath::Clamp(E.TotalityTwilight, -18.0f, 0.0f);
+			const FDreamSkyLighting DuskLight = Style.EvaluateLighting(Dusk);
+			const FDreamSkyLook DuskLook = Style.EvaluateLook(Dusk);
+			// (The exposure as an offset: the modifiers' and the level's changes to it stay.)
+			L.ExposureEV100 += Dark * (DuskLight.ExposureEV100 - Style.EvaluateLighting(Celestial).ExposureEV100);
+			L.SkyLightIntensity = FMath::Lerp(L.SkyLightIntensity, DuskLight.SkyLightIntensity, Dark);
+			L.AmbientSky = FMath::Lerp(L.AmbientSky, DuskLight.AmbientSky, Dark);
+			L.AmbientEquator = FMath::Lerp(L.AmbientEquator, DuskLight.AmbientEquator, Dark);
+			L.AmbientGround = FMath::Lerp(L.AmbientGround, DuskLight.AmbientGround, Dark);
+			const FLinearColor Ring(E.TotalityRing.R, E.TotalityRing.G, E.TotalityRing.B, 1.0f);
+			L.FogColor = FMath::Lerp(L.FogColor, FLinearColor(Ring.R, Ring.G, Ring.B, L.FogColor.A) * Style.FogBrightness, Dark);
+			K.Zenith = FMath::Lerp(K.Zenith, DuskLook.Zenith, Dark);
+			K.Horizon = FMath::Lerp(K.Horizon, Ring, Dark);
+			K.HorizonExponent = FMath::Lerp(K.HorizonExponent, FMath::Clamp(E.TotalityRingExponent, 0.05f, 1.0f), Dark);
+			K.Ground = FMath::Lerp(K.Ground, DuskLook.Ground, Dark);
+			K.CloudLit = FMath::Lerp(K.CloudLit, DuskLook.CloudLit, Dark);
+			K.CloudShadow = FMath::Lerp(K.CloudShadow, DuskLook.CloudShadow, Dark);
+			K.SunHalo *= 1.0f - Dark;
+			if (Dark > K.StarIntensity)
+			{
+				K.StarIntensity = Dark;
+				K.StarsHidden = 1.0f - FMath::Clamp(E.TotalityStars, 0.0f, 1.0f);
+			}
+		}
+	}
+	// The moon in the umbra: its light failing to a dark copper.
+	if (K.LunarEclipse > 0.0f)
+	{
+		L.MoonIlluminance *= FMath::Lerp(1.0f, FMath::Clamp(Style.Eclipse.BloodMoonLight, 0.0f, 1.0f), K.LunarEclipse);
+		L.MoonColor = FMath::Lerp(L.MoonColor, L.MoonColor * Style.Eclipse.BloodMoonColor, K.LunarEclipse);
+		K.MoonHalo *= FMath::Lerp(1.0f, 0.05f, K.LunarEclipse);
+	}
+	if (K.SolarEclipse > 0.0f || K.LunarEclipse > 0.0f)
+	{
+		L.MainLightColor = L.bMainLightIsMoon ? L.MoonColor : L.SunColor;
+		L.MainLightIlluminance = L.bMainLightIsMoon ? L.MoonIlluminance : L.SunIlluminance;
+	}
+}
+
+FDreamSkyActiveModifier* UDreamSkySubsystem::FindModifier(const UDreamSkyModifier* Modifier, EDreamSkyModifierSource Source)
+{
+	return Modifiers.FindByPredicate([Modifier, Source](const FDreamSkyActiveModifier& M) { return M.Modifier == Modifier && M.Source == Source; });
+}
+
+FDreamSkyActiveModifier& UDreamSkySubsystem::FindOrAddModifier(UDreamSkyModifier* Modifier, EDreamSkyModifierSource Source)
+{
+	if (FDreamSkyActiveModifier* Found = FindModifier(Modifier, Source))
+	{
+		return *Found;
+	}
+	FDreamSkyActiveModifier& Added = Modifiers.AddDefaulted_GetRef();
+	Added.Modifier = Modifier;
+	Added.Source = Source;
+	Added.Order = NextModifierOrder++;
+	return Added;
+}
+
+void UDreamSkySubsystem::SetDrivenModifier(UDreamSkyModifier* Modifier, float Alpha, EDreamSkyModifierSource Source)
+{
+	if (!Modifier || Source == EDreamSkyModifierSource::Script)
+	{
+		return;
+	}
+	FDreamSkyActiveModifier& M = FindOrAddModifier(Modifier, Source);
+	M.bManual = true;
+	M.bRemoving = false;
+	M.Progress = M.Target = FMath::Clamp(Alpha, 0.0f, 1.0f);
+	M.Rate = 0.0f;
+	M.DrivenSerial = UpdateSerial;
+}
+
+void UDreamSkySubsystem::TakeWeatherModifiers(const FDreamWorldEnvironment& Environment)
+{
+	for (const FDreamWorldWeightedObject& Entry : Environment.SkyModifiers)
+	{
+		if (UDreamSkyModifier* Modifier = Cast<UDreamSkyModifier>(Entry.Object.Get()))
+		{
+			SetDrivenModifier(Modifier, Entry.Weight, EDreamSkyModifierSource::Weather);
+		}
+	}
+}
+
+void UDreamSkySubsystem::AddModifier(UDreamSkyModifier* Modifier, float FadeInSeconds)
+{
+	if (!Modifier)
+	{
+		return;
+	}
+	FDreamSkyActiveModifier& M = FindOrAddModifier(Modifier);
+	const float Seconds = FadeInSeconds >= 0.0f ? FadeInSeconds : Modifier->FadeInSeconds;
+	if (M.bManual)
+	{
+		// (Its alpha as it stood, along the fade's linear progress: close enough to carry on from.)
+		M.bManual = false;
+	}
+	M.Target = 1.0f;
+	M.Rate = Seconds > 0.0f ? 1.0f / Seconds : 0.0f;
+	M.bRemoving = false;
+}
+
+void UDreamSkySubsystem::RemoveModifier(UDreamSkyModifier* Modifier, float FadeOutSeconds)
+{
+	FDreamSkyActiveModifier* M = FindModifier(Modifier);
+	if (!M)
+	{
+		return;
+	}
+	const float Seconds = FadeOutSeconds >= 0.0f ? FadeOutSeconds : Modifier->FadeOutSeconds;
+	M->Target = 0.0f;
+	M->Rate = Seconds > 0.0f ? 1.0f / Seconds : 0.0f;
+	M->bRemoving = true;
+}
+
+void UDreamSkySubsystem::SetModifierAlpha(UDreamSkyModifier* Modifier, float Alpha, float Seconds)
+{
+	if (!Modifier)
+	{
+		return;
+	}
+	FDreamSkyActiveModifier& M = FindOrAddModifier(Modifier);
+	M.bManual = true;
+	M.bRemoving = false;
+	M.Target = FMath::Clamp(Alpha, 0.0f, 1.0f);
+	M.Rate = Seconds > 0.0f ? FMath::Abs(M.Target - M.Progress) / Seconds : 0.0f;
+}
+
+void UDreamSkySubsystem::ClearModifiers(float FadeOutSeconds)
+{
+	for (FDreamSkyActiveModifier& M : Modifiers)
+	{
+		if (M.Source != EDreamSkyModifierSource::Script)
+		{
+			continue;
+		}
+		const float Seconds = FadeOutSeconds >= 0.0f ? FadeOutSeconds : (M.Modifier ? M.Modifier->FadeOutSeconds : 0.0f);
+		M.Target = 0.0f;
+		M.Rate = Seconds > 0.0f ? 1.0f / Seconds : 0.0f;
+		M.bRemoving = true;
+	}
+}
+
+float UDreamSkySubsystem::GetModifierAlpha(const UDreamSkyModifier* Modifier) const
+{
+	// (All its entries: a modifier the weather holds and a script added as well goes on twice.)
+	float Alpha = 0.0f;
+	for (const FDreamSkyActiveModifier& M : Modifiers)
+	{
+		Alpha = M.Modifier == Modifier ? FMath::Max(Alpha, M.GetAlpha()) : Alpha;
+	}
+	return Alpha;
+}
+
+TArray<UDreamSkyModifier*> UDreamSkySubsystem::GetModifiers() const
+{
+	TArray<const FDreamSkyActiveModifier*> Sorted;
+	for (const FDreamSkyActiveModifier& M : Modifiers)
+	{
+		if (M.Modifier)
+		{
+			Sorted.Add(&M);
+		}
+	}
+	Sorted.Sort([](const FDreamSkyActiveModifier& A, const FDreamSkyActiveModifier& B)
+	{
+		return A.Modifier->Priority != B.Modifier->Priority ? A.Modifier->Priority < B.Modifier->Priority : A.Order < B.Order;
+	});
+	TArray<UDreamSkyModifier*> Out;
+	for (const FDreamSkyActiveModifier* M : Sorted)
+	{
+		Out.Add(M->Modifier);
+	}
+	return Out;
+}
+
+void UDreamSkySubsystem::ApplyModifiers(FDreamSkyLighting& Lighting, FDreamSkyLook& InOutLook, float DeltaTime, bool bAtOnce)
+{
+	const float Dt = FMath::Max(DeltaTime, 0.0f);
+	for (int32 Index = Modifiers.Num() - 1; Index >= 0; --Index)
+	{
+		FDreamSkyActiveModifier& M = Modifiers[Index];
+		if (!M.Modifier)
+		{
+			if (M.PostProcess)
+			{
+				M.PostProcess->DestroyComponent();
+			}
+			Modifiers.RemoveAt(Index);
+			continue;
+		}
+		M.Progress = M.Rate > 0.0f && !bAtOnce ? FMath::FInterpConstantTo(M.Progress, M.Target, Dt, M.Rate) : M.Target;
+		const bool bLetGo = M.Source != EDreamSkyModifierSource::Script && M.DrivenSerial != UpdateSerial;
+		if ((M.bRemoving && M.Progress <= 0.0f) || bLetGo)
+		{
+			if (M.PostProcess)
+			{
+				M.PostProcess->DestroyComponent();
+			}
+			Modifiers.RemoveAt(Index);
+		}
+	}
+	TArray<const FDreamSkyActiveModifier*> Sorted;
+	for (const FDreamSkyActiveModifier& M : Modifiers)
+	{
+		Sorted.Add(&M);
+	}
+	Sorted.StableSort([](const FDreamSkyActiveModifier& A, const FDreamSkyActiveModifier& B)
+	{
+		return A.Modifier->Priority != B.Modifier->Priority ? A.Modifier->Priority < B.Modifier->Priority : A.Order < B.Order;
+	});
+	for (const FDreamSkyActiveModifier* M : Sorted)
+	{
+		M->Modifier->Settings.Apply(Lighting, InOutLook, M->GetAlpha());
+	}
+}
+
+void UDreamSkySubsystem::UpdateModifierPostProcess(ADreamSky* Sky)
+{
+	// (Components of the sky actor: a sky that went away took them with it.)
+	if (ModifierPostProcessSky.Get() != Sky)
+	{
+		for (FDreamSkyActiveModifier& M : Modifiers)
+		{
+			if (M.PostProcess && M.PostProcess->GetOwner() != Sky)
+			{
+				M.PostProcess->DestroyComponent();
+				M.PostProcess = nullptr;
+			}
+		}
+		ModifierPostProcessSky = Sky;
+	}
+	for (FDreamSkyActiveModifier& M : Modifiers)
+	{
+		const float Alpha = M.GetAlpha();
+		const bool bWants = Sky && M.Modifier && M.Modifier->bUsePostProcess && Alpha > 0.0f;
+		if (!bWants)
+		{
+			if (M.PostProcess)
+			{
+				M.PostProcess->DestroyComponent();
+				M.PostProcess = nullptr;
+			}
+			continue;
+		}
+		if (!M.PostProcess)
+		{
+			M.PostProcess = NewObject<UPostProcessComponent>(Sky, NAME_None, RF_Transient);
+			M.PostProcess->bUnbound = true;
+			M.PostProcess->RegisterComponent();
+		}
+		M.PostProcess->Settings = M.Modifier->PostProcess;
+		// (Over the sky's own exposure post process, which stands at -1.)
+		M.PostProcess->Priority = float(M.Modifier->Priority);
+		M.PostProcess->BlendWeight = Alpha;
+	}
+}
+
+void UDreamSkySubsystem::CaptureSnapshot(FDreamWorldSnapshot& Snapshot) const
+{
+	FDreamSkySnapshotData Data;
+	Data.NextOrder = int32(NextModifierOrder);
+	for (const FDreamSkyActiveModifier& M : Modifiers)
+	{
+		// (The weather's and the conditions' come back with the next update.)
+		if (!M.Modifier || M.Source != EDreamSkyModifierSource::Script)
+		{
+			continue;
+		}
+		FDreamSkyModifierState& State = Data.Modifiers.AddDefaulted_GetRef();
+		State.Modifier = FSoftObjectPath(M.Modifier);
+		State.Progress = M.Progress;
+		State.Target = M.Target;
+		State.Rate = M.Rate;
+		State.bRemoving = M.bRemoving;
+		State.bManual = M.bManual;
+		State.Order = int32(M.Order);
+	}
+	FString Json;
+	if (FJsonObjectConverter::UStructToJsonObjectString(Data, Json))
+	{
+		Snapshot.Extensions.Add(DreamSky::Subsystem::SnapshotKey, Json);
+	}
+}
+
+void UDreamSkySubsystem::ApplySnapshot(const FDreamWorldSnapshot& Snapshot)
+{
+	for (FDreamSkyActiveModifier& M : Modifiers)
+	{
+		if (M.PostProcess)
+		{
+			M.PostProcess->DestroyComponent();
+		}
+	}
+	Modifiers.Reset();
+	NextModifierOrder = 0;
+	const FString* Json = Snapshot.Extensions.Find(DreamSky::Subsystem::SnapshotKey);
+	FDreamSkySnapshotData Data;
+	if (!Json || !FJsonObjectConverter::JsonObjectStringToUStruct(*Json, &Data))
+	{
+		return;
+	}
+	NextModifierOrder = uint32(FMath::Max(Data.NextOrder, 0));
+	for (const FDreamSkyModifierState& State : Data.Modifiers)
+	{
+		UObject* Found = State.Modifier.ResolveObject();
+		UDreamSkyModifier* Modifier = Cast<UDreamSkyModifier>(Found ? Found : State.Modifier.TryLoad());
+		if (!Modifier)
+		{
+			UE_LOG(LogDreamSky, Warning, TEXT("%s: a snapshot's sky modifier %s did not load; left out."), *GetNameSafe(GetWorld()), *State.Modifier.ToString());
+			continue;
+		}
+		FDreamSkyActiveModifier& M = Modifiers.AddDefaulted_GetRef();
+		M.Modifier = Modifier;
+		M.Progress = State.Progress;
+		M.Target = State.Target;
+		M.Rate = State.Rate;
+		M.bRemoving = State.bRemoving;
+		M.bManual = State.bManual;
+		M.Order = uint32(FMath::Max(State.Order, 0));
+	}
+}
+
+void UDreamSkySubsystem::WriteParameters(UDreamWorldSubsystem& Clock, const UDreamSkyStyle& Style, bool bRendererDrawsClouds, bool bFlatClouds)
+{
+	using namespace DreamSky::Names;
+	auto With = [](const FLinearColor& C, float A) { return FLinearColor(C.R, C.G, C.B, A); };
+	// How much of the night sky -- the stars, the Milky Way, the aurora, meteors and satellites, noctilucent clouds, the
+	// moon to a dull disk -- the weather's haze, fog and cloud let through: one share for them all.
+	{
+		const FDreamWorldEnvironment& NightAir = Clock.GetEnvironment();
+		NightSkyThroughShare = Style.NightSkyThrough(Look.Haze.A, NightAir.bActive ? NightAir.Fog : 0.0f, NightAir.bActive ? NightAir.CloudCoverage : 0.0f);
+	}
+	const float NightThrough = NightSkyThroughShare;
+	const float MoonThrough = FMath::Lerp(FMath::Clamp(Style.MoonThroughHaze, 0.0f, 1.0f), 1.0f, NightThrough);
+
+	Clock.SetVectorParameter(MPC_Zenith, With(Look.Zenith, 0.0f));
+	Clock.SetVectorParameter(MPC_Horizon, With(Look.Horizon, Look.HorizonExponent));
+	Clock.SetVectorParameter(MPC_Ground, With(Look.Ground, 0.0f));
+	// (The disks as large as the look draws them -- larger near the horizon -- and their glows with them: a glow's
+	// exponent, its tightness, over the scale squared.)
+	const float SunScale = FMath::Max(Look.SunDiskScale, 0.05f);
+	const float MoonScale = FMath::Max(Look.MoonDiskScale, 0.05f);
+	Clock.SetVectorParameter(MPC_SunHalo, With(Look.SunHalo, FMath::Max(Style.SunHaloExponent / (SunScale * SunScale), 1.0f)));
+	Clock.SetVectorParameter(MPC_SunDisk, With(Look.SunDisk, Style.SunDiskSize * SunScale));
+	Clock.SetVectorParameter(MPC_MoonDisk, With(Look.MoonDisk * MoonThrough, Style.MoonDiskSize * MoonScale));
+	Clock.SetVectorParameter(MPC_MoonHalo, With(Look.MoonHalo * MoonThrough, FMath::Max(Style.MoonHaloExponent / (MoonScale * MoonScale), 1.0f)));
+	Clock.SetVectorParameter(MPC_MoonLook, FLinearColor(FMath::Max(Style.MoonTerminatorSoftness, 0.002f), FMath::Max(Style.MoonEarthshine, 0.0f),
+		FMath::Clamp(Style.MoonMaria, 0.0f, 1.0f), FMath::Clamp(Style.MoonFace, 0.0f, 1.0f)));
+	Clock.SetVectorParameter(MPC_Stars, FLinearColor(Look.StarIntensity * NightThrough, Style.StarDensity, Style.StarTwinkle, FMath::Clamp(Look.StarsHidden, 0.0f, 1.0f)));
+	Clock.SetVectorParameter(MPC_StarLook, FLinearColor(FMath::Max(Style.StarSize, 0.1f), FMath::Max(Style.StarTwinkleSpeed, 0.0f), FMath::Clamp(Style.StarDimmest, 0.0f, 1.0f), 0.0f));
+	// The celestial sphere: its north pole as high as the latitude, toward north; the March equinox on the celestial
+	// equator, as far west of the meridian (its hour angle) as the local sidereal time.
+	{
+		using DreamWorld::Celestial::DirectionFromAngles;
+		const FDreamCelestialSettings& Settings = Clock.GetCelestialSettings();
+		const double Latitude = FMath::Clamp(Settings.Latitude, -89.9, 89.9);
+		const FVector Pole = DirectionFromAngles(Latitude, 0.0, Settings.NorthYaw);
+		const FVector Meridian = DirectionFromAngles(90.0 - Latitude, 180.0, Settings.NorthYaw);
+		const FVector East = DirectionFromAngles(0.0, 90.0, Settings.NorthYaw);
+		const double Hour = FMath::DegreesToRadians(double(Clock.GetCelestial().StarRotation));
+		const FVector Equinox = FMath::Cos(Hour) * Meridian - FMath::Sin(Hour) * East;
+		const int32 Forced = CVarDreamSkyStarField.GetValueOnGameThread();
+		const bool bCatalogue = Forced >= 0 ? Forced > 0 : Style.StarField == EDreamSkyStarField::Catalogue;
+		Clock.SetVectorParameter(MPC_StarPole, FLinearColor(float(Pole.X), float(Pole.Y), float(Pole.Z), bCatalogue ? 1.0f : 0.0f));
+		Clock.SetVectorParameter(MPC_StarEquinox, FLinearColor(float(Equinox.X), float(Equinox.Y), float(Equinox.Z), FMath::Clamp(Style.StarContrast, 0.1f, 1.0f)));
+	}
+	// The Milky Way, as much as the night lets it show.
+	{
+		const FDreamSkyMilkyWay& MW = Style.MilkyWay;
+		const FDreamCelestialState& Heavens = Clock.GetCelestial();
+		const float Dark = FMath::SmoothStep(-MW.ShowsBelow, FMath::Max(-MW.FullBelow, -MW.ShowsBelow + 0.1f), -Applied.SunElevation);
+		const float MoonLight = Heavens.MoonIllumination * FMath::SmoothStep(-2.0f, 10.0f, Heavens.MoonElevation);
+		const float Moon = 1.0f - FMath::Clamp(MW.MoonWash, 0.0f, 1.0f) * FMath::Pow(FMath::Clamp(MoonLight, 0.0f, 1.0f), 0.6f);
+		const float City = FMath::Exp(-1.0986f * FMath::Max(Look.LightPollution, 0.0f) / FMath::Max(MW.CityWash, 1.0e-3f));
+		MilkyWayVisibility = Dark * Moon * City * NightThrough;
+		const float Shows = FMath::Max(Look.MilkyWay, 0.0f) * FMath::Max(Look.StarIntensity, 0.0f) * MilkyWayVisibility;
+		const FLinearColor Light = MW.Tint * Shows;
+		Clock.SetVectorParameter(MPC_MilkyWay, FLinearColor(Light.R, Light.G, Light.B, FMath::Max(MW.Contrast, 0.25f)));
+		Clock.SetVectorParameter(MPC_MilkyWayDust, FLinearColor(FMath::Max(MW.Dust, 0.0f), FMath::Max(MW.Saturation, 0.0f), 0.0f, 0.0f));
+	}
+	// The aurora toward the magnetic pole (north, or south below the equator in the realistic mode), as bright as the
+	// night shows it.
+	{
+		const FDreamCelestialSettings& Settings = Clock.GetCelestialSettings();
+		const bool bSouth = Settings.Mode == EDreamCelestialMode::Realistic && Settings.Latitude < 0.0;
+		const FVector Pole = DreamWorld::Celestial::DirectionFromAngles(0.0, bSouth ? 180.0 : 0.0, Settings.NorthYaw);
+		const float Strength = (CVarDreamSkySkyDetail.GetValueOnGameThread() >= 1 ? 1.0f : 0.0f)
+			* FMath::Max(Look.Aurora, 0.0f) * UDreamSkyStyle::AuroraNight(Applied.SunElevation) * FMath::Max(Style.Aurora.Brightness, 0.0f) * NightThrough
+			* (Style.Aurora.bStylizedTones && bStylizedClouds ? -1.0f : 1.0f);
+		Clock.SetVectorParameter(MPC_Aurora, FLinearColor(Strength, Style.Aurora.Speed, float(Pole.X), float(Pole.Y)));
+		Clock.SetVectorParameter(MPC_AuroraLow, With(Style.Aurora.LowColor, Style.Aurora.ArcDistance));
+		Clock.SetVectorParameter(MPC_AuroraHigh, With(Style.Aurora.HighColor, FMath::Max(Style.Aurora.ArcWidth, 1.0f)));
+		const FDreamSkyAurora& AS = Style.Aurora;
+		Clock.SetVectorParameter(MPC_AuroraShape, FLinearColor(FMath::Max(AS.RibbonLength, 10.0f), FMath::Max(AS.RibbonWidth, 10.0f), FMath::Max(AS.RibbonSharpness, 1.0f), FMath::Max(AS.RaySpacing, 1.0f)));
+		Clock.SetVectorParameter(MPC_AuroraShape2, FLinearColor(FMath::Max(AS.RayContrast, 0.0f), FMath::Max(AS.UpwardFade, 0.1f), FMath::Clamp(AS.ToneLevel1, 0.0f, 1.0f), FMath::Clamp(AS.ToneLevel2, 0.0f, 1.0f)));
+		Clock.SetVectorParameter(MPC_AuroraShape3, FLinearColor(AS.LowerEdge, FMath::Max(AS.TopAltitude, AS.LowerEdge + 10.0f), FMath::Max(AS.EdgeBand, 0.0f), FMath::Max(AS.OvalWidth, 0.5f)));
+		Clock.SetVectorParameter(MPC_AuroraTones, FLinearColor(Style.Aurora.ToneStep1, Style.Aurora.ToneStep2, Style.Aurora.ToneStep3, FMath::Max(Style.Aurora.ToneSoftness, 0.0f)));
+	}
+	// The eclipses: the moon on the sun (and the corona near totality), the umbra on the moon.
+	{
+		const float Corona = FMath::Max(Style.Eclipse.Corona, 0.0f) * FMath::SmoothStep(0.96f, 1.0f, Look.SolarEclipse);
+		Clock.SetVectorParameter(MPC_Eclipse, FLinearColor(Look.SolarEclipse, float(Look.SolarEclipseOffset.X), float(Look.SolarEclipseOffset.Y), Corona));
+		Clock.SetVectorParameter(MPC_LunarEclipse, FLinearColor(Look.LunarEclipse, float(Look.LunarEclipseOffset.X), float(Look.LunarEclipseOffset.Y),
+			float(DreamSky::Eclipse::UmbraRadius / DreamSky::Eclipse::MoonRadius)));
+	}
+	// The night's own glow, and a city's light from the horizon (weather haze spreading it further up and brighter).
+	{
+		const float Night = UDreamSkyStyle::GlowNight(Applied.SunElevation);
+		const FLinearColor Airglow = Style.NightGlow.Airglow * (FMath::Max(Look.AirglowScale, 0.0f) * Night);
+		Clock.SetVectorParameter(MPC_NightGlow, With(Airglow, FMath::Max(Style.NightGlow.CloudUnderLight, 0.0f)));
+		const float City = FMath::Max(Look.LightPollution, 0.0f) * Night * (1.0f + Look.Haze.A);
+		const float Climb = FMath::Clamp(Style.NightGlow.Climb, 0.01f, 1.0f) * (1.0f + 1.5f * Look.Haze.A);
+		Clock.SetVectorParameter(MPC_LightPollution, With(Style.NightGlow.LightPollutionColor * City, Climb));
+	}
+
+	// Drift: shapes per game hour along CloudDirection, from the world time, so a given moment always shows
+	// the same clouds. Wrapped to keep the shader's float precision.
+	const double Distance = FMath::Fmod(Clock.GetWorldSeconds() / 3600.0 * double(Style.CloudSpeed), 4096.0);
+	const double Yaw = FMath::DegreesToRadians(double(Style.CloudDirection));
+	Clock.SetVectorParameter(MPC_Cloud0, FLinearColor(Look.CloudCoverage, 0.0f, Style.CloudScale, float(Style.CloudBands)));
+	// z: how far the clouds have grown and dissolved (the formation noise's phase, from the world time as well).
+	Clock.SetVectorParameter(MPC_Cloud1, FLinearColor(float(FMath::Cos(Yaw) * Distance), float(FMath::Sin(Yaw) * Distance),
+		DreamSky::CloudFormation(Clock.GetWorldSeconds(), Style.CloudFormationSpeed), 0.0f));
+	const float Grown = FMath::Lerp(1.0f, DreamSky::CumulusGrowth(Clock.GetTimeOfDay()), FMath::Clamp(Style.CloudDiurnal, 0.0f, 1.0f));
+	Clock.SetVectorParameter(MPC_Cloud2, FLinearColor(Grown, Style.CloudErosion, Style.CloudDetail, 0.0f));
+	Clock.SetVectorParameter(MPC_Cloud3, FLinearColor(Style.CloudVisibility, Style.CloudHazeHeight, Look.HighCover, Style.CloudHighAltitude));
+	// The clouds clearing round the sun and the moon (the renderer and the dome read it).
+	{
+		const float Forced = CVarDreamSkyCloudClearing.GetValueOnGameThread();
+		const float Scale = Forced >= 0.0f ? Forced : 1.0f;
+		Clock.SetVectorParameter(MPC_CloudClearing, FLinearColor(FMath::Clamp(Look.SunClearing * Scale, 0.0f, 1.0f), FMath::Clamp(Look.MoonClearing * Scale, 0.0f, 1.0f),
+			Look.ClearingRadius, Look.ClearingExponent));
+	}
+	// The tornadoes' funnel clouds nearest the view (the renderer draws them).
+	{
+		FLinearColor Funnel[DreamSky::Funnels::MaxFunnels];
+		FLinearColor Shape[DreamSky::Funnels::MaxFunnels];
+		const FVector View = Clock.HasViewLocation() ? Clock.GetViewLocation() : FVector::ZeroVector;
+		FLinearColor Decay;
+		DreamSky::Funnels::Pack(Clock.GetVortices(), View, Clock.GetWorldSeconds(), Clock.GetTimeScale(), Funnel, Shape, Decay);
+		for (int32 i = 0; i < DreamSky::Funnels::MaxFunnels; ++i)
+		{
+			Clock.SetVectorParameter(MPC_Funnel[i], Funnel[i]);
+			Clock.SetVectorParameter(MPC_FunnelShape[i], Shape[i]);
+		}
+		Clock.SetVectorParameter(MPC_FunnelDecay, Decay);
+	}
+	// The flat clouds, while the dome draws them instead of the renderer.
+	{
+		const FDreamSkyFlatClouds& F = Style.FlatClouds;
+		Clock.SetVectorParameter(MPC_FlatClouds, FLinearColor(bFlatClouds ? FMath::Clamp(F.Opacity, 0.0f, 1.0f) : 0.0f, float(FMath::Clamp(F.Tones, 0, 4)),
+			FMath::Max(F.Scale, 0.1f), FMath::Clamp(F.ShadowStrength, 0.0f, 1.0f)));
+	}
+	// Meteors and satellites: the sporadic ones, the shower of the date streaking from its radiant (as high as it stands:
+	// none with it under the horizon), as dark as the night is.
+	{
+		const FDreamSkyMeteors& MS = Style.Meteors;
+		MeteorShower = Style.EvaluateMeteorShower(Clock.GetDateTime());
+		using DreamWorld::Celestial::DirectionFromAngles;
+		const FDreamCelestialSettings& Settings = Clock.GetCelestialSettings();
+		const double Latitude = FMath::Clamp(Settings.Latitude, -89.9, 89.9);
+		const FVector Pole = DirectionFromAngles(Latitude, 0.0, Settings.NorthYaw);
+		const FVector Meridian = DirectionFromAngles(90.0 - Latitude, 180.0, Settings.NorthYaw);
+		const FVector East = DirectionFromAngles(0.0, 90.0, Settings.NorthYaw);
+		const double Hour = FMath::DegreesToRadians(double(Clock.GetCelestial().StarRotation));
+		const FVector Equinox = FMath::Cos(Hour) * Meridian - FMath::Sin(Hour) * East;
+		// (The catalogue stars' frame: x the equinox, z the pole, y = x cross z.)
+		const FVector X = (Equinox - Pole * FVector::DotProduct(Equinox, Pole)).GetSafeNormal();
+		const FVector Y = FVector::CrossProduct(X, Pole);
+		const double Ra = FMath::DegreesToRadians(double(MeteorShower.RightAscension));
+		const double Dec = FMath::DegreesToRadians(double(MeteorShower.Declination));
+		const FVector Radiant = (FMath::Cos(Dec) * (FMath::Cos(Ra) * X + FMath::Sin(Ra) * Y) + FMath::Sin(Dec) * Pole).GetSafeNormal();
+		const float Dark = MS.bEnabled ? UDreamSkyStyle::AuroraNight(Applied.SunElevation) * NightThrough : 0.0f;
+		const float Forced = CVarDreamSkyMeteors.GetValueOnGameThread();
+		const float Detail = CVarDreamSkySkyDetail.GetValueOnGameThread() >= 2 ? 1.0f : 0.0f;
+		const float Scale = (Forced >= 0.0f ? Forced : FMath::Max(MS.RateScale, 0.0f)) * FMath::Max(Look.Meteors, 0.0f) * Dark * Detail;
+		const float Sporadic = FMath::Max(MS.SporadicPerHour, 0.0f) * Scale;
+		const float Shower = MeteorShower.ZenithalHourlyRate * FMath::Max(float(Radiant.Z), 0.0f) * Scale;
+		MeteorRate = Sporadic + Shower;
+		const float Satellites = MS.bEnabled ? FMath::Max(MS.SatellitesPerHour, 0.0f) * FMath::Max(Look.Meteors, 0.0f) * (Forced >= 0.0f ? Forced : 1.0f) * Detail * NightThrough : 0.0f;
+		Clock.SetVectorParameter(MPC_Meteors, FLinearColor(Sporadic, Shower, FMath::Max(MS.Brightness, 0.0f) * FMath::Max(Look.StarIntensity, 0.0f), Satellites));
+		Clock.SetVectorParameter(MPC_MeteorRadiant, FLinearColor(float(Radiant.X), float(Radiant.Y), float(Radiant.Z), FMath::Max(MS.SatelliteBrightness, 0.0f) * FMath::Max(Look.StarIntensity, 0.0f)));
+		Clock.SetVectorParameter(MPC_MeteorLook, With(MS.Color, FMath::Max(MS.TrailLength, 0.2f)));
+	}
+	// Noctilucent clouds, as present as the world (or a modifier) says, in the deep twilight.
+	{
+		const FDreamSkyNoctilucent& N = Style.Noctilucent;
+		const float Strength = N.bEnabled && CVarDreamSkySkyDetail.GetValueOnGameThread() >= 2
+			? FMath::Max(Look.Noctilucent, 0.0f) * UDreamSkyStyle::NoctilucentTwilight(Applied.SunElevation) * FMath::Max(N.Brightness, 0.0f) * NightThrough : 0.0f;
+		Clock.SetVectorParameter(MPC_Noctilucent, FLinearColor(Strength, FMath::Clamp(N.Altitude, 40.0f, 150.0f), FMath::Max(N.BandSpacing, 1.0f), FMath::Max(N.Drift, 0.0f)));
+		Clock.SetVectorParameter(MPC_NoctilucentColor, With(N.Color, FMath::Max(N.BillowSpacing, 0.5f)));
+	}
+	// The earth's shadow and the Belt of Venus over the style's gradient (the physical sky has its own).
+	{
+		const FDreamSkyEarthShadow& E = Style.EarthShadow;
+		Clock.SetVectorParameter(MPC_EarthShadow, With(E.ShadowTint, FMath::Max(E.Height, 0.5f)));
+		Clock.SetVectorParameter(MPC_EarthBelt, With(E.BeltTint, E.bEnabled ? FMath::Clamp(E.Strength, 0.0f, 1.0f) : 0.0f));
+	}
+	// The ice halos under a sheet of high cloud, the corona in thinner cloud (the dome hides both under a closing overcast).
+	{
+		const FDreamSkyHalos& H = Style.Halos;
+		const FVector2f Shows = Style.EvaluateHaloPresence(Look.HighCover) * (CVarDreamSkySkyDetail.GetValueOnGameThread() >= 1 ? 1.0f : 0.0f);
+		Clock.SetVectorParameter(MPC_Halo, FLinearColor(FMath::Max(H.Intensity, 0.0f) * Shows.X, FMath::Max(H.SunDogs, 0.0f) * Shows.X,
+			FMath::Max(H.Corona, 0.0f) * Shows.Y, FMath::Clamp(H.Milkiness, 0.0f, 1.0f) * Shows.X));
+		Clock.SetVectorParameter(MPC_Halo2, FLinearColor(FMath::Clamp(H.Radius, 10.0f, 40.0f), FMath::Max(H.Width, 0.2f), FMath::Max(H.CoronaRadius, 0.5f),
+			FMath::Max(Style.MoonDiskSize * Look.MoonDiskScale, 0.0f)));
+	}
+	Clock.SetVectorParameter(MPC_CloudLit, With(Look.CloudLit, Style.CloudRim));
+	Clock.SetVectorParameter(MPC_CloudShadow, With(Look.CloudShadow, Style.CloudOpacity));
+	// w: 1 while the sky cloud renderer draws the clouds (the dome's sky light capture then shows its panorama), 0 while
+	// none are drawn.
+	Clock.SetVectorParameter(MPC_CloudLayer, FLinearColor(Style.CloudLayerHeight, Look.CloudDarkness, Style.StormCloudDarkening, bRendererDrawsClouds ? 1.0f : 0.0f));
+	Clock.SetVectorParameter(MPC_SkyExtra, FLinearColor(Style.CloudSkyTint, Style.CloudSunGlow, Style.SunDiskInSkyLight, Applied.FlashGain));
+	Clock.SetVectorParameter(MPC_SkyHaze, Look.Haze);
+	Clock.SetVectorParameter(MPC_SkyModClouds, FLinearColor(1.0f - Look.CloudCoverageKept, Look.CloudCoverageAdded, 1.0f - Look.CloudDarknessKept, Look.CloudDarknessAdded));
+
+	const FVector& L = Applied.MainLightDirection;
+	// (The materials read no light function: the overcast dims their sun here when the sun light was left whole.)
+	Clock.SetVectorParameter(MPC_MainLight, FLinearColor(float(L.X), float(L.Y), float(L.Z),
+		Applied.MainLightIlluminance * (Applied.bMainLightIsMoon ? 1.0f : Applied.SunOvercastScale)));
+	Clock.SetVectorParameter(MPC_MainLightColor, With(Applied.MainLightColor, Applied.bMainLightIsMoon ? 1.0f : 0.0f));
+	Clock.SetVectorParameter(MPC_AmbientSky, With(Applied.AmbientSky, 0.0f));
+	Clock.SetVectorParameter(MPC_AmbientEquator, With(Applied.AmbientEquator, 0.0f));
+	Clock.SetVectorParameter(MPC_AmbientGround, With(Applied.AmbientGround, 0.0f));
+	Clock.SetVectorParameter(MPC_DayPhase, FLinearColor(Applied.DayPhase.Day, Applied.DayPhase.Twilight, Applied.DayPhase.Night, Applied.SunElevation / 90.0f));
+}
+
+void UDreamSkySubsystem::LogLighting(UDreamWorldSubsystem& Clock)
+{
+	const float Every = CVarDreamSkyLogLighting.GetValueOnGameThread();
+	const double Now = FPlatformTime::Seconds();
+	if (Every <= 0.0f || Now - LastLightingLog < double(Every))
+	{
+		return;
+	}
+	LastLightingLog = Now;
+	const FDreamWorldEnvironment& Env = Clock.GetEnvironment();
+	const FDreamViewOcclusion& Indoors = Clock.GetViewOcclusion();
+	UE_LOG(LogDreamSky, Display,
+		TEXT("Lighting: EV100 %.2f | sun %.0f lx, moon %.2f lx, sky light %.2f | fog %.6f (%.2f, %.2f, %.2f), haze %.2f | interior %.2f overhead %.2f | flash %.2f x%.1f")
+		TEXT(" | weather %s: cover %.2f dark %.2f rain %.2f fog %.2f dust %.2f"),
+		Applied.ExposureEV100, Applied.SunIlluminance, Applied.MoonIlluminance, Applied.SkyLightIntensity,
+		Applied.FogDensity, Applied.FogColor.R, Applied.FogColor.G, Applied.FogColor.B, Look.Haze.A,
+		Indoors.Interior, Indoors.Overhead, Env.LightningFlash, Applied.FlashGain,
+		Env.bActive ? TEXT("on") : TEXT("off"), Env.CloudCoverage, Env.CloudDarkness, Env.Precipitation, Env.Fog, Env.Dust);
+}
+
+bool UDreamSkySubsystem::RecaptureIfChanged()
+{
+	ADreamSky* Sky = GetSky();
+	if (!Sky || Sky->bRealTimeSkyCapture || !bHasApplied)
+	{
+		return false;
+	}
+	auto Moved = [](const FLinearColor& A, const FLinearColor& B)
+	{
+		const float Scale = FMath::Max3(A.R, A.G, FMath::Max(A.B, 1.0e-3f));
+		return FMath::Max3(FMath::Abs(A.R - B.R), FMath::Abs(A.G - B.G), FMath::Abs(A.B - B.B)) > 0.02f * Scale;
+	};
+	if (!Moved(Look.Zenith, CapturedZenith) && !Moved(Look.Horizon, CapturedHorizon) && FMath::Abs(Look.Haze.A - CapturedHaze) <= 0.02f)
+	{
+		return false;
+	}
+	CapturedZenith = Look.Zenith;
+	CapturedHorizon = Look.Horizon;
+	CapturedHaze = Look.Haze.A;
+	Sky->RecaptureSkyLight();
+	return true;
+}

@@ -4,10 +4,17 @@
 #include "DreamWindModule.h"
 #include "DreamWindSettings.h"
 #include "DreamWindSourceComponent.h"
+#include "DreamWindMoverComponent.h"
 #include "DreamWindPreset.h"
 #include "DreamWindTerrainMap.h"
 #include "DreamWindVolumeRenderer.h"
+#include "DreamWindFluid.h"
+#include "DreamWindProbes.h"
+#include "DreamWindDistanceField.h"
 #include "DreamWindViewExtension.h"
+#include "DreamWindTerrainField.h"
+#include "DreamWindTerrainGrid.h"
+#include "DataDrivenShaderPlatformInfo.h"
 
 #include "Components/WindDirectionalSourceComponent.h"
 #include "DrawDebugHelpers.h"
@@ -25,8 +32,8 @@
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
 #include "Camera/PlayerCameraManager.h"
-#include "Materials/MaterialParameterCollection.h"
-#include "Materials/MaterialParameterCollectionInstance.h"
+#include "DreamWorldSubsystem.h"
+#include "DreamWorldInterior.h"
 #include "Misc/App.h"
 #include "SceneInterface.h"
 #include "SceneViewExtension.h"
@@ -41,9 +48,6 @@ DECLARE_CYCLE_STAT(TEXT("DreamWind Sample (CPU)"), STAT_DreamWindSample, STATGRO
 
 namespace DreamWind
 {
-	/** Only one world may drive the shared volume render target at a time; game worlds win over the editor world. */
-	static TWeakObjectPtr<UDreamWindSubsystem> GVolumeDriver;
-
 	// Console overrides for A/B tests and profiling. -1 = follow the project settings.
 	static int32 GCVarEnable = -1;
 	static FAutoConsoleVariableRef CVarEnable(TEXT("DreamWind.Enable"), GCVarEnable,
@@ -78,9 +82,29 @@ namespace DreamWind
 	static int32 GCVarDebugColor = 0;
 	static FAutoConsoleVariableRef CVarDebugColor(TEXT("DreamWind.DebugDraw.Color"), GCVarDebugColor,
 		TEXT("Arrow field colouring: 0 = speed ramp (blue -> green -> yellow -> red up to MaxSpeed), 1 = direction hue like M_DreamWindDebug (+X red, +Y green, -X cyan) with brightness = speed, 2 = gust factor (blue = lull, white = nominal, red = strong gust)."), ECVF_Default);
+	static int32 GCVarOcclusion = -1;
+	static FAutoConsoleVariableRef CVarOcclusion(TEXT("DreamWind.Occlusion"), GCVarOcclusion,
+		TEXT("Override the terrain map's wind shadow: -1 = project setting (Occlusion Strength), 0 = off (every consumer skips its upwind march), 1 = on at the project's strength."), ECVF_Default);
+	static int32 GCVarRuntimeTerrain = -1;
+	static FAutoConsoleVariableRef CVarRuntimeTerrain(TEXT("DreamWind.RuntimeTerrain"), GCVarRuntimeTerrain,
+		TEXT("Override the runtime terrain wind map: -1 = project setting, 0 = off (the level's baked map and its upwind march), 1 = on."), ECVF_Default);
 	static float GCVarTimeScale = -1.0f;
 	static FAutoConsoleVariableRef CVarTimeScale(TEXT("DreamWind.TimeScale"), GCVarTimeScale,
 		TEXT("Override the wind time scale: <0 = the value set through the API (default 1), 0 freezes the wind."), ECVF_Default);
+	static int32 GCVarFluid = -1;
+	static FAutoConsoleVariableRef CVarFluid(TEXT("DreamWind.Fluid"), GCVarFluid,
+		TEXT("Override the wind fluid: -1 = project setting (bFluid), 0 = the residual volume (no walls), 1 = the fluid."), ECVF_Default);
+	static int32 GCVarFluidDistanceField = -1;
+	static FAutoConsoleVariableRef CVarFluidDistanceField(TEXT("DreamWind.Fluid.DistanceField"), GCVarFluidDistanceField,
+		TEXT("Override where the fluid's walls come from: -1 = project setting (bFluidDistanceField), 0 = the terrain map's heights (2.5D), 1 = the global distance field (asking the renderer for it)."), ECVF_Default);
+	static int32 GCVarFluidShowDivergence = 0;
+	static FAutoConsoleVariableRef CVarFluidShowDivergence(TEXT("DreamWind.Fluid.ShowDivergence"), GCVarFluidShowDivergence,
+		TEXT("1: the volumes' w holds what the pressure iterations left of the divergence (relative), for DreamWind.Slice 5, instead of the walls."), ECVF_Default);
+
+	static bool IsFluidWanted(const UDreamWindSettings* Settings)
+	{
+		return (GCVarFluid < 0 ? Settings->bFluid : GCVarFluid != 0) && GMaxRHIFeatureLevel >= ERHIFeatureLevel::SM5;
+	}
 
 	static bool IsWindEnabledBySettings(const UDreamWindSettings* Settings)
 	{
@@ -306,6 +330,11 @@ bool UDreamWindSubsystem::ShouldCreateSubsystem(UObject* Outer) const
 void UDreamWindSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 {
 	Super::Initialize(Collection);
+	// A door or window opened or closed: the walls there are looked at again (the runtime terrain map, its CPU grid).
+	if (UDreamWorldSubsystem* Clock = Collection.InitializeDependency<UDreamWorldSubsystem>())
+	{
+		PortalChangedHandle = Clock->OnPortalChanged.AddWeakLambda(this, [this](const FBox& Bounds) { MarkObstaclesDirty(Bounds); });
+	}
 
 	const UDreamWindSettings* Settings = UDreamWindSettings::Get();
 	CurrentWind = Settings->DefaultWind;
@@ -330,6 +359,7 @@ void UDreamWindSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	}
 
 	// A first frame of data so samples taken before the first tick already see the default wind.
+	UpdateQualityTier(0.0f);
 	GatherSources();
 	BuildFrameData(0.0f);
 }
@@ -341,13 +371,13 @@ void UDreamWindSubsystem::PostInitialize()
 
 void UDreamWindSubsystem::Deinitialize()
 {
-	if (DreamWind::GVolumeDriver.Get() == this)
+	if (UDreamWorldSubsystem* Clock = GetWorld() ? GetWorld()->GetSubsystem<UDreamWorldSubsystem>() : nullptr)
 	{
-		DreamWind::GVolumeDriver.Reset();
+		Clock->OnPortalChanged.Remove(PortalChangedHandle);
 	}
-
 	if (ViewExtension.IsValid())
 	{
+		ViewExtension->SetFluid(nullptr);
 		ViewExtension->Detach();
 		ViewExtension.Reset();
 	}
@@ -362,6 +392,24 @@ void UDreamWindSubsystem::Deinitialize()
 		VolumeRendererFar->EnqueueReset();
 		VolumeRendererFar.Reset();
 	}
+	if (Fluid.IsValid())
+	{
+		Fluid->EnqueueReset();
+		Fluid.Reset();
+	}
+	if (bFluidDistanceFieldRequested)
+	{
+		DreamWind::DistanceField::Request(false);
+		bFluidDistanceFieldRequested = false;
+	}
+	// (Its captures and render commands hold only resources the render thread keeps alive; flush before letting go.
+	// The probes' readbacks likewise.)
+	if (TerrainField.IsValid() || Probes.IsValid())
+	{
+		FlushRenderingCommands();
+		TerrainField.Reset();
+		Probes.Reset();
+	}
 
 	if (EngineWindComponent)
 	{
@@ -374,6 +422,7 @@ void UDreamWindSubsystem::Deinitialize()
 	}
 
 	SourceComponents.Reset();
+	MoverComponents.Reset();
 	Impulses.Reset();
 
 	Super::Deinitialize();
@@ -426,8 +475,27 @@ void UDreamWindSubsystem::Tick(float DeltaTime)
 	WindTime += WindDelta;
 
 	AdvanceGlobalWind(DeltaTime);
+	UpdateQualityTier(DeltaTime);
 	GatherSources();
 	BuildFrameData(DeltaTime);
+	GatherMovers();
+
+	// The runtime terrain map's CPU grid: wherever there is collision (a dedicated server too), not only where it renders.
+	const bool bRuntimeTerrain = (DreamWind::GCVarRuntimeTerrain >= 0 ? DreamWind::GCVarRuntimeTerrain != 0 : Settings->bRuntimeTerrain) && Settings->bTerrainEnabled;
+	if (bRuntimeTerrain)
+	{
+		if (!TerrainGrid.IsValid())
+		{
+			TerrainGrid = MakeShared<FDreamWindTerrainGrid, ESPMode::ThreadSafe>();
+		}
+		TerrainGrid->Update(*World, FindCameraLocation(), GetGlobalWindDirection());
+		FrameData.TerrainGrid = TerrainGrid->GetSnapshot();
+	}
+	else
+	{
+		TerrainGrid.Reset();
+		FrameData.TerrainGrid.Reset();
+	}
 
 	const bool bCanRender = FApp::CanEverRender() && World->Scene != nullptr && !IsRunningDedicatedServer();
 	if (bCanRender)
@@ -435,6 +503,7 @@ void UDreamWindSubsystem::Tick(float DeltaTime)
 		ResolveAssets();
 		UpdateEngineWindSource();
 		UpdateTerrainTexture();
+		UpdateRuntimeTerrain();
 		UpdateVolume(WindDelta);
 		UpdateMaterialParameterCollection();
 	}
@@ -449,6 +518,42 @@ void UDreamWindSubsystem::Tick(float DeltaTime)
 	}
 
 	++TickCounter;
+}
+
+void UDreamWindSubsystem::UpdateQualityTier(float DeltaTime)
+{
+	const FDreamWindQualityTier Wanted = FDreamWindQualityTier::Resolve(*UDreamWindSettings::Get(), FDreamWindQualityTier::CurrentLevel());
+	if (!bTierValid)
+	{
+		Tier = Wanted;
+		bTierValid = true;
+		VolumeFade = 1.0f;
+		return;
+	}
+	// The same grids: the new level at once (iterations, how often the far level steps), the volume fading in if it was
+	// out. Other grids: the volume fades out over half a second first, then the new ones start (afresh: as the consumers
+	// had the wind without them) and fade in -- nothing jumps when the level changes at run time.
+	const bool bSame = Wanted.SameLayout(Tier);
+	const float Rate = FMath::Max(DeltaTime, 0.0f) / 0.5f;
+	if (bSame || !Tier.bVolume || VolumeFade <= 0.0f)
+	{
+		if (!bSame)
+		{
+			UE_LOG(LogDreamWind, Log, TEXT("Wind quality %d -> %d: near %dx%dx%d at %.0f cm%s."), Tier.Level, Wanted.Level, Wanted.NearResolution.X, Wanted.NearResolution.Y,
+				Wanted.NearResolution.Z, Wanted.NearCell, Wanted.bVolume ? (Wanted.bFar ? TEXT(", far level on") : TEXT(", no far level")) : TEXT(" (no volume)"));
+			bFluidHistoryDirty = true;
+			bVolumeHistoryDirty = true;
+			bVolumeHistoryDirtyFar = true;
+			bFluidFloorValid = false;
+			VolumeFade = 0.0f;
+		}
+		Tier = Wanted;
+		VolumeFade = FMath::Min(VolumeFade + Rate, 1.0f);
+	}
+	else
+	{
+		VolumeFade = FMath::Max(VolumeFade - Rate, 0.0f);
+	}
 }
 
 void UDreamWindSubsystem::AdvanceGlobalWind(float DeltaTime)
@@ -518,6 +623,53 @@ void UDreamWindSubsystem::GatherSources()
 		}
 	}
 
+	// The rooms (UDreamInteriorComponent): calm inside -- a shelter box, to the CPU sample in full and to the fluid as a
+	// slow pull (its walls make the room; the draught through its openings must live). Their open doors and windows that
+	// let the air through: the outdoor wind across each blows in or out of it, a short jet (the fluid also carves them
+	// out of its walls, UpdateFluid).
+	if (const UDreamWorldSubsystem* Clock = UDreamWorldSubsystem::Get(this))
+	{
+		const FVector Outdoor = DreamWind::SafeDirection(CurrentWind.Direction) * double(CurrentWind.Speed);
+		for (const UDreamInteriorComponent* Room : Clock->GetInteriors())
+		{
+			if (!Room->bShelterWind)
+			{
+				continue;
+			}
+			FDreamWindSourceDesc Desc;
+			Desc.Type = EDreamWindSourceType::Shelter;
+			Desc.Position = Room->GetCenter();
+			Desc.BoxExtent = Room->Extent.GetAbs();
+			Desc.BoxRotation = Room->GetRotation().Rotator();
+			Desc.Radius = Desc.GetBoundingRadius();
+			Desc.Strength = 0.0f;
+			Desc.InjectRate = 1.0f;
+			Desc.InnerRadiusFraction = 0.8f;
+			FrameData.Sources.Add(PackSource(Desc, 1.0f));
+		}
+		for (const UDreamPortalComponent* Portal : Clock->GetPortals())
+		{
+			const float Ventilation = Portal->GetVentilation();
+			const FVector Out = Portal->GetOutward();
+			const float Across = float(FVector::DotProduct(Outdoor, Out));
+			const float Strength = FMath::Abs(Across) * Ventilation * 0.6f;
+			if (Strength < 1.0f)
+			{
+				continue;
+			}
+			FDreamWindSourceDesc Desc;
+			Desc.Type = EDreamWindSourceType::Directional;
+			Desc.Position = Portal->GetComponentLocation();
+			Desc.Direction = Across >= 0.0f ? Out : -Out;
+			Desc.Radius = 0.5f * FMath::Max(Portal->Width * Ventilation, Portal->Height);
+			Desc.Stretch = 2.5f;
+			Desc.Strength = Strength;
+			Desc.InjectRate = 10.0f;
+			Desc.InnerRadiusFraction = 0.3f;
+			FrameData.Sources.Add(PackSource(Desc, 1.0f));
+		}
+	}
+
 	// shelters first (they are structure, and a calm one has strength 0), then strongest first,
 	// then cap what the GPU sees
 	FrameData.Sources.Sort([](const DreamWind::Hlsl::FDreamWindSourceData& A, const DreamWind::Hlsl::FDreamWindSourceData& B)
@@ -556,6 +708,10 @@ DreamWind::Hlsl::FDreamWindSourceData UDreamWindSubsystem::PackSource(const FDre
 		S.BoxExtent   = float4(float(Ext.X), float(Ext.Y), float(Ext.Z), 0.0f);
 		S.BoxRotation = float4(float(Q.X), float(Q.Y), float(Q.Z), float(Q.W));
 	}
+	else if (Desc.Type == EDreamWindSourceType::Twister)
+	{
+		S.BoxExtent = float4(Desc.Updraft * StrengthScale, Desc.Inflow * StrengthScale, 0.0f, 0.0f);
+	}
 	return S;
 }
 
@@ -571,13 +727,37 @@ void UDreamWindSubsystem::BuildFrameData(float DeltaTime)
 	// Volume windows for this frame. Whether they are actually driven is decided in UpdateVolume,
 	// which flips V1.w / V3.w back to 0 when this world does not own the render targets.
 	const FVector RawCenter = ChooseVolumeCenter();
-	const FIntVector Res = Settings->VolumeResolution;
-	const float Voxel = FMath::Max(Settings->VolumeVoxelSize, 1.0f);
-	const float VoxelFar = Voxel * FMath::Max(Settings->VolumeFarVoxelScale, 1.0f);
-	VolumeCenter = SnapToVoxels(RawCenter, Voxel);
-	VolumeCenterFar = SnapToVoxels(RawCenter, VoxelFar);
+	const FIntVector Res = Tier.NearResolution;
+	const FIntVector ResFar = Tier.FarResolution;
+	const float Voxel = Tier.NearCell;
+	const float VoxelFar = Tier.FarCell;
+	// The far level steps every FarInterval frames and keeps its window in between (its volume is where it was solved).
+	bFarStepThisFrame = Tier.FarInterval <= 1 || bFluidHistoryDirty || (TickCounter % uint64(Tier.FarInterval)) == 0;
+	const bool bFluid = DreamWind::IsFluidWanted(Settings) && DreamWind::IsVolumeEnabledBySettings(Settings) && Tier.bVolume;
+	if (bFluid)
+	{
+		// The fluid's grids sit on the ground (the air that shows is near it) in whole cells of the world.
+		if (!bFluidFloorValid)
+		{
+			FluidFloorZ = FluidFloorZFar = -1.0e30;
+			bFarStepThisFrame = true;
+		}
+		VolumeCenter = ChooseFluidCenter(RawCenter, Res, Voxel, FluidFloorZ);
+		if (bFarStepThisFrame)
+		{
+			VolumeCenterFar = ChooseFluidCenter(RawCenter, ResFar, VoxelFar, FluidFloorZFar);
+		}
+		bFluidFloorValid = true;
+	}
+	else
+	{
+		VolumeCenter = SnapToVoxels(RawCenter, Voxel);
+		VolumeCenterFar = SnapToVoxels(RawCenter, VoxelFar);
+		bFluidFloorValid = false;
+		bFarStepThisFrame = true;
+	}
 	const FVector3f Extent(float(Res.X) * Voxel, float(Res.Y) * Voxel, float(Res.Z) * Voxel);
-	const FVector3f ExtentFar(float(Res.X) * VoxelFar, float(Res.Y) * VoxelFar, float(Res.Z) * VoxelFar);
+	const FVector3f ExtentFar(float(ResFar.X) * VoxelFar, float(ResFar.Y) * VoxelFar, float(ResFar.Z) * VoxelFar);
 	FrameData.V0 = FVector4f(float(VolumeCenter.X), float(VolumeCenter.Y), float(VolumeCenter.Z), Settings->VolumeBorderFade);
 	FrameData.V1 = FVector4f(1.0f / Extent.X, 1.0f / Extent.Y, 1.0f / Extent.Z, 0.0f);
 	FrameData.V2 = FVector4f(float(VolumeCenterFar.X), float(VolumeCenterFar.Y), float(VolumeCenterFar.Z), Settings->VolumeBorderFade);
@@ -593,7 +773,8 @@ void UDreamWindSubsystem::BuildFrameData(float DeltaTime)
 		const FVector2D Size = TerrainCpu->Bounds.GetSize();
 		FrameData.T0 = FVector4f(float(TerrainCpu->Bounds.Min.X), float(TerrainCpu->Bounds.Min.Y), 1.0f / float(FMath::Max(Size.X, 1.0)), 1.0f / float(FMath::Max(Size.Y, 1.0)));
 		FrameData.T1 = FVector4f(1.0f, Settings->TerrainSteerScale, Settings->TerrainSpeedScale, TerrainCpu->TexelSize());
-		FrameData.T2 = FVector4f(Settings->OcclusionStrength, Settings->OcclusionRange, Settings->OcclusionSlope, TerrainCpu->HeightBase);
+		const float Occlusion = DreamWind::GCVarOcclusion == 0 ? 0.0f : Settings->OcclusionStrength;
+		FrameData.T2 = FVector4f(Occlusion, Settings->OcclusionRange, Settings->OcclusionSlope, TerrainCpu->HeightBase);
 	}
 	else
 	{
@@ -602,6 +783,7 @@ void UDreamWindSubsystem::BuildFrameData(float DeltaTime)
 		FrameData.T2 = FVector4f::Zero();
 	}
 	FrameData.TerrainCpu = bTerrain ? TerrainCpu : nullptr;
+	FrameData.bGpuBakedShadow = Tier.bBakedShadow;
 	FrameData.TerrainTexture = nullptr;
 	FrameData.FrameNumber = GFrameCounter;
 }
@@ -634,6 +816,61 @@ FVector UDreamWindSubsystem::SnapToVoxels(const FVector& Center, float VoxelSize
 		FMath::RoundToDouble(Center.Z / Voxel) * Voxel);
 }
 
+bool UDreamWindSubsystem::FindGroundHeight(const FVector& Position, double& OutZ) const
+{
+	if (const FDreamWindTerrainGridData* Grid = FrameData.TerrainGrid.Get())
+	{
+		const float Z = Grid->HeightAt(Position.X, Position.Y);
+		if (Z > FDreamWindTerrainGridData::Unknown * 0.5f)
+		{
+			OutZ = Z;
+			return true;
+		}
+	}
+	if (TerrainCpu.IsValid() && TerrainCpu->IsInside(Position.X, Position.Y))
+	{
+		OutZ = double(TerrainCpu->HeightAt(Position.X, Position.Y, 0)) + TerrainCpu->HeightBase;
+		return true;
+	}
+	return false;
+}
+
+FVector UDreamWindSubsystem::ChooseFluidCenter(const FVector& Camera, const FIntVector& Res, float CellSize, double& InOutFloorZ) const
+{
+	const UDreamWindSettings* Settings = UDreamWindSettings::Get();
+	const double H = FMath::Max(CellSize, 1.0f);
+	const FVector Half = FVector(Res) * H * 0.5;
+	// The ground: the lowest top surface the terrain maps know within 10 m (the camera's own cell may be a roof beside it).
+	double Ground = TNumericLimits<double>::Max();
+	for (int32 DY = -2; DY <= 2; ++DY)
+	{
+		for (int32 DX = -2; DX <= 2; ++DX)
+		{
+			double Z = 0.0;
+			if (FindGroundHeight(Camera + FVector(DX * 500.0, DY * 500.0, 0.0), Z))
+			{
+				Ground = FMath::Min(Ground, Z);
+			}
+		}
+	}
+	if (Ground == TNumericLimits<double>::Max())
+	{
+		Ground = Camera.Z - 200.0;   // nothing known below: a standing eye's height
+	}
+	// On the ground, a few cells into it; a camera high above keeps to the middle; one below the top surface (a cave,
+	// under a roof) stays inside.
+	double Floor = FMath::Max(Ground - FMath::Max(Settings->FluidCellsBelowGround, 1) * H, Camera.Z - Half.Z);
+	Floor = FMath::Min(Floor, Camera.Z - 2.0 * H);
+	Floor = FMath::FloorToDouble(Floor / H) * H;
+	if (FMath::Abs(Floor - InOutFloorZ) >= 2.0 * H)
+	{
+		InOutFloorZ = Floor;
+	}
+	const double OriginX = FMath::RoundToDouble((Camera.X - Half.X) / H) * H;
+	const double OriginY = FMath::RoundToDouble((Camera.Y - Half.Y) / H) * H;
+	return FVector(OriginX + Half.X, OriginY + Half.Y, InOutFloorZ + Half.Z);
+}
+
 void UDreamWindSubsystem::ReportViewOrigin(const FVector& ViewOrigin, bool bIsGameView)
 {
 	// A game view beats editor views of the same world (PIE-in-editor viewport vs. level viewport).
@@ -644,6 +881,28 @@ void UDreamWindSubsystem::ReportViewOrigin(const FVector& ViewOrigin, bool bIsGa
 	LatestViewOrigin = ViewOrigin;
 	bHasViewOrigin = true;
 	bHasGameViewOrigin |= bIsGameView;
+}
+
+uint32 UDreamWindSubsystem::RequestDistanceFieldProbe(UTextureRenderTarget2D* Target, FVector Center, float Size)
+{
+	FTextureRenderTargetResource* Resource = Target ? Target->GameThread_GetRenderTargetResource() : nullptr;
+	if (!Resource || !ViewExtension.IsValid() || !FApp::CanEverRender())
+	{
+		return 0;
+	}
+	DreamWind::DistanceField::FProbeRequest Request;
+	Request.Target = Resource;
+	Request.Resolution = FIntPoint(Target->SizeX, Target->SizeY);
+	Request.Center = Center;
+	Request.Size = FMath::Max(Size, 1.0f);
+	ViewExtension->QueueDistanceProbe(Request);
+	// (One probe at a time: a second request before the first is written replaces it.)
+	return ViewExtension->GetDistanceProbeCount() + 1;
+}
+
+uint32 UDreamWindSubsystem::GetDistanceProbeCount() const
+{
+	return ViewExtension.IsValid() ? ViewExtension->GetDistanceProbeCount() : 0;
 }
 
 void UDreamWindSubsystem::OverrideVolumeCenter(FVector Center, bool bEnable)
@@ -661,16 +920,6 @@ void UDreamWindSubsystem::ResolveAssets()
 	const UDreamWindSettings* Settings = UDreamWindSettings::Get();
 	const double Now = FPlatformTime::Seconds();
 	const bool bRetryDue = (Now - LastAssetResolveTime) > 5.0;
-
-	if (!ParameterCollection && bRetryDue && Settings->ParameterCollection.IsValid())
-	{
-		ParameterCollection = Cast<UMaterialParameterCollection>(Settings->ParameterCollection.TryLoad());
-		ParameterCollectionInstance = nullptr;
-		if (!ParameterCollection && !bAssetsResolved)
-		{
-			UE_LOG(LogDreamWind, Warning, TEXT("Material Parameter Collection '%s' not found. Materials will not receive wind until Tools > DreamWind > Setup Assets has run."), *Settings->ParameterCollection.ToString());
-		}
-	}
 
 	if (!VolumeTexture && bRetryDue && DreamWind::IsVolumeEnabledBySettings(Settings) && Settings->VolumeTexture.IsValid())
 	{
@@ -700,15 +949,7 @@ void UDreamWindSubsystem::ResolveAssets()
 		}
 	}
 
-	if (VolumeTexture)
-	{
-		EnsureVolumeTextureMatches(VolumeTexture, Settings->VolumeResolution, VolumeRenderer);
-	}
-	if (VolumeFarTexture)
-	{
-		EnsureVolumeTextureMatches(VolumeFarTexture, Settings->VolumeResolution, VolumeRendererFar);
-	}
-
+	// (The volumes are made writable where they are written, by the world that owns them: UpdateVolume.)
 	if (bRetryDue)
 	{
 		LastAssetResolveTime = Now;
@@ -786,30 +1027,86 @@ void UDreamWindSubsystem::UpdateEngineWindSource()
 
 void UDreamWindSubsystem::UpdateMaterialParameterCollection()
 {
-	if (!ParameterCollection)
-	{
-		return;
-	}
-	UWorld* World = GetWorld();
-	if (!ParameterCollectionInstance || ParameterCollectionInstance->GetCollection() != ParameterCollection)
-	{
-		ParameterCollectionInstance = World->GetParameterCollectionInstance(ParameterCollection);
-	}
-	if (!ParameterCollectionInstance)
+	// The plugin's shared collection, written through the world clock (one instance, unchanged values skipped).
+	UDreamWorldSubsystem* Shared = UDreamWorldSubsystem::Get(this);
+	if (!Shared)
 	{
 		return;
 	}
 	using namespace DreamWind::Hlsl;
-	ParameterCollectionInstance->SetVectorParameterValue(DreamWind::Names::MPC_P0, ToLinearColor(ToHlsl(FrameData.P0)));
-	ParameterCollectionInstance->SetVectorParameterValue(DreamWind::Names::MPC_P1, ToLinearColor(ToHlsl(FrameData.P1)));
-	ParameterCollectionInstance->SetVectorParameterValue(DreamWind::Names::MPC_P2, ToLinearColor(ToHlsl(FrameData.P2)));
-	ParameterCollectionInstance->SetVectorParameterValue(DreamWind::Names::MPC_V0, ToLinearColor(ToHlsl(FrameData.V0)));
-	ParameterCollectionInstance->SetVectorParameterValue(DreamWind::Names::MPC_V1, ToLinearColor(ToHlsl(FrameData.V1)));
-	ParameterCollectionInstance->SetVectorParameterValue(DreamWind::Names::MPC_V2, ToLinearColor(ToHlsl(FrameData.V2)));
-	ParameterCollectionInstance->SetVectorParameterValue(DreamWind::Names::MPC_V3, ToLinearColor(ToHlsl(FrameData.V3)));
-	ParameterCollectionInstance->SetVectorParameterValue(DreamWind::Names::MPC_T0, ToLinearColor(ToHlsl(FrameData.T0)));
-	ParameterCollectionInstance->SetVectorParameterValue(DreamWind::Names::MPC_T1, ToLinearColor(ToHlsl(FrameData.T1)));
-	ParameterCollectionInstance->SetVectorParameterValue(DreamWind::Names::MPC_T2, ToLinearColor(ToHlsl(FrameData.T2)));
+	Shared->SetVectorParameter(DreamWind::Names::MPC_P0, ToLinearColor(ToHlsl(FrameData.P0)));
+	Shared->SetVectorParameter(DreamWind::Names::MPC_P1, ToLinearColor(ToHlsl(FrameData.P1)));
+	Shared->SetVectorParameter(DreamWind::Names::MPC_P2, ToLinearColor(ToHlsl(FrameData.P2)));
+	Shared->SetVectorParameter(DreamWind::Names::MPC_V0, ToLinearColor(ToHlsl(FrameData.V0)));
+	Shared->SetVectorParameter(DreamWind::Names::MPC_V1, ToLinearColor(ToHlsl(FrameData.V1)));
+	Shared->SetVectorParameter(DreamWind::Names::MPC_V2, ToLinearColor(ToHlsl(FrameData.V2)));
+	Shared->SetVectorParameter(DreamWind::Names::MPC_V3, ToLinearColor(ToHlsl(FrameData.V3)));
+	Shared->SetVectorParameter(DreamWind::Names::MPC_T0, ToLinearColor(ToHlsl(FrameData.T0)));
+	Shared->SetVectorParameter(DreamWind::Names::MPC_T1, ToLinearColor(ToHlsl(FrameData.T1)));
+	Shared->SetVectorParameter(DreamWind::Names::MPC_T2, ToLinearColor(ToHlsl(FrameData.GpuT2())));
+	Shared->SetVectorParameter(DreamWind::Names::MPC_L1Near, ToLinearColor(ToHlsl(FrameData.L1Near)));
+	Shared->SetVectorParameter(DreamWind::Names::MPC_L1Far, ToLinearColor(ToHlsl(FrameData.L1Far)));
+	Shared->SetVectorParameter(DreamWind::Names::MPC_L1Params, ToLinearColor(ToHlsl(FrameData.L1Params)));
+}
+
+void UDreamWindSubsystem::UpdateRuntimeTerrain()
+{
+	const UDreamWindSettings* Settings = UDreamWindSettings::Get();
+	UWorld* World = GetWorld();
+	FrameData.L1Near = FVector4f::Zero();
+	FrameData.L1Far = FVector4f::Zero();
+	FrameData.L1Params = FVector4f::Zero();
+	// The maps are shared by every world: computed only by the one that owns them (afresh when they come back to it).
+	bool bRedrawAll = false;
+	const bool bWanted = DreamWind::GCVarRuntimeTerrain >= 0 ? DreamWind::GCVarRuntimeTerrain != 0 : Settings->bRuntimeTerrain;
+	const bool bRun = bWanted && Tier.bRuntimeTerrain && Settings->bTerrainEnabled && World && FApp::CanEverRender() && GMaxRHIFeatureLevel >= ERHIFeatureLevel::SM5
+		&& RuntimeTerrainWriter.Acquire(World, bRedrawAll);
+	if (!bRun)
+	{
+		if (TerrainField.IsValid())
+		{
+			TerrainField->Stop();
+		}
+		return;
+	}
+	if (!TerrainField.IsValid())
+	{
+		TerrainField = MakeShared<FDreamWindTerrainField>();
+	}
+	TerrainField->Update(*World, FindCameraLocation(), GetGlobalWindDirection(), bRedrawAll);
+	FrameData.L1Near = TerrainField->GetNearLevel();
+	FrameData.L1Far = TerrainField->GetFarLevel();
+	FrameData.L1Params = TerrainField->GetParams();
+	if (DreamWind::GCVarOcclusion == 0)
+	{
+		FrameData.L1Params.X = 0.0f;
+	}
+	FrameData.L1NearDerived = TerrainField->GetNearDerived();
+	FrameData.L1FarDerived = TerrainField->GetFarDerived();
+	FrameData.L1NearHeight = TerrainField->GetNearHeight();
+	FrameData.L1FarHeight = TerrainField->GetFarHeight();
+}
+
+void UDreamWindSubsystem::MarkObstaclesDirty(FBox Bounds)
+{
+	if (TerrainField.IsValid())
+	{
+		TerrainField->MarkDirty(Bounds);
+	}
+	if (TerrainGrid.IsValid())
+	{
+		TerrainGrid->MarkDirty(Bounds);
+	}
+}
+
+uint32 UDreamWindSubsystem::GetTerrainCaptureCount() const
+{
+	return TerrainField.IsValid() ? TerrainField->GetCaptureCount() : 0;
+}
+
+uint32 UDreamWindSubsystem::GetTerrainDeriveCount() const
+{
+	return TerrainField.IsValid() ? TerrainField->GetDeriveCount() : 0;
 }
 
 void UDreamWindSubsystem::EnsureVolumeTextureMatches(UTextureRenderTargetVolume* Texture, const FIntVector& Res, const TSharedPtr<FDreamWindVolumeRenderer, ESPMode::ThreadSafe>& Renderer)
@@ -842,49 +1139,291 @@ void UDreamWindSubsystem::UpdateVolume(float WindDelta)
 
 	FrameData.V1.W = 0.0f;
 	FrameData.V3.W = 0.0f;
-	if (!DreamWind::IsVolumeEnabledBySettings(Settings) || !VolumeTexture || !VolumeRenderer.IsValid())
+	const bool bWasFluid = bFluidActive;
+	bFluidActive = false;
+	auto ReleaseDistanceField = [this]()
 	{
+		if (bFluidDistanceFieldRequested)
+		{
+			DreamWind::DistanceField::Request(false);
+			bFluidDistanceFieldRequested = false;
+		}
+	};
+	if (!DreamWind::IsVolumeEnabledBySettings(Settings) || !Tier.bVolume || !VolumeTexture || !VolumeRenderer.IsValid())
+	{
+		ReleaseDistanceField();
+		if (bWasFluid && Fluid.IsValid())
+		{
+			Fluid->EnqueueReset();   // (its grids' memory back; it starts afresh when it runs again)
+		}
 		return;
 	}
 
-	// Arbitrate the shared render targets between worlds.
-	UDreamWindSubsystem* Driver = DreamWind::GVolumeDriver.Get();
-	if (Driver != this)
+	// The volumes are shared by every world: only the world that owns them writes (and reads them as its wind field);
+	// back from another world, their history is that world's wind and starts afresh.
+	bool bRedrawAll = false;
+	if (!VolumeWriter.Acquire(World, bRedrawAll))
 	{
-		const bool bDriverAlive = Driver && IsValid(Driver) && Driver->GetWorld() && IsValid(Driver->GetWorld());
-		const bool bIAmGame = World->IsGameWorld();
-		const bool bDriverIsGame = bDriverAlive && Driver->GetWorld()->IsGameWorld();
-		if (!bDriverAlive || (bIAmGame && !bDriverIsGame))
+		ReleaseDistanceField();
+		return;
+	}
+	if (bRedrawAll)
+	{
+		bVolumeHistoryDirty = true;
+		bVolumeHistoryDirtyFar = true;
+		bFluidHistoryDirty = true;
+	}
+	EnsureVolumeTextureMatches(VolumeTexture, Tier.NearResolution, VolumeRenderer);
+	if (Tier.bFar && VolumeFarTexture && VolumeRendererFar.IsValid())
+	{
+		EnsureVolumeTextureMatches(VolumeFarTexture, Tier.FarResolution, VolumeRendererFar);
+	}
+
+	if (DreamWind::IsFluidWanted(Settings))
+	{
+		if (!bWasFluid)
 		{
-			DreamWind::GVolumeDriver = this;
+			bFluidHistoryDirty = true;
+		}
+		if (UpdateFluid(WindDelta, bRedrawAll))
+		{
+			// (the residual volume starts afresh if it is switched back to)
 			bVolumeHistoryDirty = true;
 			bVolumeHistoryDirtyFar = true;
-		}
-		else
-		{
 			return;
 		}
 	}
+	ReleaseDistanceField();
 
-	const float Voxel = FMath::Max(Settings->VolumeVoxelSize, 1.0f);
-	if (UpdateVolumeLevel(WindDelta, VolumeTexture, VolumeRenderer, Voxel, VolumeCenter, PrevVolumeCenter, bVolumeHistoryDirty))
+	if (UpdateVolumeLevel(WindDelta, VolumeTexture, VolumeRenderer, Tier.NearResolution, Tier.NearCell, VolumeCenter, PrevVolumeCenter, bVolumeHistoryDirty))
 	{
-		FrameData.V1.W = 1.0f;
+		FrameData.V1.W = VolumeFade;
 		FrameData.VolumeTexture = VolumeTexture;
 	}
-	if (Settings->bVolumeFarLevel && VolumeFarTexture && VolumeRendererFar.IsValid())
+	if (Tier.bFar && VolumeFarTexture && VolumeRendererFar.IsValid())
 	{
-		const float VoxelFar = Voxel * FMath::Max(Settings->VolumeFarVoxelScale, 1.0f);
-		if (UpdateVolumeLevel(WindDelta, VolumeFarTexture, VolumeRendererFar, VoxelFar, VolumeCenterFar, PrevVolumeCenterFar, bVolumeHistoryDirtyFar))
+		if (UpdateVolumeLevel(WindDelta, VolumeFarTexture, VolumeRendererFar, Tier.FarResolution, Tier.FarCell, VolumeCenterFar, PrevVolumeCenterFar, bVolumeHistoryDirtyFar))
 		{
-			FrameData.V3.W = 1.0f;
+			FrameData.V3.W = VolumeFade;
 			FrameData.VolumeFarTexture = VolumeFarTexture;
 		}
 	}
 }
 
+bool UDreamWindSubsystem::UpdateFluid(float WindDelta, bool bRedrawAll)
+{
+	const UDreamWindSettings* Settings = UDreamWindSettings::Get();
+	FTextureRenderTargetResource* NearResource = VolumeTexture ? VolumeTexture->GameThread_GetRenderTargetResource() : nullptr;
+	if (!NearResource)
+	{
+		return false;
+	}
+	if (!Fluid.IsValid())
+	{
+		Fluid = MakeShared<FDreamWindFluid, ESPMode::ThreadSafe>();
+		if (ViewExtension.IsValid())
+		{
+			ViewExtension->SetFluid(Fluid);
+		}
+		bFluidHistoryDirty = true;
+	}
+
+	// The walls from the global distance field: ask the renderer to keep it while the fluid runs.
+	const bool bWantDistanceField = (DreamWind::GCVarFluidDistanceField >= 0 ? DreamWind::GCVarFluidDistanceField != 0 : Settings->bFluidDistanceField)
+		&& DreamWind::DistanceField::IsSupported();
+	if (bWantDistanceField != bFluidDistanceFieldRequested)
+	{
+		DreamWind::DistanceField::Request(bWantDistanceField);
+		bFluidDistanceFieldRequested = bWantDistanceField;
+	}
+
+	// One frame's time, kept to a usable range (a hitch runs the fluid a little slow; paused: nothing moves, the grids still follow).
+	const float DeltaTime = WindDelta > 0.0f ? FMath::Clamp(WindDelta, 1.0f / 120.0f, 1.0f / 20.0f) : 0.0f;
+	auto Level = [Settings](FTextureRenderTargetResource* Resource, const FIntVector& Res, float CellSize, const FVector& Center, const FVector4f& V0, const FVector4f& V1,
+		int32 Iterations, float Vorticity, float Step)
+	{
+		FDreamWindFluid::FLevelArgs L;
+		L.bEnabled = Resource != nullptr;
+		L.Target = Resource;
+		L.Resolution = Res;
+		L.CellSize = CellSize;
+		L.Origin = FVector3f(Center - FVector(Res) * CellSize * 0.5);
+		L.V0 = V0;
+		L.V1 = V1;
+		L.PressureIterations = Iterations;
+		L.Vorticity = Vorticity;
+		L.DeltaTime = Step;
+		// (per step toward the cells beside: a checkerboard shrinks by exp(-dt / damping) a step)
+		L.Smoothing = Settings->FluidCheckerboardDamping > 0.0f ? 0.5f * (1.0f - FMath::Exp(-Step / Settings->FluidCheckerboardDamping)) : 0.0f;
+		L.WallThickness = Settings->FluidWallThickness;
+		return L;
+	};
+	FTextureRenderTargetResource* FarResource = (Tier.bFar && VolumeFarTexture) ? VolumeFarTexture->GameThread_GetRenderTargetResource() : nullptr;
+
+	FDreamWindFluid::FStepArgs Args;
+	Args.Frame = FrameData;
+	Args.Background = DreamWind::Background::Gather(FrameData);
+	Args.Near = Level(NearResource, Tier.NearResolution, Tier.NearCell, VolumeCenter, FrameData.V0, FrameData.V1, Tier.NearIterations, Tier.Vorticity, DeltaTime);
+	Args.Near.bMacCormack = Tier.bMacCormack;
+	Args.Far = Level(FarResource, Tier.FarResolution, Tier.FarCell, VolumeCenterFar, FrameData.V2, FrameData.V3, Tier.FarIterations, 0.0f, DeltaTime * float(FMath::Max(Tier.FarInterval, 1)));
+	Args.Far.bStep = bFarStepThisFrame;
+	// The far level's walls as thick in cm as a 1 m grid's (its coarse cells would otherwise swell every wall by metres).
+	Args.Far.WallThickness = Settings->FluidWallThickness * FMath::Max(Tier.NearCell, FMath::Max(Settings->VolumeVoxelSize, 1.0f)) / FMath::Max(Tier.FarCell, 1.0f);
+	Args.Relaxation = Settings->FluidPressureRelaxation;
+	Args.NudgeTime = Settings->FluidNudgeTime;
+	Args.SpongeTime = Settings->FluidSpongeTime;
+	Args.SpongeCells = Settings->FluidSpongeCells;
+	Args.MaxSpeed = Settings->FluidMaxSpeed;
+	Args.bDistanceField = bWantDistanceField;
+	Args.bShowDivergence = DreamWind::GCVarFluidShowDivergence != 0;
+	Args.bReset = bFluidHistoryDirty || bRedrawAll;
+	// The open doors and windows that let the air through, nearest first: carved out of the walls (as wide as they are open).
+	if (const UDreamWorldSubsystem* Clock = UDreamWorldSubsystem::Get(this))
+	{
+		TArray<const UDreamPortalComponent*> Open;
+		for (const UDreamPortalComponent* Portal : Clock->GetPortals())
+		{
+			if (Portal->GetVentilation() > 0.05f)
+			{
+				Open.Add(Portal);
+			}
+		}
+		const FVector Here = VolumeCenter;
+		Open.Sort([&Here](const UDreamPortalComponent& A, const UDreamPortalComponent& B)
+		{
+			return FVector::DistSquared(A.GetComponentLocation(), Here) < FVector::DistSquared(B.GetComponentLocation(), Here);
+		});
+		for (int32 i = 0; i < FMath::Min(Open.Num(), FDreamWindFluid::MaxPortals); ++i)
+		{
+			const UDreamPortalComponent* P = Open[i];
+			const FQuat Q = P->GetComponentQuat();
+			Args.Portals.Add(FVector4f(FVector3f(P->GetComponentLocation()), 0.0f));
+			Args.Portals.Add(FVector4f(P->Depth * 0.5f, P->Width * 0.5f * P->GetVentilation(), P->Height * 0.5f, 0.0f));
+			Args.Portals.Add(FVector4f(float(Q.X), float(Q.Y), float(Q.Z), float(Q.W)));
+		}
+	}
+	if (Args.bReset && Probes.IsValid())
+	{
+		Probes->Clear();
+	}
+	Fluid->EnqueueStep(MoveTemp(Args));
+	bFluidHistoryDirty = false;
+	FrameData.V1.W = VolumeFade;
+	FrameData.V3.W = FarResource ? VolumeFade : 0.0f;
+
+	// The points asked of SampleWindVisual since the last step, read from this step's volumes (answers a few frames on).
+	if (Settings->bFluidProbes && ProbeAsks.Num() > 0)
+	{
+		if (!Probes.IsValid())
+		{
+			Probes = MakeShared<FDreamWindFluidProbes, ESPMode::ThreadSafe>();
+		}
+		FDreamWindFluidProbes::FRequest Request;
+		for (const TPair<FName, FVector>& Ask : ProbeAsks)
+		{
+			Request.Keys.Add(Ask.Key);
+			Request.Points.Add(FVector4f(FVector3f(Ask.Value), 0.0f));
+		}
+		Request.Near = NearResource;
+		Request.Far = FarResource;
+		Request.V0 = FrameData.V0;
+		Request.V1 = FrameData.V1;
+		Request.V2 = FrameData.V2;
+		Request.V3 = FrameData.V3;
+		Probes->Enqueue(MoveTemp(Request));
+	}
+	ProbeAsks.Reset();
+
+	bFluidActive = true;
+	FrameData.VolumeTexture = VolumeTexture;
+	if (FarResource)
+	{
+		FrameData.VolumeFarTexture = VolumeFarTexture;
+	}
+	return true;
+}
+
+// DreamWind.Fluid.Stats: read the volumes back and log what they hold (a long run's health: no NaN, nothing running away).
+static FAutoConsoleCommandWithWorld GDreamWindFluidStatsCommand(
+	TEXT("DreamWind.Fluid.Stats"),
+	TEXT("Read the wind volumes back (slow) and log the fluid's largest and mean deviation, its walls and any NaN."),
+	FConsoleCommandWithWorldDelegate::CreateLambda([](UWorld* World)
+	{
+		const UDreamWindSubsystem* Wind = UDreamWindSubsystem::Get(World);
+		if (!Wind)
+		{
+			return;
+		}
+		for (const bool bFar : { false, true })
+		{
+			TArray<FFloat16Color> Texels;
+			FIntVector Size;
+			FVector4f V0, V1;
+			if (!Wind->ReadVolume(bFar, Texels, Size, V0, V1))
+			{
+				UE_LOG(LogDreamWind, Display, TEXT("Fluid stats (%s): not running"), bFar ? TEXT("far") : TEXT("near"));
+				continue;
+			}
+			double Sum = 0.0;
+			float Largest = 0.0f;
+			int32 Walls = 0, Bad = 0;
+			for (const FFloat16Color& T : Texels)
+			{
+				const FVector3f D(T.R.GetFloat(), T.G.GetFloat(), T.B.GetFloat());
+				if (!FMath::IsFinite(D.X) || !FMath::IsFinite(D.Y) || !FMath::IsFinite(D.Z))
+				{
+					++Bad;
+					continue;
+				}
+				Walls += T.A.GetFloat() > 0.5f ? 1 : 0;
+				Largest = FMath::Max(Largest, D.Size());
+				Sum += D.Size();
+			}
+			UE_LOG(LogDreamWind, Display, TEXT("Fluid stats (%s): steps %u, deviation largest %.0f cm/s, mean %.1f cm/s, walls %d of %d cells, not finite %d, window at (%.0f %.0f %.0f)"),
+				bFar ? TEXT("far") : TEXT("near"), Wind->GetFluidStepCount(), Largest, Sum / FMath::Max(Texels.Num(), 1), Walls, Texels.Num(), Bad, V0.X, V0.Y, V0.Z);
+		}
+	}));
+
+uint32 UDreamWindSubsystem::GetFluidStepCount() const
+{
+	return Fluid.IsValid() ? Fluid->GetStepCount() : 0;
+}
+
+uint32 UDreamWindSubsystem::GetFluidWallPassCount() const
+{
+	return Fluid.IsValid() ? Fluid->GetWallPassCount() : 0;
+}
+
+bool UDreamWindSubsystem::ReadVolume(bool bFar, TArray<FFloat16Color>& OutTexels, FIntVector& OutSize, FVector4f& OutV0, FVector4f& OutV1) const
+{
+	OutTexels.Reset();
+	UTextureRenderTargetVolume* Texture = bFar ? VolumeFarTexture.Get() : VolumeTexture.Get();
+	const bool bActive = bFar ? FrameData.V3.W > 0.0f : FrameData.V1.W > 0.0f;
+	FTextureRenderTargetResource* Resource = Texture ? Texture->GameThread_GetRenderTargetResource() : nullptr;
+	if (!bActive || !Resource)
+	{
+		return false;
+	}
+	OutV0 = bFar ? FrameData.V2 : FrameData.V0;
+	OutV1 = bFar ? FrameData.V3 : FrameData.V1;
+	OutSize = FIntVector(Texture->SizeX, Texture->SizeY, Texture->SizeZ);
+	TArray<FFloat16Color>* Out = &OutTexels;
+	const FIntVector Size = OutSize;
+	ENQUEUE_RENDER_COMMAND(DreamWindReadVolume)([Resource, Out, Size](FRHICommandListImmediate& RHICmdList)
+	{
+		FRHITexture* RHI = Resource->GetRenderTargetTexture();
+		if (!RHI)
+		{
+			return;
+		}
+		RHICmdList.Read3DSurfaceFloatData(RHI, FIntRect(0, 0, Size.X, Size.Y), FIntPoint(0, Size.Z), *Out);
+	});
+	FlushRenderingCommands();
+	return OutTexels.Num() == Size.X * Size.Y * Size.Z;
+}
+
 bool UDreamWindSubsystem::UpdateVolumeLevel(float WindDelta, UTextureRenderTargetVolume* Texture, const TSharedPtr<FDreamWindVolumeRenderer, ESPMode::ThreadSafe>& Renderer,
-	float VoxelSize, const FVector& Center, FVector& InOutPrevCenter, bool& bInOutHistoryDirty)
+	const FIntVector& Resolution, float VoxelSize, const FVector& Center, FVector& InOutPrevCenter, bool& bInOutHistoryDirty)
 {
 	const UDreamWindSettings* Settings = UDreamWindSettings::Get();
 	FTextureRenderTargetResource* Resource = Texture->GameThread_GetRenderTargetResource();
@@ -896,8 +1435,8 @@ bool UDreamWindSubsystem::UpdateVolumeLevel(float WindDelta, UTextureRenderTarge
 	FDreamWindVolumeRenderer::FUpdateArgs Args;
 	Args.Frame = FrameData;
 	Args.TargetResource = Resource;
-	Args.TerrainResource = (TerrainTexture && FrameData.T1.X > 0.5f) ? TerrainTexture->GameThread_GetRenderTargetResource() : nullptr;
-	Args.Resolution = Settings->VolumeResolution;
+	Args.Background = DreamWind::Background::Gather(FrameData);
+	Args.Resolution = Resolution;
 	Args.PrevCenter = FVector3f(InOutPrevCenter);
 	Args.NewCenter = FVector3f(Center);
 	Args.VoxelSize = VoxelSize;
@@ -923,7 +1462,7 @@ void UDreamWindSubsystem::UpdateDebugDisplay()
 	GEngine->AddOnScreenDebugMessage(Key, 0.0f, FColor::Cyan,
 		FString::Printf(TEXT("DreamWind  dir(%.2f %.2f %.2f) speed %.0f cm/s  gust %.2f  turb %.2f  t=%.1fs  sources %d  volume %s @ (%.0f %.0f %.0f)"),
 			Dir.X, Dir.Y, Dir.Z, CurrentWind.Speed, CurrentWind.GustStrength, CurrentWind.TurbulenceStrength, WindTime,
-			FrameData.Sources.Num(), FrameData.V1.W > 0.5f ? (FrameData.V3.W > 0.5f ? TEXT("near+far") : TEXT("near")) : TEXT("off"), VolumeCenter.X, VolumeCenter.Y, VolumeCenter.Z));
+			FrameData.Sources.Num(), FrameData.V1.W > 0.0f ? (FrameData.V3.W > 0.0f ? TEXT("near+far") : TEXT("near")) : TEXT("off"), VolumeCenter.X, VolumeCenter.Y, VolumeCenter.Z));
 }
 
 void UDreamWindSubsystem::UpdateTerrainTexture()
@@ -940,6 +1479,13 @@ void UDreamWindSubsystem::UpdateTerrainTexture()
 		return;
 	}
 
+	// The terrain map is shared by every world: only the world that owns it uploads, and afresh when it comes back.
+	bool bRedrawAll = false;
+	if (!TerrainWriter.Acquire(GetWorld(), bRedrawAll))
+	{
+		return;
+	}
+	bTerrainTextureDirty |= bRedrawAll;
 	if (bTerrainTextureDirty)
 	{
 		bTerrainTextureDirty = false;
@@ -1020,11 +1566,34 @@ void UDreamWindSubsystem::SetTerrainMap(UDreamWindTerrainMap* Map)
 DreamWind::Hlsl::FDreamWindSample UDreamWindSubsystem::ApplyTerrain(DreamWind::Hlsl::FDreamWindSample S, DreamWind::Hlsl::float3 Pos) const
 {
 	using namespace DreamWind::Hlsl;
+	// The runtime map's CPU grid where it reaches, the level's baked map beyond it.
+	if (FrameData.TerrainGrid.IsValid() && FrameData.TerrainGrid->Weight(Pos.x, Pos.y) > 0.0f)
+	{
+		return FrameData.TerrainGrid->Apply(S, Pos);
+	}
 	if (!FrameData.TerrainCpu.IsValid() || FrameData.T1.X <= 0.0f)
 	{
 		return S;
 	}
 	return FrameData.TerrainCpu->ApplyAll(S, FrameData.GetTerrainParams(), Pos);
+}
+
+float UDreamWindSubsystem::GetTerrainWindFactor(const FVector& Position) const
+{
+	using namespace DreamWind::Hlsl;
+	const FDreamWindTerrainGridData* Grid = FrameData.TerrainGrid.Get();
+	const float Weight = Grid ? Grid->Weight(Position.X, Position.Y) : 0.0f;
+	if (Weight <= 0.0f)
+	{
+		return 1.0f;
+	}
+	const float Top = Grid->HeightAt(Position.X, Position.Y);
+	const double Z = Top > FDreamWindTerrainGridData::Unknown * 0.5f ? double(Top) + 30.0 : Position.Z;
+	FDreamWindSample S;
+	S.Velocity = float3(1.0f, 0.0f, 0.0f);
+	S.Gust = 1.0f;
+	S = Grid->Apply(S, float3(float(Position.X), float(Position.Y), float(Z)));
+	return FVector3f(S.Velocity.x, S.Velocity.y, S.Velocity.z).Size();   // (Apply weighs it by the window)
 }
 
 void UDreamWindSubsystem::DrawDebug()
@@ -1044,17 +1613,17 @@ void UDreamWindSubsystem::DrawDebug()
 	const FVector Dir = DreamWind::SafeDirection(CurrentWind.Direction);
 
 	// volume window
-	if (FrameData.V1.W > 0.5f)
+	if (FrameData.V1.W > 0.0f)
 	{
-		const FIntVector Res = Settings->VolumeResolution;
-		const float Voxel = FMath::Max(Settings->VolumeVoxelSize, 1.0f);
+		const FIntVector Res = Tier.NearResolution;
+		const float Voxel = Tier.NearCell;
 		const FVector HalfExtent(Res.X * Voxel * 0.5, Res.Y * Voxel * 0.5, Res.Z * Voxel * 0.5);
 		DrawDebugBox(World, VolumeCenter, HalfExtent, FColor(80, 200, 255), false, -1.0f, 0, 2.0f);
 	}
-	if (FrameData.V3.W > 0.5f)
+	if (FrameData.V3.W > 0.0f)
 	{
-		const FIntVector Res = Settings->VolumeResolution;
-		const float Voxel = FMath::Max(Settings->VolumeVoxelSize, 1.0f) * FMath::Max(Settings->VolumeFarVoxelScale, 1.0f);
+		const FIntVector Res = Tier.FarResolution;
+		const float Voxel = Tier.FarCell;
 		const FVector HalfExtent(Res.X * Voxel * 0.5, Res.Y * Voxel * 0.5, Res.Z * Voxel * 0.5);
 		DrawDebugBox(World, VolumeCenterFar, HalfExtent, FColor(40, 120, 200), false, -1.0f, 0, 1.0f);
 	}
@@ -1079,6 +1648,15 @@ void UDreamWindSubsystem::DrawDebug()
 				const FVector Axis(S.DirectionStrength.x, S.DirectionStrength.y, S.DirectionStrength.z);
 				DrawDebugDirectionalArrow(World, Centre, Centre + Axis * FMath::Min(S.PositionRadius.w, 300.0f), 40.0f, Colour, false, -1.0f, 0, 3.0f);
 			}
+			continue;
+		}
+		if (Type == DW_SOURCE_TWISTER)
+		{
+			// the column it reaches, and its core
+			const FVector Axis(S.DirectionStrength.x, S.DirectionStrength.y, S.DirectionStrength.z);
+			const FVector Top = Centre + Axis * (S.PositionRadius.w * FMath::Max(S.Misc.w, 1.0f));
+			DrawDebugCylinder(World, Centre, Top, S.PositionRadius.w, 24, FColor::Magenta, false, -1.0f, 0, 1.0f);
+			DrawDebugCylinder(World, Centre, Top, S.PositionRadius.w * S.Misc.z, 16, FColor(255, 120, 255), false, -1.0f, 0, 2.0f);
 			continue;
 		}
 		const FColor Colour = Type == DW_SOURCE_RADIAL ? FColor::Orange : (Type == DW_SOURCE_VORTEX ? FColor::Magenta : FColor::Yellow);
@@ -1286,6 +1864,40 @@ FVector UDreamWindSubsystem::GetGlobalWindDirection() const
 
 FDreamWindSampleResult UDreamWindSubsystem::SampleWind(FVector WorldPosition, EDreamWindQuality Quality) const
 {
+	return SampleWindImpl(WorldPosition, Quality, true);
+}
+
+FDreamWindSampleResult UDreamWindSubsystem::SampleWindVisual(FName Key, FVector WorldPosition, EDreamWindQuality Quality) const
+{
+	FDreamWindSampleResult Plain = SampleWindImpl(WorldPosition, Quality, true);
+	const UDreamWindSettings* Settings = UDreamWindSettings::Get();
+	if (!bFluidActive || !Settings->bFluidProbes || Key.IsNone())
+	{
+		return Plain;
+	}
+	if (ProbeAsks.Num() < FDreamWindFluidProbes::MaxProbes || ProbeAsks.Contains(Key))
+	{
+		ProbeAsks.Add(Key, WorldPosition);
+	}
+	FVector4f Answer;
+	if (!Probes.IsValid() || !Probes->Get(Key, Answer))
+	{
+		return Plain;
+	}
+	// The background the deviation is measured against (the sources are in the deviation), plus the deviation; toward
+	// the plain sample where the volumes fade out.
+	FDreamWindSampleResult Visual = SampleWindImpl(WorldPosition, Quality, false);
+	Visual.Velocity = FMath::Lerp(Plain.Velocity, Visual.Velocity + FVector(Answer.X, Answer.Y, Answer.Z), double(FMath::Clamp(Answer.W, 0.0f, 1.0f)));
+	Visual.Speed = float(Visual.Velocity.Size());
+	if (Visual.Speed > KINDA_SMALL_NUMBER)
+	{
+		Visual.Direction = Visual.Velocity / Visual.Speed;
+	}
+	return Visual;
+}
+
+FDreamWindSampleResult UDreamWindSubsystem::SampleWindImpl(FVector WorldPosition, EDreamWindQuality Quality, bool bSources) const
+{
 	SCOPE_CYCLE_COUNTER(STAT_DreamWindSample);
 	using namespace DreamWind::Hlsl;
 
@@ -1301,9 +1913,12 @@ FDreamWindSampleResult UDreamWindSubsystem::SampleWind(FVector WorldPosition, ED
 	const FDreamWindSample S = ApplyTerrain((Quality == EDreamWindQuality::Full) ? DW_SampleAnalytic(P, Pos) : DW_SampleAnalyticCheap(P, Pos), Pos);
 
 	float3 V = S.Velocity;
-	for (const FDreamWindSourceData& Source : FrameData.Sources)
+	if (bSources)
 	{
-		V = DW_ApplySource(V, Source, Pos, 1.0f);
+		for (const FDreamWindSourceData& Source : FrameData.Sources)
+		{
+			V = DW_ApplySource(V, Source, Pos, 1.0f);
+		}
 	}
 
 	Result.Velocity = ToVector(V);
@@ -1378,3 +1993,123 @@ void UDreamWindSubsystem::UnregisterSourceComponent(UDreamWindSourceComponent* C
 {
 	SourceComponents.RemoveAll([Component](const TWeakObjectPtr<UDreamWindSourceComponent>& W) { return !W.IsValid() || W.Get() == Component; });
 }
+
+void UDreamWindSubsystem::RegisterMover(UDreamWindMoverComponent* Mover)
+{
+	if (Mover)
+	{
+		MoverComponents.AddUnique(Mover);
+	}
+}
+
+void UDreamWindSubsystem::UnregisterMover(UDreamWindMoverComponent* Mover)
+{
+	MoverComponents.RemoveAll([Mover](const TWeakObjectPtr<UDreamWindMoverComponent>& W) { return !W.IsValid() || W.Get() == Mover; });
+}
+
+void UDreamWindSubsystem::GatherMovers()
+{
+	// Every mover advances its velocity every frame; the nearest MaxMovers to the camera reach the fluid.
+	struct FNear
+	{
+		double Distance2;
+		int32 First;
+		int32 Count;
+	};
+	const float DeltaTime = static_cast<float>(FApp::GetDeltaTime());
+	TArray<FDreamWindSourceDesc> Descs;
+	TArray<FNear> Order;
+	for (int32 Index = MoverComponents.Num() - 1; Index >= 0; --Index)
+	{
+		UDreamWindMoverComponent* Mover = MoverComponents[Index].Get();
+		if (!Mover || !IsValid(Mover))
+		{
+			MoverComponents.RemoveAtSwap(Index);
+			continue;
+		}
+		const int32 First = Descs.Num();
+		Mover->BuildSources(Descs, DeltaTime);
+		if (Descs.Num() > First)
+		{
+			Order.Add({ FVector::DistSquared(Mover->GetComponentLocation(), VolumeCenter), First, Descs.Num() - First });
+		}
+	}
+	Order.Sort([](const FNear& A, const FNear& B) { return A.Distance2 < B.Distance2; });
+	const int32 MaxMovers = FMath::Max(UDreamWindSettings::Get()->MaxMovers, 0);
+	FrameData.Movers.Reset();
+	for (int32 i = 0; i < FMath::Min(Order.Num(), MaxMovers); ++i)
+	{
+		for (int32 k = 0; k < Order[i].Count; ++k)
+		{
+			FrameData.Movers.Add(PackSource(Descs[Order[i].First + k], 1.0f));
+		}
+	}
+}
+
+FDreamWindImpulseHandle UDreamWindSubsystem::AddExplosion(FVector Position, float Radius, float Strength, float Duration)
+{
+	FDreamWindSourceDesc Desc;
+	Desc.Type = EDreamWindSourceType::Radial;
+	Desc.Position = Position;
+	Desc.Radius = FMath::Max(Radius, 1.0f);
+	Desc.Strength = Strength;
+	Desc.InjectRate = 60.0f;
+	Desc.InnerRadiusFraction = 0.0f;
+	return AddImpulse(Desc, FMath::Max(Duration, 0.01f), FMath::Max(Duration, 0.01f) * 0.5f);
+}
+
+// DreamWind.SetWind speed [gust] [turbulence] [yaw]: the global wind at once (tours, debugging).
+static FAutoConsoleCommandWithWorldAndArgs GDreamWindSetWindCommand(
+	TEXT("DreamWind.SetWind"),
+	TEXT("DreamWind.SetWind <speed cm/s> [gust strength] [turbulence strength] [yaw degrees, 0 = along +x]: set the global wind at once (until something else sets it)."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+	{
+		UDreamWindSubsystem* Wind = UDreamWindSubsystem::Get(World);
+		if (!Wind || Args.Num() < 1)
+		{
+			return;
+		}
+		FDreamWindGlobalWind W = Wind->GetGlobalWind();
+		W.Speed = FMath::Max(FCString::Atof(*Args[0]), 0.0f);
+		if (Args.Num() > 1) { W.GustStrength = FMath::Max(FCString::Atof(*Args[1]), 0.0f); }
+		if (Args.Num() > 2) { W.TurbulenceStrength = FMath::Max(FCString::Atof(*Args[2]), 0.0f); }
+		if (Args.Num() > 3)
+		{
+			const float Yaw = FMath::DegreesToRadians(FCString::Atof(*Args[3]));
+			W.Direction = FVector(FMath::Cos(Yaw), FMath::Sin(Yaw), 0.0);
+		}
+		Wind->SetGlobalWind(W, 0.0f);
+	}));
+
+// DreamWind.TerrainFactor X Y: how much of the wind reaches the top surface there (what the surfaces' drifts follow).
+static FAutoConsoleCommandWithWorldAndArgs GDreamWindTerrainFactorCommand(
+	TEXT("DreamWind.TerrainFactor"),
+	TEXT("DreamWind.TerrainFactor <x> <y>: how much of the wind reaches the top surface at a point, as the runtime terrain map's CPU grid has it (1 open, under 1 a lee, over 1 a ridge), and its speed-up, wind shadow height and top there."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+	{
+		const UDreamWindSubsystem* Wind = UDreamWindSubsystem::Get(World);
+		if (!Wind || Args.Num() < 2)
+		{
+			return;
+		}
+		const FVector P(FCString::Atod(*Args[0]), FCString::Atod(*Args[1]), 0.0);
+		const FDreamWindTerrainGridData* Grid = Wind->GetFrameData().TerrainGrid.Get();
+		const FVector4f D = Grid ? Grid->SampleDerived(P.X, P.Y) : FVector4f(1.0f, 0.0f, 0.0f, 0.0f);
+		UE_LOG(LogDreamWind, Display, TEXT("Terrain factor at (%.0f, %.0f): %.2f (speed-up %.2f, wind shadow height %.0f cm, top %.0f cm, grid weight %.2f)"),
+			P.X, P.Y, Wind->GetTerrainWindFactor(P), D.X, D.W, Grid ? Grid->HeightAt(P.X, P.Y) : 0.0f, Grid ? Grid->Weight(P.X, P.Y) : 0.0f);
+	}));
+
+// DreamWind.Explode X Y Z [radius] [strength]: an explosion there (the wind fluid pushes it out round the walls).
+static FAutoConsoleCommandWithWorldAndArgs GDreamWindExplodeCommand(
+	TEXT("DreamWind.Explode"),
+	TEXT("DreamWind.Explode <x> <y> <z> [radius cm, 400] [strength cm/s, 2000] [duration s, 0.25]: an explosion of the wind at a point."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+	{
+		UDreamWindSubsystem* Wind = UDreamWindSubsystem::Get(World);
+		if (!Wind || Args.Num() < 3)
+		{
+			return;
+		}
+		const FVector At(FCString::Atod(*Args[0]), FCString::Atod(*Args[1]), FCString::Atod(*Args[2]));
+		Wind->AddExplosion(At, Args.Num() > 3 ? FCString::Atof(*Args[3]) : 400.0f, Args.Num() > 4 ? FCString::Atof(*Args[4]) : 2000.0f, Args.Num() > 5 ? FCString::Atof(*Args[5]) : 0.25f);
+	}));

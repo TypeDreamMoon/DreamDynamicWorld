@@ -12,7 +12,7 @@ namespace DreamWind
 	/** Names shared by the subsystem (writer) and the asset setup / materials (readers). */
 	namespace Names
 	{
-		/** Vector parameters of the Material Parameter Collection, in DW_UnpackParams / DW_UnpackVolume order. */
+		/** Vector parameters of the plugin's shared Material Parameter Collection, in DW_UnpackParams / DW_UnpackVolume order. */
 		inline const FName MPC_P0(TEXT("DreamWind_P0"));
 		inline const FName MPC_P1(TEXT("DreamWind_P1"));
 		inline const FName MPC_P2(TEXT("DreamWind_P2"));
@@ -23,6 +23,10 @@ namespace DreamWind
 		inline const FName MPC_T0(TEXT("DreamWind_T0"));
 		inline const FName MPC_T1(TEXT("DreamWind_T1"));
 		inline const FName MPC_T2(TEXT("DreamWind_T2"));
+		/** The runtime terrain wind map: its near and far level (centre xy, 1 / extent, in use) and its parameters. */
+		inline const FName MPC_L1Near(TEXT("DDW_WindL1Near"));
+		inline const FName MPC_L1Far(TEXT("DDW_WindL1Far"));
+		inline const FName MPC_L1Params(TEXT("DDW_WindL1Params"));
 
 		/** The plugin this module ships in (wind is one of its subsystems). */
 		inline const TCHAR* PluginName = TEXT("DreamDynamicWorld");

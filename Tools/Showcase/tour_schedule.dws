@@ -1,0 +1,451 @@
+ShowFlag.EyeAdaptation 0
+DreamWorld.Pause 1
+time 7.8
+settle 20
+wait 120
+move 200 -300 320
+aim -10 18
+wait 3
+settle 8
+shot SHOW_Clear_Wide
+move 1000 300 170
+aim -12 30
+wait 3
+settle 8
+shot SHOW_Clear_Toon
+move 2680 850 160
+aim -6 -140
+wait 60
+settle 8
+shot SHOW_Clear_Inside
+move 2120 700 165
+aim -6 180
+wait 3
+settle 8
+shot SHOW_Clear_Door
+move 400 -600 250
+aim -20 -45
+wait 3
+settle 8
+shot SHOW_Clear_Pond
+move 200 1300 250
+aim -8 69
+wait 3
+settle 8
+shot SHOW_Clear_Grove
+move 3000 -900 400
+aim -10 -38
+wait 3
+settle 8
+shot SHOW_Clear_Snow
+move 0 -300 230
+aim -12 -90
+wait 3
+settle 8
+shot SHOW_Clear_Car
+move -120 -700 200
+aim -23 -113
+wait 3
+settle 8
+shot SHOW_Clear_CarGlass
+wait 3
+DreamSurface.Walker.Frame 320 260 -32 130
+wait 2
+DreamSurface.Walker.Frame 320 260 -32 130
+shot SHOW_Clear_Walker
+time 10.2
+settle 20
+wait 120
+move 200 -300 320
+aim -10 18
+wait 3
+settle 8
+shot SHOW_Cloudy_Wide
+move 1000 300 170
+aim -12 30
+wait 3
+settle 8
+shot SHOW_Cloudy_Toon
+move 2680 850 160
+aim -6 -140
+wait 60
+settle 8
+shot SHOW_Cloudy_Inside
+move 2120 700 165
+aim -6 180
+wait 3
+settle 8
+shot SHOW_Cloudy_Door
+move 400 -600 250
+aim -20 -45
+wait 3
+settle 8
+shot SHOW_Cloudy_Pond
+move 200 1300 250
+aim -8 69
+wait 3
+settle 8
+shot SHOW_Cloudy_Grove
+move 3000 -900 400
+aim -10 -38
+wait 3
+settle 8
+shot SHOW_Cloudy_Snow
+move 0 -300 230
+aim -12 -90
+wait 3
+settle 8
+shot SHOW_Cloudy_Car
+move -120 -700 200
+aim -23 -113
+wait 3
+settle 8
+shot SHOW_Cloudy_CarGlass
+wait 3
+DreamSurface.Walker.Frame 320 260 -32 130
+wait 2
+DreamSurface.Walker.Frame 320 260 -32 130
+shot SHOW_Cloudy_Walker
+time 12.3
+settle 20
+wait 120
+move 200 -300 320
+aim -10 18
+wait 3
+settle 8
+shot SHOW_Rain_Wide
+move 1000 300 170
+aim -12 30
+wait 3
+settle 8
+shot SHOW_Rain_Toon
+move 2680 850 160
+aim -6 -140
+wait 60
+settle 8
+shot SHOW_Rain_Inside
+move 2120 700 165
+aim -6 180
+wait 3
+settle 8
+shot SHOW_Rain_Door
+move 400 -600 250
+aim -20 -45
+wait 3
+settle 8
+shot SHOW_Rain_Pond
+move 200 1300 250
+aim -8 69
+wait 3
+settle 8
+shot SHOW_Rain_Grove
+move 3000 -900 400
+aim -10 -38
+wait 3
+settle 8
+shot SHOW_Rain_Snow
+move 0 -300 230
+aim -12 -90
+wait 3
+settle 8
+shot SHOW_Rain_Car
+move -120 -700 200
+aim -23 -113
+wait 3
+settle 8
+shot SHOW_Rain_CarGlass
+wait 3
+DreamSurface.Walker.Frame 320 260 -32 130
+wait 2
+DreamSurface.Walker.Frame 320 260 -32 130
+shot SHOW_Rain_Walker
+time 14.2
+settle 20
+wait 120
+move 200 -300 320
+aim -10 18
+wait 3
+settle 8
+shot SHOW_Storm_Wide
+move 1000 300 170
+aim -12 30
+wait 3
+settle 8
+shot SHOW_Storm_Toon
+move 2680 850 160
+aim -6 -140
+wait 60
+settle 8
+shot SHOW_Storm_Inside
+move 2120 700 165
+aim -6 180
+wait 3
+settle 8
+shot SHOW_Storm_Door
+move 400 -600 250
+aim -20 -45
+wait 3
+settle 8
+shot SHOW_Storm_Pond
+move 200 1300 250
+aim -8 69
+wait 3
+settle 8
+shot SHOW_Storm_Grove
+move 3000 -900 400
+aim -10 -38
+wait 3
+settle 8
+shot SHOW_Storm_Snow
+move 0 -300 230
+aim -12 -90
+wait 3
+settle 8
+shot SHOW_Storm_Car
+move -120 -700 200
+aim -23 -113
+wait 3
+settle 8
+shot SHOW_Storm_CarGlass
+wait 3
+DreamSurface.Walker.Frame 320 260 -32 130
+wait 2
+DreamSurface.Walker.Frame 320 260 -32 130
+shot SHOW_Storm_Walker
+move 3100 200 250
+aim 12 1
+wait 6
+settle 8
+shot SHOW_Tornado_Moving
+time 14.073
+aim 12 -45
+wait 6
+settle 8
+shot SHOW_Tornado_Forming
+time 14.139
+aim 12 -25
+wait 6
+settle 8
+shot SHOW_Tornado_Touchdown
+time 14.316
+aim 12 43
+wait 6
+settle 8
+shot SHOW_Tornado_Rope
+time 14.3265
+aim 12 45
+wait 6
+settle 8
+shot SHOW_Tornado_Breaking
+time 16.75
+settle 20
+wait 120
+move 200 -300 320
+aim -10 18
+wait 3
+settle 8
+shot SHOW_AfterRain_Wide
+move 1000 300 170
+aim -12 30
+wait 3
+settle 8
+shot SHOW_AfterRain_Toon
+move 2680 850 160
+aim -6 -140
+wait 60
+settle 8
+shot SHOW_AfterRain_Inside
+move 2120 700 165
+aim -6 180
+wait 3
+settle 8
+shot SHOW_AfterRain_Door
+move 400 -600 250
+aim -20 -45
+wait 3
+settle 8
+shot SHOW_AfterRain_Pond
+move 200 1300 250
+aim -8 69
+wait 3
+settle 8
+shot SHOW_AfterRain_Grove
+move 3000 -900 400
+aim -10 -38
+wait 3
+settle 8
+shot SHOW_AfterRain_Snow
+move 0 -300 230
+aim -12 -90
+wait 3
+settle 8
+shot SHOW_AfterRain_Car
+move -120 -700 200
+aim -23 -113
+wait 3
+settle 8
+shot SHOW_AfterRain_CarGlass
+wait 3
+DreamSurface.Walker.Frame 320 260 -32 130
+wait 2
+DreamSurface.Walker.Frame 320 260 -32 130
+shot SHOW_AfterRain_Walker
+time 19.6
+settle 20
+wait 120
+move 200 -300 320
+aim -10 18
+wait 3
+settle 8
+shot SHOW_Snow_Wide
+move 1000 300 170
+aim -12 30
+wait 3
+settle 8
+shot SHOW_Snow_Toon
+move 2680 850 160
+aim -6 -140
+wait 60
+settle 8
+shot SHOW_Snow_Inside
+move 2120 700 165
+aim -6 180
+wait 3
+settle 8
+shot SHOW_Snow_Door
+move 400 -600 250
+aim -20 -45
+wait 3
+settle 8
+shot SHOW_Snow_Pond
+move 200 1300 250
+aim -8 69
+wait 3
+settle 8
+shot SHOW_Snow_Grove
+move 3000 -900 400
+aim -10 -38
+wait 3
+settle 8
+shot SHOW_Snow_Snow
+move 0 -300 230
+aim -12 -90
+wait 3
+settle 8
+shot SHOW_Snow_Car
+move -120 -700 200
+aim -23 -113
+wait 3
+settle 8
+shot SHOW_Snow_CarGlass
+wait 3
+DreamSurface.Walker.Frame 320 260 -32 130
+wait 2
+DreamSurface.Walker.Frame 320 260 -32 130
+shot SHOW_Snow_Walker
+time 21.5
+settle 20
+wait 120
+move 200 -300 320
+aim -10 18
+wait 3
+settle 8
+shot SHOW_Dust_Wide
+move 1000 300 170
+aim -12 30
+wait 3
+settle 8
+shot SHOW_Dust_Toon
+move 2680 850 160
+aim -6 -140
+wait 60
+settle 8
+shot SHOW_Dust_Inside
+move 2120 700 165
+aim -6 180
+wait 3
+settle 8
+shot SHOW_Dust_Door
+move 400 -600 250
+aim -20 -45
+wait 3
+settle 8
+shot SHOW_Dust_Pond
+move 200 1300 250
+aim -8 69
+wait 3
+settle 8
+shot SHOW_Dust_Grove
+move 3000 -900 400
+aim -10 -38
+wait 3
+settle 8
+shot SHOW_Dust_Snow
+move 0 -300 230
+aim -12 -90
+wait 3
+settle 8
+shot SHOW_Dust_Car
+move -120 -700 200
+aim -23 -113
+wait 3
+settle 8
+shot SHOW_Dust_CarGlass
+wait 3
+DreamSurface.Walker.Frame 320 260 -32 130
+wait 2
+DreamSurface.Walker.Frame 320 260 -32 130
+shot SHOW_Dust_Walker
+time 23.6
+settle 20
+wait 120
+move 200 -300 320
+aim -10 18
+wait 3
+settle 8
+shot SHOW_Night_Wide
+move 1000 300 170
+aim -12 30
+wait 3
+settle 8
+shot SHOW_Night_Toon
+move 2680 850 160
+aim -6 -140
+wait 60
+settle 8
+shot SHOW_Night_Inside
+move 2120 700 165
+aim -6 180
+wait 3
+settle 8
+shot SHOW_Night_Door
+move 400 -600 250
+aim -20 -45
+wait 3
+settle 8
+shot SHOW_Night_Pond
+move 200 1300 250
+aim -8 69
+wait 3
+settle 8
+shot SHOW_Night_Grove
+move 3000 -900 400
+aim -10 -38
+wait 3
+settle 8
+shot SHOW_Night_Snow
+move 0 -300 230
+aim -12 -90
+wait 3
+settle 8
+shot SHOW_Night_Car
+move -120 -700 200
+aim -23 -113
+wait 3
+settle 8
+shot SHOW_Night_CarGlass
+wait 3
+DreamSurface.Walker.Frame 320 260 -32 130
+wait 2
+DreamSurface.Walker.Frame 320 260 -32 130
+shot SHOW_Night_Walker

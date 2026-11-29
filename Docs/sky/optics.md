@@ -1,0 +1,104 @@
+---
+title: Light and optics
+description: Light shafts, lens flare, rain and frost on the lens, heat haze, rainbows and halos.
+---
+
+## Light shafts
+
+Under broken clouds the sky cloud renderer draws the sunlight the air below them scatters toward the
+view where their shadow lets it through: shafts falling through the gaps, seen whether the sun is in view or behind
+it. Each ray of the view is marched through the air under the clouds' base, reading at every step the clouds' own
+shadow on the ground (the texture the sun's light function reads) up the sun's direction, so the shafts stand where
+the shadows on the ground are. The style's `LightShafts` sets how bright they are drawn (`Intensity`), the haze they
+show in (`Density` per km at the ground, `ScaleHeight`, how much it scatters toward the sun, `Anisotropy`), how far
+along the view (`Distance`) and how much the weather's haze thickens it (`WeatherHaze`); they come in as the cover
+breaks (`CoverStart` to `CoverFull`: a clear sky casts none) and go with the sun under the horizon. A sky modifier's
+*Light Shafts* scales them. The march takes the same samples every frame (`DreamSky.LightShafts.Samples`, 24),
+nothing builds up over frames: a cinematic frame or a cut shows them as they are. `DreamSky.LightShafts` multiplies
+them (0 leaves them out); `DreamSky.LightShafts.Debug 1` shows in grey how much of the sun the air along each ray
+gets. They cost some 0.04 ms at 1080p, nothing under a clear sky or with the sun down.
+
+## Lens flare
+
+With the sun in view the sky draws its lens flare over the scene after the depth of field, in one of
+the style's `LensFlare.Preset`s: *Natural* (a soft glow, a faint ring and ghosts of a few colours along the line from
+the sun through the middle of the view), *Anamorphic* (a long blue streak across the sun) or *Stylized* (flat hexagons
+and a crisp ring, for the toon and painted looks); *None*, the default, draws none -- a lens flare is the project's
+choice to turn on. It is as bright as the sun shows on screen over
+`LensFlare.Threshold` (1 = white), times `Intensity`, in the sun's own colour times `Tint`: the brightness is measured
+from the frame itself over the sun's disk, so clouds drifting over the sun, a wall in front of it or an eclipse weaken
+it or take it away, and it fades as the sun leaves the view. Nothing builds up over frames. A sky modifier's *Lens
+Flare* scales it; `DreamSky.LensFlare` multiplies it (0 = none) and `DreamSky.LensFlare.Preset` forces a preset. It
+costs some 0.03 ms at 1080p, whatever draws the clouds.
+
+## Rain on the lens
+
+With the style's `ScreenDroplets.bEnabled` (off by default: a lens effect is the project's
+choice) rain drops gather on the camera's lens over the finished picture, after the upscale: beads in two sizes, each
+bending the picture behind it like a small lens, living a while and drying off, and drops running down once the screen
+is wet through. The lens gets wet while the view is out in the rain (not the snow) facing into it -- looking up catches
+more than looking down, wind more still -- and dries off under a roof, indoors (the view probe) or once the rain stops,
+over `WetSeconds` and `DrySeconds`; a cinematic frame or a jump of the clock shows it as it would be by then. How wet it
+is, `UDreamSkySubsystem::GetScreenWetness`, is kept whether or not the drops are drawn, for a game's own use. The style
+sets how many (`Intensity`), how big (`DropSize`) and how far they bend the picture (`Refraction`);
+`DreamSky.ScreenDroplets <intensity>` draws them whatever the style says (-1 = the style's). They cost some 0.05 ms at
+1080p while the lens is wet, nothing while it is dry.
+
+## Frost on the lens
+
+With the style's `ScreenFrost.bEnabled` (off by default, as the drops) frost grows on the lens
+in the same pass: in from the rim, the corners first, its front feathered with crystals and a frosted pane behind it
+that blurs and whitens the picture, its facets' edges and grains catching the light. It grows while the view is out in
+the snow in the cold -- from `StartsBelow` (0 C) to as much as it gets at `FullBelow` (-8 C), more in the wind -- over
+`FreezeSeconds`; out in the cold once the snow is over it stays, fading over `LingerSeconds`; indoors (the view probe)
+or in the warm it melts over `MeltSeconds`, into drops on the lens when those are drawn. A cinematic frame or a jump
+of the clock shows it as it would be by then. How frosted it is, `UDreamSkySubsystem::GetScreenFrost`, is kept whether
+or not it is drawn. The style sets how thick (`Intensity`), the crystals' size (`CrystalSize`), how much it blurs
+(`Blur`) and bends (`Refraction`) the picture, and its `Tint`; `DreamSky.ScreenFrost <intensity>` draws it whatever the
+style says (-1 = the style's). It costs some 0.2 ms at 1080p while thick, nothing while the lens is clear.
+
+## Heat haze
+
+On a hot day what lies far off near the horizon wavers, rising -- not on the lens but in the air, so the
+style's `HeatHaze` is on by default. It is drawn in the same pass from the scene's depth: within `BandDegrees` (2.5)
+of the horizon, from `NearDistance` (50 m) out to full at `FullDistance` (400 m), and locked to the world's directions,
+so it stands where it is as the view turns. How strong, `UDreamSkySubsystem::GetHeatHaze`, follows the air's
+temperature from `StartsAbove` (24 C) to full at `FullAbove` (36 C), the sun's height, a clear sky and dry air; the
+wind stirs it away. `Intensity` sets how far it shifts the picture (1 = some 2.5 pixels at 1080p), `Speed` how fast
+it shimmers; `DreamSky.HeatHaze <intensity>` draws it whatever the style says (-1 = the style's).
+
+## Rainbow
+
+In the same pass, the rain beyond shows a rainbow round the point straight away from the main light: the
+first bow violet inside at 40.6 degrees to red outside at 42.3, a glow inside it, the fainter second bow (`SecondBow`,
+0.43) at 50.4 to 53.5 with its colours turned about, and the darker sky between the two. It shows while there is rain
+in the air -- as it falls, and for `LingerSeconds` (90) after -- with the light lower than 42 degrees and not behind
+the clouds (a full overcast hides it), in the rain from `NearDistance` (20 m) to fully at `FullDistance` (250 m): so
+mostly as a shower clears in the low sun of the morning or the evening, and as a faint moonbow by a bright moon. It
+is the air's own light, so the style's `Rainbow` is on by default; `Intensity` sets how bright, `Width` how far its
+colours spread, `Patchiness` how broken it is. How strongly it shows is `UDreamSkySubsystem::GetRainbow`;
+`DreamSky.Rainbow <intensity>` draws it whatever the style says (-1 = the style's).
+
+## The sun and the moon larger near the horizon
+
+The disks are drawn larger as they near the horizon -- the moon
+illusion, drawn: the style's `SunDiskScale` and `MoonDiskScale` are curves over each one's elevation, times
+`SunDiskSize` / `MoonDiskSize` (by default half again on the horizon, as they are from some 20 degrees up), the same at
+any latitude and season. Only the disk as seen grows: its glow with it (its exponent over the scale squared), an
+eclipse's corona and a lunar eclipse's shadow on the moon, the moon's corona and the lens flare; the lights' source
+angle, and so the shadows' softness, stays. A sky modifier's *Disk Scale* turns both toward its own.
+
+## Halos and the corona
+
+Under a sheet of high ice cloud the dome draws the 22 degree halo round the main light (the
+sun, or the moon by night), red on its sharp inner edge, running out to a whitish fade (`Radius`, `Width`), and the
+sun dogs either side of it at the light's height, red toward it with a white tail outward, moving out as the light
+climbs (22 degrees on the horizon, 29 at 30 degrees up) and gone past some 55 degrees; the sheet milks the sky a little
+round them (`Milkiness`). In thinner cloud the moon has a corona, its bluish-white glow ringed in brown-red and blue,
+the droplets' diffraction (`CoronaRadius`, the first red ring, 2.5 degrees, or two and a half times the drawn moon's
+radius if that is larger). They are in the light the high cloud is lit
+by, brightest in its veils, the same under every look. The style's `Halos` sets when they show by the high cloud's cover
+(`HighCoverFrom` 0.45 to `HighCoverFull` 0.8 for the halos, `CoronaCoverFrom` 0.4 to `CoronaCoverFull` 0.7 for the
+corona: the style's own thin cirrus, 0.35, shows neither) and how bright (`Intensity`, `SunDogs`, `Corona`); a sky
+modifier's *High Cloud Cover* brings a sheet over (the showcase's clear morning has one from 8 to 9). A closing
+overcast hides them.

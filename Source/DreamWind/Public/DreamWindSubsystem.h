@@ -5,13 +5,14 @@
 #include "CoreMinimal.h"
 #include "Subsystems/WorldSubsystem.h"
 #include "DreamWindTypes.h"
+#include "DreamWindQualityTier.h"
 #include "DreamWindHlslShim.h"
+#include "DreamWorldSharedTargets.h"
+#include "Math/Float16Color.h"
 #include "DreamWindSubsystem.generated.h"
 
 class UDreamWindSourceComponent;
 class UWindDirectionalSourceComponent;
-class UMaterialParameterCollection;
-class UMaterialParameterCollectionInstance;
 class UTextureRenderTargetVolume;
 class UTextureRenderTarget2D;
 class UDreamWindTerrainMap;
@@ -63,6 +64,43 @@ struct DREAMWIND_API FDreamWindTerrainCpuData
 };
 
 /**
+ * The runtime terrain wind map as the CPU has it (gameplay, physics, sound, Niagara CPU sims, the weather's roofs): a
+ * grid of cells around the camera whose heights come from box sweeps against the level's collision (no read-back of the
+ * GPU's map), with the same derivation the GPU runs: the wind shadow height swept along the wind, the speed multiplier
+ * and steering from the blurred heights. An immutable snapshot, shared between threads.
+ */
+struct DREAMWIND_API FDreamWindTerrainGridData
+{
+	/** The window's first cell and its size in cells; cell size in cm. Arrays are row-major over the window. */
+	FIntPoint WindowMin = FIntPoint::ZeroValue;
+	int32 Size = 0;
+	float CellSize = 400.0f;
+	/** Per cell: (speed multiplier, steer x, steer y, wind shadow height cm). */
+	TArray<FVector4f> Derived;
+	/** Per cell: the top surface's height (cm), Unknown until swept (or nothing below). */
+	TArray<float> Heights;
+	DreamWind::Hlsl::FDreamWindL1Params Params;
+
+	/** Swept, nothing below; and not swept yet (the grid does not cover the cell: the baked map, if any, stands in). */
+	static constexpr float Unknown = -1.0e7f;
+	static constexpr float NotSwept = -2.0e7f;
+
+	bool IsValid() const { return Size > 0 && Derived.Num() == Size * Size && Heights.Num() == Size * Size; }
+
+	/** 1 well inside the window, fading over its outer eighth, 0 outside. */
+	float Weight(double WorldX, double WorldY) const;
+
+	/** Bilinear fetch of the derived values, clamped into the window. */
+	FVector4f SampleDerived(double WorldX, double WorldY) const;
+
+	/** The top surface's height (cm) of the cell over a point, Unknown outside or unswept. */
+	float HeightAt(double WorldX, double WorldY) const;
+
+	/** What the terrain does to an analytic sample here (weighted by the window's coverage; unchanged outside). */
+	DreamWind::Hlsl::FDreamWindSample Apply(DreamWind::Hlsl::FDreamWindSample S, const DreamWind::Hlsl::float3& Pos) const;
+};
+
+/**
  * Everything a GPU consumer needs for one frame, in the packed layout the shared header unpacks.
  * Built once per tick on the game thread; copied (not referenced) by whoever needs it.
  */
@@ -81,14 +119,31 @@ struct DREAMWIND_API FDreamWindFrameData
 	FVector4f T0 = FVector4f::Zero();
 	FVector4f T1 = FVector4f::Zero();
 	FVector4f T2 = FVector4f::Zero();
+	/** The GPU's consumers (materials, Niagara) march the baked map's wind shadow: not at the low quality level. */
+	bool bGpuBakedShadow = true;
+	/** T2 as the GPU's consumers take it. */
+	FVector4f GpuT2() const { return FVector4f(bGpuBakedShadow ? T2.X : 0.0f, T2.Y, T2.Z, T2.W); }
 	/** Live sources this frame, strongest first, already envelope-scaled. */
 	TArray<DreamWind::Hlsl::FDreamWindSourceData> Sources;
+	/** The moving bodies' records (bodies, wakes, downwash), nearest the camera first: for the fluid only, not the CPU sample. */
+	TArray<DreamWind::Hlsl::FDreamWindSourceData> Movers;
 	/** Volume render targets (null when a level is disabled or its asset is missing). */
 	TWeakObjectPtr<UTextureRenderTargetVolume> VolumeTexture;
 	TWeakObjectPtr<UTextureRenderTargetVolume> VolumeFarTexture;
 	/** Terrain map render target (null when off) and the CPU copy of the active map. */
 	TWeakObjectPtr<UTextureRenderTarget2D> TerrainTexture;
 	TSharedPtr<const FDreamWindTerrainCpuData, ESPMode::ThreadSafe> TerrainCpu;
+	/** The runtime terrain wind map: DW_UnpackL1Level(L1Near / L1Far) (w = 0 when off), DW_UnpackL1Params(L1Params). */
+	FVector4f L1Near = FVector4f::Zero();
+	FVector4f L1Far = FVector4f::Zero();
+	FVector4f L1Params = FVector4f::Zero();
+	/** Its derived maps (speed multiplier, steering x, y, wind shadow height) and top-surface heights. */
+	TWeakObjectPtr<UTextureRenderTarget2D> L1NearDerived;
+	TWeakObjectPtr<UTextureRenderTarget2D> L1FarDerived;
+	TWeakObjectPtr<UTextureRenderTarget2D> L1NearHeight;
+	TWeakObjectPtr<UTextureRenderTarget2D> L1FarHeight;
+	/** The runtime terrain wind map as the CPU has it (null when it does not run). */
+	TSharedPtr<const FDreamWindTerrainGridData, ESPMode::ThreadSafe> TerrainGrid;
 	/** Game-thread frame this data was built on. */
 	uint64 FrameNumber = 0;
 
@@ -204,6 +259,22 @@ public:
 	UFUNCTION(BlueprintPure, Category = "DreamWind")
 	FVector SampleWindVelocity(FVector WorldPosition) const;
 
+	/**
+	 * How much of the wind reaches the top surface at a point, as the runtime terrain map's CPU grid has it: its speed-up
+	 * and wind shadow (1 in the open, under 1 in a lee, over 1 on a ridge), 1 where the grid does not reach. What the
+	 * surfaces' snow and dust drift by; the surface map reads the same from the GPU's map.
+	 */
+	float GetTerrainWindFactor(const FVector& Position) const;
+
+	/**
+	 * The wind as the eye sees it, for sound, the camera and decorative physics: the CPU sample with the wind fluid's
+	 * eddies, wakes and blasts at the point, read back from the GPU two or three frames late. Key names the asker (one
+	 * point each; up to 16 a frame). The plain CPU sample until an answer arrives, without the fluid, and on a server.
+	 * Late and not the same on every machine: never for gameplay that has to agree.
+	 */
+	UFUNCTION(BlueprintPure, Category = "DreamWind")
+	FDreamWindSampleResult SampleWindVisual(FName Key, FVector WorldPosition, EDreamWindQuality Quality = EDreamWindQuality::Cheap) const;
+
 	// ---- Sources / impulses (L3) -----------------------------------------------------------------
 
 	/**
@@ -216,6 +287,14 @@ public:
 	/** Radial burst helper: explosion / landing. */
 	UFUNCTION(BlueprintCallable, Category = "DreamWind")
 	FDreamWindImpulseHandle AddRadialImpulse(FVector Position, float Radius, float Strength, float Duration = 0.3f);
+
+	/**
+	 * An explosion: air bursting out of a sphere of Radius cm at Strength cm/s through its surface, for Duration seconds
+	 * (fading over the second half). In the wind fluid it is an expansion, so the outflow goes round walls and curls back
+	 * behind them; the CPU sample sees the radial burst as before.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "DreamWind")
+	FDreamWindImpulseHandle AddExplosion(FVector Position, float Radius = 400.0f, float Strength = 2000.0f, float Duration = 0.25f);
 
 	/** Directional gust helper: spell, wing flap, wake. */
 	UFUNCTION(BlueprintCallable, Category = "DreamWind")
@@ -242,6 +321,10 @@ public:
 	void RegisterSourceComponent(UDreamWindSourceComponent* Component);
 	void UnregisterSourceComponent(UDreamWindSourceComponent* Component);
 
+	/** Moving bodies register themselves here (see UDreamWindMoverComponent). */
+	void RegisterMover(class UDreamWindMoverComponent* Mover);
+	void UnregisterMover(class UDreamWindMoverComponent* Mover);
+
 	// ---- GPU / render side --------------------------------------------------------------------
 
 	/** Packed data for this frame (game thread). */
@@ -256,6 +339,25 @@ public:
 
 	/** Called by the view extension with the origin of the most recently set-up view. */
 	void ReportViewOrigin(const FVector& ViewOrigin, bool bIsGameView);
+
+	/**
+	 * Write a horizontal slice of the engine's global distance field, Size cm wide around Center, into Target (a float
+	 * RGBA render target that supports UAV) in the next perspective view of this world: R = distance to the nearest surface
+	 * (m), G = how many clipmaps the view had (0: no global distance field that frame), B = 1 inside them. Returns the
+	 * probe count that GetDistanceProbeCount reaches once it is written (0: no renderer, nothing queued).
+	 */
+	uint32 RequestDistanceFieldProbe(UTextureRenderTarget2D* Target, FVector Center, float Size);
+
+	/** Distance field probes written so far. */
+	uint32 GetDistanceProbeCount() const;
+
+	/** The runtime terrain wind map captures this box again (a building moved, a wall fell); no-op when it is off. */
+	UFUNCTION(BlueprintCallable, Category = "DreamWind|Terrain")
+	void MarkObstaclesDirty(FBox Bounds);
+
+	/** The runtime terrain wind map's captures and derivations so far (tests, stats); 0 when it does not run here. */
+	uint32 GetTerrainCaptureCount() const;
+	uint32 GetTerrainDeriveCount() const;
 
 	/** Force the volume window centre instead of following the camera (cinematics, tests). */
 	UFUNCTION(BlueprintCallable, Category = "DreamWind|Volume")
@@ -275,7 +377,27 @@ public:
 
 	/** True when this world drives the shared volume render target this frame. */
 	UFUNCTION(BlueprintPure, Category = "DreamWind|Volume")
-	bool IsVolumeActive() const { return FrameData.V1.W > 0.5f; }
+	bool IsVolumeActive() const { return FrameData.V1.W > 0.0f; }
+
+	/** How much of the volume consumers take this frame, 0..1 (it fades over half a second when the quality level changes its grids). */
+	float GetVolumeFade() const { return FrameData.V1.W; }
+
+	/** What the wind field runs at (the quality level's tier; a new level's grids take over once the volume has faded out). */
+	const FDreamWindQualityTier& GetQualityTier() const { return Tier; }
+
+	/** True when the volumes are solved as a fluid this frame (else the residual volume, or nothing). */
+	UFUNCTION(BlueprintPure, Category = "DreamWind|Volume")
+	bool IsFluidActive() const { return bFluidActive; }
+
+	/** The fluid's steps and its wall lookups in the global distance field so far (tests, stats). */
+	uint32 GetFluidStepCount() const;
+	uint32 GetFluidWallPassCount() const;
+
+	/**
+	 * Read a volume back (tests, stats; flushes rendering, slow): its texels, x fastest, and the window it covered (the
+	 * consumers' V0 / V1, or V2 / V3 for the far level). False when the level does not run here.
+	 */
+	bool ReadVolume(bool bFar, TArray<FFloat16Color>& OutTexels, FIntVector& OutSize, FVector4f& OutV0, FVector4f& OutV1) const;
 
 	/** Packs a source description into the record the shared model (CPU and GPU) evaluates. */
 	static DreamWind::Hlsl::FDreamWindSourceData PackSource(const FDreamWindSourceDesc& Desc, float StrengthScale);
@@ -292,16 +414,24 @@ private:
 	};
 
 	void AdvanceGlobalWind(float DeltaTime);
+	/** Follows the quality level: a tier with the same grids at once, other grids once the volume has faded out. */
+	void UpdateQualityTier(float DeltaTime);
 	void GatherSources();
 	void BuildFrameData(float DeltaTime);
 	void UpdateEngineWindSource();
 	void UpdateMaterialParameterCollection();
 	void UpdateVolume(float DeltaTime);
+	/** The fluid's step (UpdateVolume, once this world owns the volumes); false when it cannot run. */
+	bool UpdateFluid(float WindDelta, bool bRedrawAll);
+	/** A fluid level's window: on the ground under the camera, rising with a camera high above it; whole cells. */
+	FVector ChooseFluidCenter(const FVector& Camera, const FIntVector& Res, float CellSize, double& InOutFloorZ) const;
+	/** The top surface under a point as the terrain maps know it (cm); false where none does. */
+	bool FindGroundHeight(const FVector& Position, double& OutZ) const;
 	void UpdateTerrainTexture();
 	/** Applies the terrain map (if any) to an analytic sample on the CPU. */
 	DreamWind::Hlsl::FDreamWindSample ApplyTerrain(DreamWind::Hlsl::FDreamWindSample S, DreamWind::Hlsl::float3 Pos) const;
 	bool UpdateVolumeLevel(float WindDelta, UTextureRenderTargetVolume* Texture, const TSharedPtr<FDreamWindVolumeRenderer, ESPMode::ThreadSafe>& Renderer,
-		float VoxelSize, const FVector& Center, FVector& InOutPrevCenter, bool& bInOutHistoryDirty);
+		const FIntVector& Resolution, float VoxelSize, const FVector& Center, FVector& InOutPrevCenter, bool& bInOutHistoryDirty);
 	static void EnsureVolumeTextureMatches(UTextureRenderTargetVolume* Texture, const FIntVector& Res, const TSharedPtr<FDreamWindVolumeRenderer, ESPMode::ThreadSafe>& Renderer);
 	FVector SnapToVoxels(const FVector& Center, float VoxelSize) const;
 	void UpdateDebugDisplay();
@@ -328,6 +458,13 @@ private:
 	TArray<FActiveImpulse> Impulses;
 	int32 NextImpulseId = 1;
 	TArray<TWeakObjectPtr<UDreamWindSourceComponent>> SourceComponents;
+	TArray<TWeakObjectPtr<class UDreamWindMoverComponent>> MoverComponents;
+	void GatherMovers();
+	/** The CPU sample, with or without the sources (the fluid's deviation already carries them). */
+	FDreamWindSampleResult SampleWindImpl(FVector WorldPosition, EDreamWindQuality Quality, bool bSources) const;
+	/** The fluid's probes for SampleWindVisual: this frame's asks (one point per key), read in the next fluid step. */
+	TSharedPtr<class FDreamWindFluidProbes, ESPMode::ThreadSafe> Probes;
+	mutable TMap<FName, FVector> ProbeAsks;
 
 	FDreamWindFrameData FrameData;
 
@@ -340,12 +477,6 @@ private:
 	float LastEngineMaxGust = -1.0f;
 	float LastEngineStrength = -1.0f;
 
-	// materials
-	UPROPERTY(Transient)
-	TObjectPtr<UMaterialParameterCollection> ParameterCollection;
-	UPROPERTY(Transient)
-	TObjectPtr<UMaterialParameterCollectionInstance> ParameterCollectionInstance;
-
 	// volume
 	UPROPERTY(Transient)
 	TObjectPtr<UTextureRenderTargetVolume> VolumeTexture;
@@ -356,6 +487,21 @@ private:
 	FVector VolumeCenterFar = FVector::ZeroVector;
 	FVector PrevVolumeCenterFar = FVector::ZeroVector;
 	bool bVolumeHistoryDirtyFar = true;
+	/** The wind fluid (null until it first runs) and its windows' floors (they move only by two cells or more). */
+	TSharedPtr<class FDreamWindFluid, ESPMode::ThreadSafe> Fluid;
+	double FluidFloorZ = 0.0;
+	double FluidFloorZFar = 0.0;
+	bool bFluidFloorValid = false;
+	bool bFluidActive = false;
+	bool bFluidHistoryDirty = true;
+	bool bFluidDistanceFieldRequested = false;
+	FDelegateHandle PortalChangedHandle;
+	/** The tier the volumes are laid out for, and how much of them consumers take (0..1, over half a second). */
+	FDreamWindQualityTier Tier;
+	bool bTierValid = false;
+	float VolumeFade = 1.0f;
+	/** Whether the far level steps this frame (it holds its window between its steps). */
+	bool bFarStepThisFrame = true;
 
 	// terrain
 	UPROPERTY(Transient)
@@ -369,6 +515,14 @@ private:
 	FVector VolumeCenter = FVector::ZeroVector;
 	FVector PrevVolumeCenter = FVector::ZeroVector;
 	bool bVolumeHistoryDirty = true;
+	/** The volumes and the terrain map are shared by every world: this world writes them only while it owns them. */
+	DreamWorld::SharedTargets::FWriter VolumeWriter;
+	DreamWorld::SharedTargets::FWriter TerrainWriter;
+	DreamWorld::SharedTargets::FWriter RuntimeTerrainWriter;
+	/** The runtime terrain wind map (null until it first runs), and its CPU grid. */
+	TSharedPtr<class FDreamWindTerrainField> TerrainField;
+	TSharedPtr<class FDreamWindTerrainGrid, ESPMode::ThreadSafe> TerrainGrid;
+	void UpdateRuntimeTerrain();
 	FVector LatestViewOrigin = FVector::ZeroVector;
 	bool bHasViewOrigin = false;
 	bool bHasGameViewOrigin = false;

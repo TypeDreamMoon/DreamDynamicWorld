@@ -1,0 +1,511 @@
+// Copyright DreamMoon. All Rights Reserved.
+//
+// The surface maps around the camera: what the weather has left on the ground at every texel (wet, water, snow, dust,
+// beside it ice, frost, rime and frozen water, and the hail: DreamSurfaceShared.h), and how high something covers it
+// (the cover map).
+//
+// The state is the same integral a CPU query runs (UDreamSurfaceSubsystem::SampleSurface): the weather of every step of
+// the memory, the zones applied to it where the texel is (their footprint is DreamWeatherShared.h's, as the weather map
+// applies them, and here they bend the snow ratio, temperature, dust and wind too), then the surface formula. The whole
+// steps are integrated when a step goes by or the map moves (into StepStart); each update in between only adds the part
+// of the current step gone by. What the map does not know is the cover: it holds the state in the open, and a material
+// lowers it where the cover map says something is overhead.
+
+#include "/Engine/Private/Common.ush"
+#include "/Plugin/DreamDynamicWorld/Shared/DreamWindShared.h"
+#include "/Plugin/DreamDynamicWorld/Shared/DreamWeatherShared.h"
+#include "/Plugin/DreamDynamicWorld/Shared/DreamSurfaceShared.h"
+
+// A zone here is five float4s: DreamWeatherShared.h's three, then (snow ratio, temperature offset, dust, wind), then (fog,
+// freezing rain, hail, sleet), a value below DSM_UNSET meaning "not set here". The points of the polygon footprints follow the NumZones records. The records
+// hold the zones at the start of the step in progress; ZoneTracks where each stood and how strong it was at the start of
+// each whole step (NumSteps per zone), so a storm that drifts across leaves its weather along its way, not all of its
+// past at the place it has got to.
+#define DSM_ZONE_FLOAT4S 5
+#define DSM_UNSET -9999.0f
+// A step is four float4s: the global weather (coverage, darkness, precipitation, snow ratio), the global channels
+// (temperature offset, dust, wind, fog), the air (the view's temperature under a clear sky with no offset, the sun's Z, how
+// much colder or warmer a closed cover leaves the hour there, the freezing rain): a texel takes its own cover's share of
+// that; the kinds (hail, sleet, -, -).
+#define DSM_STEP_FLOAT4S 4
+
+float4 Rates0;
+float4 Rates1;
+float4 Rates2;
+float4 Rates3;
+float4 Rates4;
+float4 Rates5;
+uint NumSteps;          // whole steps in Steps
+float StepHours;
+float4 PartialWeather;  // the current step's three float4s
+float4 PartialChannels;
+float4 PartialAir;
+float4 PartialKinds;
+float PartialHours;     // how much of the current step has gone by
+float2 PrecipitationGate;
+float2 MapCenter;       // world cm
+float MapExtent;        // world cm the map spans
+uint NumZones;
+uint bIntegrate;        // 1: integrate the whole steps into StepStart first
+int2 Resolution;
+
+StructuredBuffer<float4> Steps;
+StructuredBuffer<float4> Zones;
+StructuredBuffer<float4> ZoneTracks;
+StructuredBuffer<float4> Floods;      // the water bodies over each whole step, then the step in progress: NumFloodBodies records of two float4
+uint NumFloodBodies;
+float4 FloodBounds;     // the box (min x, y, max x, y) every water body's area lies in over the steps: no flood outside it
+uint HailWork;          // 0: no hail in any whole step or zone (the integral leaves the hail's part alone where no flood reaches)
+RWTexture2D<float4> StepStart;
+RWTexture2D<float4> IceStepStart;
+RWTexture2D<float4> HailStepStart;
+RWTexture2D<float4> OutMap;
+RWTexture2D<float4> OutIce;
+RWTexture2D<float4> OutHail;
+
+float2 TexelWorld(uint2 Id)
+{
+	float2 UV = (float2(Id) + 0.5f) / float2(Resolution);
+	return MapCenter + (UV - 0.5f) * MapExtent;
+}
+
+float DSM_Pull(float Current, float ZoneValue, float W)
+{
+	return ZoneValue < DSM_UNSET ? Current : lerp(Current, ZoneValue, W);
+}
+
+struct FDreamSurfaceTexelDrive
+{
+	float4 D0;
+	float4 D1;
+	float4 D2;
+};
+
+// A step's drive in the open at the texel: the zones there (in priority order), the cloud gate on the precipitation,
+// the temperature of the view's hour with the offset there, then DreamSurfaceShared.h's open drive. Step: the whole step
+// (its zones from ZoneTracks), or -1 for the step in progress (the records as they are).
+FDreamSurfaceTexelDrive DriveHere(float4 Global, float4 Channels, float4 Air, float4 Kinds, float2 P, int Step, float WindFactor)
+{
+	float Hail = Kinds.x;
+	float Sleet = Kinds.y;
+	float3 V = Global.xyz;
+	float SnowRatio = Global.w;
+	float TempOffset = Channels.x;
+	float Dust = Channels.y;
+	float Wind = Channels.z;
+	float Fog = Channels.w;
+	float Freezing = Air.w;
+	for (uint i = 0; i < NumZones; ++i)
+	{
+		float4 Z0 = Zones[i * DSM_ZONE_FLOAT4S + 0];
+		float4 Z1 = Zones[i * DSM_ZONE_FLOAT4S + 1];
+		float4 Z2 = Zones[i * DSM_ZONE_FLOAT4S + 2];
+		float4 Z3 = Zones[i * DSM_ZONE_FLOAT4S + 3];
+		float4 Z4 = Zones[i * DSM_ZONE_FLOAT4S + 4];
+		float Strength = Z2.w;
+		if (Step >= 0)
+		{
+			float4 Track = ZoneTracks[i * NumSteps + (uint)Step];
+			Z0.xy = Track.xy;
+			Strength = Track.z;
+		}
+		float W = DWX_ZoneWeight(P, Z0, Z1, Strength, Zones);
+		V = DWX_ApplyZoneWeight(V, Z2, W);
+		SnowRatio = DSM_Pull(SnowRatio, Z3.x, W);
+		TempOffset = DSM_Pull(TempOffset, Z3.y, W);
+		Dust = DSM_Pull(Dust, Z3.z, W);
+		Wind = DSM_Pull(Wind, Z3.w, W);
+		Fog = DSM_Pull(Fog, Z4.x, W);
+		Freezing = DSM_Pull(Freezing, Z4.y, W);
+		Hail = DSM_Pull(Hail, Z4.z, W);
+		Sleet = DSM_Pull(Sleet, Z4.w, W);
+	}
+	V = DWX_GatePrecipitation(V, PrecipitationGate);
+	float4 Weather = float4(V.x, V.y, V.z, SnowRatio);
+	float4 Here = float4(Air.x - Air.z * saturate(V.x) + TempOffset, Wind, Dust, Air.y);
+	FDreamSurfaceTexelDrive D;
+	D.D0 = DSF_OpenD0(Weather, Here, Freezing, float2(Hail, Sleet));
+	D.D1 = DSF_OpenD1(Weather, Here, Fog);
+	D.D2 = DSF_OpenD2(Weather, Here, Freezing, float2(Hail, Sleet));
+	// the wind where it lies: its lee and its exposure (from the open wind), then the wind there
+	D.D2 = DSF_LocalD2(D.D2, D.D0, WindFactor);
+	D.D0 = DSF_LocalD0(D.D0, WindFactor);
+	return D;
+}
+
+// The wind's runtime terrain map (DreamWindShared.h's L1): both levels, their derived maps (speed-up, steering, wind
+// shadow height) and top-surface heights. WindFactorAt: how much of the weather's wind reaches the top surface at a
+// point (1 where the map does not reach or knows no surface, as the CPU's query has it): the speed-up times what the
+// wind shadow leaves. The speed-up is the near level's where it reaches (the CPU grid's scale: the far level's 8 m
+// texels see a whole yard as one rise), the far level's beyond.
+float4 WindL1Near;
+float4 WindL1Far;
+float4 WindL1Params;
+Texture2D WindL1NearDerived;
+Texture2D WindL1FarDerived;
+Texture2D WindL1NearHeight;
+Texture2D WindL1FarHeight;
+SamplerState WindL1Sampler;
+
+// A level's top-surface height at the texel holding a point (cm; below -1e6 where it knows none).
+float WindTopAt(Texture2D Heights, float3 P, FDreamWindL1Level L)
+{
+	uint Width, Height;
+	Heights.GetDimensions(Width, Height);
+	const float2 UV = frac(DW_L1UV(P, L));
+	const int2 Texel = min(int2(UV * float2(Width, Height)), int2(Width, Height) - 1);
+	return Heights.Load(int3(Texel, 0)).r;
+}
+
+float WindFactorAt(float2 P)
+{
+	const FDreamWindL1Level LN = DW_UnpackL1Level(WindL1Near);
+	const FDreamWindL1Level LF = DW_UnpackL1Level(WindL1Far);
+	const float3 P0 = float3(P.x, P.y, 0.0f);
+	const float WN = DW_L1Weight(P0, LN);
+	const float WF = DW_L1Weight(P0, LF);
+	if (WN <= 0.0f && WF <= 0.0f)
+	{
+		return 1.0f;
+	}
+	// the top surface: the texel's own (no blending with an unknown neighbour's), from the finer level
+	const bool bNear = WN > 0.0f;
+	const float Top = bNear ? WindTopAt(WindL1NearHeight, P0, LN) : WindTopAt(WindL1FarHeight, P0, LF);
+	if (Top < -1.0e6f)
+	{
+		return 1.0f;
+	}
+	const float3 X = float3(P.x, P.y, Top + 30.0f);
+	const FDreamWindL1Params Params = DW_UnpackL1Params(WindL1Params);
+	const float4 TN = bNear ? WindL1NearDerived.SampleLevel(WindL1Sampler, DW_L1UV(X, LN), 0) : float4(1.0f, 0.0f, 0.0f, -1.0e7f);
+	const float4 TF = WF > 0.0f ? WindL1FarDerived.SampleLevel(WindL1Sampler, DW_L1UV(X, LF), 0) : float4(1.0f, 0.0f, 0.0f, -1.0e7f);
+	const float Speed = lerp(1.0f, max(lerp(TF.x, TN.x, WN), 0.0f), saturate(Params.SpeedScale) * max(WN, WF));
+	const float OpenFar = WF > 0.0f ? lerp(1.0f, DW_L1Open(TF.w, X.z, Params), WF) : 1.0f;
+	const float Open = lerp(OpenFar, DW_L1Open(TN.w, X.z, Params), WN);
+	return Speed * Open;
+}
+
+// The ground's height at a point for the floods: the runtime terrain map's top surface (the finer level's), below -1e6
+// where it knows none (no flood there).
+float GroundAt(float2 P)
+{
+	const FDreamWindL1Level LN = DW_UnpackL1Level(WindL1Near);
+	const FDreamWindL1Level LF = DW_UnpackL1Level(WindL1Far);
+	const float3 P0 = float3(P.x, P.y, 0.0f);
+	if (DW_L1Weight(P0, LN) > 0.0f)
+	{
+		return WindTopAt(WindL1NearHeight, P0, LN);
+	}
+	return DW_L1Weight(P0, LF) > 0.0f ? WindTopAt(WindL1FarHeight, P0, LF) : -1.0e7f;
+}
+
+// A step's flood at the point (Step: its block in Floods, NumSteps for the step in progress): how flooded (DSF_Flooded of
+// the deepest water body's water over the ground there) and that water's turbidity.
+float2 FloodHere(uint Step, float2 P, float Ground)
+{
+	float Depth = 0.0f;
+	float Turbidity = 0.0f;
+	if (Ground < -1.0e6f)
+	{
+		return float2(0.0f, 0.0f);
+	}
+	for (uint b = 0; b < NumFloodBodies; ++b)
+	{
+		const float4 A = Floods[(Step * NumFloodBodies + b) * 2];
+		const float4 B = Floods[(Step * NumFloodBodies + b) * 2 + 1];
+		const float2 D = P - A.xy;
+		const float2 L = float2(D.x * A.z + D.y * A.w, -D.x * A.w + D.y * A.z);
+		const float Here = B.z - Ground;
+		if (abs(L.x) <= B.x && abs(L.y) <= B.y && Here > Depth)
+		{
+			Depth = Here;
+			Turbidity = B.w;
+		}
+	}
+	return float2(DSF_Flooded(Depth), Turbidity);
+}
+
+[numthreads(THREADGROUP_SIZE, THREADGROUP_SIZE, 1)]
+void StateCS(uint3 DispatchThreadId : SV_DispatchThreadID)
+{
+	if (DispatchThreadId.x >= (uint)Resolution.x || DispatchThreadId.y >= (uint)Resolution.y)
+	{
+		return;
+	}
+	float2 P = TexelWorld(DispatchThreadId.xy);
+	// (the terrain map as it stands now, for every step of the memory: its lees move only as the wind turns)
+	const float WindFactor = WindFactorAt(P);
+	// (No water body's area reaches a texel outside FloodBounds in any step: no ground to ask, no flood to step.)
+	const bool bFloodHere = NumFloodBodies > 0 && all(P >= FloodBounds.xy) && all(P <= FloodBounds.zw);
+	const float Ground = bFloodHere ? GroundAt(P) : -1.0e7f;
+	float4 S;
+	float4 S2;
+	float4 S3;
+	if (bIntegrate != 0)
+	{
+		S = float4(0.0f, 0.0f, 0.0f, 0.0f);
+		S2 = float4(0.0f, 0.0f, 0.0f, 0.0f);
+		S3 = float4(0.0f, 0.0f, 0.0f, 0.0f);
+		for (uint k = 0; k < NumSteps; ++k)
+		{
+			uint First = k * DSM_STEP_FLOAT4S;
+			FDreamSurfaceTexelDrive D = DriveHere(Steps[First + 0], Steps[First + 1], Steps[First + 2], Steps[First + 3], P, (int)k, WindFactor);
+			// Every part from the state at the start of the step.
+			float4 Next = DSF_Step(S, S2, S3, D.D0, D.D1, D.D2, Rates0, Rates1, Rates2, Rates3, Rates4, Rates5, StepHours);
+			float4 NextIce = DSF_StepIce(S, S2, D.D0, D.D1, Rates0, Rates3, Rates4, StepHours);
+			// (With no hail in any step or zone, and no flood here, the hail's part stays what it started as: none.)
+			[branch] if (HailWork != 0)
+			{
+				S3 = DSF_StepHail(S3, D.D0, D.D1, D.D2, Rates4, Rates5, StepHours);
+			}
+			// Then a water body's flood over it (DreamWater), as UDreamSurfaceSubsystem::Step has it.
+			[branch] if (bFloodHere)
+			{
+				const float2 Flood = FloodHere(k, P, Ground);
+				Next = DSF_FloodWater(Next, Flood.x);
+				S3 = DSF_StepFlood(S3, Flood.x, Flood.y, D.D0, StepHours);
+			}
+			S2 = NextIce;
+			S = Next;
+		}
+		StepStart[DispatchThreadId.xy] = S;
+		IceStepStart[DispatchThreadId.xy] = S2;
+		HailStepStart[DispatchThreadId.xy] = S3;
+	}
+	else
+	{
+		S = StepStart[DispatchThreadId.xy];
+		S2 = IceStepStart[DispatchThreadId.xy];
+		S3 = HailStepStart[DispatchThreadId.xy];
+	}
+	FDreamSurfaceTexelDrive D = DriveHere(PartialWeather, PartialChannels, PartialAir, PartialKinds, P, -1, WindFactor);
+	const float2 Flood = FloodHere(NumSteps, P, Ground);
+	OutMap[DispatchThreadId.xy] = DSF_FloodWater(DSF_Step(S, S2, S3, D.D0, D.D1, D.D2, Rates0, Rates1, Rates2, Rates3, Rates4, Rates5, PartialHours), Flood.x);
+	OutIce[DispatchThreadId.xy] = DSF_StepIce(S, S2, D.D0, D.D1, Rates0, Rates3, Rates4, PartialHours);
+	OutHail[DispatchThreadId.xy] = DSF_StepFlood(DSF_StepHail(S3, D.D0, D.D1, D.D2, Rates4, Rates5, PartialHours), Flood.x, Flood.y, D.D0, PartialHours);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The cover map: per texel, the height (world cm) up to which something overhead keeps the sky off, and how fully
+// (R = height, G = 0..1). The wind's baked level heights are the level's top surfaces, so what lies below the top
+// surface at a texel lies under a roof (UDreamWeatherSubsystem::GetExposureAt asks the same); shelter boxes cover up to
+// their top. A material compares its own height with it (DreamSurface's MF_DreamSurfaceSample).
+
+float4 Terrain0;        // DW_UnpackTerrain
+float4 Terrain1;
+float4 Terrain2;
+uint NumShelters;
+Texture2D TerrainTexture;
+SamplerState TerrainSampler;
+StructuredBuffer<float4> Shelters;  // three float4 each: (centre x, y, cos yaw, sin yaw), (half x, half y, top z, fade), (strength, -, -, -)
+RWTexture2D<float4> OutCover;
+float LowRadius;        // how far around a texel the ground's lows are judged (cm)
+
+// The wind's runtime terrain map's near level (the level's top surfaces as they stand now, around the camera):
+// DW_UnpackL1Level, w = 0 when it does not run; its height map (cm).
+float4 L1Level;
+Texture2D L1HeightMap;
+SamplerState L1HeightSampler;
+
+// Whether the runtime map covers a world point (well inside its window).
+bool RuntimeCovers(float2 P)
+{
+	return DW_L1Weight(float3(P.x, P.y, 0.0f), DW_UnpackL1Level(L1Level)) > 0.99f;
+}
+
+// The level height (the top surface) at a world point: the runtime map's where it covers it, else the baked map's (a
+// point beyond the baked map stands at its edge's height).
+float TerrainHeightAt(float2 P, FDreamWindTerrainParams T)
+{
+	if (RuntimeCovers(P))
+	{
+		return L1HeightMap.SampleLevel(L1HeightSampler, DW_L1UV(float3(P.x, P.y, 0.0f), DW_UnpackL1Level(L1Level)), 0).r;
+	}
+	float2 UV = saturate(DW_TerrainUV(float3(P.x, P.y, 0.0f), T));
+	return DW_TerrainHeight(TerrainTexture.SampleLevel(TerrainSampler, DW_TerrainAtlasUV(UV, 0, T), 0), T);
+}
+
+// Roof captures (UDreamSurfaceRoofCaptureComponent), up to four: each a depth capture looking straight down, two float4s:
+// (centre x, y, cos yaw, sin yaw), (half x, half y, the capture's Z, its square side), and a third: (strength, the
+// deepest depth that stands for something, -, -).
+#define DSM_MAX_ROOFS 4
+uint NumRoofs;
+float4 Roofs[DSM_MAX_ROOFS * 3];
+Texture2D RoofDepth0;
+Texture2D RoofDepth1;
+Texture2D RoofDepth2;
+Texture2D RoofDepth3;
+SamplerState RoofSampler;
+
+// Mask brushes (UDreamSurfaceMaskComponent): three float4s each, a weather zone's footprint (DreamWeatherShared.h) and
+// the multipliers (wet, water, snow, dust) at full effect; the map holds their product.
+uint NumMasks;
+StructuredBuffer<float4> Masks;
+RWTexture2D<float4> OutMask;
+
+float RoofDepthAt(uint Index, float2 UV)
+{
+	if (Index == 0) { return RoofDepth0.SampleLevel(RoofSampler, UV, 0).r; }
+	if (Index == 1) { return RoofDepth1.SampleLevel(RoofSampler, UV, 0).r; }
+	if (Index == 2) { return RoofDepth2.SampleLevel(RoofSampler, UV, 0).r; }
+	return RoofDepth3.SampleLevel(RoofSampler, UV, 0).r;
+}
+
+[numthreads(THREADGROUP_SIZE, THREADGROUP_SIZE, 1)]
+void CoverCS(uint3 DispatchThreadId : SV_DispatchThreadID)
+{
+	if (DispatchThreadId.x >= (uint)Resolution.x || DispatchThreadId.y >= (uint)Resolution.y)
+	{
+		return;
+	}
+	float2 P = TexelWorld(DispatchThreadId.xy);
+	float Height = -1.0e9f;
+	float Strength = 0.0f;
+	float Low = 0.0f;
+
+	FDreamWindTerrainParams T = DW_UnpackTerrain(Terrain0, Terrain1, Terrain2);
+	float2 UV = DW_TerrainUV(float3(P.x, P.y, 0.0f), T);
+	if (RuntimeCovers(P) || DW_TerrainInside(UV, T) > 0.5f)
+	{
+		Height = TerrainHeightAt(P, T);
+		Strength = 1.0f;
+		// The ground's lows (DSF_GroundLow): the heights on a ring around the texel, and halfway in.
+		float R = LowRadius;
+		float H = R * 0.5f;
+		float4 A = float4(TerrainHeightAt(P + float2(R, 0.0f), T), TerrainHeightAt(P - float2(R, 0.0f), T),
+			TerrainHeightAt(P + float2(0.0f, R), T), TerrainHeightAt(P - float2(0.0f, R), T));
+		float4 B = float4(TerrainHeightAt(P + float2(H, H), T), TerrainHeightAt(P - float2(H, H), T),
+			TerrainHeightAt(P + float2(H, -H), T), TerrainHeightAt(P + float2(-H, H), T));
+		Low = DSF_GroundLow(Height, A, B);
+	}
+	for (uint i = 0; i < NumShelters; ++i)
+	{
+		float4 S0 = Shelters[i * 3 + 0];
+		float4 S1 = Shelters[i * 3 + 1];
+		float4 S2 = Shelters[i * 3 + 2];
+		float dx = P.x - S0.x;
+		float dy = P.y - S0.y;
+		float lx = abs(dx * S0.z + dy * S0.w) - S1.x;
+		float ly = abs(-dx * S0.w + dy * S0.z) - S1.y;
+		float Outside = length(max(float2(lx, ly), 0.0f));
+		float Covered = (1.0f - smoothstep(0.0f, max(S1.w, 1.0f), Outside)) * saturate(S2.x);
+		if (Covered > 0.0f)
+		{
+			Height = max(Height, S1.z);
+			Strength = max(Strength, Covered);
+		}
+	}
+	for (uint r = 0; r < NumRoofs; ++r)
+	{
+		float4 R0 = Roofs[r * 3 + 0];
+		float4 R1 = Roofs[r * 3 + 1];
+		float4 R2 = Roofs[r * 3 + 2];
+		// Into the box's frame (rotate by -yaw), then the capture's image: x right = the box's +y, y down = its -x.
+		float dx = P.x - R0.x;
+		float dy = P.y - R0.y;
+		float lx = dx * R0.z + dy * R0.w;
+		float ly = -dx * R0.w + dy * R0.z;
+		if (abs(lx) <= R1.x && abs(ly) <= R1.y)
+		{
+			float2 UV = float2(ly / R1.w + 0.5f, -lx / R1.w + 0.5f);
+			float Depth = RoofDepthAt(r, UV);
+			if (Depth > 0.0f && Depth < R2.y)
+			{
+				Height = max(Height, R1.z - Depth);
+				Strength = max(Strength, saturate(R2.x));
+			}
+		}
+	}
+	OutCover[DispatchThreadId.xy] = float4(Height, Strength, Low, 0.0f);
+
+	float4 Mask = float4(1.0f, 1.0f, 1.0f, 1.0f);
+	for (uint m = 0; m < NumMasks; ++m)
+	{
+		float4 M0 = Masks[m * 3 + 0];
+		float4 M1 = Masks[m * 3 + 1];
+		float4 M2 = Masks[m * 3 + 2];
+		float W = 1.0f - smoothstep(0.0f, max(M1.z, 1.0f), DWX_ShapeSignedDistance(P, M0, M1));
+		Mask *= lerp(float4(1.0f, 1.0f, 1.0f, 1.0f), M2, W);
+	}
+	OutMask[DispatchThreadId.xy] = Mask;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The trail map: prints pressed into the snow and the dust (R, 0..1 of the way down), water stirred by them (G), and the
+// water's surface (B its height, A how fast it moves: a wave field), around the camera. Each update carries the previous
+// map over where the map moved, lets the prints fill (new snow, wind) and the stirred water settle, moves the water's
+// surface on a step (a wave equation: what a foot pushes away runs out in a ring and flows back as the ring dies
+// away), then presses the new prints (UDreamSurfaceSubsystem::Stamp): under a foot in the water the surface goes down
+// to -1, the water pushed away.
+
+float2 TrailCenter;      // world cm, this update
+float2 PreviousCenter;   // world cm, the previous map's
+float TrailExtent;       // world cm the map spans
+float PrintKeep;         // how much of a print stays over this update (new snow and wind fill it)
+float RippleKeep;        // how much of the stirred water's energy stays
+float WaveStep;          // the wave equation's (speed x seconds / texel)^2 over this update, at most 0.5
+float WaveKeep;          // how much of the water's motion stays over this update
+float WaveSettle;        // how much of the surface's height stays (the water flowing back level)
+uint NumStamps;
+int2 TrailResolution;
+Texture2D PreviousTrails;
+SamplerState PreviousSampler;
+StructuredBuffer<float4> Stamps;  // two float4 each: (x, y, radius, strength), (presses snow/dust, stirs water, -, -)
+RWTexture2D<float4> OutTrails;
+
+[numthreads(THREADGROUP_SIZE, THREADGROUP_SIZE, 1)]
+void TrailsCS(uint3 DispatchThreadId : SV_DispatchThreadID)
+{
+	if (DispatchThreadId.x >= (uint)TrailResolution.x || DispatchThreadId.y >= (uint)TrailResolution.y)
+	{
+		return;
+	}
+	float2 UV = (float2(DispatchThreadId.xy) + 0.5f) / float2(TrailResolution);
+	float2 P = TrailCenter + (UV - 0.5f) * TrailExtent;
+
+	// The previous map where this texel was in it.
+	float2 Before = (P - PreviousCenter) / TrailExtent + 0.5f;
+	float4 T = float4(0.0f, 0.0f, 0.0f, 0.0f);
+	float Sides = 0.0f;
+	float Corners = 0.0f;
+	if (all(Before >= 0.0f) && all(Before <= 1.0f))
+	{
+		T = PreviousTrails.SampleLevel(PreviousSampler, Before, 0);
+		// The water's surface around the texel, its four sides and four corners (beyond the map, level).
+		float2 X = float2(1.0f / float(TrailResolution.x), 0.0f);
+		float2 Y = float2(0.0f, 1.0f / float(TrailResolution.y));
+		Sides = PreviousTrails.SampleLevel(PreviousSampler, Before + X, 0).b + PreviousTrails.SampleLevel(PreviousSampler, Before - X, 0).b
+			+ PreviousTrails.SampleLevel(PreviousSampler, Before + Y, 0).b + PreviousTrails.SampleLevel(PreviousSampler, Before - Y, 0).b;
+		Corners = PreviousTrails.SampleLevel(PreviousSampler, Before + X + Y, 0).b + PreviousTrails.SampleLevel(PreviousSampler, Before - X - Y, 0).b
+			+ PreviousTrails.SampleLevel(PreviousSampler, Before + X - Y, 0).b + PreviousTrails.SampleLevel(PreviousSampler, Before - X + Y, 0).b;
+	}
+	T.x *= PrintKeep;
+	T.y *= RippleKeep;
+	// A step of the waves: the surface's pull toward its neighbours (a nine-point Laplacian, the same every way round, so
+	// a ring stays round on the grid) speeds it up or slows it down, the motion dies away, the surface settles level and
+	// is smoothed a little (the grid's finest ripples are not the water's).
+	float Pull = (4.0f * Sides + Corners - 20.0f * T.z) / 6.0f;
+	float Velocity = (T.w + WaveStep * Pull) * WaveKeep;
+	float Smoothed = T.z + 0.15f * sqrt(WaveStep) * Pull;
+	T.z = clamp((Smoothed + Velocity) * WaveSettle, -1.0f, 1.0f);
+	T.w = clamp(Velocity, -1.0f, 1.0f);
+
+	for (uint i = 0; i < NumStamps; ++i)
+	{
+		float4 S0 = Stamps[i * 2 + 0];
+		float4 S1 = Stamps[i * 2 + 1];
+		float Disc = 1.0f - smoothstep(S0.z * 0.6f, S0.z, length(P - S0.xy));
+		T.x = max(T.x, Disc * S0.w * S1.x);
+		// A step stirs the water further than its print: the splash spreads some three times as wide.
+		float Splash = 1.0f - smoothstep(S0.z * 0.5f, S0.z * 3.0f, length(P - S0.xy));
+		T.y = max(T.y, Splash * S1.y);
+		// Under the foot the water is pushed away, the surface down to the bottom.
+		float Under = (1.0f - smoothstep(S0.z * 0.3f, S0.z * 1.3f, length(P - S0.xy))) * S1.y;
+		if (Under > 0.0f)
+		{
+			T.z = min(T.z, -Under);
+			T.w = T.w * (1.0f - Under);
+		}
+	}
+	OutTrails[DispatchThreadId.xy] = T;
+}
