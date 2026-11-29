@@ -27,6 +27,8 @@ namespace DreamSky::LensFlare
 		 *  leak's ghosts are drawn in (0: none). */
 		FVector4f Flare = FVector4f(0.0f, 1.0f, 0.0f, 0.0f);
 		FVector4f Tint = FVector4f(1.0f, 1.0f, 1.0f, 1.0f);
+		/** x the ghosts' brightness, y the halo's, z the halo's radius (times the preset's), w the colours' dispersion. */
+		FVector4f Look = FVector4f(1.0f, 1.0f, 1.0f, 0.5f);
 		/** The leak: x intensity (0: none), y veil, z ghosts, w arc. */
 		FVector4f Leak = FVector4f(0.0f, 1.0f, 1.0f, 1.0f);
 		/** x the leak's field past the view's edge, y the handover inside it (rad), z the dirt's field (rad). */

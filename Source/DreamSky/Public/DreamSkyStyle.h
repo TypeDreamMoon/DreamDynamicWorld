@@ -339,6 +339,20 @@ struct DREAMSKY_API FDreamSkyLensFlare
 	/** Over the sun's own colour. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Flare", meta = (HideAlphaChannel))
 	FLinearColor Tint = FLinearColor::White;
+
+	/** How bright the ghosts are drawn, against the preset's own. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Flare", meta = (ClampMin = "0", UIMax = "4"))
+	float Ghosts = 1.0f;
+
+	/** How bright the halo round the sun is drawn (the natural and stylized presets), and how large, against the preset's. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Flare", meta = (ClampMin = "0", UIMax = "4"))
+	float Halo = 1.0f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Flare", meta = (ClampMin = "0.25", UIMax = "3"))
+	float HaloRadius = 1.0f;
+
+	/** How far the glass parts the colours of the ghosts and the halo (red a touch further out, blue in): 0 none. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Flare", meta = (ClampMin = "0", UIMax = "2"))
+	float Dispersion = 0.5f;
 };
 
 /**

@@ -75,6 +75,7 @@ class FDreamSkyLensFlarePS : public FGlobalShader
 		SHADER_PARAMETER(FVector4f, SunDirection)
 		SHADER_PARAMETER(FVector4f, Flare)
 		SHADER_PARAMETER(FVector4f, FlareTint)
+		SHADER_PARAMETER(FVector4f, FlareLook)
 		SHADER_PARAMETER(FVector4f, Leak)
 		SHADER_PARAMETER(FVector4f, LeakField)
 		SHADER_PARAMETER(FVector4f, LeakSun)
@@ -132,6 +133,7 @@ void DreamSky::LensFlare::MakeSettings(FSettings& Out, const UDreamSkyStyle& Sty
 	// (The leak's ghosts are the flare's: none without a preset, as bright as the flare would draw them.)
 	Out.Flare = FVector4f(Flare, FMath::Max(F.Threshold, 0.0f), float(uint8(Preset)), float(uint8(Preset)));
 	Out.Tint = FVector4f(F.Tint.R, F.Tint.G, F.Tint.B, 1.0f);
+	Out.Look = FVector4f(FMath::Max(F.Ghosts, 0.0f), FMath::Max(F.Halo, 0.0f), FMath::Max(F.HaloRadius, 0.25f), FMath::Max(F.Dispersion, 0.0f));
 
 	const FDreamSkyLensLeak& L = Style.LensLeak;
 	const FDreamSkyLensDirt& D = Style.LensDirt;
@@ -222,6 +224,7 @@ void DreamSky::LensFlare::AddPasses(FRDGBuilder& GraphBuilder, const FSceneView&
 	Params->SunDirection = Settings.SunDirection;
 	Params->Flare = Settings.Flare;
 	Params->FlareTint = Settings.Tint;
+	Params->FlareLook = Settings.Look;
 	Params->Leak = Settings.Leak;
 	Params->LeakField = Settings.LeakField;
 	Params->LeakSun = Settings.LeakSun;

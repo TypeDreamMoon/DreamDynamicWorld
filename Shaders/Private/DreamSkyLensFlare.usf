@@ -20,6 +20,7 @@ float4 LeakField;      // x the leak's field past the view's edge, y the handove
 float4 LeakSun;        // rgb the sun's disk as the dome draws it, times what reaches the lens past the scene (before the exposure)
 float4 Dirt;           // x intensity (0: none), y its share with the sun ahead, z the pattern's scale, w how far it is water marks
 float4 DirtTint;       // rgb, w 1: Dirt from DirtTexture, 2: the water marks from WetTexture too
+float4 FlareLook;      // x the ghosts' brightness, y the halo's, z the halo's radius (times the preset's), w how far the colours part
 float4 CloudShadowUV;  // xy where the lens stands in the ground shadow's texture, z 1 while it is read, w how far inside it (0..1)
 int DebugMode;
 Texture2D SceneColorTexture;
@@ -128,6 +129,11 @@ FDSkyF_Leak DSkyF_Leak(float3 S, float3 F, float3 R, float3 U, float Px, float P
 }
 
 // ---- The flare's shapes ---------------------------------------------------------------------------------------------
+// The ghosts are the sun's light bounced between the lens's surfaces: each sits on the line from the sun through the
+// middle of the view at its own share of the way (beyond the middle where the share is below 0), as large as that pair
+// of surfaces focuses it. The glass bends each colour a little differently, so a ghost's red is a touch further out and
+// larger than its blue (a faint fringe on its rim), and so is the halo's; and a ghost far off the middle is cut by the
+// aperture, fading toward the rim of the picture.
 
 // A soft disk, a little brighter toward its rim.
 float DSkyF_Ghost(float2 Q, float2 Centre, float Radius)
@@ -144,15 +150,46 @@ float DSkyF_Hexagon(float2 Q, float2 Centre, float Radius, float Aa)
 	return 1.0 - smoothstep(Radius - Aa, Radius + Aa, Hex);
 }
 
-// What stands about the sun itself: its glow and ring, the anamorphic streaks.
+// How far each colour is pushed out (red) or in (blue) for the style's dispersion.
+float3 DSkyF_Parting()
+{
+	return 1.0 + float3(0.05, 0.0, -0.05) * FlareLook.w;
+}
+
+// How much of a ghost standing at Centre the aperture lets through.
+float DSkyF_GhostRim(float2 Centre)
+{
+	return 1.0 - smoothstep(1.3, 2.1, length(Centre));
+}
+
+// A soft ghost Along the way from the middle to G, its colours parted.
+float3 DSkyF_GhostRGB(float2 Q, float2 G, float Along, float Radius)
+{
+	float3 P = DSkyF_Parting();
+	return float3(DSkyF_Ghost(Q, G * (Along * P.r), Radius * P.r), DSkyF_Ghost(Q, G * Along, Radius), DSkyF_Ghost(Q, G * (Along * P.b), Radius * P.b))
+		* DSkyF_GhostRim(G * Along);
+}
+
+float3 DSkyF_HexagonRGB(float2 Q, float2 G, float Along, float Radius, float Aa)
+{
+	float3 P = DSkyF_Parting();
+	return float3(DSkyF_Hexagon(Q, G * (Along * P.r), Radius * P.r, Aa), DSkyF_Hexagon(Q, G * Along, Radius, Aa), DSkyF_Hexagon(Q, G * (Along * P.b), Radius * P.b, Aa))
+		* DSkyF_GhostRim(G * Along);
+}
+
+// What stands about the sun itself: its glow and halo, the anamorphic streaks.
 float3 DSkyF_FlareGlow(float2 Q, float2 S, int Preset, float Aa)
 {
 	float3 Sum = 0.0;
+	float3 P = DSkyF_Parting();
 	if (Preset == 1)
 	{
 		float D = length(Q - S);
 		Sum += float3(1.0, 0.95, 0.85) * 0.06 * exp(-D * 9.0);
-		Sum += float3(0.55, 0.75, 1.0) * 0.010 * exp(-pow((D - 0.42) / 0.035, 2.0));
+		// (The halo: a ring round the sun, its colours parted a little, red outside.)
+		float3 R = 0.42 * FlareLook.z * P;
+		float3 Ring = exp(-((D - R) / 0.035) * ((D - R) / 0.035));
+		Sum += float3(0.65, 0.78, 1.0) * 0.010 * FlareLook.y * Ring;
 	}
 	else if (Preset == 2)
 	{
@@ -165,7 +202,8 @@ float3 DSkyF_FlareGlow(float2 Q, float2 S, int Preset, float Aa)
 	{
 		float D = length(Q - S);
 		Sum += float3(1.0, 0.95, 0.85) * 0.05 * (1.0 - smoothstep(0.06 - Aa, 0.06 + Aa, D));
-		Sum += float3(1.0, 0.90, 0.70) * 0.012 * (1.0 - smoothstep(0.004, 0.004 + Aa, abs(D - 0.30)));
+		float3 R = 0.30 * FlareLook.z * P;
+		Sum += float3(1.0, 0.90, 0.70) * 0.012 * FlareLook.y * (1.0 - smoothstep(0.004, 0.004 + Aa, abs(D - R)));
 	}
 	return Sum;
 }
@@ -176,26 +214,26 @@ float3 DSkyF_FlareGhosts(float2 Q, float2 G, int Preset, float Aa)
 	float3 Sum = 0.0;
 	if (Preset == 1)
 	{
-		Sum += float3(1.00, 0.80, 0.55) * 0.020 * DSkyF_Ghost(Q, G * 0.45, 0.025);
-		Sum += float3(0.60, 0.95, 0.70) * 0.012 * DSkyF_Ghost(Q, G * -0.20, 0.060);
-		Sum += float3(0.55, 0.70, 1.00) * 0.010 * DSkyF_Ghost(Q, G * -0.55, 0.035);
-		Sum += float3(0.85, 0.60, 1.00) * 0.008 * DSkyF_Ghost(Q, G * -0.85, 0.110);
-		Sum += float3(1.00, 0.85, 0.60) * 0.014 * DSkyF_Ghost(Q, G * -1.25, 0.050);
+		Sum += float3(1.00, 0.80, 0.55) * 0.020 * DSkyF_GhostRGB(Q, G, 0.45, 0.025);
+		Sum += float3(0.60, 0.95, 0.70) * 0.012 * DSkyF_GhostRGB(Q, G, -0.20, 0.060);
+		Sum += float3(0.55, 0.70, 1.00) * 0.010 * DSkyF_GhostRGB(Q, G, -0.55, 0.035);
+		Sum += float3(0.85, 0.60, 1.00) * 0.008 * DSkyF_GhostRGB(Q, G, -0.85, 0.110);
+		Sum += float3(1.00, 0.85, 0.60) * 0.014 * DSkyF_GhostRGB(Q, G, -1.25, 0.050);
 	}
 	else if (Preset == 2)
 	{
 		float2 Squash = float2(0.5, 1.0);
-		Sum += float3(0.40, 0.60, 1.00) * 0.012 * DSkyF_Ghost(Q * Squash, G * Squash * -0.35, 0.05);
-		Sum += float3(0.50, 0.70, 1.00) * 0.008 * DSkyF_Ghost(Q * Squash, G * Squash * -0.90, 0.08);
+		Sum += float3(0.40, 0.60, 1.00) * 0.012 * DSkyF_GhostRGB(Q * Squash, G * Squash, -0.35, 0.05);
+		Sum += float3(0.50, 0.70, 1.00) * 0.008 * DSkyF_GhostRGB(Q * Squash, G * Squash, -0.90, 0.08);
 	}
 	else if (Preset == 3)
 	{
-		Sum += float3(1.00, 0.85, 0.55) * 0.022 * DSkyF_Hexagon(Q, G * 0.40, 0.030, Aa);
-		Sum += float3(0.70, 0.95, 0.80) * 0.014 * DSkyF_Hexagon(Q, G * -0.30, 0.070, Aa);
-		Sum += float3(0.65, 0.80, 1.00) * 0.012 * DSkyF_Hexagon(Q, G * -0.70, 0.045, Aa);
-		Sum += float3(0.95, 0.75, 1.00) * 0.010 * DSkyF_Hexagon(Q, G * -1.10, 0.090, Aa);
+		Sum += float3(1.00, 0.85, 0.55) * 0.022 * DSkyF_HexagonRGB(Q, G, 0.40, 0.030, Aa);
+		Sum += float3(0.70, 0.95, 0.80) * 0.014 * DSkyF_HexagonRGB(Q, G, -0.30, 0.070, Aa);
+		Sum += float3(0.65, 0.80, 1.00) * 0.012 * DSkyF_HexagonRGB(Q, G, -0.70, 0.045, Aa);
+		Sum += float3(0.95, 0.75, 1.00) * 0.010 * DSkyF_HexagonRGB(Q, G, -1.10, 0.090, Aa);
 	}
-	return Sum;
+	return Sum * FlareLook.x;
 }
 
 // ---- The dirt on the lens -------------------------------------------------------------------------------------------
