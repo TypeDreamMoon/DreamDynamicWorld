@@ -408,10 +408,11 @@ DSF_FN float DSF_SnowCover(float Snow, float Up, float Hollow, float Edge)
 }
 
 // How much of a surface the standing water covers: where it lies deep enough (Depth, DSF_PuddleDepth) on what faces up,
-// faint on soft ground (Soft 0 hard .. 1 soil or grass, which drinks the water and hides it in its texture).
+// faint on soft ground (Soft 0 hard .. 1 soil or grass, which drinks the water and hides it in its texture). Its edge
+// runs out over a hand's width or so, the water thinning to a film, not cut along a line.
 DSF_FN float DSF_PuddleCover(float Water, float Up, float Depth, float Soft)
 {
-	return DSF_PuddleAt(Water, Depth, 0.05f) * smoothstep(0.88f, 0.97f, Up) * (1.0f - 0.7f * saturate(Soft));
+	return DSF_PuddleAt(Water, Depth, 0.12f) * smoothstep(0.88f, 0.97f, Up) * (1.0f - 0.7f * saturate(Soft));
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
