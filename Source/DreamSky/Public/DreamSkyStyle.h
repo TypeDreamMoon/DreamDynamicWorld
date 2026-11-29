@@ -1184,24 +1184,35 @@ struct DREAMSKY_API FDreamSkyGreenFlash
 {
 	GENERATED_BODY()
 
+	/** Off by default: a flash of green on the sun suits few games -- a project turns it on. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Green Flash")
-	bool bEnabled = true;
+	bool bEnabled = false;
 
-	/** How green the sliver turns, 0 none .. 1 wholly the tint. */
+	/** How strongly the top of the sliver turns the tint, 0 none .. 1 wholly. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Green Flash", meta = (ClampMin = "0", ClampMax = "1"))
-	float Intensity = 0.8f;
+	float Intensity = 0.6f;
 
-	/** Its colour (times the disk's brightness). */
+	/** Its colour: a soft, pale blue-green by default. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Green Flash")
-	FLinearColor Tint = FLinearColor(0.32f, 1.0f, 0.5f, 1.0f);
+	FLinearColor Tint = FLinearColor(0.55f, 0.92f, 0.8f, 1.0f);
+
+	/**
+	 * How bright the sliver is drawn while it flashes, its green and the red-orange under it, of the disk on the horizon:
+	 * the limb is dimmer than the disk's middle, and a colour as bright as the disk would only show white.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Green Flash", meta = (ClampMin = "0.01", UIMax = "1"))
+	float Brightness = 0.15f;
 
 	/** How long it lasts (seconds of the world): the last this long before the sun is gone, the first after it shows. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Green Flash", meta = (ClampMin = "0.1", UIMax = "5"))
 	float Seconds = 1.2f;
 
-	/** How far down from its upper edge the disk turns green, in disk radii. */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Green Flash", meta = (ClampMin = "0.05", UIMax = "1"))
-	float Band = 0.25f;
+	/**
+	 * How far down the part of the disk still showing turns green, of that part's height: wholly green over the top 60% of
+	 * this, back to the disk's own red-orange by 140% of it.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Green Flash", meta = (ClampMin = "0.05", ClampMax = "1"))
+	float Band = 0.35f;
 
 	/** Clean air: the weather's fog, dust and haze together below CleanBelow (none above DirtyAbove), and the cloud cover under CoverBelow. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Green Flash", meta = (ClampMin = "0", ClampMax = "1"))

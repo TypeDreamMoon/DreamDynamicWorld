@@ -2028,7 +2028,7 @@ float3 DSky_Shade(float3 V, float4 SunDir, float4 MoonDir, float4 Time, float4 Z
 	float4 SunHalo, float4 SunDisk, float4 MoonDisk, float4 MoonHalo, float4 Stars, float4 Cloud0, float4 Cloud1,
 	float4 Cloud2, float4 Cloud3, float4 CloudLit, float4 CloudShadow, float4 MainLight, float4 MainLightColor, float4 CloudLayer,
 	float4 MapParams, float4 Flash, float4 Extra, float4 Haze, float4 Aurora, float4 AuroraLow, float4 AuroraHigh, float4 NightGlow,
-	float4 LightPollution, float4 Eclipse, float4 LunarEclipse, float4 Halo4, float4 Halo2, float4 Halo3, float4 EarthShadow, float4 EarthBelt, float4 Noctilucent, float4 NoctilucentColor, float4 Meteors, float4 MeteorRadiant, float4 MeteorLook, float4 FlatClouds, float4 CloudClearing, float4 SunPillar, float4 DiskRefraction, float4 GreenFlash, float4 Iridescence,
+	float4 LightPollution, float4 Eclipse, float4 LunarEclipse, float4 Halo4, float4 Halo2, float4 Halo3, float4 EarthShadow, float4 EarthBelt, float4 Noctilucent, float4 NoctilucentColor, float4 Meteors, float4 MeteorRadiant, float4 MeteorLook, float4 FlatClouds, float4 CloudClearing, float4 SunPillar, float4 DiskRefraction, float4 GreenFlash, float4 GreenFlashBase, float4 Iridescence,
 	Texture2D WeatherMap, SamplerState WeatherMapSampler, Texture3D Noise, SamplerState NoiseSampler, Texture2D Panorama,
 	SamplerState PanoramaSampler, float4 AuroraTones, float4 AuroraShape, float4 AuroraShape2, float4 AuroraShape3, float4 MoonLook, float4 StarLook, float4 StarPole, float4 StarEquinox, Texture2D StarMap, float4 MilkyWay,
 	float4 MilkyWayDust, Texture2D Galaxy, SamplerState GalaxySampler, Texture2D MoonFace, SamplerState MoonFaceSampler, float3 Camera,
@@ -2125,17 +2125,22 @@ float3 DSky_Shade(float3 V, float4 SunDir, float4 MoonDir, float4 Time, float4 Z
 	// (In an eclipse the moon's disk masks the sun's; the corona shows round it at totality.)
 	float3 Corona;
 	float SunShows = DSky_Eclipse(VSun, SunSeen, SunDisk.a, Eclipse, SunDisk.rgb, Corona);
-	// (The green flash: the sun's last or first sliver, its top Band radii, turning its colour -- as bright as the disk on
-	// the horizon, whatever is left of the disk by then.)
+	// (The green flash: the top of the part of the disk still showing over the horizon turns green, wholly over the top 60%
+	// of Band of that part's height, back to the disk's own colour by 140% of it. Its colours as bright as the disk on the
+	// horizon: by then a style may have faded its disk away; under the green the disk's own red-orange, the brighter of
+	// what is left of it and that.)
 	float3 SunColor = SunDisk.rgb;
-	float Greening = max(GreenFlash.r, max(GreenFlash.g, GreenFlash.b));
-	if (Greening > 0.0)
+	if (any(GreenFlash.rgb > 0.0))
 	{
-		float3 Across = normalize(cross(float3(0, 0, 1), SunSeen));
-		float Height = degrees(asin(clamp(dot(VSun, cross(SunSeen, Across)), -1.0, 1.0)));
-		float From = SunDisk.a * (1.0 - GreenFlash.a);
-		float Band = smoothstep(From - 0.15 * SunDisk.a, From, Height);
-		SunColor = lerp(SunColor, GreenFlash.rgb, Band);
+		// (Showing: from the top down to the disk's lower edge or where the dome stops drawing it, some 1.15 degrees under
+		// the horizon, whichever is higher.)
+		float Top = degrees(asin(clamp(SunSeen.z, -1.0, 1.0))) + SunDisk.a * DiskRefraction.y;
+		float Showing = max(Top - max(Top - 2.0 * SunDisk.a * DiskRefraction.y, -1.146), 0.01);
+		float Height = degrees(asin(clamp(V.z, -1.0, 1.0)));
+		float Green = smoothstep(Top - 1.4 * GreenFlash.a * Showing, Top - 0.6 * GreenFlash.a * Showing, Height);
+		const float3 Luma = float3(0.2126, 0.7152, 0.0722);
+		float3 Under = dot(SunColor, Luma) >= dot(GreenFlashBase.rgb, Luma) ? SunColor : GreenFlashBase.rgb;
+		SunColor = lerp(Under, GreenFlash.rgb, Green * GreenFlashBase.a);
 	}
 	Sky += SunColor * DSky_Disk(VSun, SunSeen, SunDisk.a) * smoothstep(-0.02, 0.0, V.z) * Clear * Clear * Clear * Clear * SunShare * SunShows;
 	Sky += Corona * Clear * (1.0 - Capture);
