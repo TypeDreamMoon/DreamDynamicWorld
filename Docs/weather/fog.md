@@ -99,3 +99,27 @@ What it costs (1400 x 788 internal, the showcase's morning mist with the camera 
 0.06 ms. `Measure-ShowcaseGpu.ps1` times the fogs by their own draws (2026-11-29, medium / high / epic): the ground fog
 0.37 / 0.53 / 0.68 ms in the morning mist, 0.40 / 0.51 / 0.58 ms looking into the fog bank in the pond's dip, 0.25 /
 0.30 / 0.31 ms in the freezing fog; the wind fog's pass 0.10 -- 0.13 ms at every level.
+
+## Lamps and headlights in a fog
+
+The cones of light round a street lamp or a car's headlights in a fog are the engine's volumetric fog scattering the
+lights; DDW only has to make the air as thick as the weather says, and it does: the sky's height fog takes the weather's
+fog channel (`UDreamSkyStyle::ApplyWeather`: the clear air's density times `Lerp(1, WeatherFogScale, Fog²)`, 100 at a
+full fog, half as much again in a full rain), and the engine's volumetric fog takes its extinction from that same
+height fog density (density / 1000 per cm, times the height fog's *Volumetric Fog Extinction Scale*). With the physical
+sky's aerial perspective on, the height fog keeps only the weather's part (the clear air's haze is the atmosphere's),
+so a clear night has next to no volumetric fog and a fog bank closes within a few metres: the showcase's porch
+lantern (60 cd, under the porch roof by the hut's door) stands in a cone of lit air. A light scatters by its own
+*Volumetric Scattering Intensity* (1 by default).
+
+The volumetric fog is on from the high quality level: the levels set `DreamSky.VolumetricFog` (0 at low and medium, 1
+from high; `r.DreamWorld.Quality` or the engine's `sg.ShadowQuality`), and a level set while the game runs takes at the
+next frame. At low and medium the fog is the height fog alone, and lights do not scatter in it. To turn it off at every
+level, or on at every level, tick *Volumetric Fog* in the sky's *Ambient Overrides* (it wins over the levels);
+`DreamSky.VolumetricFog 0` turns it off by hand where the overrides do not set it, -1 leaves it to the height fog
+component's own setting. It costs the engine's volumetric fog passes (light injection and integration over its froxel
+grid), whatever the weather: in clear air with the physical sky there is next to no fog in it, but the passes still
+run. (Measured when the GPU timings are next taken.) A fog bank's or the marched ground fog's own fog does not scatter
+the lights either: the local fog volumes go into the volumetric fog where it is on
+(`r.LocalFogVolume.RenderIntoVolumetricFog`), the marched fog is a pass of its own. `DreamSky.Fog.*` checks the chain,
+the levels, a level set while playing and the overrides winning.

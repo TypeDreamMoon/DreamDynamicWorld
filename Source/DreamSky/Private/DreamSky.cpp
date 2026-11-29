@@ -42,8 +42,8 @@ static TAutoConsoleVariable<bool> CVarDreamSkyCloudRenderEnable(
 
 static TAutoConsoleVariable<int32> CVarDreamSkyVolumetricFog(
 	TEXT("DreamSky.VolumetricFog"), -1,
-	TEXT("The sky's height fog's volumetric fog whatever the sky says: 0 off, 1 on; -1 = the sky's (its ambient overrides, the")
-	TEXT(" fog's own). The quality levels set it."),
+	TEXT("The sky's height fog's volumetric fog where the sky's ambient overrides do not set it: 0 off, 1 on, -1 the fog's own.")
+	TEXT(" The quality levels set it (on from high); taken again when it changes."),
 	ECVF_Scalability);
 
 static TAutoConsoleVariable<int32> CVarDreamSkySkyLightSource(
@@ -332,13 +332,7 @@ void ADreamSky::ApplyComponentOverrides(bool bRestoreUnticked)
 		{
 			HeightFog->SetStartDistance(Start + FogStartIndoors);
 		}
-		const int32 ForcedVolumetric = CVarDreamSkyVolumetricFog.GetValueOnGameThread();
-		const bool bVolumetric = ForcedVolumetric >= 0 ? ForcedVolumetric > 0
-			: Want(A.bOverride_VolumetricFog, A.bVolumetricFog, bool(DefaultFog->bEnableVolumetricFog), bool(HeightFog->bEnableVolumetricFog));
-		if (bool(HeightFog->bEnableVolumetricFog) != bVolumetric)
-		{
-			HeightFog->SetVolumetricFog(bVolumetric);
-		}
+		ApplyVolumetricFog(bRestoreUnticked);
 		const float VolumetricDistance = Want(A.bOverride_VolumetricFogDistance, A.VolumetricFogDistance, DefaultFog->VolumetricFogDistance, HeightFog->VolumetricFogDistance);
 		if (HeightFog->VolumetricFogDistance != VolumetricDistance)
 		{
@@ -1000,8 +994,33 @@ void ADreamSky::ApplyDirectional(UDirectionalLightComponent* Light, const FVecto
 	}
 }
 
+void ADreamSky::ApplyVolumetricFog(bool bRestoreUnticked)
+{
+	const UExponentialHeightFogComponent* DefaultFog = GetDefault<ADreamSky>()->HeightFog;
+	if (!HeightFog || !DefaultFog)
+	{
+		return;
+	}
+	// A project's own choice in the sky's ambient overrides first; then the quality level's (DreamSky.VolumetricFog: off
+	// at low and medium, on from high -- a lamp's or a car's light cone in a fog is the volumetric fog's); -1 leaves it.
+	const FDreamSkyAmbientOverrides& A = AmbientOverrides;
+	const int32 Setting = CVarDreamSkyVolumetricFog.GetValueOnGameThread();
+	AppliedVolumetricFogSetting = Setting;
+	const bool bVolumetric = A.bOverride_VolumetricFog ? A.bVolumetricFog
+		: (Setting >= 0 ? Setting > 0 : (bRestoreUnticked ? bool(DefaultFog->bEnableVolumetricFog) : bool(HeightFog->bEnableVolumetricFog)));
+	if (bool(HeightFog->bEnableVolumetricFog) != bVolumetric)
+	{
+		HeightFog->SetVolumetricFog(bVolumetric);
+	}
+}
+
 void ADreamSky::ApplyLighting(const FDreamSkyLighting& L, const UDreamSkyStyle& InStyle, bool bSnap)
 {
+	// (A quality level set while playing: its volumetric fog now, not at the next load.)
+	if (CVarDreamSkyVolumetricFog.GetValueOnGameThread() != AppliedVolumetricFogSetting)
+	{
+		ApplyVolumetricFog(false);
+	}
 	using namespace DreamSky::Actor;
 	ApplyDirectional(SunLight, L.SunLightDirection, L.SunColor, L.SunIlluminance, InStyle.LightRotationThreshold, true, bSnap);
 	// The moon's shadows blur and fade as its light comes from all over the sky instead -- a closing cover, a dust storm

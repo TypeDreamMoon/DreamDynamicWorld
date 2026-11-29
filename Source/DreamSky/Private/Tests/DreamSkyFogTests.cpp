@@ -5,11 +5,13 @@
 #include "DreamSkySubsystem.h"
 #include "DreamWorldCelestial.h"
 #include "DreamWorldParameters.h"
+#include "DreamWorldQuality.h"
 
 #include "Components/ExponentialHeightFogComponent.h"
 #include "Engine/World.h"
 #include "HAL/IConsoleManager.h"
 #include "Misc/AutomationTest.h"
+#include "Misc/ScopeExit.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -112,6 +114,74 @@ bool FDreamSkyFogVolumetricTest::RunTest(const FString& Parameters)
 		Sky->RefreshOverrides();
 		TestTrue(TEXT("off where the quality turns it off"), Sky->HeightFog->bEnableVolumetricFog == 0);
 	}
+	return true;
+}
+
+// The volumetric fog by the quality levels: off at low and medium, on from high; a level set while playing takes at the
+// next frame (not the next load); a project's own choice in the sky's ambient overrides wins over the level's.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyFogQualityTest, "DreamSky.Fog.VolumetricByQuality", DreamSkyFogTests::Flags)
+bool FDreamSkyFogQualityTest::RunTest(const FString& Parameters)
+{
+	IConsoleVariable* Setting = IConsoleManager::Get().FindConsoleVariable(TEXT("DreamSky.VolumetricFog"));
+	const UDreamSkyStyle* Style = UDreamSkySubsystem::GetDefaultStyle();
+	if (!TestNotNull(TEXT("DreamSky.VolumetricFog"), Setting) || !TestNotNull(TEXT("default style"), Style))
+	{
+		return false;
+	}
+	const int32 Saved = UDreamWorldQuality::GetQualityOverride();
+	ON_SCOPE_EXIT
+	{
+		UDreamWorldQuality::SetQualityOverride(Saved);
+		UDreamWorldQuality::Apply(true);
+	};
+	const TCHAR* Names[] = { TEXT("low"), TEXT("medium"), TEXT("high"), TEXT("epic"), TEXT("cinematic") };
+	for (int32 Level = 0; Level < 5; ++Level)
+	{
+		UDreamWorldQuality::SetQualityOverride(Level);
+		UDreamWorldQuality::Apply();
+		TestEqual(*FString::Printf(TEXT("%s: volumetric fog %s"), Names[Level], Level >= 2 ? TEXT("on") : TEXT("off")), Setting->GetInt(), Level >= 2 ? 1 : 0);
+	}
+
+	UWorld* World = UWorld::CreateWorld(EWorldType::Game, false);
+	if (!TestNotNull(TEXT("world"), World))
+	{
+		return false;
+	}
+	ON_SCOPE_EXIT { World->DestroyWorld(false); };
+	FActorSpawnParameters Params;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	ADreamSky* Sky = World->SpawnActor<ADreamSky>(Params);
+	if (!TestNotNull(TEXT("sky actor"), Sky) || !TestNotNull(TEXT("its height fog"), Sky->HeightFog.Get()))
+	{
+		return false;
+	}
+	FDreamCelestialSettings Settings;
+	const FDreamSkyLighting Night = Style->EvaluateLighting(DreamWorld::Celestial::Evaluate(Settings, DreamWorld::Celestial::FromDateTime(FDateTime(2026, 11, 21, 22, 0, 0))));
+	// High, then medium while playing: the next frame's lighting takes it.
+	UDreamWorldQuality::SetQualityOverride(2);
+	UDreamWorldQuality::Apply();
+	Sky->ApplyLighting(Night, *Style, true);
+	TestTrue(TEXT("high: the sky's fog has volumetric fog"), Sky->HeightFog->bEnableVolumetricFog != 0);
+	UDreamWorldQuality::SetQualityOverride(1);
+	UDreamWorldQuality::Apply();
+	Sky->ApplyLighting(Night, *Style, false);
+	TestTrue(TEXT("medium, set while playing: off at the next frame"), Sky->HeightFog->bEnableVolumetricFog == 0);
+	UDreamWorldQuality::SetQualityOverride(3);
+	UDreamWorldQuality::Apply();
+	Sky->ApplyLighting(Night, *Style, false);
+	TestTrue(TEXT("epic, set while playing: on again"), Sky->HeightFog->bEnableVolumetricFog != 0);
+	// The project's own choice wins over the level's, either way.
+	Sky->AmbientOverrides.bOverride_VolumetricFog = true;
+	Sky->AmbientOverrides.bVolumetricFog = false;
+	Sky->RefreshOverrides();
+	Sky->ApplyLighting(Night, *Style, false);
+	TestTrue(TEXT("the overrides' off over epic's on"), Sky->HeightFog->bEnableVolumetricFog == 0);
+	UDreamWorldQuality::SetQualityOverride(0);
+	UDreamWorldQuality::Apply();
+	Sky->AmbientOverrides.bVolumetricFog = true;
+	Sky->RefreshOverrides();
+	Sky->ApplyLighting(Night, *Style, false);
+	TestTrue(TEXT("the overrides' on over low's off"), Sky->HeightFog->bEnableVolumetricFog != 0);
 	return true;
 }
 
