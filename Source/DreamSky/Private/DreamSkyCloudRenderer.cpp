@@ -629,7 +629,7 @@ void FDreamSkyCloudViewExtension::PackLookParameters(const FDreamSkyCloudLookPar
 	Out[153] = FVector4f(L.PaintWarmFade, L.PaintWarmTowardSun, L.PaintWarmMax, L.PaintSkyInShade);
 	Out[154] = FVector4f(L.PaintKeyAtBase, L.PaintKeyLow, L.PaintKeyHigh, FMath::Max(L.PaintDeckThinColumn, 1.0f) * 100.0f);
 	Out[155] = FVector4f(L.PaintDeckStormThinning, L.PaintDeckFrom, FMath::Max(L.PaintDeckTo, L.PaintDeckFrom + 0.001f), L.PaintStormLitDarkening);
-	Out[156] = FVector4f(L.PaintStormTopDarkening, L.PaintFloorAtTop, L.PaintFloorInStorm, 0.0f);
+	Out[156] = FVector4f(L.PaintStormTopDarkening, L.PaintFloorAtTop, L.PaintFloorInStorm, L.PaintDeckTopRelief);
 	Out[157] = FVector4f(L.CloudLitScale.R, L.CloudLitScale.G, L.CloudLitScale.B, L.bCloudColorsAbsolute ? 1.0f : 0.0f);
 	Out[158] = FVector4f(L.CloudShadeScale.R, L.CloudShadeScale.G, L.CloudShadeScale.B, L.bCloudMatchStyleBrightness ? 1.0f : 0.0f);
 	Out[159] = FVector4f(L.PaintedCloudLitScale.R, L.PaintedCloudLitScale.G, L.PaintedCloudLitScale.B, 0.0f);
