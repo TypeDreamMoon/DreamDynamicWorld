@@ -289,6 +289,27 @@ float UDreamSkyStyle::NightSkyThrough(float Haze, float Fog, float CloudCover) c
 		* (1.0f - FMath::Clamp(NightSkyCloudHides, 0.0f, 1.0f) * FMath::Clamp(CloudCover, 0.0f, 1.0f));
 }
 
+float FDreamSkySunPillar::Evaluate(float LightElevation, float HighCover, float Temperature, float Fog, float Snow, float CloudCover) const
+{
+	if (!bEnabled)
+	{
+		return 0.0f;
+	}
+	auto Ramp = [](float Value, float From, float Full)
+	{
+		return From > Full ? 1.0f - FMath::SmoothStep(Full, From, Value) : FMath::SmoothStep(From, FMath::Max(Full, From + 1.0e-3f), Value);
+	};
+	// (Low: from LowFrom down to LowFull, lingering past the horizon until SetsBelow.)
+	const float Low = Ramp(LightElevation, LowFrom, LowFull) * FMath::SmoothStep(-FMath::Max(SetsBelow, 0.1f) - 1.5f, -FMath::Max(SetsBelow, 0.1f), LightElevation);
+	const float High = Ramp(HighCover, HighCoverFrom, HighCoverFull);
+	const float Cold = Ramp(Temperature, ColdFrom, ColdFull);
+	const float Dust = Ramp(Temperature, DiamondDustFrom, DiamondDustFull);
+	const float Ice = FMath::Max(High, Cold * FMath::Max3(FMath::Clamp(Fog, 0.0f, 1.0f), FMath::Min(2.0f * FMath::Max(Snow, 0.0f), 1.0f), Dust));
+	// (A closing overcast hides the light.)
+	const float Open = 1.0f - FMath::SmoothStep(0.7f, 0.95f, CloudCover);
+	return Low * Ice * Open;
+}
+
 float FDreamSkyRainbow::FogInAir(float Fog) const
 {
 	return FMath::SmoothStep(FMath::Min(FogFrom, FogFull - 0.01f), FogFull, FMath::Clamp(Fog, 0.0f, 1.0f));

@@ -1591,6 +1591,31 @@ float3 DSky_Halos(float3 V, float3 LightDir, float3 Moon, float3 Lit, float4 Hal
 	return Light * Lit * Shows;
 }
 
+// The sun pillar (the moon's too: LightDir is the main light): a column of the light's own colour (Lit) straight up from
+// its disk and a shorter one down, as the flat-lying ice plates reflect it. Pillar = brightness (times how far it shows),
+// how far up and down (degrees, to a third), its width (degrees). A closing overcast hides it.
+float3 DSky_SunPillar(float3 V, float3 LightDir, float3 Lit, float4 Pillar, float Closing)
+{
+	float Flat = length(LightDir.xy);
+	if (Flat < 1.0e-4 || Closing >= 1.0)
+	{
+		return float3(0, 0, 0);
+	}
+	float2 Toward = LightDir.xy / Flat;
+	float Facing = dot(V.xy, Toward);
+	if (Facing <= 0.0)
+	{
+		return float3(0, 0, 0);
+	}
+	// (Across: the angle off the vertical plane through the light; Up: above or below the light's height.)
+	float Across = degrees(asin(clamp(dot(V.xy, float2(-Toward.y, Toward.x)), -1.0, 1.0)));
+	float Up = degrees(asin(clamp(V.z, -1.0, 1.0)) - asin(clamp(LightDir.z, -1.0, 1.0)));
+	float Column = exp(-Square(Across / (0.5 * Pillar.w)));
+	float Along = Up >= 0.0 ? exp(-1.1 * Up / Pillar.y) : (Pillar.z > 0.0 ? exp(1.1 * Up / Pillar.z) : 0.0);
+	// (Not on the dome under the horizon, which the ground hides.)
+	return Lit * Pillar.x * Column * Along * (1.0 - Closing) * smoothstep(-0.05, 0.0, V.z);
+}
+
 // Meteors and satellites (real-time Seconds). M: sporadic and shower meteors an hour, the head's brightness, satellites
 // an hour; Radiant: xyz the shower's radiant, w the satellites' brightness; Look: rgb the meteors' colour, a their
 // trails' length. Each second may hold a few meteors, each a short-lived streak along a great circle: the shower's
@@ -1937,7 +1962,7 @@ float3 DSky_Shade(float3 V, float4 SunDir, float4 MoonDir, float4 Time, float4 Z
 	float4 SunHalo, float4 SunDisk, float4 MoonDisk, float4 MoonHalo, float4 Stars, float4 Cloud0, float4 Cloud1,
 	float4 Cloud2, float4 Cloud3, float4 CloudLit, float4 CloudShadow, float4 MainLight, float4 MainLightColor, float4 CloudLayer,
 	float4 MapParams, float4 Flash, float4 Extra, float4 Haze, float4 Aurora, float4 AuroraLow, float4 AuroraHigh, float4 NightGlow,
-	float4 LightPollution, float4 Eclipse, float4 LunarEclipse, float4 Halo4, float4 Halo2, float4 EarthShadow, float4 EarthBelt, float4 Noctilucent, float4 NoctilucentColor, float4 Meteors, float4 MeteorRadiant, float4 MeteorLook, float4 FlatClouds, float4 CloudClearing,
+	float4 LightPollution, float4 Eclipse, float4 LunarEclipse, float4 Halo4, float4 Halo2, float4 EarthShadow, float4 EarthBelt, float4 Noctilucent, float4 NoctilucentColor, float4 Meteors, float4 MeteorRadiant, float4 MeteorLook, float4 FlatClouds, float4 CloudClearing, float4 SunPillar,
 	Texture2D WeatherMap, SamplerState WeatherMapSampler, Texture3D Noise, SamplerState NoiseSampler, Texture2D Panorama,
 	SamplerState PanoramaSampler, float4 AuroraTones, float4 AuroraShape, float4 AuroraShape2, float4 AuroraShape3, float4 MoonLook, float4 StarLook, float4 StarPole, float4 StarEquinox, Texture2D StarMap, float4 MilkyWay,
 	float4 MilkyWayDust, Texture2D Galaxy, SamplerState GalaxySampler, Texture2D MoonFace, SamplerState MoonFaceSampler, float3 Camera,
@@ -2040,6 +2065,11 @@ float3 DSky_Shade(float3 V, float4 SunDir, float4 MoonDir, float4 Time, float4 Z
 		float Veil = saturate(High.a / 0.2);
 		Sky = lerp(Sky, CloudLit.rgb * 0.85, Halo4.w * (1.0 - Closing) * smoothstep(0.0, 0.12, V.z));
 		Sky += DSky_Halos(V, LightDir, Moon, CloudLit.rgb, Halo4, Halo2, Veil, Closing);
+	}
+	// The sun pillar over a low light in the cold air's ice, in the same light.
+	if (SunPillar.x > 0.0)
+	{
+		Sky += DSky_SunPillar(V, LightDir, CloudLit.rgb, SunPillar, smoothstep(0.7, 0.95, Cloud0.x));
 	}
 
 	Sky = Sky * (1.0 - High.a) + High.rgb;

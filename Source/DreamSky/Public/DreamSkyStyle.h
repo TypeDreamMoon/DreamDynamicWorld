@@ -745,6 +745,66 @@ struct DREAMSKY_API FDreamSkyHalos
 };
 
 /**
+ * The sun pillar: with ice crystals in the cold air -- plates drifting flat, catching the light on their faces -- a low sun
+ * (or moon) draws a column of its own light straight up from its disk, and a shorter one down. Drawn on the dome, in the
+ * light the high cloud is lit by, as the halos; the same under every look.
+ */
+USTRUCT(BlueprintType)
+struct DREAMSKY_API FDreamSkySunPillar
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sun Pillar")
+	bool bEnabled = true;
+
+	/** How bright it is drawn, by the disk (of the high cloud's lit colour, as the halos). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sun Pillar", meta = (ClampMin = "0", UIMax = "4"))
+	float Intensity = 0.6f;
+
+	/** How far up (degrees) it reaches before it has faded to a third, and how far down. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sun Pillar", meta = (ClampMin = "0.5", UIMax = "30"))
+	float Height = 7.0f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sun Pillar", meta = (ClampMin = "0", UIMax = "15"))
+	float Depth = 2.5f;
+
+	/** How wide (degrees, across its middle); about the disk's. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sun Pillar", meta = (ClampMin = "0.1", UIMax = "4"))
+	float Width = 0.7f;
+
+	/** The light's height (degrees) it shows below, fully below LowFull; it lingers until the light is SetsBelow under the horizon. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sun Pillar", meta = (UIMin = "0", UIMax = "30"))
+	float LowFrom = 12.0f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sun Pillar", meta = (UIMin = "-5", UIMax = "20"))
+	float LowFull = 5.0f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sun Pillar", meta = (UIMin = "0", UIMax = "10"))
+	float SetsBelow = 4.0f;
+
+	/**
+	 * The ice in the air: a sheet of high ice cloud (high cover from HighCoverFrom to HighCoverFull), or the cold (from
+	 * ColdFrom down to ColdFull, C) with fog, snow or -- colder still, below DiamondDustFrom to DiamondDustFull -- the
+	 * diamond dust of a clear frozen morning.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sun Pillar", meta = (ClampMin = "0", ClampMax = "1"))
+	float HighCoverFrom = 0.4f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sun Pillar", meta = (ClampMin = "0", ClampMax = "1"))
+	float HighCoverFull = 0.75f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sun Pillar", meta = (UIMin = "-30", UIMax = "5"))
+	float ColdFrom = -2.0f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sun Pillar", meta = (UIMin = "-40", UIMax = "0"))
+	float ColdFull = -10.0f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sun Pillar", meta = (UIMin = "-40", UIMax = "0"))
+	float DiamondDustFrom = -15.0f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sun Pillar", meta = (UIMin = "-50", UIMax = "0"))
+	float DiamondDustFull = -25.0f;
+
+	/**
+	 * How strongly it shows, 0..1: the light's height (degrees), the high cloud's cover, and the weather's temperature
+	 * (C), fog, snow (precipitation times the snow share) and cloud cover (a closing overcast hides the light).
+	 */
+	float Evaluate(float LightElevation, float HighCover, float Temperature, float Fog, float Snow, float CloudCover) const;
+};
+
+/**
  * The earth's shadow and the Belt of Venus: after sunset the low sky away from the sun lies in the earth's own shadow,
  * blue-grey up to some twice the sun's depression, with a pink band over it. The physical sky has them of itself; these
  * settings draw them over the style's own gradient, as far as the grade's GradientBlend shows it (none at 0).
@@ -1273,6 +1333,9 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Halos", meta = (ShowOnlyInnerProperties))
 	FDreamSkyHalos Halos;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sun Pillar", meta = (ShowOnlyInnerProperties))
+	FDreamSkySunPillar SunPillar;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Earth Shadow", meta = (ShowOnlyInnerProperties))
 	FDreamSkyEarthShadow EarthShadow;
