@@ -152,8 +152,13 @@ the four nearest the view are drawn (`DreamSkyFunnels.h` packs them into `DDW_Fu
 (`FDreamVortexPlan::DecayAt`; placed by hand, its `Decay`), and registers its wall's speed whole (the funnel's turn is
 reckoned from it, so a speed falling with the strength turned it backwards). How far a funnel has turned is
 reckoned from when it formed, in real seconds at the clock's rate, so a jump in time, a loaded snapshot or a second
-picture of the same moment shows it the same. The march reaches down to every funnel below the base and steps finely
-near its column and through its flared top, the realistic and painted looks give the column its own extinction (some
+picture of the same moment shows it the same. The march reaches down below the base only as deep as a funnel's shapes
+stand there: to its root within three radii of the axis (the funnel and its dust), a quarter of the way down within
+six (the wall cloud), just under the base out to its widest reach (the base lowered round it) -- reaching down to the
+root all the way out, a view within a couple of kilometres walked every ray fine from the ground up. It steps finely
+near the column and through its flared top. A funnel on screen costs the march some 0.85 ms realistic and 0.73 ms toon
+touching down a kilometre off, 0.62 and 0.52 ms two kilometres off (the showcase's overcast view, 1280×720, against
+no funnel). The realistic and painted looks give the column its own extinction (some
 six optical depths across, however narrow), and the history weighs less on the column (it turns and moves within
 seconds), not on the base round it. `DreamWorld.Vortex Id X Y Z Radius Strength [Spin] [LeanX]
 [LeanY] [Speed] [Decay]` registers one by hand (Id 0 a new one), `DreamWorld.Vortex.Remove Id` removes it;
