@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "Subsystems/WorldSubsystem.h"
 #include "DreamSkyTypes.h"
+#include "DreamSkyStyle.h"
 #include "DreamWorldSharedTargets.h"
 #include "DreamSkySubsystem.generated.h"
 
@@ -237,6 +238,16 @@ public:
 	float GetGloryInFog() const { return GloryInFog; }
 	float GetGloryOnClouds() const { return GloryOnClouds; }
 
+	/** Of the rainbow's: the light's share (low, out of the clouds) and the rain's (or the fog's) in the air at the view. */
+	float GetRainbowLight() const { return RainbowLight; }
+	float GetRainbowRainHere() const { return RainbowRainHere; }
+
+	/**
+	 * How strongly the day brings one of the rarer optics (the style's OpticsDays, for the world's seed and the date):
+	 * 0 not today, 1 in full (always 1 with the draw off).
+	 */
+	float GetOpticsToday(FDreamSkyOpticsDays::EWhich Which) const { return OpticsToday[int32(Which)]; }
+
 	/**
 	 * How much of the Milky Way shows, 0..1 of the darkest night's: the night's darkness, the moon's light, a city's,
 	 * the haze, fog and cloud. Kept whether or not it is drawn.
@@ -353,7 +364,10 @@ private:
 	/** The rain in the air, 0..1: as it falls, lingering once it stops. */
 	float RainInAir = 0.0f;
 	float Rainbow = 0.0f;
+	float RainbowLight = 0.0f;
+	float RainbowRainHere = 0.0f;
 	float RainbowFineness = 0.0f;
+	float OpticsToday[int32(FDreamSkyOpticsDays::EWhich::Num)] = { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f };
 	float GloryInFog = 0.0f;
 	float GloryOnClouds = 0.0f;
 	float SunPillar = 0.0f;
