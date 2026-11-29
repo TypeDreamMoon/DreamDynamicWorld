@@ -1,0 +1,208 @@
+---
+title: Sky clouds
+description: The sky cloud renderer, its three looks, the cloud field and tones, funnel clouds and flat clouds.
+---
+
+Module `DreamSky`. The cumulus over every sky are drawn by the sky cloud renderer; small clouds placed by hand in a level
+are [cloud volumes](cloud-volumes.md).
+
+## The cloud renderer
+
+The clouds are drawn by the plugin's own cloud renderer (`Source/DreamSky/Private/DreamSkyCloudRenderer.*`,
+`Shaders/Private/DreamSkyCloudRender.usf`): per view, right after the base pass, a compute pass marches the field at
+reduced resolution (`DreamSky.CloudRender.Downsample`, 2) with the shared cloud march (`DreamCloudMarch.ush`) —
+skipping clear air by the cumulonimbus' distance bound over the layer, walking no longer than a billow near a
+surface (by the distance alone for the toon surface and through cumulus until a fifth of the way is covered, however
+much of the layer is left: stretched to the samples left, thin fringes fell between the steps in rows of dashes), each
+ray's steps offset per pixel and frame —
+a second pass blends the frames before, reprojected by the
+clouds' depth and the wind's drift since (`DreamSky.CloudRender.History`, 0.9; less of it the further the world's clock
+ran since, `1 / (1 + game seconds / 60)`: all of it in real time, less of it as the day runs faster, none across a
+jump; in the world's cinematic mode, a Movie Render Queue render and while a sequence drives the clock (its time track:
+six hours in twenty seconds) none at all: every frame is drawn on its own at full resolution with twice the samples
+and no per-pixel jitter, `DreamSky.CloudRender.Cinematic`, 1), and the clouds are
+laid over the sky pixels behind the scene,
+under the sky's height fog as the engine fogs its own clouds; they take the dome's weather haze and lightning. Three
+looks (`ADreamSky.CloudLook`, or the console's `DreamSky.CloudRender.Look`): **toon** (the surface, lit once by its
+normal and its shadow toward the light and painted in the style's few tones), **realistic** (the density lit by
+scattering: soft) and **painted** (the density painted in the style's lit, half and shade tones by the light through
+it: hard-edged, opaque, with a silver lining near the sun, an anime background's clouds). The light reaches each
+sample of the realistic look through the air as the atmosphere's transmittance table has it (DreamAtmosphere, the
+same air the sky is made of) once it is built, an analytic air of the same coefficients before
+(`DreamSky.CloudRender.Atmosphere 0` keeps to that). The air between the clouds is the dome's own sky
+(`DSky_SkyBackdrop`: the physical sky through the style's grade, its gradient as far as `GradientBlend` says). The toon
+and painted clouds' lit and shade colours come from the physical sky's light too: the sun's and the moon's light
+outside the air through it to the clouds' base for the lit tone, the sky's ambient light (as the sky works out
+`DDW_AmbientSky` / `Equator`) for the shade -- by default kept as bright as the style's `CloudLitColor` /
+`CloudShadowColor` at every moment, their colour the light's (`bCloudMatchStyleBrightness`), so a low sun reddens the
+clouds by itself -- their hue steered toward the style's own colours as far as `CloudLitToStyle` / `CloudShadeToStyle`
+(`PaintedCloudLitToStyle` / `PaintedCloudShadeToStyle` for the painted look) say over the sun's elevation, their
+brightness kept: none at noon; as the sun goes down the shade back to the style's blue-lavender (the complement of the
+warm light) and some of the sunset's saturation off the lit side (more for the painted look), still warming with the
+light; at night the style's moonlit grey-blue, whatever hue the night's light has -- then times the style's
+`CloudLitScale` / `CloudShadeScale` curves (white; `PaintedCloudLitScale` / `PaintedCloudShadeScale`); `bCloudColorsAbsolute` goes back to the style's
+curves as they are. The realistic and painted
+looks take their settings from the style (`RealisticClouds`, `PaintedClouds`, and `CloudShadowReach`, how far their
+shading toward the light reaches), the level's cloud overrides over them; on the actor, `CloudSunScattering` (2.5)
+brightens the sun's and the moon's scattering in them (their multiple scattering loses light: at 1 a sunlit cumulus
+comes out light grey) and `CloudShadowTracingDistance` (6 km) is how far each sample looks toward the sun. A map of
+the optical depth toward the sun round the view shades them and casts their shadows on the ground (a light function
+the sky puts on its sun, `M_DreamCloudShadow`): they take all of the sun off the ground under every look; the style's
+`StylizedCloudShadow` lowers that between broken clouds under the toon and painted ones (say 0.55: a painted
+background's cloud shadows lie light and warm), rising to all of it as the cover closes (an overcast casts no sun
+shadows); the `GroundShadow` override sets it for any look. A panorama of them (`RT_DreamCloudPanorama`, 512 × 128 over the upper
+hemisphere and a little under the horizon -- the clouds are seen from below -- some 0.7° a texel; half its rows every
+fourth frame, the whole every eighth, at what a whole 256 × 128 one cost) is what the dome shows in the sky light
+capture, so the sky light and reflections see them: a still pond reflects the cumulus, not blocks of them. Seen from above the layer's base the clouds
+between the view and the ground are drawn over the scene too, just before the post processing: there they cover
+whatever translucency stands in front of them (rain, particles, glass). It does not draw clouds in front of nearer
+scenery seen from under the layer, nor the view flying into them (cloud volumes are for clouds close by). The dome
+stands 1000 km out (`DomeRadius`), beyond any terrain. `DreamSky.CloudRender.Debug 1` shows where the clouds go into
+the sky pixels, `2` the rays that found no cloud, `3` how each ray took the frames before (green its history, yellow
+none this frame, red its history off screen, blue this frame alone), `4` the march's per-pixel jitter held still;
+`DreamSky.CloudRender.GroundShadowReference <steps>`
+works the ground shadow out by an even march per texel, a reference for the sun map's ground maps. The sun maps
+(the optical depth toward the sun round the view, a near and a far cascade) are redrawn a slice a frame, the
+cascades taking turns (`DreamSky.CloudRender.SunMapSlices`, 6: each redrawn whole every twelfth frame; 1 a whole
+cascade a frame), and whole when the view moves a texel or the light turns a quarter of a degree (on the cascade's
+turn), at once on a jump of the clock, and every frame in the cinematic mode. On the showcase's cloudy view at
+1280×720 (rays at half resolution) the clouds take some 0.83 ms toon and 0.97 ms realistic (the march 0.68 and 0.82 of
+it, a sun map slice 0.08), `ProfileGPU` on an RTX 4070 Ti SUPER.
+
+## The cloud field
+
+The field (`Shaders/Private/DreamSkyCloudShape.ush`, from the 3D noise `T_DreamCloudNoise` that Setup generates) is
+built the way UDS's volumetric clouds are. The weather map's cover picks the cloud type at each point: small
+fair-weather cumulus, towering cumulus, stratocumulus, an overcast deck. A low-frequency formation of Worley cells,
+cut at a threshold that falls as the cover rises, says where cloud may stand — whole clouds of every size, crowded in
+places and sparse in others — and the type's vertical profile tapers it with height: small cumulus keep to the
+lowest few hundred metres above the base (`CloudLayerHeight`, 0.6 km), towering cumulus climb the 4 km layer
+narrowing and leaning downwind, an overcast fills it, its base lifted here and there; a breaking overcast cracks
+along ragged, wandering lines. Billows erode it (`CloudErosion`; erosion only, it never adds cloud) — Worley swellings
+gathered into clumps of every size, not equal balls — most on small clouds, hardly on an overcast's underside, and a
+finer octave frays the edges near the view (`CloudDetail`). The clouds grow and fall apart as they drift
+(`CloudFormationSpeed`: at 1 a cloud builds and dissolves over some 20 game minutes, 0 holds every shape), following
+the world clock, so a given moment always shows the same clouds. Fair-weather cumulus follow the hour
+(`CloudDiurnal`): fewer and flat in the morning, building into the tall cumulus of the mid-afternoon, sinking and
+fraying toward evening. Under storm darkness the strongest cells climb out of the deck into cumulonimbus, up to 10 km, and
+spread into anvils there, while the storm's base hangs low in broken rolls with ragged scud beneath; rain hangs
+under a distant storm in grey curtains. The air between veils far clouds in
+the sky's own colour behind them, thicker low down (`CloudVisibility`, `CloudHazeHeight`): a tower's base sinks into
+the horizon while its top stays clear. Above it all lie thin cirrus streaks along the wind (`CloudHighCover`,
+`CloudHighAltitude`). The toon clouds take the colour of the sky around them (`CloudSkyTint`: warm low in a sunset,
+deep blue overhead) and catch the sun's glow beside it. The sun's halo spreads along the horizon while the sun is
+low. When the sky light captures the dome it sees no stars and only `SunDiskInSkyLight` of the sun disk, so the
+captured light has no hot spot.
+
+## Cloud tones
+
+The toon and painted looks' tones are the style's to set, none fixed in the shaders. The toon look
+(`ToonClouds`): the steps from the shade through the half tone to the lit tone by the light on a billow -- `Bands`, as
+many as wanted, each where it changes, how softly and to which tone, or a free `ToneCurve` in their place -- the half
+tone (`HalfToneMix`, `HalfToneTint`), an underside's own steps and deepest shade (`UndersideBands`,
+`UndersideDeepTint`), how the light on a billow is reckoned (`KeyFacing`, `KeyUp`, `KeyHeight`, `KeyHeightPivot`,
+`KeyLow`, `KeyRange`), the silver lining (`RimPower`, `RimStrength`, `RimFocus`) and how dark a storm leaves the lit side; its `Advanced` group has the rest -- how deep a cloud toward the light casts
+its shade, the shade's own light (base, facing up, thin, high), the low sun's colour, an underside's glow, a deck's
+sunlit top, where the silver lining comes on, how much of a storm's darkening the tops keep, how far clouds sink into
+the sky's colour, and the size and tearing of the cracks in a thinning deck.
+The painted look (`PaintedClouds`) adds its half tone, the light's falloff into a cloud, its rim, its shade at the base
+and the least a base keeps, and in its advanced settings the low sun's colour, the sky's in the shade, the key at a
+cloud's base, a deck's soft gradient, a storm's darkening and the base floor's reach; a sky modifier's *Painted
+Clouds* blends to another set of all of these, as *Toon Clouds* does for the toon look. The defaults are the looks as they were. A sky modifier's *Toon Clouds* brings another set
+of toon tones and blends to it as it fades in (the ramps sampled and mixed). The level's style overrides go over all of
+it as over the rest of the style. The renderer takes them with its own parameters; no shared parameter, no texture.
+
+## Clouds clearing round the sun and the moon
+
+With the sun low the clouds round it thin out, its disk and the glow
+about it showing through, and the moon's likewise: each ray's cloud is eaten back from its edges and its volume
+thinned as near the light as `CloudClearing.Radius` (14 degrees) and `Exponent` (2, a soft bell) say, so the clouds
+shrink and fade toward the light rather than a hole opening -- for the toon, realistic and painted clouds, the high
+cloud and the flat clouds alike (the light's own shading and the shadows are left as they are). How strongly is a
+curve over the light's elevation, `SunStrength` and `MoonStrength` (by default plain with the light low, almost none
+overhead); a sky modifier's *Cloud Clearing* turns all four toward its own. `DreamSky.CloudClearing <scale>` scales it
+whatever the style says (0 to compare; -1 = the style's).
+
+## Funnel clouds
+
+A tornado's funnel hangs from the cloud base, drawn by the sky cloud renderer into the clouds' own
+shape (`DSky_Funnels`), so the toon, realistic and painted looks each draw it their way. Round it the cloud base
+itself sinks (`DSky_FunnelSink`: the clouds' shape read that much higher) -- the **wall cloud**, some three funnel
+radii across, a quarter of the way to the ground, its sides sloping gently and torn a little at their edge, and the
+storm's **rain-free base**, four times as wide, a little -- so the wall cloud is the base's own underside, rising into
+it with no top of its own; both are darkened smoothly by where they are (the wall cloud the more the lower it hangs,
+as dark as the base round it where it meets it), from the underside well up into the cloud. The **funnel** grows out
+of the wall cloud, narrowing toward the ground as far down as the tornado's strength takes it (0.5 half way, 1 on the
+ground), with its own profile (from its size: a wide cone tapering all the way, or a rope widening only near the base),
+three lobes twisting with height and turning with it, broad streaks up its wall, leaning with the wind aloft and
+wavering a little; at its top it flares out and thins softly into the base, as dark as the wall cloud there. Once it
+touches down a low tumbling ring of **dust** stands at its foot. As it dies it **ropes out**, not drawn back up into
+the cloud: by its `Decay` (0..1) the funnel stays down to the ground and thins to a rope, a fifth as wide at the base
+and nearly as narrow all the way down, swaying in a longer curve and leaning up to three times as far with the wind
+aloft, while its wall cloud, the darkened base and the dust fade; at some 0.8 a gap opens low on the rope and widens,
+and what is left thins out and goes (`DSky_FunnelRope`, `DSky_FunnelBreak`). The funnel and its dust are dark: grey to dark grey
+under the storm's shade, the foot darkest, the side toward the light only a little lighter -- the realistic look
+lights them by the sky as a cloud's base is, the painted look in its shade tone, the toon in its undersides' deep
+shade -- and not veiled as far clouds (the rain still hides one far off). Whatever makes a
+whirlwind registers it with the world clock, `UDreamWorldSubsystem::SetVortex` (an `FDreamWorldVortex`: where it stands
+on the ground, the funnel's radius at the base, its strength, spin, wall speed, lean, when it formed and how far it has
+roped out; `bFunnel` false for a dust devil, which has none), updates it every frame and removes it (`RemoveVortex`);
+the four nearest the view are drawn (`DreamSkyFunnels.h` packs them into `DDW_Funnel0..3`, `DDW_FunnelShape0..3` and
+`DDW_FunnelDecay`). `ADreamWindVortex` ropes a tornado out over the last quarter of its life, as its strength falls
+(`FDreamVortexPlan::DecayAt`; placed by hand, its `Decay`), and registers its wall's speed whole (the funnel's turn is
+reckoned from it, so a speed falling with the strength turned it backwards). How far a funnel has turned is
+reckoned from when it formed, in real seconds at the clock's rate, so a jump in time, a loaded snapshot or a second
+picture of the same moment shows it the same. The march reaches down to every funnel below the base and steps finely
+near its column and through its flared top, the realistic and painted looks give the column its own extinction (some
+six optical depths across, however narrow), and the history weighs less on the column (it turns and moves within
+seconds), not on the base round it. `DreamWorld.Vortex Id X Y Z Radius Strength [Spin] [LeanX]
+[LeanY] [Speed] [Decay]` registers one by hand (Id 0 a new one), `DreamWorld.Vortex.Remove Id` removes it;
+`Tools/Showcase/tour_funnel.dws` (`-Parts funnel`) shows one forming, touching down, moving off, roping out and
+breaking. Only the cloud renderer draws them (not the dome alone).
+
+### Known limitations of the funnels
+
+Realistic, seen from a few kilometres, the wall cloud and the funnel's top are a
+dark wedge hanging under the base line: its top is where the lighter base in front hides it, not an outline of its
+own. Realistic, close by, the far lit cloud base just behind a funnel's top can show a few fine vertical streaks (the
+rays through the top's fine steps have fewer samples left for the cloud beyond). Toon, the wall cloud is a paler
+lowered cloud body (the toon surface lit from the side), not much darker than the base. Painted, close by, the
+funnel's flared top still shows a faint cap edge.
+
+## Platforms
+
+The renderer needs Shader Model 5 (the desktop renderer, deferred or forward). Under the mobile renderer, and in the
+editor's mobile preview, the sky is drawn without its cumulus — the sky itself, the high cloud and the rain shafts as
+ever — and the log and the editor say so once. `DreamSky.CloudRender.Enable 0` leaves them out the same way: set it in
+a device profile to have no clouds on a platform.
+
+## Flat clouds
+
+Where the renderer does not draw, the dome draws flat clouds instead (`DreamSky.Clouds.Flat`, -1): a
+cheap sheet at the cloud base from the weather map's cover and darkness -- a few clouds, then many, then an overcast,
+dark under a storm, a storm zone showing from afar -- shaped by three octaves of the cloud noise drifting with the
+wind, lit through at the thin edges and shaded in the middles in the style's cloud colours, the side toward the sun
+brighter, veiled by the air far off; and the sun takes a light function (`M_DreamFlatCloudShadow`) that casts the same
+sheet on the ground. Nothing is marched: a few texture reads a sky pixel. `DreamSky.Clouds.Flat 1` draws them instead
+of the renderer (for a low quality setting or a device profile), `0` never (no clouds where the renderer does not
+draw, as before). The style's `FlatClouds` sets their `Opacity`, `Tones` (0 smooth; 2 to 4 flat tones, as the toon
+look's), `Scale` and `ShadowStrength`, or turns them off; `ADreamSky::DrawsFlatClouds` says whether they are drawn.
+
+## Levels saved with the older clouds
+
+The sky cloud renderer now draws every sky's clouds: the dome's own toon
+clouds and the engine's volumetric cloud layer are gone, and with them `ADreamSky.Clouds`, `DreamSky.Clouds`,
+`VolumetricCloudMaterial`, `DreamSky.CloudMaterial`, `VolumetricLayerThickness`, `VolumetricTracingDistance`,
+`VolumetricSampleCountScale`, `VolumetricBaseSkyOcclusion`, `VolumetricShadowResolution`, `VolumetricShadowSamples`,
+`bVolumetricHalfResTracing`, the `VolumetricClouds` and `CloudsBelow` components, `M_DreamVolumetricCloud`,
+`M_DreamVolumetricCloud_Painted` and `M_DreamSkyBelow`. A level saved before is read once as it loads, and the log says
+so: toon clouds become the toon look; volumetric clouds the realistic or the painted look, after the material they had.
+A material of the level's own becomes the look its name suggests (painted if "Paint" is in it), with a warning that its
+values were not carried over: set them in the style's `RealisticClouds` or `PaintedClouds` (or the level's cloud
+overrides). The painted material's `EngineLight` (how much of the engine's own lighting showed under its tones) has no
+counterpart: the renderer lights the painted clouds by its own march alone. `VolumetricSunScattering` and
+`VolumetricShadowTracingDistance` are now `CloudSunScattering` and `CloudShadowTracingDistance`, and a saved value is
+read into them; the materials' `ShadowReach` is the style's `CloudShadowReach` (60 km). The sun override
+`CloudShadowStrength` and the style's `CloudShadowExposureLift` went with the engine's clouds: a level that adds an
+engine cloud layer of its own sets its shadow on the sun light itself. Save the level once to keep it in the new form. Console lines or device profiles that set `DreamSky.Clouds` or `DreamSky.CloudMaterial` do nothing
+any more.

@@ -1,0 +1,17 @@
+{
+  "version": 2,
+  "tool": "0.3.2",
+  "source": "en",
+  "targets": [
+    "zh-CN"
+  ],
+  "exclude": [
+    "Docs/wind-field-research.md"
+  ],
+  "codes": [],
+  "keep": [],
+  "site": "TypeDreamMoon/world.toolchain.64hz.cn",
+  "manual": [
+    "README.md"
+  ]
+}

@@ -1,0 +1,100 @@
+---
+title: Surface materials and glass
+description: Material functions for props, terrain, toon surfaces and window and vehicle glass.
+---
+
+## Materials
+
+One node at the end of a material's attributes (Material Attributes in and out):
+
+| Function | For | What the weather does |
+| :-- | :-- | :-- |
+| `MF_DreamSurfaceWeather` | props, buildings | wet: a porous surface darkens and a hard one turns glossier, down to a roughness of 0.2–0.35 (blurred highlights and reflections, never a mirror); metal does not darken; puddles where it lies low on what faces up (dark, mirror-smooth, flat); snow on what faces up first, steep slopes last, thinning out softly over metres; dust under the snow; the cold under the snow: a glaze darkens a surface as water does and turns it glossy with a cold tint, a frozen puddle is milky, flat and cracked, frost whitens a surface with matte, sparkling crystals without hiding it (most on what faces up), rime builds into fine white feathers on what faces up and on rounded edges and corners (where a mesh's smoothed normal bends away from its flat facets), little on a broad upright face; frost breaks up in fine clumps as it thins; hail under the snow: scattered icy white stones some one to two centimetres across on what faces up, each a small dome catching the light, few on standing water; heaped up, a white cover (far off the stones blend into the share they cover, no sparkling) |
+| `MF_DreamSurfaceWeatherTerrain` | ground | the same, and the snow stands up off the ground: World Position Offset by default, or Displacement with the *Nanite Tessellation* switch (set the displacement magnitude to *Max Snow Depth*) |
+| `MF_DreamSurfaceWeatherToon` | toon surfaces | colour bands shift instead of darkening: the block's value drops a little and its saturation rises, the roughness drops (a toon material reads it as a wider highlight band); the roughness never drops below 0.4, so a lit toon material keeps the engine's reflections blurred; hard-edged puddles with a cheap sky reflection and a bright rim; hard-edged snow with an irregular edge, and dust; a glaze shifts the block toward a pale ice tint and widens the highlight band, a frozen puddle is a hard-edged pale block with crack lines, frost and rime a hard-edged white-blue cover with sparse glint dots; hail hard-edged white stones with a shaded crescent each, heaped up a hard-edged white cover |
+| `MF_DreamGlassRain` | window glass, vehicle glass | drops gather on the pane while it rains on it and come and go; now and then one runs down a wandering path, leaving a thin trail and a few beads and wiping the drops it passes; after the rain the sitting drops stay while the pane is wet and go as it dries; a flat pane (a skylight) gets sitting drops only, and snow; on a vehicle's glass the air pushes the drops along and the wipers sweep them away (below) |
+| `MF_DreamSurfaceSample` | your own | wet, water, snow, dust and exposure at a world position, and the ice, frost, rime and frozen water, and the hail |
+| `MF_DreamWaterRipples` | your own water | rain ripples on a tangent-space normal (a pond, a fountain), as many as the rain at the view brings |
+
+## Tuning the look
+
+What the weather does to a surface is set in the editor, per material instance: every shift,
+edge and colour the weather functions apply is a material parameter, its default the look described above. Put the
+values a set of materials shares in a parent instance and let the materials inherit them.
+
+| Group | Parameters (defaults) |
+| :-- | :-- |
+| *Weather Look* (realistic, terrain) | wet: `WetValueHard` 0.85 and `WetValuePorous` 0.4 (how much colour a wet hard / porous surface keeps), `WetRoughHard` 0.2 and `WetRoughPorous` 0.35 (the roughness it goes down to); water: `PuddleValue` 0.35, `PuddleRoughness` 0.02, `RippleStrength` 0.35, `WaveStrength` 0.6; snow: `SnowColor`, `SnowRoughness` 0.6, `SnowCoverGain` 1 (above 1 a thin fall covers sooner), `PrintDarken` 0.12; dust: `DustColor`, `DustAmount` 0.85, `DustRoughness` 0.95; cold: `IceTint`, `IceRoughness` 0.06, `IceValue` 0.8 (how much colour a glazed surface keeps), `FrozenPuddleColor`, `FrozenPuddleRoughness` 0.15, `FrostColor`, `FrostRoughness` 0.75, `FrostCoverGain` 1, `FrostGlints` 0.5 (how much frost sparkles), `RimeBrightness` 1.04, `FrostAmount` 0.5 and `RimeAmount` 0.9 (how far a full frost / rime whitens a surface: a frost lets it show through); hail: `HailColor`, `HailRoughness` 0.35, `HailCoverGain` 1 (above 1 a few stones whiten sooner), `HailBumps` 0.6 (how far the stones tilt the normal) |
+| *Toon Weather Look* | wet: `ToonWetValueDrop` 0.18, `ToonWetSaturationBoost` 0.35, `ToonWetRoughnessScale` 0.35 (the highlight band's widening); edges: `ToonEdgeWidth` 0.05 (half the width of every hard edge: 0 a cut line), `ToonRoughnessFloor` 0.4; water: `ToonPuddleThreshold` 0.5 (lower, wider puddles), `ToonPuddleValue` 0.45, `ToonPuddleSkyReflection` 0.55, `ToonPuddleRoughness` 0.05, `ToonPuddleRimWidth` 0.2, `ToonPuddleRimColor`, `ToonRippleBrightness` 0.18, `ToonWaveThreshold` 0.15, `ToonWaveBrightness` 0.2; snow: `ToonSnowThreshold` 0.5, `ToonSnowColor`, `ToonSnowRoughness` 0.7, `ToonPrintThreshold` 0.5; dust: `ToonDustThreshold` 0.4, `ToonDustColor`, `ToonDustAmount` 0.8, `ToonDustRoughness` 0.95; cold: `ToonIceThreshold` 0.5, `ToonIceTint`, `ToonIceTintAmount` 0.35, `ToonIceRoughnessScale` 0.25, `ToonFrozenPuddleThreshold` 0.5, `ToonFrozenPuddleColor`, `ToonCrackBrightness` 0.15, `ToonFrostThreshold` 0.45, `ToonFrostColor`, `ToonFrostRoughness` 0.8, `ToonFrostCoverGain` 1, `ToonGlintBrightness` 0.25, `ToonFrostAmount` 0.5, `ToonRimeAmount` 0.9; hail: `ToonHailThreshold` 0.5, `ToonHailColor`, `ToonHailRoughness` 0.6, `ToonHailCoverGain` 1, `ToonHailShade` 0.12 (the stones' shaded crescent) |
+
+Where the weather lies (the wet film, the puddles' hollows, the snow's cover and edge pattern) stays the shared
+formula, so a CPU query and every material agree on it; the parameters change how it looks there.
+`DreamWorld.SurfaceLook.Parameters` checks that the demo materials carry every parameter with its default.
+
+## Rain on it
+
+While it rains (at the view, `DDW_Weather0`; not under cover) the puddles ripple — rings spreading
+from where drops land, more cells ringing the harder it rains, every ring with the same rhythm so a temporal filter
+does not shimmer on it — and a surface not soaked yet shows short-lived wet spots where the drops land. Both are in
+the material functions (no decals); the toon function draws them as hard-edged rings and dots. They stop with the
+rain. Cost: some 0.03 ms of base pass at 1080p in the rain on the test level.
+
+## Hard and soft surfaces
+
+The weather functions take an optional **Softness** input: 0 a hard surface (stone,
+paving, wood, metal), 1 soft ground (soil, grass). Wet, soft ground mostly darkens and barely turns glossy (it drinks
+the water), and its puddles are faint; the demo terrain is soft. **Where the water stands**: in small hollows of
+*Project Settings ▸ Dream Surface ▸ Water ▸ Puddle Scale* (1.5 m by default) on flat ground, and in the ground's own
+dips — where it lies below its surroundings within *Low Radius* (3 m), judged from the wind's baked level heights
+(`DSF_GroundLow`; the cover map's third channel), so a level with a baked wind terrain map gets puddles in its real
+valleys and hollows; without one, the small hollows only. Roofs over the cover map come from the wind's runtime
+terrain map where it runs (the baked heights elsewhere). Walls, boxes and posts beside a point do not count as its
+surroundings. **Where snow thins out** — a zone's border, a light fall, a thaw — it breaks up over metres to tens of
+metres along a large pattern (`DSF_SnowEdge`), what faces up keeping it longest; the functions read the snow at four
+points 5 m around a pixel along an offset that wanders by up to 10 m (`DSM_SnowSoft`), so a zone's border fades over
+metres along an irregular line rather than the maps' texels (`SampleSurface` reads the point itself). The toon
+function keeps that edge hard but irregular. The level heights take every surface's top, so small props would roof
+the ground beside them: mark props, posts and windows pass-through for the wind (`UDreamWindPassThroughComponent` or
+its tag) before baking.
+
+They read the maps and the cover (`/DreamDynamicWorld/Surface/...`) and the shared collection only. The hollow pattern
+puddles gather in and snow thins at (`DSF_Hollow`, `DSF_PuddleDepth`, `DSF_SnowEdge`) and the covers are in the shared
+header, so a CPU query can tell whether a point stands in a puddle (`SampleContact` takes a hard surface). Their HLSL is one file, `Shaders/Private/DreamSurfaceMaterial.ush`, included by
+each function's custom nodes (no function calls another). Demo materials: `M_DreamSurfaceDemo`, `M_DreamSurfaceToonDemo`
+(a minimal cel look whose highlight band follows the roughness), `M_DreamSurfaceTerrainDemo`, `M_DreamGlassDemo`.
+
+## Rain on glass
+
+`MF_DreamGlassRain` finds the pane's own axes from its geometric normal (across it horizontally, up
+it), so it works on any pane at any angle without UVs. The drops bend the normal (their refraction and highlights),
+smooth the roughness and make the pane a little less clear (opacity). They take the rain landing on the pane (none
+under cover, as the ground) and the wetness the surface maps hold there, so a pane under eaves stays dry and the drops
+outlast the rain as long as the ground's film does. The drops are a pure function of the place and time
+(`DSF_GlassRain` in the shared header; `DreamSurface.GlassRain` checks it on the CPU): no texture, no render target.
+A translucent glass material wants per-pixel lighting (*Surface ForwardShading*) for the drops' highlights to show.
+Snow lies on a pane that faces up enough (a skylight, a windscreen), none on an upright one.
+
+## Vehicle glass
+
+With its **Vehicle Glass** input at 1, `MF_DreamGlassRain` reads the drops in the glass mesh's own
+frame (at its scale, so an unevenly scaled pane keeps round drops), so they stay put on a car's windows as it moves,
+and:
+
+- the air pushes the water along (`DSF_GlassFlow`): it drags a drop once it blows at some 4 m/s over the pane, holds
+  one against gravity on an upright pane at 15 m/s (on a raked windscreen sooner), so at speed the runners go up the
+  windscreen and the sitting drops streak and slide; on a side window the wind drives them across;
+- a pane facing the way the car goes catches more rain (`DSF_GlassRainGain`: four times as much head-on at 97 km/h);
+- the wipers sweep their arcs clear (`DSF_WiperSince`, `DSF_WiperClear`: the blade swings out and back, easing at the
+  ends; behind it the rain lays the drops again within some three seconds in a downpour, more slowly in a drizzle, and
+  a thin film shows right behind the blade); where they have swept the snow is gone, and the heater melts it.
+
+A **Dream Surface Vehicle Glass** component (`UDreamSurfaceVehicleGlassComponent`) on the vehicle tells its glass —
+the owner's primitives tagged `DreamGlass`, or all of them — how fast it moves (its velocity, or how far it moved, plus
+*Extra Velocity*: a parked car shown as if it drove), whether the wipers run (`SetWipers`, *Wiper Period*) and the
+*Heater*, through custom primitive data 24..30 (the velocity in each mesh's own frame; seconds per swing, 0 parked; the
+time they started; the heater). Where the wipers are on the pane is the material's (group *Vehicle Glass*: `WiperPivot`,
+`WiperPivot2` — a pivot in the mesh's frame and the blade's length, 0 none — and `WiperAngles`, from and to, degrees in
+the pane: 0 across it, 90 up it); `GlassSnowColor` is the snow's. `M_DreamVehicleGlassDemo` and its instance
+`MI_DreamVehicleGlassDemo` (made by the Setup, two wipers on the demo windscreen) show it; the showcase level has two
+cars south of the set, one parked and one shown at 60 km/h with its wipers running (the tours' *Car* and *CarGlass*
+views). `DreamSurface.VehicleGlass` checks the flow, the rain's gain, the wipers and what the component writes.
