@@ -21,7 +21,7 @@ static TAutoConsoleVariable<int32> CVarDreamSkyLensSplash(
 namespace DreamSkyLensSplash
 {
 	/** A splat's size at Size 1: its radius, a share of the view's height. */
-	constexpr float BaseRadius = 0.03f;
+	constexpr float BaseRadius = 0.045f;
 	/** How far (a share of the view's height, a second) water runs down a splat of the base size. */
 	constexpr float RunSpeed = 0.025f;
 	/** Of a splat's life, how much it holds before it starts to fade (water dries all along). */
