@@ -40,5 +40,5 @@ is not published on the site and is not translated.
 - Translations are made and checked with [dreamdocs](https://github.com/TypeDreamMoon/dreamdocs): `dreamdocs status`
   lists the stale and missing paragraphs, `dreamdocs translate --plugin .` translates them, and
   `dreamdocs check --plugin .` is what CI runs. Its settings for this plugin are in `dreamdocs.json`, the glossary and
-  the translator's instructions in `zh-CN/.dreamdocs/`. After the manuals change on `dev`, CI translates what is stale
+  the translator's instructions in `zh-CN/.dreamdocs/`. After the manuals change on `main`, CI translates what is stale
   and opens one pull request with it.

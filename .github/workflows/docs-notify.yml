@@ -2,7 +2,7 @@ name: Notify documentation site
 
 on:
   push:
-    branches: [dev]
+    branches: [main]
     paths:
       - Docs/**
       - README*.md
@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   notify:
-    if: github.ref == 'refs/heads/dev'
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - name: Notify the documentation repository

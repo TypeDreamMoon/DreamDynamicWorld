@@ -2,7 +2,7 @@ name: Check documentation translations
 
 on:
   push:
-    branches: [dev]
+    branches: [main]
     paths:
       - Docs/**
       - .github/workflows/docs-check.yml

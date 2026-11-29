@@ -1,6 +1,6 @@
 # Copy to .github/workflows/docs-translate.yml in a plugin.
 #
-# After the manuals change on dev, translate what is stale (English into Chinese, and
+# After the manuals change on main, translate what is stale (English into Chinese, and
 # pages listed in chineseOriginal from Chinese into English), check the result, and put
 # it on the dreamdocs/translate branch with one pull request to review and merge.
 #
@@ -17,7 +17,7 @@ name: Translate documentation
 
 on:
   push:
-    branches: [dev]
+    branches: [main]
     paths:
       - Docs/**
   workflow_dispatch:
@@ -66,4 +66,4 @@ jobs:
           DOCS_AI_EXTRA_BODY: ${{ vars.DOCS_AI_EXTRA_BODY }}
           DOCS_AI_JSON_MODE: ${{ vars.DOCS_AI_JSON_MODE }}
           DOCS_AI_MAX_SLOTS: ${{ vars.DOCS_AI_MAX_SLOTS }}
-        run: python3 -B -m dreamdocs ci translate --plugin . --base dev
+        run: python3 -B -m dreamdocs ci translate --plugin . --base "${{ github.event.repository.default_branch }}"
