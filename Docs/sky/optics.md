@@ -31,6 +31,38 @@ it or take it away, and it fades as the sun leaves the view. Nothing builds up o
 Flare* scales it; `DreamSky.LensFlare` multiplies it (0 = none) and `DreamSky.LensFlare.Preset` forces a preset. It
 costs some 0.03 ms at 1080p, whatever draws the clouds.
 
+## Light leaking into the lens
+
+With the style's `LensLeak.bEnabled` (off by default: a lens effect is the project's choice) the sun's light reaches
+the lens from outside the view too, as it does a real one: the side toward the sun washed pale and flat (the veil), the
+flare's ghosts still in the picture along the line from where the sun stands past the edge through the middle of the
+view, held there however far out it goes, and a faint arc of light curving in along the edge toward it. It follows the
+angle between the sun and the view, not the picture: it comes in from `HandoverDegrees` (2) inside the view's edge,
+where the lens flare hands its ghosts over to it -- the flare fades as the leak takes them, so the sun walks out of the
+view without a jump -- and fades out to `FieldDegrees` (35) past the edge, the lens hood's cut-off. Off screen there is
+no sun in the picture to measure, so it is as bright as the dome draws the sun's disk and its halo, over the lens flare's
+`Threshold`, in the flare's `Tint`: through the clouds' transmittance toward the sun where the lens stands (the same
+texture the clouds' shadow on the ground reads; the dome's flat clouds and the high cloud as the dome dims the disk
+for them), and through what stands round the lens -- five traces from the view toward the sun, over `ShadeDistance`
+(500 m), so stepping into a building's shadow or indoors takes it away over `ShadeSeconds` (0.15 s).
+`UDreamSkySubsystem::GetLensSunReach` gives that share. `Intensity` sets how bright, `Veil`, `Ghosts` and `Arc` each
+part; the ghosts are the lens flare's own (none with its preset *None*), drawn as bright as the flare draws them.
+`DreamSky.LensLeak <intensity>` draws it whatever the style says (-1 = the style's); `DreamSky.LensFlare.Debug 1`
+shows, top left, the sun as measured on screen (red) against what the leak expects (green). The showcase's lens tour
+(`Tools/Showcase/tour_lens.dws`, the part `lens` of `Invoke-ShowcaseTour.ps1`) walks the sun out of the view. The
+leak and the dirt are drawn in the lens flare's own pass, and add some 0.03 ms to it at 1080p.
+
+## Dirt on the lens
+
+With the style's `LensDirt.bEnabled` (off by default) the dust and smudges on the lens light up in the sun striking it
+at a slant, in the same pass: as bright as the sun over the flare's `Threshold` -- measured on screen while it is in
+view, as the leak takes it past the edge -- brightest with the sun near the view's edge, `AheadShare` (0.3) of that
+with it straight ahead, and gone `FieldDegrees` (45) past the edge; brighter on the side toward the sun. While the lens
+is wet (`UDreamSkySubsystem::GetScreenWetness`, up to `WetFull`) the smudges give way to water marks, the rings dried
+drops leave. They are drawn procedurally at `Scale`, in `Tint` over the light's colour, unless the style gives a
+`Texture` (and a `WetTexture`), stretched over the view. `DreamSky.LensDirt <intensity>` draws it whatever the style
+says (-1 = the style's).
+
 ## Rain on the lens
 
 With the style's `ScreenDroplets.bEnabled` (off by default: a lens effect is the project's
