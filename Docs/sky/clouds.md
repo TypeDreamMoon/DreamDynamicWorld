@@ -74,7 +74,7 @@ it, a sun map slice 0.08), `ProfileGPU` on an RTX 4070 Ti SUPER.
 The light a cloud scatters many times inside is what makes it white: `RealisticClouds.MultipleScattering` says how the
 realistic look takes it (the console's `DreamSky.CloudRender.MultipleScattering` 0..3 over the style, -1 the style's).
 
-- **Octaves** (the default): the single scattering again through less of the depth toward the
+- **Octaves** (the look before the diffuse field): the single scattering again through less of the depth toward the
   sun, a few times, brightened by the actor's `CloudSunScattering`.
 - **DualExponential**: a diffuse field of two tails over the depth toward the sun -- a short one bright on the faces
   (`ShortTail`, `ShortTailFalloff`) and a long one deep into the body (`LongTail`, `LongTailFalloff`) -- each dimmed,
@@ -85,12 +85,34 @@ realistic look takes it (the console's `DreamSky.CloudRender.MultipleScattering`
   a source counts as far as its boundary toward the sun lets light in -- less in the lee of a taller tower
   (`LeeSlope`: the rise toward the sun, height over distance, that halves it) -- and by its height over the base
   (`BaseRecovery`: light escapes down through a base).
-- **Combined**: the two tails, with the diffuse field's boundary and base confidence -- the bodies of
+- **Combined** (the default): the two tails, with the diffuse field's boundary and base confidence -- the bodies of
   the clouds bright and translucent, their bases and the towers' shaded sides darker. Under the moon the diffuse field
   takes this path too (nothing is deposited on the way toward the moon).
 
 All but Octaves take the light as it is, without `CloudSunScattering`: the field carries the brightness. They read
-the same three taps toward the sun as the octaves (no more samples).
+the same three taps toward the sun as the octaves (no more samples). `DreamSky.CloudRender.MultipleScattering` is for
+comparing and debugging only; the style is what a project sets. Every setting below follows the style asset live: drag
+a slider and the clouds change in the next frame, through the level's overrides too.
+
+| Setting (`RealisticClouds.`) | Used by | Turning it up | Default | Range to try |
+| --- | --- | --- | --- | --- |
+| `MultipleScattering` | -- | the model (Combined, DualExponential, DiffuseField, Octaves) | Combined | -- |
+| `ShortTail` | Combined, DualExponential | brighter, whiter sunlit faces and edges; too far and a cloud goes one flat white | 0.9 | 0.4 -- 1.5 |
+| `ShortTailFalloff` | Combined, DualExponential | the surface glow a thinner skin: more contrast | 0.06 | 0.03 -- 0.15 |
+| `LongTail` | Combined, DualExponential | brighter, more translucent bodies, backlit clouds lit through; too far and the shaded side loses its shape | 0.75 | 0.3 -- 1.5 |
+| `LongTailFalloff` | Combined, DualExponential | big clouds darker in their middle and away from the sun | 0.004 | 0.002 -- 0.01 |
+| `ShortTailOcclusion` | Combined, DualExponential | darker crevices, clouds shaded by their neighbours | 0.02 | 0.005 -- 0.05 |
+| `LongTailOcclusion` | Combined, DualExponential | clouds deep in a cloud field darker inside | 0.01 | 0.003 -- 0.03 |
+| `BuildUp` | Combined, DualExponential | thin wisps glow too (down: thin edges and fragments greyer) | 0.6 | 0.3 -- 1.2 |
+| `LeeSlope` | Combined, DiffuseField | the glow reaches round into towers shaded by taller ones (down: sharper, darker shaded sides) | 0.5 | 0.2 -- 1.0 |
+| `BaseRecovery` | Combined, DiffuseField | darker, heavier bases, more volume (down: bright bases, flatter) | 0.4 | 0.15 -- 0.6 |
+| `MultiScatterEccentricity` | all | the inner glow brighter toward the sun (backlit clouds shine through), dimmer with the sun behind | 0.5 | 0.2 -- 0.8 |
+| `FieldStrength` | DiffuseField | brighter, whiter clouds | 0.8 | 0.5 -- 2.0 |
+| `FieldFade` | DiffuseField | darker cores | 0.055 | 0.02 -- 0.1 |
+| `MultiScatter`, `MultiScatterOcclusion` | Octaves | brighter shade; the light reaching less deep | 0.85, 0.5 | -- |
+
+Known: with the sun behind the view, Combined draws the clouds brighter and somewhat flatter than the octaves did
+(less shading across their faces); the golden-hour cloud light is tuned next, with this in view.
 
 The two tails follow CCHorizon's double exponential diffuse field; the diffuse field follows the derivation in HanPi
 Volume Cloud by AshenOneArt (https://github.com/AshenOneArt/HPVolumeCloud, `Docs/PhiFwd_FromRTE.md`). No code was
