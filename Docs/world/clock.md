@@ -1,0 +1,65 @@
+---
+title: World clock
+description: World time, the sun and the moon, calendars, events and the shared render targets.
+---
+
+Module `DreamDynamicWorld`. The world clock, `UDreamWorldSubsystem`, keeps the world time: a double count of seconds in the world's own
+calendar; real time times the time scale moves it (*Day Length Minutes*, default 24 = one real minute per
+game hour). Sun and moon are a pure function of it: *Artistic* mode (sunrise and sunset hours, the sun's
+height at midday, the moon kept opposite the sun if you like — the same every day; the stars turn with the
+local sidereal time of that date and hour, so the constellations rise when they really do) or *Realistic* mode
+(latitude, longitude, UTC offset, the date: NOAA sun, low-precision moon with its real phase; about a
+degree). Setting the time, a snapshot or scrubbing puts the whole sky exactly where it would have been.
+
+```cpp
+UDreamWorldSubsystem* Clock = UDreamWorldSubsystem::Get(this);
+Clock->SetTimeOfDay(18.5f);                       // jump (events skipped, OnTimeJumped fires)
+Clock->TransitionToTimeOfDay(6.f, 5.f);           // run forward to 06:00 over 5 real seconds
+FDreamWorldSnapshot Save = Clock->CaptureSnapshot();   // into a save game; ApplySnapshot on load
+Clock->OnSunset.AddDynamic(this, &AMyActor::LightTheLamps);
+```
+
+Events (Blueprint-assignable): `OnHourChanged`, `OnDateChanged`, `OnSunrise`, `OnSunset`, `OnTimeJumped`.
+Other subsystems update inside the clock's tick, in order, through `OnWorldTick`, and spread occasional heavy
+work through its scheduler (`GetScheduler()`, a per-frame millisecond budget).
+
+## Calendar and events
+
+The realistic sky can stand at a built-in city (`FDreamCelestialSettings::City`: Tokyo, Beijing, London, New York,
+Sydney and some thirty more, `UDreamWorldCalendar::GetCityPresets`) -- its latitude, longitude, standard time and
+daylight saving written into the clock's settings as the config is applied -- or at the place typed in. Daylight
+saving (`DaylightSaving`: Europe, North America, south-eastern Australia, New Zealand) puts the clock an hour forward
+while its rule says, the clock telling local time as a wall clock does (`UDreamWorldCalendar::IsDaylightSaving`). A
+custom calendar (`UDreamCalendarAsset`: its months' names and days, its week, its era, the year it counts from; the
+clock config's `Calendar`) tells the dates -- `UDreamWorldSubsystem::GetCalendarDate` gives the year, month, day,
+weekday, their names and the time -- while the sun and the seasons still go by the Gregorian year underneath. Besides
+the hour, the date, sunrise and sunset, the clock fires `OnMinuteChanged` each game minute (once a frame at most) and
+`OnTimeEvent` for each time registered with `RegisterTimeEvent` (a name and an hour, every day) as it passes it. A
+weather's name for a player is its preset's `DisplayName`, localizable (the built-in presets' under the namespace
+`DreamWeatherPresets`); `UDreamWeatherSubsystem::GetCurrentWeatherDisplayName` gives the current one's.
+
+## Shared render targets
+
+Declared in `DreamWorldSharedTargets.h`. The weather map, the surface maps, the wind's
+volumes and terrain map and the clouds' panorama are assets, one each for the whole engine, while every world
+(the editor's, a play-in-editor one) keeps its own clock, weather, view and material parameter collection. One
+world owns them at a time: a game world, else the first play-in-editor world (Simulate too), else the editor
+world; a test's or tool's own world takes part by its kind once it asks. Every writer asks before it draws
+(`DreamWorld::SharedTargets::FWriter`) and draws everything afresh when they come back to it (play in editor
+ended). Without this the play session's ground flickered between its own maps and the editor world's.
+`DreamWorld.SharedTargets 0` lets every world write them again, to compare.
+
+## Shared parameters
+
+For any material or character shader the shared collection, `MPC_DreamDynamicWorld`, carries the lighting: `DDW_MainLight` (direction
+toward the main light, illuminance), `DDW_MainLightColor` (rgb, 0 sun / 1 moon), `DDW_AmbientSky /
+Equator / Ground`, `DDW_DayPhase` (day, twilight, night weights and the sun's elevation), plus `DDW_SunDir`,
+`DDW_MoonDir` (phase in w) and `DDW_Time`. In C++/Blueprint: `UDreamSkySubsystem::GetLighting()`.
+
+## Editor
+
+The level toolbar has a time-of-day slider (scrubbing also sets the level's start hour,
+undoably); the actor's *Time Of Day* does the same. Console: `DreamWorld.Time <hours>`, `DreamWorld.Date
+<yyyy-mm-dd>`, `DreamWorld.Pause`, `DreamWorld.DayLength <minutes>`, `DreamWorld.Transition <hours>
+[seconds]`, and `DreamWorld.ShotTour Hours=0,6,12,18 Prefix=Day Quit` (screenshots each hour into
+`Saved/Screenshots/DreamWorld`, for scripted checks of a day).
