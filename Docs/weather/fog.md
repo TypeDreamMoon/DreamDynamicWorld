@@ -112,6 +112,13 @@ so a clear night has next to no volumetric fog and a fog bank closes within a fe
 lantern (60 cd, under the porch roof by the hut's door) stands in a cone of lit air. A light scatters by its own
 *Volumetric Scattering Intensity* (1 by default).
 
+A fog's droplets send most of the light on the way it was going (a strong forward scattering, a Henyey-Greenstein g of
+some 0.7 -- 0.85), so a lamp in a fog wears a bright halo with its light's cone round it rather than lighting the
+whole fog round it into a dome: as the weather's fog thickens the sky's height fog takes *Fog Forward Scattering*
+(*Project Settings ▸ Dream Weather Effects ▸ Fog*, 0.75; 0 leaves the fog's own) as its volumetric scattering
+distribution, from the clear air's (the engine's 0.2) under rain's haze to all of it in a fog bank
+(`UDreamWeatherFXSubsystem::FogScattering`). `DreamWeather.FX.FogForwardScattering` checks it.
+
 The volumetric fog is on from the high quality level: the levels set `DreamSky.VolumetricFog` (0 at low and medium, 1
 from high; `r.DreamWorld.Quality` or the engine's `sg.ShadowQuality`), and a level set while the game runs takes at the
 next frame. At low and medium the fog is the height fog alone, and lights do not scatter in it. To turn it off at every
