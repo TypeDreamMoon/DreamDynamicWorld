@@ -154,6 +154,9 @@ float DSkyR_ToonRamp(float X, int Channel)
 #define LP_Fog                  LookParameters[9]      // the height fog: density, falloff (per cm), height, start distance (cm)
 #define LP_FogColor             LookParameters[10]     // its inscattering colour, its least transmittance (1 - max opacity)
 #define LP_ShadowTracing        LookParameters[7].z   // cm toward the sun a sample's shadow looks (CloudShadowTracingDistance)
+#define LP_MsTails              LookParameters[163]   // the diffuse field's tails: short strength, falloff, long strength, falloff
+#define LP_MsShape              LookParameters[164]   // their envelope occlusion (short, long), the build-up, the model (0..3)
+#define LP_MsField              LookParameters[165]   // the field's strength, its fade, the boundary's wrap, the base's recovery
 
 float3 CameraWorld;   // the view in the world (cm)
 float SkyDepth;       // view depth (cm) beyond which a pixel is sky
@@ -761,6 +764,55 @@ float4 DSkyR_Toon(float3 V, int2 Ray, float SceneT, out float SurfaceDepth)
 // core's DCL_ShadePainted, its falloffs at the scale of clouds kilometres deep), the painted look's tone thresholds
 // (HalfToneAt, LitToneAt, ToneSoftness), tints, billows (BillowShade), silver lining (SilverLining), gain (PaintGain), a
 // low sun warming the lit side, an overcast deck painted soft by its thickness, a storm dark below.
+// The light scattered many times inside a cloud, per unit of the light over pi (a radiance once times the light's
+// illuminance): what the realistic look adds to the single scattering by the style's MultipleScattering (LP_MsShape.w:
+// 1 two tails, 2 a diffuse field, 3 the tails with the field's confidence; 0, the octaves, is not this). Tau: the depth
+// toward the light; Coarse: the clouds' envelope's (gaps filled) on the same way; Local: the extinction here over 100 m;
+// Height: 0 the cloud's base .. 1 its top; Facing: its top's slope toward the light (the cosine of its normal with the
+// light); Seg, Mid, TapHeight: the depth of each of the three stretches toward the light, how far its middle lies (cm), the
+// cloud's height there.
+//
+// The two tails (after CCHorizon's double exponential diffuse field): a short one, bright on the faces, and a long one
+// deep into the body, each through the depth toward the light and, slower, the envelope's (the crevices between towers
+// darker), built up by the local density (a thin wisp has no field). The diffuse field (after the derivation of HanPi
+// Volume Cloud's phi_fwd, AshenOneArt): in the diffusion limit the light deposited along the way toward the light, which
+// a cloud of nearly no absorption keeps, turns isotropic after an optical depth or so, and spreads back to the point by
+// the kernel exp(-kappa r) / r (kappa = sqrt(3 (1 - albedo)) per optical depth); a source is trusted by its boundary --
+// a top facing the light, wrapped round (it lets light in), more than a shaded one (it lets light out) -- and by its
+// height over the base (the light escapes down through a base).
+float DSkyR_MultipleScattering(uint Model, float Tau, float Coarse, float Local, float Height, float Facing, float3 Seg,
+	float3 Mid, float3 TapHeight)
+{
+	float Build = 1.0 - exp(-LP_MsShape.z * Local);
+	float Tails = LP_MsTails.x * exp(-LP_MsTails.y * Tau - LP_MsShape.x * Coarse)
+		+ LP_MsTails.z * exp(-LP_MsTails.w * Tau - LP_MsShape.y * Coarse);
+	float Boundary = saturate((Facing + LP_MsField.z) / (1.0 + LP_MsField.z));
+	if (Model == 1u)
+	{
+		return Build * Tails;
+	}
+	if (Model == 3u)
+	{
+		return Build * Tails * Boundary * (1.0 - exp(-max(Height + 0.05, 0.0) / LP_MsField.w));
+	}
+	// The field: the three stretches toward the light as its sources.
+	float Kappa = LP_MsField.y;
+	float Absorb = Kappa * Kappa / 3.0;
+	float Field = 0.0;
+	float Through = 0.0;
+	[unroll]
+	for (int k = 0; k < 3; ++k)
+	{
+		float ToSource = Through + 0.5 * Seg[k];
+		float FromBoundary = max(Tau - ToSource, 0.0);
+		float Source = (1.0 - exp(-Seg[k])) * exp(-Absorb * FromBoundary) * (1.0 - exp(-FromBoundary))
+			* (1.0 - exp(-max(TapHeight[k] + 0.05, 0.0) / LP_MsField.w));
+		Field += Source * exp(-Kappa * ToSource) * (10000.0 / max(Mid[k], 10000.0));
+		Through += Seg[k];
+	}
+	return LP_MsField.x * Field * Boundary;
+}
+
 float4 DSkyR_Realistic(float3 V, int2 Ray, float SceneT, out float SurfaceDepth)
 {
 	SurfaceDepth = -1.0;
@@ -836,13 +888,20 @@ float4 DSkyR_Realistic(float3 V, int2 Ray, float SceneT, out float SurfaceDepth)
 	PP.Softness = LP_ToneSoftness;
 #endif
 
-	float Jitter = MarchDebug == 2u ? 0.5 : DCM_InterleavedGradientNoise(float2(Ray), View.StateFrameIndex);
+	// (The fine samples' offset within a step: the interleaved gradient noise across the screen, turned on by the golden ratio
+	// each frame, so each pixel's offsets over a few frames spread evenly over the step and the history averages a surface
+	// falling between two samples into its true depth. The noise shifted across the screen each frame instead, a pixel's
+	// offsets bunched, and a cloud's side seen aslant in long steps kept a woven waffle of its terraces.)
+	float Jitter = MarchDebug == 2u ? 0.5 : frac(DCM_InterleavedGradientNoise(float2(Ray), 0) + 0.618034 * float(View.StateFrameIndex % 97u));
 	float SkipJitter = frac(Jitter + 0.618034 * float(View.StateFrameIndex % 97u) + 0.5);
 	FDCloudMarchParams P0 = DSkyR_Params(V, T0, T1, MaxSamples, Jitter, F, false);
 	FDCloudMarch M = DCM_Begin(T0, T1, P0);
 	FDCloudAnchor Anchor = (FDCloudAnchor)0;
 	// How much of the cover the funnels make (they are seen through the height fog only, not the clouds' air veil).
 	float FunnelCover = 0.0;
+	// The sample before (its shape's signed value and where it stood), for where a surface entered crosses.
+	float EnterSigned = 1.0;
+	float EnterT = -1.0e30;
 	[loop]
 	for (int i = 0; i < MaxSamples && DCM_Running(M); ++i)
 	{
@@ -858,6 +917,16 @@ float4 DSkyR_Realistic(float3 V, int2 Ray, float SceneT, out float SurfaceDepth)
 		Fd.Density = C.Volume;
 		Fd.Distance = DSkyR_Distance(C, T, P, SkipJitter, CameraWorld.xy + V.xy * T);
 		float Dt = DCM_Advance(M, Fd, P);
+		// (Entering a cloud from the clear sample a step before: only the part of the step past where its surface crosses
+		// counts, the crossing found between the two samples' shapes. A whole step taken at once, the long steps a ray
+		// under a deck walks made the opacity jump by a step's worth wherever the surface fell between two samples: a
+		// cloud's side seen aslant came out in terraces, which the jitter and the history wove into a waffle.)
+		if (Dt > 0.0 && C.Volume > 0.0 && EnterSigned < 0.0 && T - EnterT < 1.5 * P.FineStep)
+		{
+			Dt *= saturate(Fd.Signed / max(Fd.Signed - EnterSigned, 1.0e-4) + 0.5);
+		}
+		EnterSigned = Fd.Signed;
+		EnterT = T;
 		if (Dt > 0.0 && C.Volume > 0.0)
 		{
 			float3 At = V * T;
@@ -906,6 +975,7 @@ float4 DSkyR_Realistic(float3 V, int2 Ray, float SceneT, out float SurfaceDepth)
 			// eroded surface) -- not by the optical depth on the way: through a low sun's long path in a cloud that came out
 			// all shade, and a sunset's clouds went the lavender of their shade where the engine's were lit orange.
 			float Depth = 0.0;
+			float Ahead = C.Column;
 			[unroll]
 			for (int k = 0; k < 3; ++k)
 			{
@@ -914,6 +984,7 @@ float4 DSkyR_Realistic(float3 V, int2 Ray, float SceneT, out float SurfaceDepth)
 				FDSkyCloudSample Tap = DSky_CloudAt(At + LightDir * Reach, F, true, C.Anchor, P_MapParams, WeatherMap,
 					WeatherMapSampler, CloudNoise, CloudNoiseSampler, 0.0);
 				Depth += saturate((Tap.Form - 0.15) * 4.0) * saturate(Tap.Signed * 2.0 + 1.0) * Weight;
+				Ahead = k == 1 ? Tap.Column : Ahead;
 			}
 			// The billows: the full shape some 60 m on (a turret's own sunlit side).
 			FDSkyCloudSample Billow = DSky_CloudAt(At + LightDir * 6000.0, F, true, C.Anchor, P_MapParams, WeatherMap,
@@ -922,13 +993,25 @@ float4 DSkyR_Realistic(float3 V, int2 Ray, float SceneT, out float SurfaceDepth)
 #else
 			float Tau = 0.0;
 			float Prev = 0.0;
+			// (For the diffuse field: the envelope's depth on the same way, each stretch's depth, middle and height, and the
+			// clouds' column at the middle stretch, against the one here the slope of the top toward the light.)
+			float Coarse = 0.0;
+			float3 Seg = 0.0;
+			float3 Mid = 0.0;
+			float3 TapHeight = 0.0;
+			float Ahead = C.Column;
 			[unroll]
 			for (int k = 1; k <= 3; ++k)
 			{
 				float Next = TapReach * DSky_Square(float(k) / 3.0);
 				FDSkyCloudSample Tap = DSky_CloudAt(At + LightDir * (0.5 * (Prev + Next)), F, true, C.Anchor, P_MapParams,
 					WeatherMap, WeatherMapSampler, CloudNoise, CloudNoiseSampler, 0.0);
-				Tau += DSkyR_Extinction(Tap) * (Next - Prev);
+				Seg[k - 1] = DSkyR_Extinction(Tap) * (Next - Prev);
+				Tau += Seg[k - 1];
+				Coarse += LP_Extinction * saturate((Tap.Form - 0.15) * 4.0) * (Next - Prev);
+				Mid[k - 1] = 0.5 * (Prev + Next);
+				TapHeight[k - 1] = Tap.Height;
+				Ahead = k == 2 ? Tap.Column : Ahead;
 				Prev = Next;
 			}
 #endif
@@ -944,12 +1027,18 @@ float4 DSkyR_Realistic(float3 V, int2 Ray, float SceneT, out float SurfaceDepth)
 			// (Under the moon the cloud hardly shades itself: the engine's clouds take the moon, their second atmosphere light,
 			// without a shadow map or a traced shadow -- its light lies on a moonlit tower's whole face, where through the sun
 			// map, and through the taps, the face went dark but for its top.)
+			float TauNear = Tau;
 			Tau = P_MainLightColor.a > 0.5 ? 0.0 : Tau + DSkyR_SunTauOr(Beyond, C.Z + LightDir.z * TapReach + (Jitter - 0.5) * Slice, Above);
 			// As the engine's material has it (ShadowReach): the cloud thins toward the light by where its shadow lands, from a
 			// quarter of the reach out to all of it short of its end -- a distant tower, its shadow landing tens of kilometres
 			// off, is lit well into its body (with its whole depth it went grey by day and dark under the moon).
 			float2 Lands = At.xy - LightDir.xy * (max(World.z, 0.0) / max(LightDir.z, 0.05));
+			float Reach = (1.0 - smoothstep(0.25 * LP_ShadowReach, 0.95 * LP_ShadowReach, length(Lands)))
+				* (P_MainLightColor.a > 0.5 ? 0.0 : 1.0);
+			// (The envelope's depth: the taps' own, the map's beyond them.)
+			Coarse = (Coarse + max(Tau - TauNear, 0.0)) * Reach;
 			Tau *= 1.0 - smoothstep(0.25 * LP_ShadowReach, 0.95 * LP_ShadowReach, length(Lands));
+			Seg *= Reach;
 #endif
 			// The earth's shadow: with the light under the horizon a cloud is lit only while it stands high enough to see
 			// it over the curve of the earth (the horizon dips by sqrt(2 h / R) at a height h).
@@ -960,6 +1049,15 @@ float4 DSkyR_Realistic(float3 V, int2 Ray, float SceneT, out float SurfaceDepth)
 			// little darker (in its own shade, seeing little of the sky), the earth's shadow. (The core bands it at the
 			// look's thresholds.)
 			float Key = (1.0 - Depth) * lerp(1.0, Turret, LP_BillowShade) * lerp(PA1.x, 1.0, saturate(C.Height * 2.0)) * EarthLit;
+			// A deck's top seen from above: every tap toward the light leaves the cloud there, and by the key alone the whole top
+			// took one flat tone. Its swells (the deck's top rises with its thickness) take the light by their slope toward
+			// it instead: the deck's thickness 600 m on toward the light (the middle tap's) against its own here, three
+			// quarters of the difference the top's (the base sinks a little where the top swells).
+			float TopW = C.Deck * smoothstep(0.6, 0.9, C.Height) * PA3.w;
+			float Rise = 0.75 * (Ahead - C.Column) / 60000.0;
+			float Across = sqrt(max(1.0 - LightDir.z * LightDir.z, 0.0));
+			float Facing = saturate((LightDir.z - Rise) * rsqrt(1.0 + DSky_Square(Rise / max(Across, 0.1))));
+			Key *= lerp(1.0, saturate(Facing / max(LightDir.z, 0.35)), TopW);
 			float3 Shade = PaintShade * lerp(LookParameters[17].x, 1.0, saturate(C.Height));
 			float3 Lit = PaintLit + Halo * P_Extra.y * saturate(Key);
 			float3 Half = lerp(Shade, Lit, LookParameters[16].w) * LookParameters[16].rgb;
@@ -967,7 +1065,10 @@ float4 DSkyR_Realistic(float3 V, int2 Ray, float SceneT, out float SurfaceDepth)
 				Shade, Half, Lit, PP);
 			// An overcast deck is painted soft: no bands, the gradient from its thick shade to the half tone where it thins.
 			float Through = exp(-C.Column / PA1.w) * (1.0 - PA2.x * C.Dark);
-			Paint = lerp(Paint, lerp(Shade, Half, smoothstep(PA2.y, PA2.z, max(Key, Through))), C.Deck);
+			float3 Soft = lerp(Shade, Half, smoothstep(PA2.y, PA2.z, max(Key, Through)));
+			// (Its top from the half tone up to the lit one, as soft.)
+			Soft = lerp(Soft, lerp(Half, Lit, smoothstep(0.35, 0.95, Key)), TopW * smoothstep(0.3, 0.6, Key));
+			Paint = lerp(Paint, Soft, C.Deck);
 			// Storm clouds are dark below, their lit tops much less so.
 			float Storm = P_CloudLayer.z * C.Dark;
 			Paint *= saturate(1.0 - Storm * lerp(PA2.w, 1.0, 1.0 - Key) * lerp(1.0, PA3.x, saturate(C.Height)));
@@ -982,7 +1083,25 @@ float4 DSkyR_Realistic(float3 V, int2 Ray, float SceneT, out float SurfaceDepth)
 			Paint = lerp(Paint, Shade * lerp(0.34, 0.52, saturate(Key)) * lerp(0.85, 1.0, saturate(C.Height)), max(C.Funnel, FunnelHere));
 			DCM_Integrate(M, SigmaT, SigmaT * L.Albedo * Paint * LP_PaintGain, Dt);
 #else
-			float3 Sun = SunColor * DSkyR_AirTransmittance(World.z, LightDir.z) * DCL_SunScatter(Tau, Cos, L) * EarthLit;
+			float3 Sun;
+			const uint Multiple = uint(LP_MsShape.w + 0.5);
+			if (Multiple == 0u)
+			{
+				Sun = SunColor * DSkyR_AirTransmittance(World.z, LightDir.z) * DCL_SunScatter(Tau, Cos, L) * EarthLit;
+			}
+			else
+			{
+				// The single scattering and the diffuse field over it, at the light as it is (no CloudSunScattering): the
+				// field isotropic but for a little of the lobes' anisotropy (MultiScatterEccentricity of it).
+				float Rise = (Ahead - C.Column) / max(Mid.y, 1.0);
+				float Across = sqrt(max(1.0 - LightDir.z * LightDir.z, 0.0));
+				float Facing = (LightDir.z - Rise) * rsqrt(1.0 + DSky_Square(Rise / max(Across, 0.1)));
+				float Field = DSkyR_MultipleScattering(Multiple, Tau, Coarse, DSkyR_Extinction(C) * 10000.0, C.Height, Facing,
+					Seg, Mid, TapHeight);
+				float Lobes = 4.0 * DCL_PI * DCL_DualHG(Cos, L.G1 * L.MsEccentricity, L.G2 * L.MsEccentricity, L.Blend);
+				Sun = LP_LightIlluminance * DSkyR_AirTransmittance(World.z, LightDir.z) * EarthLit
+					* (DCL_DualHG(Cos, L.G1, L.G2, L.Blend) * exp(-Tau) + Field * Lobes / DCL_PI);
+			}
 			// A storm's cloud absorbs (rain and graupel), its lit top less so; a deck a little.
 			float Storm = P_CloudLayer.z * C.Dark * lerp(1.0, 0.35, C.Height);
 			float Albedo = L.Albedo * (1.0 - 0.75 * Storm) * (1.0 - 0.2 * C.Deck);

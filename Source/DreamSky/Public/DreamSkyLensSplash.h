@@ -63,7 +63,7 @@ public:
 
 	/**
 	 * Splashes the lens: Count splats of Kind scattered over Spread (a share of the view's height) round Where (0..1
-	 * across and down the view), each about Size times a splat's own size (some 3% of the view's height), Amount thick.
+	 * across and down the view), each about Size times a splat's own size (some 4.5% of the view's height), Amount thick.
 	 */
 	UFUNCTION(BlueprintCallable, Category = "Dream Sky|Lens", meta = (AdvancedDisplay = "Amount"))
 	void Splash(EDreamLensSplash Kind, FVector2D Where = FVector2D(0.5, 0.5), float Size = 1.0f, int32 Count = 6, float Spread = 0.15f, float Amount = 1.0f);

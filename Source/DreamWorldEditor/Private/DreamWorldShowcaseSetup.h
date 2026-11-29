@@ -46,6 +46,25 @@ namespace DreamWorld::Setup
 	inline const FVector2D ShowcaseFarCenter(2500.0, 0.0);
 
 	/**
+	 * The open horizon to the east: the far land's ranges give way between these azimuths (degrees clockwise from north,
+	 * +X) and the land beyond some 700 m sinks under a still sea (ShowcaseSeaLevel, cm), out to the true horizon --
+	 * for the sunrise over the sea, a storm's towers and the green flash.
+	 */
+	constexpr double ShowcaseOpenAzimuth0 = 60.0;
+	constexpr double ShowcaseOpenAzimuth1 = 120.0;
+	constexpr double ShowcaseSeaLevel = -150.0;
+
+	/**
+	 * The summer road: dark asphalt from the set's east edge 600 m straight out toward the open horizon, level at
+	 * ShowcaseRoadLevel (cm) on land levelled for it, ending a little short of the shore (for the mirage).
+	 */
+	inline const TCHAR* ShowcaseRoadPackage = TEXT("/DreamDynamicWorld/Showcase/Meshes/SM_DreamShowcaseRoad");
+	inline const FVector2D ShowcaseRoadStart(3300.0, 4000.0);
+	constexpr double ShowcaseRoadLength = 60000.0;
+	constexpr double ShowcaseRoadWidth = 700.0;
+	constexpr double ShowcaseRoadLevel = -30.0;
+
+	/**
 	 * The showcase: everything the plugin does in one place, for looking it over as a whole. Rolling ground and a paved
 	 * square under the surface materials (realistic) with toon props and a toon figure on it; a hut to step into (a
 	 * doorway, a window), a porch before it found by a roof capture box; a pond, a window in the open, an irregular snow

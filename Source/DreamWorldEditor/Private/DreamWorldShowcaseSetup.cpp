@@ -302,6 +302,15 @@ namespace DreamWorld::ShowcaseSetup
 		{ 0.0, 360.0, 2000000.0, 3300000.0, 60000.0, 500000.0 },      // low ranges all round, closing the horizon
 	};
 
+	/** How far a point lies in the open horizon's sector, 0 outside .. 1 well inside (soft over 15 degrees each side). */
+	double OpenSector(double X, double Y)
+	{
+		const FVector2D P = FVector2D(X, Y) - FVector2D(Setup::ShowcaseFarCenter);
+		const double Azimuth = FMath::Fmod(FMath::RadiansToDegrees(FMath::Atan2(P.Y, P.X)) + 360.0, 360.0);
+		return FMath::SmoothStep(Setup::ShowcaseOpenAzimuth0 - 15.0, Setup::ShowcaseOpenAzimuth0 + 5.0, Azimuth)
+			* (1.0 - FMath::SmoothStep(Setup::ShowcaseOpenAzimuth1 - 5.0, Setup::ShowcaseOpenAzimuth1 + 15.0, Azimuth));
+	}
+
 	/** How far the land rises above the set's level at a point (cm): the ranges, each ridged and broken up. */
 	double FarHeight(double X, double Y)
 	{
@@ -329,7 +338,8 @@ namespace DreamWorld::ShowcaseSetup
 			const double Shape = FMath::Clamp(0.65 * Ridge + 0.35 * Detail, 0.0, 1.0);
 			H = FMath::Max(H, Range.Peak * InBand * FMath::Pow(InSpan, 0.6) * (0.25 + 0.75 * FMath::Square(Shape)));
 		}
-		return H;
+		// (No range in the open horizon's sector.)
+		return H * (1.0 - OpenSector(X, Y));
 	}
 
 	/**
@@ -342,7 +352,77 @@ namespace DreamWorld::ShowcaseSetup
 	double FarLandHeight(double X, double Y)
 	{
 		const double R = (FVector2D(X, Y) - FVector2D(Setup::ShowcaseFarCenter)).Size();
-		return FMath::Lerp(SurfaceSetup::GroundHeight(X, Y) - 20.0, FarHeight(X, Y) - 3.0, FMath::SmoothStep(15000.0, 250000.0, R));
+		const double Land = FMath::Lerp(SurfaceSetup::GroundHeight(X, Y) - 20.0, FarHeight(X, Y) - 3.0, FMath::SmoothStep(15000.0, 250000.0, R));
+		// The road's corridor levelled a little under it, the sides falling away to the land over some metres.
+		const double FromRoad = FMath::Abs(X - Setup::ShowcaseRoadStart.X) - Setup::ShowcaseRoadWidth * 0.5;
+		const double AlongRoad = Y - Setup::ShowcaseRoadStart.Y;
+		const double Corridor = (1.0 - FMath::SmoothStep(600.0, 2000.0, FromRoad)) * FMath::SmoothStep(-400.0, 0.0, AlongRoad)
+			* (1.0 - FMath::SmoothStep(Setup::ShowcaseRoadLength, Setup::ShowcaseRoadLength + 3000.0, AlongRoad));
+		const double Levelled = FMath::Lerp(Land, Setup::ShowcaseRoadLevel - 6.0, Corridor);
+		// In the open horizon's sector the land sinks under the sea from some 700 m out: a shore, then open water to the
+		// horizon.
+		return FMath::Lerp(Levelled, Setup::ShowcaseSeaLevel - 400.0, OpenSector(X, Y) * FMath::SmoothStep(70000.0, 110000.0, R));
+	}
+
+	/**
+	 * The summer road: a ribbon of asphalt ShowcaseRoadWidth wide from ShowcaseRoadStart straight east (+Y) for
+	 * ShowcaseRoadLength, level at ShowcaseRoadLevel on the land levelled for it (FarLandHeight's corridor), a vertex
+	 * every few metres for its UVs.
+	 */
+	UStaticMesh* EnsureRoad()
+	{
+		const FVector2D Start(Setup::ShowcaseRoadStart);
+		const double HalfWidth = Setup::ShowcaseRoadWidth * 0.5;
+		TArray<double> Along;
+		for (double D = 0.0; D < Setup::ShowcaseRoadLength; D += FMath::Clamp(D * 0.02, 200.0, 2000.0))
+		{
+			Along.Add(D);
+		}
+		Along.Add(Setup::ShowcaseRoadLength);
+		auto Build = [&](bool bFlip)
+		{
+			FMeshDescription Description;
+			FStaticMeshAttributes Attributes(Description);
+			Attributes.Register();
+			TVertexAttributesRef<FVector3f> Positions = Attributes.GetVertexPositions();
+			TVertexInstanceAttributesRef<FVector2f> UVs = Attributes.GetVertexInstanceUVs();
+			const FPolygonGroupID Group = Description.CreatePolygonGroup();
+			Attributes.GetPolygonGroupMaterialSlotNames()[Group] = TEXT("Road");
+			TArray<FVertexInstanceID> Instances;
+			for (const double D : Along)
+			{
+				const double Z = Setup::ShowcaseRoadLevel;
+				for (const double Side : { -HalfWidth, HalfWidth })
+				{
+					const FVertexID Vertex = Description.CreateVertex();
+					Positions[Vertex] = FVector3f(float(Side), float(D), float(Z));
+					const FVertexInstanceID Instance = Description.CreateVertexInstance(Vertex);
+					UVs.Set(Instance, 0, FVector2f(float((Side + HalfWidth) / 400.0), float(D / 400.0)));
+					Instances.Add(Instance);
+				}
+			}
+			for (int32 i = 0; i + 1 < Along.Num(); ++i)
+			{
+				const FVertexInstanceID A = Instances[i * 2], B = Instances[i * 2 + 1], C = Instances[i * 2 + 3], E = Instances[i * 2 + 2];
+				Description.CreateTriangle(Group, bFlip ? TArray<FVertexInstanceID>{ A, C, B } : TArray<FVertexInstanceID>{ A, B, C });
+				Description.CreateTriangle(Group, bFlip ? TArray<FVertexInstanceID>{ A, E, C } : TArray<FVertexInstanceID>{ A, C, E });
+			}
+			FStaticMeshOperations::ComputeTriangleTangentsAndNormals(Description);
+			FStaticMeshOperations::ComputeTangentsAndNormals(Description, EComputeNTBsFlags::Normals | EComputeNTBsFlags::Tangents | EComputeNTBsFlags::WeightedNTBs);
+			return Description;
+		};
+		// Whichever winding faces up.
+		FMeshDescription Description = Build(false);
+		bool bDown = false;
+		{
+			FStaticMeshAttributes Attributes(Description);
+			bDown = Attributes.GetVertexInstanceNormals()[FVertexInstanceID(0)].Z < 0.0f;
+		}
+		if (bDown)
+		{
+			Description = Build(true);
+		}
+		return SurfaceSetup::SaveMesh(Setup::ShowcaseRoadPackage, MoveTemp(Description), TEXT("Road"), 0.0f);
 	}
 
 	UStaticMesh* EnsureFarLand()
@@ -433,6 +513,8 @@ namespace DreamWorld::ShowcaseSetup
 		UMaterialInterface* GlassDispersion = nullptr;   // the window glass whose drops show the scene behind bent and split
 		UMaterialInterface* Ice = nullptr;
 		UMaterialInterface* IceToon = nullptr;
+		UMaterialInterface* Asphalt = nullptr;
+		UStaticMesh* Road = nullptr;
 
 		bool Load()
 		{
@@ -464,8 +546,12 @@ namespace DreamWorld::ShowcaseSetup
 			FarLand = EnsureFarLand();
 			Plane = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Plane.Plane"));
 			VehicleGlass = EnsureVehicleGlass();
+			// Dark, worn asphalt for the summer road (the hot air's mirage lies on it).
+			Asphalt = SurfaceSetup::EnsureInstance(TEXT("MI_DreamSurfaceAsphalt"), Demo, FLinearColor(0.055f, 0.055f, 0.06f), 0.55f, 0.0f);
+			Road = EnsureRoad();
 			return Cube && Cylinder && Sphere && Cone && Ground && Figure && Terrain && Water && Glass && Stone && Paving && Metal && Wood
-				&& ToonRed && ToonBlue && ToonYellow && Leaves && Pond && FarLand && Plane && VehicleGlass && GlassDispersion && Ice && IceToon;
+				&& ToonRed && ToonBlue && ToonYellow && Leaves && Pond && FarLand && Plane && VehicleGlass && GlassDispersion && Ice && IceToon
+				&& Asphalt && Road;
 		}
 
 		/**
@@ -837,6 +923,85 @@ namespace DreamWorld::ShowcaseSetup
 		}
 	}
 
+	/**
+	 * A row of street lamps along the set, From toward To: a post, a bright bulb (M_DreamLampDemo) and a warm light under it
+	 * each. By night their bulbs are what the lens's glare and, in a freezing fog, the light pillars are drawn from.
+	 */
+	void AddLampRow(UWorld& World, const FShowcaseKit& Kit, const FVector& From, const FVector& To, int32 Count)
+	{
+		UMaterialInterface* Bulb = LoadObject<UMaterialInterface>(nullptr, TEXT("/DreamDynamicWorld/Showcase/Materials/M_DreamLampDemo.M_DreamLampDemo"));
+		if (!Bulb)
+		{
+			UE_LOG(LogDreamWorld, Warning, TEXT("Showcase: M_DreamLampDemo is missing (compile the DreamShader sources): the street lamps are left out."));
+			return;
+		}
+		const double Height = 420.0;
+		for (int32 i = 0; i < Count; ++i)
+		{
+			const FVector At = FMath::Lerp(From, To, Count > 1 ? double(i) / double(Count - 1) : 0.0);
+			PassThrough(SurfaceSetup::AddMesh(World, Kit.Cylinder, Kit.Metal, At + FVector(0.0, 0.0, Height * 0.5), FVector(0.12, 0.12, Height / 100.0),
+				FRotator::ZeroRotator, TEXT("StreetLamp_Post")));
+			PassThrough(SurfaceSetup::AddMesh(World, Kit.Sphere, Bulb, At + FVector(0.0, 0.0, Height + 12.0), FVector(0.3), FRotator::ZeroRotator, TEXT("StreetLamp_Bulb")));
+			APointLight* Lamp = World.SpawnActor<APointLight>(At + FVector(0.0, 0.0, Height - 20.0), FRotator::ZeroRotator);
+			UPointLightComponent* Light = CastChecked<UPointLightComponent>(Lamp->GetLightComponent());
+			Light->SetMobility(EComponentMobility::Movable);
+			Light->IntensityUnits = ELightUnits::Candelas;
+			Light->SetIntensity(40.0f);
+			Light->bUseTemperature = true;
+			Light->SetTemperature(3000.0f);
+			Light->SetAttenuationRadius(1200.0f);
+			Light->SetSourceRadius(12.0f);
+			Light->SetCastShadows(false);
+			Lamp->SetActorLabel(TEXT("StreetLamp_Light"));
+		}
+	}
+
+	/**
+	 * The summer road (EnsureRoad, dark asphalt, no collision beyond the set: nothing drives on it) and the sea in the open
+	 * horizon's sector: one wide still plane at ShowcaseSeaLevel, under the land everywhere but where the far land sinks
+	 * beneath it.
+	 */
+	void AddRoadAndSea(UWorld& World, const FShowcaseKit& Kit)
+	{
+		if (AStaticMeshActor* Road = SurfaceSetup::AddMesh(World, Kit.Road, Kit.Asphalt, FVector(Setup::ShowcaseRoadStart.X, Setup::ShowcaseRoadStart.Y, 0.0),
+			FVector(1.0), FRotator::ZeroRotator, TEXT("SummerRoad")))
+		{
+			PassThrough(Road);
+		}
+		// (The plane is a metre square: some 35 km out east and as wide, its near edge off the set's east side.)
+		const double Reach = 3500000.0;
+		if (AStaticMeshActor* Sea = SurfaceSetup::AddMesh(World, Kit.Plane, Kit.Water, FVector(Setup::ShowcaseFarCenter.X, 6000.0 + Reach * 0.5, Setup::ShowcaseSeaLevel),
+			FVector(Reach / 100.0), FRotator::ZeroRotator, TEXT("OpenSea")))
+		{
+			Sea->GetStaticMeshComponent()->SetCollisionProfileName(UCollisionProfile::NoCollision_ProfileName);
+			Sea->GetStaticMeshComponent()->SetCastShadow(false);
+			PassThrough(Sea);
+		}
+	}
+
+	/**
+	 * A wall of glass by the road: four standing panes in a row (two of the window glass, two of the glass that splits
+	 * what is seen through its drops), each 1.6 m wide and 2.6 m tall between slim metal posts, facing south and north --
+	 * for the sky's reflection, the low sun through them and their dispersion.
+	 */
+	void AddGlassWall(UWorld& World, const FShowcaseKit& Kit, const FVector& From)
+	{
+		const double Width = 160.0, Height = 260.0, Gap = 12.0;
+		for (int32 i = 0; i < 4; ++i)
+		{
+			const FVector At = From + FVector(i * (Width + Gap), 0.0, 0.0);
+			const double Ground = SurfaceSetup::GroundHeight(At.X + Width * 0.5, At.Y);
+			UMaterialInterface* Pane = (i == 1 || i == 2) ? Kit.GlassDispersion : Kit.Glass;
+			PassThrough(SurfaceSetup::AddMesh(World, Kit.Cube, Pane, FVector(At.X + Width * 0.5, At.Y, Ground + 20.0 + Height * 0.5), FVector(Width / 100.0, 0.02, Height / 100.0),
+				FRotator::ZeroRotator, TEXT("GlassWall_Pane")));
+			PassThrough(SurfaceSetup::AddMesh(World, Kit.Cube, Kit.Metal, FVector(At.X - Gap * 0.5, At.Y, Ground + (Height + 20.0) * 0.5), FVector(0.06, 0.06, (Height + 20.0) / 100.0),
+				FRotator::ZeroRotator, TEXT("GlassWall_Post")));
+		}
+		const double End = From.X + 4.0 * (Width + Gap) - Gap * 0.5;
+		PassThrough(SurfaceSetup::AddMesh(World, Kit.Cube, Kit.Metal, FVector(End, From.Y, SurfaceSetup::GroundHeight(End, From.Y) + (Height + 20.0) * 0.5),
+			FVector(0.06, 0.06, (Height + 20.0) / 100.0), FRotator::ZeroRotator, TEXT("GlassWall_Post")));
+	}
+
 	/** Wooden crates of 15-25 kg the wind slides and tips. */
 	/**
 	 * A small car (boxes, wheels, a windscreen and a rear window of vehicle glass) with a DreamSurface Vehicle Glass
@@ -1154,6 +1319,11 @@ namespace DreamWorld::ShowcaseSetup
 		// The grove on the rolling ground to the left, the campfire and the crates to the right, the snow field far ahead.
 		AddGrove(*World, Kit, FVector2D(500.0, 2100.0));
 		AddCampfire(*World, Kit, FVector(2050.0, -450.0, -3.0));
+		// Street lamps along the set's near side, for the night's glare and the cold's light pillars.
+		AddLampRow(*World, Kit, FVector(900.0, -1250.0, 0.0), FVector(2700.0, -1250.0, 0.0), 4);
+		// The summer road out to the open horizon, the sea beyond the shore, and a wall of glass panes by the road.
+		AddRoadAndSea(*World, Kit);
+		AddGlassWall(*World, Kit, FVector(4300.0, 1700.0, 0.0));
 		AddCrates(*World, Kit, FVector2D(1600.0, -800.0));
 		// A bank of ground fog in the dip round the pond, as thick as the weather's fog; and wisps blown low over the set
 		// in a foggy wind.

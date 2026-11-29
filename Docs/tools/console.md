@@ -39,6 +39,8 @@ what the [quality levels](../quality.md) set; most `-1` values mean "the style's
 | `DreamSky.CloudRender.Cinematic` | 1: in cinematic mode and while a sequence drives the clock, every frame stands on its own at full resolution |
 | `DreamSky.CloudRender.SunMapSlices` | in how many slices a sun map cascade is redrawn over the frames (6) |
 | `DreamSky.CloudRender.Atmosphere` | 1: the clouds' light through the air from the atmosphere's tables; 0: the analytic air |
+| `DreamSky.CloudRender.MultipleScattering` | the realistic clouds' multiple scattering: 0 octaves, 1 two tails, 2 a diffuse field, 3 the tails with the field's confidence; -1 the style's |
+| `DreamSky.CloudRender.MultipleScatteringTune` | (tuning) up to 12 numbers over the style's multiple scattering settings, `-` keeps one ([clouds](../sky/clouds.md)) |
 | `DreamSky.CloudRender.Colours` | the toon and painted clouds' colours: 0 from the physical sky's light, 1 the style's curves; -1 the style's |
 | `DreamSky.CloudRender.Debug` | 1 where the clouds go into the sky, 2 rays that found no cloud, 3 how each ray took the frames before, 4 the jitter held still |
 | `DreamSky.CloudRender.GroundShadowReference <steps>` | works the ground shadow out by an even march per texel, a reference for the sun maps |

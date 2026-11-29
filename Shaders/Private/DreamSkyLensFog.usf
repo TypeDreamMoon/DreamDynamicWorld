@@ -4,6 +4,10 @@
 // picture: blurred and whitened toward the light round each point, as thick as the lens is misted. It clears from the
 // rim inward: a point stays misted while the mist is thicker than its own threshold, which rises toward the corners
 // (unevenly, as droplets do).
+//   DownCS   the picture at a quarter of its resolution (each texel the mean of a 4 x 4 block)
+//   BlurCS   one way of a Gaussian blur over it, its taps Step texels apart: once each way for the near blur, again
+//            wider for the light the droplets scatter over a larger round
+//   FogPS    the picture, the near blur and the wide one blended by how misted each point is
 
 #include "/Engine/Private/Common.ush"
 
@@ -16,6 +20,12 @@ float2 InputRectMin;
 float2 InputRectSize;
 float2 OutputRectMin;
 float2 OutputRectSize;
+Texture2D NearTexture;
+Texture2D WideTexture;
+int2 QuarterSize;
+float2 Direction;
+float Step;
+RWTexture2D<float4> OutQuarter;
 
 static const float3 DSkyM_Luma = float3(0.2126, 0.7152, 0.0722);
 
@@ -38,6 +48,41 @@ float3 DSkyM_Sample(float2 Pixel)
 	return InputTexture.SampleLevel(InputSampler, Clamped * InputInvExtent, 0).rgb;
 }
 
+[numthreads(8, 8, 1)]
+void DownCS(uint2 Id : SV_DispatchThreadID)
+{
+	if (any(int2(Id) >= QuarterSize))
+	{
+		return;
+	}
+	float2 Centre = InputRectMin + (float2(Id) + 0.5) * 4.0;
+	float3 C = DSkyM_Sample(Centre + float2(-1.0, -1.0)) + DSkyM_Sample(Centre + float2(1.0, -1.0))
+		+ DSkyM_Sample(Centre + float2(-1.0, 1.0)) + DSkyM_Sample(Centre + float2(1.0, 1.0));
+	OutQuarter[Id] = float4(C * 0.25, 0.0);
+}
+
+[numthreads(8, 8, 1)]
+void BlurCS(uint2 Id : SV_DispatchThreadID)
+{
+	if (any(int2(Id) >= QuarterSize))
+	{
+		return;
+	}
+	float2 InvSize = 1.0 / float2(QuarterSize);
+	float2 P = float2(Id) + 0.5;
+	// (Nine taps of a Gaussian of 2 taps' deviation.)
+	float3 Sum = 0.0;
+	float Weights = 0.0;
+	for (int S = -4; S <= 4; ++S)
+	{
+		float W = exp(-0.125 * float(S * S));
+		float2 At = clamp(P + Direction * Step * float(S), 0.5, float2(QuarterSize) - 0.5);
+		Sum += InputTexture.SampleLevel(InputSampler, At * InvSize, 0).rgb * W;
+		Weights += W;
+	}
+	OutQuarter[Id] = float4(Sum / Weights, 0.0);
+}
+
 void FogPS(float4 SvPosition : SV_POSITION, out float4 Out : SV_Target0)
 {
 	float2 UV = (SvPosition.xy - OutputRectMin) / OutputRectSize;
@@ -57,22 +102,13 @@ void FogPS(float4 SvPosition : SV_POSITION, out float4 Out : SV_Target0)
 		Out = float4(Scene, 1.0);
 		return;
 	}
-	// The droplets blur the picture (a ring of taps, as wide as the mist is thick) and scatter the light round each point
-	// over it (a wider ring, toward which the mist whitens).
-	float Radius = Fog.y * 0.012 * InputRectSize.y * Density;
-	float3 Near = Scene;
-	float3 Wide = 0.0;
-	for (int Index = 0; Index < 12; ++Index)
-	{
-		float A = float(Index) * 2.39996323;
-		float R = sqrt((float(Index) + 0.5) / 12.0);
-		float2 Dir = float2(cos(A), sin(A));
-		Near += DSkyM_Sample(Pixel + Dir * R * Radius);
-		Wide += DSkyM_Sample(Pixel + Dir * (0.5 + R) * Radius * 4.0);
-	}
-	Near /= 13.0;
-	Wide /= 12.0;
+	// The droplets blur the picture (the near blur, as far as the style's Blur takes it) and scatter the light round each
+	// point over a wider round, toward which the mist whitens.
+	float2 QuarterUV = UV * InputRectSize * 0.25 / float2(QuarterSize);
+	float3 Near = NearTexture.SampleLevel(InputSampler, QuarterUV, 0).rgb;
+	float3 Wide = WideTexture.SampleLevel(InputSampler, QuarterUV, 0).rgb;
+	float3 Blurred = lerp(Scene, Near, saturate(Fog.y));
 	float3 Milk = FogTint.rgb * dot(Wide, DSkyM_Luma);
-	float3 Misted = lerp(Near, Milk, saturate(Fog.z) * Density);
+	float3 Misted = lerp(Blurred, Milk, saturate(Fog.z) * Density);
 	Out = float4(lerp(Scene, Misted, Density), 1.0);
 }

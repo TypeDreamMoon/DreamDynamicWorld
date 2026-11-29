@@ -77,7 +77,7 @@ $Views = @{
     Sunrise = @('move 200 -300 320', 'aim sun 4', 'wait 3', 'aim sun 4')
     # (The sun 7 degrees past the view's right edge, the hour's low sun.)
     SunOut  = @('move 200 -300 320', 'aim sun -4 -52')
-    NightHut = @('move 1600 600 170', 'aim -4 0')
+    NightLamps = @('move 300 -1000 170', 'aim -2 -12')
     NightUp = @('move 200 -300 320', 'aim 45 18')
     Rainbow = @('move 200 -300 320', 'aim 15 60')
     GloryFog    = @('move 200 -300 3000', 'aim antisun')
@@ -127,9 +127,9 @@ $Features = @(
     (Feature LensLeak 'Lens leak and lit dirt (sun out of view)' 'by style' toggle 16.5 WP_Clear SunOut -Setup @('DreamSky.LensFlare.Preset 1') `
         -Off @('DreamSky.LensLeak 0', 'DreamSky.LensDirt 0') -On @('DreamSky.LensLeak 1', 'DreamSky.LensDirt 1') `
         -Reset @('DreamSky.LensLeak -1', 'DreamSky.LensDirt -1', 'DreamSky.LensFlare.Preset -1') -Event '^DreamSky\.LensFlare')
-    (Feature LensGlare 'Lens glare (spikes and streak from bright points, night)' 'by style' toggle 21.5 WP_Clear NightHut `
+    (Feature LensGlare 'Lens glare (spikes and streak, street lamps at night)' 'by style' toggle 21.5 WP_Clear NightLamps `
         -Off @('DreamSky.LensGlare 0') -On @('DreamSky.LensGlare 1') -Reset @('DreamSky.LensGlare -1') -Event '^DreamSky\.LensGlare')
-    (Feature LightPillars 'Light pillars (bright points, freezing fog at night)' 'yes, in the ice' toggle 21.5 WP_FreezingFog NightHut `
+    (Feature LightPillars 'Light pillars (street lamps, freezing fog at night)' 'yes, in the ice' toggle 21.5 WP_FreezingFog NightLamps `
         -Off @('DreamSky.LightPillars 0') -On @('DreamSky.LightPillars 1') -Reset @('DreamSky.LightPillars -1') -Event '^DreamSky\.LensGlare')
     (Feature LensFog 'Mist on the lens (held at 0.8)' 'by style, cold into warm' toggle 12 WP_Clear Wide -Setup @('DreamSky.LensFog.Amount 0.8') `
         -Off @('DreamSky.LensFog 0') -On @('DreamSky.LensFog 1') -Reset @('DreamSky.LensFog -1', 'DreamSky.LensFog.Amount -1') -Event '^DreamSky\.LensFog')

@@ -419,6 +419,11 @@ struct DREAMSKY_API FDreamSkyLensLeak
 	/** How fast (s) the leak follows the lens into and out of a shadow. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Leak", meta = (ClampMin = "0", UIMax = "2"))
 	float ShadeSeconds = 0.15f;
+
+	/** How far the leaking light parts the picture's colours toward its rim (red out, blue in), strongest on the sun's
+	 *  side: 1 some 4 pixels at 1080p in the corner. 0 none; faint by default. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Leak", meta = (ClampMin = "0", UIMax = "3"))
+	float Fringe = 0.2f;
 };
 
 /**
@@ -491,7 +496,7 @@ struct DREAMSKY_API FDreamSkyLensGlare
 
 	/** The brightest a point counts as (keeps the sun's glints and the like from flooding the spikes). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Glare", meta = (ClampMin = "1", UIMax = "1000"))
-	float MaxBrightness = 200.0f;
+	float MaxBrightness = 20.0f;
 
 	/** How many blades the aperture has (4..8): even, as many spikes; odd, twice as many. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Glare", meta = (ClampMin = "4", ClampMax = "8"))
@@ -505,13 +510,13 @@ struct DREAMSKY_API FDreamSkyLensGlare
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Glare", meta = (ClampMin = "0", UIMax = "4"))
 	float Star = 1.0f;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Glare", meta = (ClampMin = "0.01", UIMax = "0.5"))
-	float StarLength = 0.08f;
+	float StarLength = 0.05f;
 
 	/** How bright the horizontal streak is drawn (0: none), how long (a share of the view's width), and its colour. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Glare", meta = (ClampMin = "0", UIMax = "4"))
-	float Streak = 0.5f;
+	float Streak = 0.3f;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Glare", meta = (ClampMin = "0.01", UIMax = "1"))
-	float StreakLength = 0.25f;
+	float StreakLength = 0.15f;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Glare", meta = (HideAlphaChannel))
 	FLinearColor StreakTint = FLinearColor(0.7f, 0.82f, 1.0f);
 
@@ -547,13 +552,19 @@ struct DREAMSKY_API FDreamSkyLightPillars
 
 	/** How far they reach up (a share of the view's height) before fading to a third, and how far down of that. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Light Pillars", meta = (ClampMin = "0.02", UIMax = "1"))
-	float Length = 0.3f;
+	float Length = 0.18f;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Light Pillars", meta = (ClampMin = "0", ClampMax = "1"))
 	float DownShare = 0.35f;
 
 	/** Over the light's own colour. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Light Pillars", meta = (HideAlphaChannel))
 	FLinearColor Tint = FLinearColor::White;
+
+	/** The sun's height (degrees) the pillars start to show below, and show fully below: a sight of the dark. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Light Pillars", meta = (UIMin = "-18", UIMax = "10"))
+	float DarkFrom = 0.0f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Light Pillars", meta = (UIMin = "-18", UIMax = "10"))
+	float DarkBelow = -6.0f;
 };
 
 /**

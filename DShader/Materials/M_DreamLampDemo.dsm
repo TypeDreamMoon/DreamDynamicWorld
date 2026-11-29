@@ -1,0 +1,26 @@
+// A lamp's bulb for the showcase: an unlit, bright surface for the lens's glare and the light pillars to take, as a
+// street lamp's or a lit window's light is seen at night. Brighter than white on screen by Intensity.
+
+Shader(Name="Showcase/Materials/M_DreamLampDemo", Root="Plugin.DreamDynamicWorld")
+{
+	Properties = {
+		vec3  Color     = vec3(1.0, 0.78, 0.52) [Group="Lamp"; Desc="the bulb's colour"];
+		float Intensity = 60.0 [Group="Lamp"; Desc="how bright (the emissive's scale)"];
+	}
+
+	Settings = {
+		Backend = "Graph";
+		Domain = "Surface";
+		BlendMode = "Opaque";
+		ShadingModel = "Unlit";
+	}
+
+	Outputs = {
+		vec3 Light;
+		Base.EmissiveColor = Light;
+	}
+
+	Graph = {
+		Light = Color * Intensity;
+	}
+}

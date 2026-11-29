@@ -592,4 +592,31 @@ bool FDreamSkyLensSplashTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyLensLeakFringeTest, "DreamSky.LensLeak.Fringe", DreamSky::LensTests::Flags)
+bool FDreamSkyLensLeakFringeTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::LensTests;
+	FLensWorld W;
+	if (!TestTrue(TEXT("noon world"), W.IsValid()))
+	{
+		return false;
+	}
+	const FDreamSkyLensLeak& L = W.Sky->GetEffectiveStyle()->LensLeak;
+	TestTrue(FString::Printf(TEXT("faint by default (%.2f)"), L.Fringe), L.Fringe > 0.0f && L.Fringe <= 0.3f);
+	const FScopedConsole Leak(TEXT("DreamSky.LensLeak"), 1.0f);
+	DreamSky::LensFlare::FSettings Settings;
+	DreamSky::LensFlare::MakeSettings(Settings, *W.Sky->GetEffectiveStyle(), *W.SkySubsystem, *W.Clock);
+	TestNearlyEqual(TEXT("handed to the pass with the leak"), Settings.LeakField.W, L.Fringe, 1e-5f);
+	{
+		const FScopedConsole Strong(TEXT("DreamSky.LensLeak.Fringe"), 2.0f);
+		DreamSky::LensFlare::MakeSettings(Settings, *W.Sky->GetEffectiveStyle(), *W.SkySubsystem, *W.Clock);
+		TestNearlyEqual(TEXT("the console over it"), Settings.LeakField.W, 2.0f, 1e-5f);
+	}
+	// Only while the leak shows: none with the sun ahead or past the field (the pass is not drawn then).
+	TestEqual(TEXT("no fringe with the sun ahead"), Look(0.0f, 0.0f).Veil, 0.0f);
+	TestTrue(TEXT("some with the sun just past the edge"), Look(52.0f, 0.0f).Veil > 0.5f);
+	TestEqual(TEXT("none past the hood's field"), Look(45.0f + 36.0f, 0.0f).Veil, 0.0f);
+	return true;
+}
+
 #endif

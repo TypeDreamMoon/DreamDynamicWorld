@@ -771,6 +771,7 @@ FDreamSkyPaintedClouds FDreamSkyPaintedClouds::Lerp(const FDreamSkyPaintedClouds
 	Out.StormTopDarkening = FMath::Lerp(A.StormTopDarkening, B.StormTopDarkening, Alpha);
 	Out.FloorAtTop = FMath::Lerp(A.FloorAtTop, B.FloorAtTop, Alpha);
 	Out.FloorInStorm = FMath::Lerp(A.FloorInStorm, B.FloorInStorm, Alpha);
+	Out.DeckTopRelief = FMath::Lerp(A.DeckTopRelief, B.DeckTopRelief, Alpha);
 	Out.LitTint = FMath::Lerp(A.LitTint, B.LitTint, Alpha);
 	Out.ShadeTint = FMath::Lerp(A.ShadeTint, B.ShadeTint, Alpha);
 	Out.HalfToneTint = FMath::Lerp(A.HalfToneTint, B.HalfToneTint, Alpha);

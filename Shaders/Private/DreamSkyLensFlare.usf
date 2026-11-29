@@ -444,16 +444,16 @@ void FlarePS(float4 SvPosition : SV_POSITION, out float4 Out : SV_Target0)
 			Sum += Colour * DirtTint.rgb * Lit * Dirt.x * L.Dirt * 0.01 * (0.3 + 0.7 * G) * DSkyF_DirtPattern(Q, ViewUV);
 		}
 	}
-	// (DreamSky.LensFlare.Debug 1: two bars at the top left, the measured sun (red) over the expected (green), each as far as
+	// (DreamSky.LensFlare.Debug 1: two bars at the bottom left (where the picture is darker, the ground's), the measured sun (red) over the expected (green), each as far as
 	// log10 of its brightness from -1 to 4.)
 	if (DebugMode > 0)
 	{
-		float2 Local = Pixel - View.ViewRectMin.xy;
+		float2 Local = float2(Pixel.x - View.ViewRectMin.x, View.ViewRectMin.y + View.ViewSizeAndInvSize.y - 1.0 - Pixel.y);
 		if (Local.x < 400.0 && Local.y < 24.0)
 		{
-			float Value = Local.y < 12.0 ? MeasuredLuma * step(0.0, M.a - 1.0e-3) : ExpectedLuma;
+			float Value = Local.y >= 12.0 ? MeasuredLuma * step(0.0, M.a - 1.0e-3) : ExpectedLuma;
 			float Length = saturate((log10(max(Value, 1.0e-6)) + 1.0) / 5.0) * 400.0;
-			Sum += Local.x < Length ? (Local.y < 12.0 ? float3(8, 0, 0) : float3(0, 8, 0)) : 0.0;
+			Sum += Local.x < Length ? (Local.y >= 12.0 ? float3(8, 0, 0) : float3(0, 8, 0)) : 0.0;
 		}
 	}
 	if (all(Sum <= 0.0))
@@ -461,4 +461,37 @@ void FlarePS(float4 SvPosition : SV_POSITION, out float4 Out : SV_Target0)
 		discard;
 	}
 	Out = float4(Sum, 0.0);
+}
+
+// ---- The colours parted by the leaking light ------------------------------------------------------------------------
+// While the sun leaks into the lens from past the view's edge the glass parts the picture's colours toward its rim, the
+// way a lens's own aberration shows up in hard light: red a touch further out, blue in, more toward the corners and on the
+// sun's side, as far as the leak shows (FDreamSkyLensLeak::Fringe; faint by default).
+
+void FringePS(float4 SvPosition : SV_POSITION, out float4 Out : SV_Target0)
+{
+	float2 Pixel = SvPosition.xy;
+	float2 Middle = View.ViewRectMin.xy + 0.5 * View.ViewSizeAndInvSize.xy;
+	float HalfHeight = 0.5 * View.ViewSizeAndInvSize.y;
+	float2 Q = (Pixel - Middle) / HalfHeight;
+	float Aspect = View.ViewSizeAndInvSize.x * View.ViewSizeAndInvSize.w;
+	FDSkyF_Leak L = DSkyF_Leak(SunDirection.xyz, View.ViewForward, View.ViewRight, View.ViewUp, View.ViewToClip[0][0], View.ViewToClip[1][1],
+		Aspect, SunDirection.w, LeakField.x, LeakField.y, LeakField.z, Dirt.y);
+	// (As bright as the leak takes the sun, as the flare's pass does.)
+	float CloudThrough = 1.0;
+	if (CloudShadowUV.z > 0.5)
+	{
+		CloudThrough = lerp(1.0, CloudShadowTexture.SampleLevel(CloudShadowSampler, CloudShadowUV.xy, 0).r, CloudShadowUV.w);
+	}
+	float Leaked = max(dot(LeakSun.rgb * View.PreExposure * CloudThrough, DSkyF_Luma) - Flare.y, 0.0);
+	float Strength = LeakField.w * L.Veil * saturate(Leaked * 0.02);
+	float G = saturate(0.5 + 0.5 * dot(Q, L.Dir) / max(length(L.Edge), 1.0e-3));
+	// (Pixels: some 4 at 1080p in the corner at Fringe 1, growing out from the middle.)
+	float2 Shift = Q / length(float2(Aspect, 1.0)) * Strength * (0.3 + 0.7 * G) * 4.0 * (View.ViewSizeAndInvSize.y / 1080.0);
+	float3 C;
+	// (Red drawn further out reads from further in.)
+	C.r = SceneColorTexture.SampleLevel(SceneColorSampler, (Pixel - Shift) * SceneColorInvExtent, 0).r;
+	C.g = SceneColorTexture.SampleLevel(SceneColorSampler, Pixel * SceneColorInvExtent, 0).g;
+	C.b = SceneColorTexture.SampleLevel(SceneColorSampler, (Pixel + Shift) * SceneColorInvExtent, 0).b;
+	Out = float4(C, 1.0);
 }

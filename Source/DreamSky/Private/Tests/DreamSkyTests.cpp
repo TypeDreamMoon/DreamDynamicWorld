@@ -1,6 +1,7 @@
 // Copyright DreamMoon. All Rights Reserved.
 
 #include "DreamSky.h"
+#include "DreamSkyCloudRenderer.h"
 #include "DreamSkyModule.h"
 #include "DreamSkyStyle.h"
 #include "DreamSkySubsystem.h"
@@ -749,6 +750,10 @@ bool FDreamSkyCloudLookParametersTest::RunTest(const FString& Parameters)
 	Style->PaintedClouds.Extinction = 0.45f;
 	Style->PaintedClouds.EdgeSoftness = 0.1f;
 	Style->PaintedClouds.SilverLining = 2.0f;
+	Style->PaintedClouds.DeckTopRelief = 0.4f;
+	Style->RealisticClouds.MultipleScattering = EDreamSkyMultipleScattering::DualExponential;
+	Style->RealisticClouds.LongTail = 0.9f;
+	Style->RealisticClouds.BoundaryWrap = 0.7f;
 	Style->CloudShadowReach = 3000000.0f;
 	Sky.Style = Style;
 	Sky.RefreshOverrides();
@@ -758,6 +763,19 @@ bool FDreamSkyCloudLookParametersTest::RunTest(const FString& Parameters)
 	TestNearlyEqual(TEXT("painted: the style's extinction"), P.PaintExtinction, 0.45f, 1e-6f);
 	TestNearlyEqual(TEXT("its edge softness"), P.EdgeSoftness, 0.1f, 1e-6f);
 	TestNearlyEqual(TEXT("its silver lining"), P.SilverLining, 2.0f, 1e-6f);
+	TestNearlyEqual(TEXT("its deck top's relief"), P.PaintDeckTopRelief, 0.4f, 1e-6f);
+	{
+		// (Packed where the march reads it: the painted look's last vector's w.)
+		TArray<FVector4f> Packed;
+		Packed.SetNumZeroed(FDreamSkyCloudViewExtension::NumLookParameters);
+		FDreamSkyCloudViewExtension::PackLookParameters(P, Packed.GetData());
+		TestNearlyEqual(TEXT("packed for the march"), Packed[156].W, 0.4f, 1e-6f);
+		// The realistic look's multiple scattering: its model and its settings, after the colour scales.
+		TestTrue(TEXT("the style's multiple scattering"), P.MultipleScattering == EDreamSkyMultipleScattering::DualExponential);
+		TestNearlyEqual(TEXT("its model packed"), Packed[164].W, 1.0f, 1e-6f);
+		TestNearlyEqual(TEXT("its long tail packed"), Packed[163].Z, 0.9f, 1e-6f);
+		TestNearlyEqual(TEXT("its boundary wrap packed"), Packed[165].Z, 0.7f, 1e-6f);
+	}
 	TestNearlyEqual(TEXT("the style's shading reach"), P.ShadowReach, 3000000.0f, 1.0f);
 	TestNearlyEqual(TEXT("the sun's scattering, the sky's own"), P.SunScattering, Sky.CloudSunScattering, 1e-5f);
 	TestNearlyEqual(TEXT("how far a shadow looks, the sky's own"), P.ShadowTracingDistance, Sky.CloudShadowTracingDistance, 1e-5f);
