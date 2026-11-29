@@ -1124,6 +1124,30 @@ namespace DreamWorld::ShowcaseSetup
 		Storm->SetActorLabel(TEXT("DriftingStorm"));
 	}
 
+	/**
+	 * A shower passing out over the sea in the late afternoon: 6 km off the shore at four (the set stays dry), it drifts away
+	 * east-north-east, gone by six -- the way the evening sun's rainbow stands, its rain curtain under it.
+	 */
+	void AddPassingShower(UWorld& World)
+	{
+		const double Toward = FMath::DegreesToRadians(70.0);
+		const FVector2D Away(FMath::Cos(Toward), FMath::Sin(Toward));
+		const FVector2D Start = FVector2D(3300.0, 82000.0) + Away * 600000.0;
+		ADreamWeatherZone* Shower = World.SpawnActor<ADreamWeatherZone>(FVector(Start.X, Start.Y, 0.0), FRotator::ZeroRotator);
+		Shower->Zone->Preset = Preset(TEXT("WP_Rain"));
+		Shower->Zone->Shape = EDreamWeatherZoneShape::Circle;
+		Shower->Zone->Extent = FVector2D(250000.0, 250000.0);
+		Shower->Zone->BlendDistance = 300000.0f;
+		Shower->Zone->Motion.bEnabled = true;
+		Shower->Zone->Motion.Velocity = Away * 10.0;
+		Shower->Zone->Motion.LifetimeHours = 2.0f;
+		Shower->Zone->Motion.FadeInHours = 0.25f;
+		Shower->Zone->Motion.FadeOutHours = 0.5f;
+		Shower->Zone->Motion.bDestroyWhenDone = false;
+		Shower->Zone->Motion.StartSeconds = DreamWorld::Celestial::FromDateTime(Day + FTimespan(16, 0, 0));
+		Shower->SetActorLabel(TEXT("PassingShower"));
+	}
+
 	/** The weather of the showcase's day, a cycle of 24 hours from midnight. */
 	UDreamWeatherSelector* MakeSchedule(UObject* Outer)
 	{
@@ -1410,6 +1434,7 @@ namespace DreamWorld::ShowcaseSetup
 		}
 		AddTornadoSpawner(*World, Sky->Clock.Seed);
 		AddStorm(*World);
+		AddPassingShower(*World);
 
 		// The wind, with level heights baked over the set: roofs keep the rain off, puddles follow the dips. The bake
 		// traces the set's collision, which a world built a moment ago may not have yet: build it now.
