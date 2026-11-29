@@ -203,8 +203,8 @@ whatever the style and the weather say (-1 = the style's, as hot as it is).
 In the same pass, the rain beyond shows a rainbow round the point straight away from the main light: the
 first bow violet inside at 40.6 degrees to red outside at 42.3, a glow inside it, the second bow at 50.4 to 53.5 with
 its colours turned about -- much the fainter and broader (`SecondBow`, 0.22 of the first) -- and Alexander's dark band
-between the two (`AlexanderBand`, the sky there 0.3 darker). It stands where there is rain to show it: in the air at the
-view -- as it falls, and for `LingerSeconds` (90) after -- and, with `bFollowRain` (on), wherever the weather map has rain
+between the two (`AlexanderBand`, the sky there up to 0.2 darker -- as far as the bows stand out against it, so a
+faint bow leaves no dark patch). It stands where there is rain to show it: in the air at the view -- as it falls, and for `LingerSeconds` (90) after -- and, with `bFollowRain` (on), wherever the weather map has rain
 the way the bow stands (looked for from 1.5 to 30 km along each of its directions), so a shower drifting off draws its
 bow over itself and its rain curtain, only that part of the arc, while a clear horizon shows none. The light has to be
 lower than 42 degrees and not behind the clouds at the view (a full overcast hides it); each distance is read a few
@@ -215,7 +215,7 @@ default; `Intensity` sets how bright, `Width` how far its colours spread, `Patch
 `OpticsSaturation` how much colour it keeps (*How much colour the optics keep*). How strongly the rain at the view shows
 it is `UDreamSkySubsystem::GetRainbow` (`GetRainbowLight`, the light's share); `DreamSky.Rainbow <intensity>` draws it
 whatever the style says (-1 = the style's), still only where there is rain. The showcase's `PassingShower` drifts out
-over the sea in the late afternoon of its day (6 km off the shore at four, gone by six): the look walkthrough's
+over the sea in the late afternoon of its day (4 km off the shore at four, drifting east along the line the evening bow stands on, gone by six): the look walkthrough's
 `LOOK_AfterRain` stands its bow over it.
 
 ## Fogbow

@@ -1,4 +1,4 @@
-ShowFlag.EyeAdaptation 0
+ShowFlag.EyeAdaptation 1
 shot SHOW_Dusk_00
 wait 90
 shot SHOW_Dusk_01

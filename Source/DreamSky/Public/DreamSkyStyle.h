@@ -838,7 +838,7 @@ struct DREAMSKY_API FDreamSkyRainbow
 
 	/** How much darker the sky between the two bows is (Alexander's band), 0 none .. 1 black. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rainbow", meta = (ClampMin = "0", ClampMax = "1"))
-	float AlexanderBand = 0.3f;
+	float AlexanderBand = 0.2f;
 
 	/**
 	 * Whether it stands only where there is rain to show it: looking away from the light, the weather map's rain that way
@@ -1636,7 +1636,7 @@ public:
 
 	/** The exposure (EV100) at which a flash shows at its plain brightness. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lightning", meta = (UIMin = "-2", UIMax = "6"))
-	float LightningReferenceEV = 1.0f;
+	float LightningReferenceEV = -0.7f;
 
 	// ---- Sky dome ------------------------------------------------------------------------------
 
@@ -2193,7 +2193,7 @@ public:
 	 * meant to look heavy, not adapted to a pale grey. Its lightning shows the brighter for it.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Weather", meta = (ClampMin = "0", UIMax = "4"))
-	float StormExposureDrop = 0.75f;
+	float StormExposureDrop = 2.0f;
 
 	/** Fog density multiplier at full weather fog (it grows with the square of the weather's fog). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Weather", meta = (ClampMin = "1", UIMax = "200"))

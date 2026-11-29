@@ -1,6 +1,6 @@
 # The sky's optics, each at an hour and in a weather that shows it, from the shot camera (Invoke-ShowcaseTour.ps1
 # -Parts optics). Each one twice, drawn and not (its console switch), to tell it from the scene.
-ShowFlag.EyeAdaptation 0
+ShowFlag.EyeAdaptation 1
 DreamWorld.Pause 1
 # The fogbow: a fog bank in the late afternoon sun, looking away from it (the north-east).
 DreamWeather.Set WP_Fog 0
@@ -57,7 +57,7 @@ shot SHOW_Optics_GloryClouds_Off
 DreamSky.Glory -1
 DreamSky.CloudRender.Look -1
 r.ExposureOffset 0
-ShowFlag.EyeAdaptation 0
+ShowFlag.EyeAdaptation 1
 home
 # The sun pillar: the sun just over the hills at sunrise, a sheet of high ice cloud over it (the showcase's halo
 # modifier). (The first aim after a jump of the clock can miss: aimed twice.)
