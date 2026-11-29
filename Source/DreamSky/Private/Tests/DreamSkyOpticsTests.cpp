@@ -20,16 +20,27 @@ namespace DreamSky::OpticsTests
 {
 	constexpr EAutomationTestFlags Flags = EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter;
 
-	/** A world with a sky, its clock at Date and Latitude (realistic), stopped. */
+	/**
+	 * A world with a sky, its clock at Date and Latitude (realistic), stopped. The rarer optics each show whenever the air
+	 * allows them (not drawn for the day: what they need of the air is what these test).
+	 */
 	struct FOpticsWorld
 	{
 		UWorld* World = nullptr;
 		UDreamWorldSubsystem* Clock = nullptr;
 		UDreamSkySubsystem* SkySubsystem = nullptr;
 		ADreamSky* Sky = nullptr;
+		IConsoleVariable* Days = nullptr;
+		FString DaysWas;
 
 		FOpticsWorld(const FDateTime& Date, double Latitude, double Longitude, float UtcOffset, float RunningDayMinutes = 0.0f)
 		{
+			Days = IConsoleManager::Get().FindConsoleVariable(TEXT("DreamSky.OpticsDays"));
+			if (Days)
+			{
+				DaysWas = Days->GetString();
+				Days->Set(0, ECVF_SetByCode);
+			}
 			World = UWorld::CreateWorld(EWorldType::Game, false);
 			if (!World)
 			{
@@ -56,6 +67,10 @@ namespace DreamSky::OpticsTests
 			if (World)
 			{
 				World->DestroyWorld(false);
+			}
+			if (Days)
+			{
+				Days->Set(*DaysWas, ECVF_SetByCode);
 			}
 		}
 		bool IsValid() const { return World && Clock && SkySubsystem && Sky; }
@@ -422,6 +437,8 @@ bool FDreamSkyMirageTest::RunTest(const FString& Parameters)
 		}
 		TestTrue(FString::Printf(TEXT("a hot clear noon shows it (%.3f)"), Hot), Hot > 0.9f);
 		TestEqual(TEXT("a mild day does not"), Air(W, 18.0f, 0.0f, 0.0f, 0.0f), 0.0f);
+		const float Warm = Air(W, 28.0f, 0.0f, 0.0f, 0.0f);
+		TestTrue(FString::Printf(TEXT("a warm sunny day already shows it, the sun heating the ground (%.3f)"), Warm), Warm > 0.5f);
 		TestTrue(TEXT("nor an overcast"), Air(W, 38.0f, 1.0f, 0.0f, 0.0f) < 0.01f);
 		TestTrue(TEXT("nor the rain"), Air(W, 38.0f, 0.3f, 1.0f, 0.0f) < 0.01f);
 		const float Windy = Air(W, 38.0f, 0.0f, 0.0f, 1.0f);
@@ -499,7 +516,7 @@ bool FDreamSkyIridescenceTest::RunTest(const FString& Parameters)
 	using namespace DreamSky::OpticsTests;
 
 	const FDreamSkyIridescence Rules;
-	TestTrue(TEXT("the air's own: on by default"), Rules.bEnabled && Rules.Intensity > 0.0f);
+	TestTrue(TEXT("off by default (seldom seen, faint in the glare): a project turns it on"), !Rules.bEnabled && Rules.Intensity > 0.0f);
 	TestTrue(TEXT("near the sun only"), Rules.Radius > 2.0f && Rules.Radius < 20.0f);
 	{
 		FOpticsWorld W(FDateTime(2026, 7, 20, 10, 0, 0), 35.68, 139.69, 9.0f);
@@ -507,6 +524,11 @@ bool FDreamSkyIridescenceTest::RunTest(const FString& Parameters)
 		{
 			return false;
 		}
+		// (Turned on, as a project would.)
+		UDreamSkyStyle* Live = W.Sky->GetEffectiveStyle();
+		const bool bWas = Live->Iridescence.bEnabled;
+		ON_SCOPE_EXIT { Live->Iridescence.bEnabled = bWas; };
+		Live->Iridescence.bEnabled = true;
 		W.Clock->Tick(0.016f);
 		const FLinearColor Day = W.Parameter(DreamSky::Names::MPC_Iridescence);
 		TestNearlyEqual(TEXT("the sun up: the clouds are told how strongly"), Day.R, W.Sky->GetEffectiveStyle()->Iridescence.Intensity, 1e-4f);
@@ -533,8 +555,10 @@ bool FDreamSkyAnticrepuscularTest::RunTest(const FString& Parameters)
 
 	// The haze's light sent back: the shafts opposite the sun several times as bright as forward scattering alone gives,
 	// those toward the sun as they were.
-	const FDreamSkyLightShafts Shafts;
-	TestTrue(TEXT("on by default"), Shafts.Backscatter > 0.0f);
+	// (Off by default -- faint, seldom seen -- and here at the strength a project would give it.)
+	TestEqual(TEXT("off by default: a project turns it on"), FDreamSkyLightShafts().Backscatter, 0.0f);
+	FDreamSkyLightShafts Shafts;
+	Shafts.Backscatter = 0.3f;
 	const float ForwardOnly = FDreamSkyLightShafts::ShaftPhase(-1.0f, Shafts.Anisotropy);
 	TestTrue(FString::Printf(TEXT("opposite the sun several times brighter (%.3f against %.3f)"), Shafts.Phase(-1.0f), ForwardOnly), Shafts.Phase(-1.0f) > 3.0f * ForwardOnly);
 	const float TowardSun = FDreamSkyLightShafts::ShaftPhase(1.0f, Shafts.Anisotropy);

@@ -21,9 +21,11 @@ gets. They cost some 0.04 ms at 1080p, nothing under a clear sky or with the sun
 The shafts that pass overhead meet again in the sky opposite the sun -- the anticrepuscular rays, closing on the
 point straight away from it as the shafts toward the sun open from the sun. The march is the same either way (the
 perspective draws them together); what shows them is the haze's light sent back: on top of the forward scattering
-(`Anisotropy`) the style's `LightShafts.Backscatter` (0.3) adds a lobe sent back away from the sun, `BackAnisotropy`
-(0.5) how tightly, so the shafts opposite the sun come out some seven times as bright as forward scattering alone gives
-and those toward it as they were (`FDreamSkyLightShafts::Phase`). 0 leaves them as faint as before.
+(`Anisotropy`) the style's `LightShafts.Backscatter` adds a lobe sent back away from the sun, `BackAnisotropy`
+(0.5) how tightly: at 0.3 the shafts opposite the sun come out some seven times as bright as forward scattering alone
+gives and those toward it as they were (`FDreamSkyLightShafts::Phase`). It is 0 by default -- off: even so they showed
+too faintly to read in the showcase's best evening view (broken cloud in the west, the shafts overhead), and in life
+they are a rare sight; a project that wants them sets it (it costs nothing more, the march is the same).
 
 ## Lens flare
 
@@ -103,7 +105,9 @@ dust of a clear night far below freezing, as the sun pillar's ice is told (`SunP
 column of its own light straight up, and a shorter one down: the flat crystals drifting level in the air reflect it.
 Street lamps, lit windows and headlights take them, nothing placed by hand: they are drawn from the picture's bright
 points as the lens glare gathers them (over its `Threshold`) in the same pass, whether or not the lens glare itself is
-on, `Length` (0.18 of the view's height) up and `DownShare` (0.35) of that down, in the light's own colour times `Tint`.
+on, `Length` (0.18 of the view's height) up and `DownShare` (0.35) of that down, spread `Width` (0.01 of the view's
+height) either side of the light -- the plates' tilts draw a pillar wider than the lamp -- in the light's own colour times
+`Tint`.
 It is the air's own light, so the style's `LightPillars` is on by default; it shows only in the ice, as strongly as
 there is of it (`Intensity` in the thickest), and only in the dark: from the sun's setting (`DarkFrom`, 0 degrees) to
 full once it is `DarkBelow` (-6) -- by day the sky outshines a lamp's pillar. The showcase's street lamps along the
@@ -185,22 +189,34 @@ The same pass draws the road mirage: over hot ground seen at a grazing angle, fa
 sky's light back up, so the ground there shows what stands over the horizon -- upside down, its lower edge ragged and
 the whole of it wavering, like a sheet of water on the road. It is the picture mirrored about the horizon (what the
 mirror would show off the screen is left out), within the style's `HeatHaze.MirageDegrees` (0.6) under the horizon,
-from `MirageNearDistance` (80 m) to fully at `MirageFullDistance` (300 m), as much as `Mirage` (0.8) says. It follows
-the same heat, sun, clear and dry air as the shimmer but not the wind, which stirs the air without cooling the ground
-(`UDreamSkySubsystem::GetMirage`); it wavers as fast as the shimmer (`Speed`). `DreamSky.Mirage <strength>` draws it
+from `MirageNearDistance` (80 m) to fully at `MirageFullDistance` (300 m), as much as `Mirage` (0.8) says. It is the
+ground the sun heats that makes it -- dark asphalt runs far hotter than the air -- so it has its own, lower, temperatures:
+from `MirageStartsAbove` (22 C) to whole by `MirageFullAbove` (31 C), a warm sunny day rather than a heat wave. It
+follows the same sun, clear and dry air as the shimmer but not the wind, which stirs the air without cooling the ground
+(`UDreamSkySubsystem::GetMirage`); it wavers as fast as the shimmer (`Speed`). As in life it is a thin band at a normal
+lens -- some ten pixels under the horizon at 90 degrees and 1080p -- and a long lens's sight: the look walkthrough shows
+it through a 12 degree one (`LOOK_SummerNoon_Mirage`). `DreamSky.Mirage <strength>` draws it
 whatever the style and the weather say (-1 = the style's, as hot as it is).
 
 ## Rainbow
 
 In the same pass, the rain beyond shows a rainbow round the point straight away from the main light: the
-first bow violet inside at 40.6 degrees to red outside at 42.3, a glow inside it, the fainter second bow (`SecondBow`,
-0.43) at 50.4 to 53.5 with its colours turned about, and the darker sky between the two. It shows while there is rain
-in the air -- as it falls, and for `LingerSeconds` (90) after -- with the light lower than 42 degrees and not behind
-the clouds (a full overcast hides it), in the rain from `NearDistance` (20 m) to fully at `FullDistance` (250 m): so
-mostly as a shower clears in the low sun of the morning or the evening, and as a faint moonbow by a bright moon. It
-is the air's own light, so the style's `Rainbow` is on by default; `Intensity` sets how bright, `Width` how far its
-colours spread, `Patchiness` how broken it is. How strongly it shows is `UDreamSkySubsystem::GetRainbow`;
-`DreamSky.Rainbow <intensity>` draws it whatever the style says (-1 = the style's).
+first bow violet inside at 40.6 degrees to red outside at 42.3, a glow inside it, the second bow at 50.4 to 53.5 with
+its colours turned about -- much the fainter and broader (`SecondBow`, 0.22 of the first) -- and Alexander's dark band
+between the two (`AlexanderBand`, the sky there 0.3 darker). It stands where there is rain to show it: in the air at the
+view -- as it falls, and for `LingerSeconds` (90) after -- and, with `bFollowRain` (on), wherever the weather map has rain
+the way the bow stands (looked for from 1.5 to 30 km along each of its directions), so a shower drifting off draws its
+bow over itself and its rain curtain, only that part of the arc, while a clear horizon shows none. The light has to be
+lower than 42 degrees and not behind the clouds at the view (a full overcast hides it); each distance is read a few
+degrees either side too, so a shower's edge thins the bow out rather than cutting it; the rain shows it from
+`NearDistance` (20 m) to fully at `FullDistance` (250 m): so mostly as a shower clears in the low sun of the morning or
+the evening, and as a faint moonbow by a bright moon. It is the air's own light, so the style's `Rainbow` is on by
+default; `Intensity` sets how bright, `Width` how far its colours spread, `Patchiness` how broken it is, and the style's
+`OpticsSaturation` how much colour it keeps (*How much colour the optics keep*). How strongly the rain at the view shows
+it is `UDreamSkySubsystem::GetRainbow` (`GetRainbowLight`, the light's share); `DreamSky.Rainbow <intensity>` draws it
+whatever the style says (-1 = the style's), still only where there is rain. The showcase's `PassingShower` drifts out
+over the sea in the late afternoon of its day (6 km off the shore at four, gone by six): the look walkthrough's
+`LOOK_AfterRain` stands its bow over it.
 
 ## Fogbow
 
@@ -279,7 +295,7 @@ modifier's *High Cloud Cover* brings a sheet over (the showcase's clear morning 
 overcast hides them.
 
 In the same sheet the dome draws the 46 degree halo, round the light outside the 22 degree one -- fainter and
-broader, red on its inner edge, its colours parted more by the crystals' 90 degree prisms (`Halo46`, 0.12; its fade
+broader, red on its inner edge, its colours parted more by the crystals' 90 degree prisms (`Halo46`, 0.07; its fade
 `Halo46Width`, 3 degrees) -- and the circumzenithal arc, the brightest of the halos: a short, vivid band round the
 zenith over a light under some 32 degrees, red toward the light, each colour as high as the plate crystals send it (in
 through the top face, out through a side: sin E = sqrt(n^2 - cos^2 h), some 68 degrees up over a light 22 up), at its
@@ -328,14 +344,39 @@ as for the disks; a view far above the sea sees its horizon lower than that.
 ## Iridescent clouds
 
 Thin cloud near the sun -- its edges and veils, where the droplets are small and alike -- shines in soft
-pastel bands of pink and green, the droplets' diffraction. Every cloud the sky draws shows it: the sky cloud
+pastel bands of pink and green, the droplets' diffraction. It is off by default (`Iridescence.bEnabled`): it needs
+thin cloud within some ten degrees of the sun, which a sky seldom draws, and then shows faintly in the sun's glare --
+the showcase gave no view where it read; a project that wants it turns it on, and a day brings it or not
+(*The rarer optics by the day*). Every cloud the sky draws shows it: the sky cloud
 renderer's (on its composite), the high cloud and the flat clouds (on the dome), the same under every look. The
 colour goes round the cloud's own brightness, so the cloud keeps its tone; it is strongest where the cloud is half
-transparent and gone where it is solid or clear. The style's `Iridescence` sets how strongly (`Intensity`, 0.8, of the
+transparent and gone where it is solid or clear. The style's `Iridescence` sets how strongly (`Intensity`, 1.6, of the
 cloud's light), how far from the sun (`Radius`, 10 degrees) and how many bands a degree (`Bands`, 0.35), the bands
 broken where the droplets' size changes from patch to patch; it shows while the sun is up, not in the sky light.
 `DreamSky.Iridescence <intensity>` draws it whatever the style says (-1 = the style's). It costs the cloud composite and
 the dome a few operations near the sun, nothing they read.
+
+## The rarer optics by the day
+
+The halos, the arcs, the sun pillar, iridescent clouds and the glory do not all come whenever the air would allow them:
+a day brings each or not, by its own chance, and as strongly as it draws -- the world's seed and the date decide, so the
+same seed and day give the same sky. The style's `OpticsDays` holds the chances (`Halo22` 0.8, `SunDogs` 0.5, `Halo46`
+0.15, `CircumzenithalArc` 0.25, `Corona` 0.7, `SunPillar` 0.5, `Iridescence` 0.3, `Glory` 0.7) and `Weakest` (0.4), the
+least of its strength one shows with on a day that brings it. The air still rules: a day that brings the sun dogs shows
+none without its sheet of ice cloud. `UDreamSkySubsystem::GetOpticsToday` tells what the day brings; the conditions
+alone are still `GetSunPillar`, `GetGlory` and the halos' cover. `DreamSky.OpticsDays 0` shows each in full whenever the
+air allows it (1 = drawn for the day, -1 = the style's), as the tests and a look at one of them want; `bEnabled` off does
+the same for good.
+
+## How much colour the optics keep
+
+The style's `OpticsSaturation` (0.65) sets how much of their colour the sky's optics are drawn with -- the rainbow and
+the fogbow, the glory, the halos and their arcs, the moon's corona, iridescent clouds, the lens flare's fringes: 1 as
+their physics part the colours, lower toward each one's own grey, its light kept. Spectral colours drawn at full
+strength sit over a picture rather than in it, the more so in a toon or painted look; the real ones are paler too, the
+sun's disc and the sky's light mixing into them. The halos and the iridescence read it on the dome and the clouds
+(`DDW_Iridescence.y`, the share of colour they give up), the rainbow and the glory in the screen pass, the flare as its
+`Dispersion` times it.
 
 ## Painted sky (reserved)
 

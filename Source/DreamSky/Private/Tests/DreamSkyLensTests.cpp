@@ -219,7 +219,8 @@ bool FDreamSkyLensLeakShadeTest::RunTest(const FString& Parameters)
 	DreamSky::LensFlare::MakeSettings(Open, *Style, *W.SkySubsystem, *W.Clock);
 	TestTrue(TEXT("the leak is drawn"), Open.bEnabled && Open.Leak.X > 0.0f);
 	const FDreamSkyLensFlare& Flare = Style->LensFlare;
-	TestTrue(TEXT("the flare's ghosts, halo and dispersion come from the style"), Open.Look.Equals(FVector4f(Flare.Ghosts, Flare.Halo, Flare.HaloRadius, Flare.Dispersion), 1e-5f));
+	TestTrue(TEXT("the flare's ghosts, halo and dispersion come from the style (its colour as saturated as the sky's optics)"),
+		Open.Look.Equals(FVector4f(Flare.Ghosts, Flare.Halo, Flare.HaloRadius, Flare.Dispersion * Style->OpticsSaturation), 1e-5f));
 	const float OpenSun = Open.LeakSun.X + Open.LeakSun.Y + Open.LeakSun.Z;
 	TestTrue(FString::Printf(TEXT("as bright as the dome draws the sun (%.3f)"), OpenSun), OpenSun > 0.0f);
 
@@ -616,6 +617,50 @@ bool FDreamSkyLensLeakFringeTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("no fringe with the sun ahead"), Look(0.0f, 0.0f).Veil, 0.0f);
 	TestTrue(TEXT("some with the sun just past the edge"), Look(52.0f, 0.0f).Veil > 0.5f);
 	TestEqual(TEXT("none past the hood's field"), Look(45.0f + 36.0f, 0.0f).Veil, 0.0f);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyOpticsDaysTest, "DreamSky.OpticsDays", DreamSky::LensTests::Flags)
+bool FDreamSkyOpticsDaysTest::RunTest(const FString& Parameters)
+{
+	using EWhich = FDreamSkyOpticsDays::EWhich;
+	const FDreamSkyOpticsDays Days;
+	// The same seed and day, the same sky; over a long while each shows about as often as its chance says, as strongly as
+	// Weakest..1, and not all of them on the same days.
+	TestEqual(TEXT("the same seed and day draw the same"), Days.Draw(7, 20000, EWhich::SunDogs), Days.Draw(7, 20000, EWhich::SunDogs));
+	int32 Shown[int32(EWhich::Num)] = {};
+	int32 AllAtOnce = 0, SeedsDiffer = 0;
+	float Weakest = 1.0f, Strongest = 0.0f;
+	const int32 Span = 4000;
+	for (int32 Day = 0; Day < Span; ++Day)
+	{
+		bool bAll = true;
+		for (int32 Which = 0; Which < int32(EWhich::Num); ++Which)
+		{
+			const float Strength = Days.Draw(7, 20000 + Day, EWhich(Which));
+			bAll &= Strength > 0.0f;
+			if (Strength > 0.0f)
+			{
+				++Shown[Which];
+				Weakest = FMath::Min(Weakest, Strength);
+				Strongest = FMath::Max(Strongest, Strength);
+			}
+		}
+		AllAtOnce += bAll ? 1 : 0;
+		SeedsDiffer += (Days.Draw(7, 20000 + Day, EWhich::Halo22) > 0.0f) != (Days.Draw(8, 20000 + Day, EWhich::Halo22) > 0.0f) ? 1 : 0;
+	}
+	for (int32 Which = 0; Which < int32(EWhich::Num); ++Which)
+	{
+		const float Share = float(Shown[Which]) / Span;
+		TestTrue(FString::Printf(TEXT("optic %d shows on %.3f of the days, its chance %.2f"), Which, Share, Days.ChanceOf(EWhich(Which))),
+			FMath::Abs(Share - Days.ChanceOf(EWhich(Which))) < 0.04f);
+	}
+	TestTrue(FString::Printf(TEXT("as strongly as Weakest..1 (%.3f..%.3f)"), Weakest, Strongest), Weakest >= Days.Weakest - 1e-4f && Strongest <= 1.0f && Strongest > 0.9f);
+	TestTrue(FString::Printf(TEXT("the whole set together only rarely (%d of %d days)"), AllAtOnce, Span), AllAtOnce < Span / 50);
+	TestTrue(FString::Printf(TEXT("another seed, other days (%d differ)"), SeedsDiffer), SeedsDiffer > Span / 10);
+	FDreamSkyOpticsDays Off;
+	Off.bEnabled = false;
+	TestEqual(TEXT("the draw off: each in full"), Off.Draw(7, 20000, EWhich::Halo46), 1.0f);
 	return true;
 }
 

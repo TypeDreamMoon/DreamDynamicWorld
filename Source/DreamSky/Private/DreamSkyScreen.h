@@ -38,6 +38,12 @@ namespace DreamSky::Screen
 		FVector4f RainbowLight = FVector4f(1.0f, 1.0f, 1.0f, 0.0f);
 		/** x/y the distance (cm) the rain that shows it starts / shows fully, z/w the fog's. */
 		FVector4f RainbowRange = FVector4f(2000.0f, 25000.0f, 500.0f, 6000.0f);
+		/** The rain it stands in: x in the air at the view (or fog), y 1 to ask the weather map the way it stands too, z the rain off the map. */
+		FVector4f RainbowRain = FVector4f(1.0f, 0.0f, 0.0f, 0.0f);
+		/** The weather map's placing (DDW_WeatherMap: xy offset (cm), z 1 / its size (cm), w 1 in use). */
+		FVector4f RainMap = FVector4f(0.0f, 0.0f, 0.0f, 0.0f);
+		/** x how much colour the bows and the glory keep (the style's OpticsSaturation), y how much darker the sky between the bows. */
+		FVector4f OpticsTone = FVector4f(1.0f, 0.15f, 0.0f, 0.0f);
 		/** The fogbow: x how fine the drops are (0 rain .. 1 fog), y where it is brightest (degrees), z how much wider than the rainbow, w how white. */
 		FVector4f Fogbow = FVector4f(0.0f, 39.0f, 4.0f, 0.85f);
 		/** The glory: x its strength on fog, y on the clouds below, z the first red ring's radius (degrees), w how far out its rings reach (radii). */
@@ -61,5 +67,5 @@ namespace DreamSky::Screen
 
 	/** Draws the rainbow, the glory, the hot air's shimmer, the drops and the frost over the finished picture (DreamSkyScreen.usf) into the pass's output. */
 	FScreenPassTexture AddPasses(FRDGBuilder& GraphBuilder, const FSceneView& View, const FPostProcessMaterialInputs& Inputs, const FSettings& Settings,
-		const FCloudsBelow& Clouds = FCloudsBelow());
+		const FCloudsBelow& Clouds = FCloudsBelow(), FRDGTextureRef RainMap = nullptr);
 }

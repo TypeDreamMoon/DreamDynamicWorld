@@ -793,9 +793,12 @@ bool FDreamSkyHalosTest::RunTest(const FString& Parameters)
 	UDreamSkyStyle* Live = W.Sky->GetEffectiveStyle();
 	TestTrue(TEXT("the default sky: nothing"), W.Parameter(MPC_Halo).Equals(FLinearColor::Transparent, 1e-6f));
 	// (The live style is the shared default: put its high cloud back for the tests after this one.)
+	// (Each in full whenever the air allows it, not drawn for the day: what they need of the air is what this tests.)
 	const float HighCoverWas = Live->CloudHighCover;
 	const bool bHalosWere = Live->Halos.bEnabled;
-	ON_SCOPE_EXIT { Live->CloudHighCover = HighCoverWas; Live->Halos.bEnabled = bHalosWere; };
+	const bool bDaysWere = Live->OpticsDays.bEnabled;
+	ON_SCOPE_EXIT { Live->CloudHighCover = HighCoverWas; Live->Halos.bEnabled = bHalosWere; Live->OpticsDays.bEnabled = bDaysWere; };
+	Live->OpticsDays.bEnabled = false;
 	Live->CloudHighCover = 0.9f;
 	W.Clock->Tick(0.016f);
 	const FLinearColor H = W.Parameter(MPC_Halo);

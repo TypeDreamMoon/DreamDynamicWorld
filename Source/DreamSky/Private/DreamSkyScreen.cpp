@@ -29,6 +29,12 @@ class FDreamSkyScreenPS : public FGlobalShader
 		SHADER_PARAMETER(FVector4f, RainbowAxis)
 		SHADER_PARAMETER(FVector4f, RainbowLight)
 		SHADER_PARAMETER(FVector4f, RainbowRange)
+		SHADER_PARAMETER(FVector4f, RainbowRain)
+		SHADER_PARAMETER(FVector4f, RainMap)
+		SHADER_PARAMETER(FVector4f, OpticsTone)
+		SHADER_PARAMETER(FVector2f, ViewPlace)
+		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, WeatherMap)
+		SHADER_PARAMETER_SAMPLER(SamplerState, WeatherMapSampler)
 		SHADER_PARAMETER(FVector4f, Fogbow)
 		SHADER_PARAMETER(FVector4f, Glory)
 		SHADER_PARAMETER(FVector4f, GloryAxis)
@@ -59,7 +65,7 @@ class FDreamSkyScreenPS : public FGlobalShader
 IMPLEMENT_GLOBAL_SHADER(FDreamSkyScreenPS, "/Plugin/DreamDynamicWorld/Private/DreamSkyScreen.usf", "ScreenPS", SF_Pixel);
 
 FScreenPassTexture DreamSky::Screen::AddPasses(FRDGBuilder& GraphBuilder, const FSceneView& View, const FPostProcessMaterialInputs& Inputs, const FSettings& Settings,
-	const FCloudsBelow& Clouds)
+	const FCloudsBelow& Clouds, FRDGTextureRef RainMap)
 {
 	FScreenPassTexture SceneColor = FScreenPassTexture::CopyFromSlice(GraphBuilder, Inputs.GetInput(EPostProcessMaterialInput::SceneColor));
 	if (!Settings.bEnabled || !SceneColor.IsValid())
@@ -85,6 +91,13 @@ FScreenPassTexture DreamSky::Screen::AddPasses(FRDGBuilder& GraphBuilder, const 
 	Params->RainbowAxis = Settings.RainbowAxis;
 	Params->RainbowLight = Settings.RainbowLight;
 	Params->RainbowRange = Settings.RainbowRange;
+	Params->RainbowRain = Settings.RainbowRain;
+	Params->RainbowRain.Y = RainMap ? Params->RainbowRain.Y : 0.0f;
+	Params->RainMap = Settings.RainMap;
+	Params->OpticsTone = Settings.OpticsTone;
+	Params->ViewPlace = FVector2f(float(View.ViewLocation.X), float(View.ViewLocation.Y));
+	Params->WeatherMap = RainMap ? RainMap : GSystemTextures.GetBlackDummy(GraphBuilder);
+	Params->WeatherMapSampler = TStaticSamplerState<SF_Bilinear, AM_Clamp, AM_Clamp, AM_Clamp>::GetRHI();
 	Params->Fogbow = Settings.Fogbow;
 	Params->Glory = Settings.Glory;
 	Params->GloryAxis = Settings.GloryAxis;

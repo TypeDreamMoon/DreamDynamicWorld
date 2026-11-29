@@ -1,7 +1,7 @@
 # The art walkthrough's six scenes (look-v1 A1), each from a fixed view in the toon, realistic and painted looks:
 # LOOK_<scene>_<Toon|Realistic|Painted> (Invoke-ShowcaseTour.ps1 -Parts look). The summer noon goes first, on dry
-# ground; each weather settles before its shots.
-ShowFlag.EyeAdaptation 0
+# ground; each weather settles before its shots. The exposure is the game's own (the sky's, as it would be played).
+ShowFlag.EyeAdaptation 1
 DreamWorld.Pause 1
 
 # 1. A summer noon: low on the summer road toward the sea, the hot air's mirage and shimmer over it, fair cumulus.
@@ -33,27 +33,35 @@ DreamSky.CloudRender.Look 2
 settle 8
 wait 45
 shot LOOK_SummerNoon_Painted
-# (And the road mirage and the shimmer as strong as they get, to compare: the showcase's July noon is some 28 C, the
-# bottom of their range.)
+# (And the road mirage as the showcase's July noon has it, some 27 C under a clear sun, through a 12 degree lens: at
+# a normal one it is a band some ten pixels high, as in life; then as strong as it gets, the shimmer too.)
 DreamSky.CloudRender.Look 1
+aim -0.3 90
+fov 12
+r.DepthOfFieldQuality 0
+settle 8
+wait 45
+shot LOOK_SummerNoon_Mirage
 DreamSky.Mirage 1
 DreamSky.HeatHaze 1
-settle 8
 wait 45
 shot LOOK_SummerNoon_MirageForced
 DreamSky.Mirage -1
 DreamSky.HeatHaze -1
+fov 0
+r.DepthOfFieldQuality 2
 DreamWorld.Date 2026-01-20
 
 # 2. The golden hour: broken cumulus lit from behind by the low western sun over the mountains, light shafts in the
-#    gaps, the natural lens flare.
+#    gaps, the natural lens flare. From some 12 m up, the sun low and to the side in the picture: the sky fills it, and
+#    the flare's ghosts fall up into the sky rather than on the dark ground.
 DreamWeather.Set WP_Cloudy 0
 DreamSky.LensFlare.Preset 1
 time 17.58
 settle 20
 wait 300
-move 1300 -2600 260
-aim sun 7 0
+move 1300 -2600 1200
+aim sun 10 14
 wait 3
 DreamSky.CloudRender.Look 0
 settle 8
@@ -69,14 +77,13 @@ wait 45
 shot LOOK_GoldenHour_Painted
 DreamSky.LensFlare.Preset -1
 
-# 3. After the rain: a shower clears in the late sun and a rainbow stands over the sea, seen from the shore some 4 m
-#    up, the beach still wet.
-DreamWeather.Set WP_Rain 0
+# 3. After the rain: the late sun out, a shower drifting off over the sea (the showcase's PassingShower), its rain
+#    curtain under the cloud and the rainbow standing over it -- only the way the rain is -- seen from the shore some
+#    4 m up.
+DreamWeather.Set WP_Clear 0
 time 16.8
 settle 20
-wait 240
-DreamWeather.Set WP_Clear 0
-wait 60
+wait 300
 move 3300 82000 300
 aim antisun 22 0
 wait 3
@@ -93,7 +100,8 @@ settle 8
 wait 45
 shot LOOK_AfterRain_Painted
 
-# 4. A winter morning: diamond dust over the frozen pond, the low sun behind the ice rack, its pillar and halo.
+# 4. A winter morning: diamond dust over the frozen pond, the low sun behind the ice rack, its pillar and halo. From
+#    some 6 m up beside the rack, the set's test pieces (figures, blocks, boards) mostly out of the picture.
 DreamWeather.Set WP_DiamondDust 0
 time 6.65
 DreamWorld.Pause 0
@@ -101,8 +109,8 @@ wait 60
 DreamWorld.Pause 1
 settle 20
 wait 240
-move 760 -1020 170
-aim sun -3 0
+move 600 -800 600
+aim sun -6 6
 wait 3
 DreamSky.CloudRender.Look 0
 settle 8

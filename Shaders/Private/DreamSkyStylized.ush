@@ -1559,8 +1559,10 @@ float DSky_BesselJ1(float X)
 // moving out as it climbs; the corona's rings (the moon's, in thin cloud) are the droplets' diffraction. Halo3 = the 46
 // degree halo's brightness, the circumzenithal arc's (each as far as they show), the 46's outer fade (degrees), how far
 // round (degrees of azimuth) the arc reaches: the 46 a broad faint ring, red inside; the arc a vivid band round the
-// zenith over a light under 32 degrees, red toward the light.
-float3 DSky_Halos(float3 V, float3 LightDir, float3 Moon, float3 Lit, float4 Halo, float4 Halo2, float4 Halo3, float Veil, float Closing)
+// zenith over a light under 32 degrees, red toward the light. Fade: how much of their colour they give up (toward their
+// own grey, the light kept: the style's OpticsSaturation).
+float3 DSky_Halos(float3 V, float3 LightDir, float3 Moon, float3 Lit, float4 Halo, float4 Halo2, float4 Halo3, float Veil, float Closing,
+	float Fade)
 {
 	float Shows = (1.0 - Closing) * smoothstep(-0.03, 0.02, LightDir.z);
 	if (Shows <= 0.0 || dot(Halo.xyz, float3(1, 1, 1)) + Halo3.x + Halo3.y <= 0.0)
@@ -1629,6 +1631,7 @@ float3 DSky_Halos(float3 V, float3 LightDir, float3 Moon, float3 Lit, float4 Hal
 		// out by the third ring.)
 		Light += Halo.z * pow(Amplitude, 0.7) * exp(-Angle / (1.5 * FirstRing)) * lerp(0.5, 1.0, Veil);
 	}
+	Light = lerp(Light, dot(Light, float3(0.2126, 0.7152, 0.0722)), saturate(Fade));
 	return Light * Lit * Shows;
 }
 
@@ -1658,9 +1661,9 @@ float3 DSky_SunPillar(float3 V, float3 LightDir, float3 Lit, float4 Pillar, floa
 }
 
 // Iridescent cloud: thin cloud near the sun -- its edges and veils (Cover, how much of the view it hides here, between
-// none and whole) -- shines in soft pastel bands, the droplets' diffraction. Iris = (how strongly, -, how far from the
-// sun, degrees; bands a degree). Light: the cloud's own light here (premultiplied). Returns what to add to it: colour
-// round the cloud's own brightness (it sums to none), so the cloud keeps its tone.
+// none and whole) -- shines in soft pastel bands, the droplets' diffraction. Iris = (how strongly, how much of its colour
+// it gives up, how far from the sun, degrees; bands a degree). Light: the cloud's own light here (premultiplied). Returns what to add to it: colour round the cloud's own brightness (it sums to none), so the cloud
+// keeps its tone.
 float3 DSky_Iridescence(float3 V, float3 Sun, float3 Light, float Cover, float4 Iris)
 {
 	if (Iris.x <= 0.0 || Cover <= 0.0)
@@ -1679,7 +1682,7 @@ float3 DSky_Iridescence(float3 V, float3 Sun, float3 Light, float Cover, float4 
 	float Phase = Angle * Iris.w + 1.5 * DSky_ValueNoise(P) + 0.6 * DSky_ValueNoise(P * 3.1 + 7.0);
 	float3 C = 0.5 + 0.5 * cos(6.2831853 * (Phase + float3(0.0, 0.33, 0.67)));
 	float3 Chroma = C - dot(C, float3(1.0, 1.0, 1.0) / 3.0);
-	return dot(Light, float3(0.2126, 0.7152, 0.0722)) * Chroma * Iris.x * Near * Edge;
+	return dot(Light, float3(0.2126, 0.7152, 0.0722)) * Chroma * Iris.x * Near * Edge * (1.0 - saturate(Iris.y));
 }
 
 // Meteors and satellites (real-time Seconds). M: sporadic and shower meteors an hour, the head's brightness, satellites
@@ -2157,7 +2160,7 @@ float3 DSky_Shade(float3 V, float4 SunDir, float4 MoonDir, float4 Time, float4 Z
 		float Closing = smoothstep(0.7, 0.95, Cloud0.x);
 		float Veil = saturate(High.a / 0.2);
 		Sky = lerp(Sky, CloudLit.rgb * 0.85, Halo4.w * (1.0 - Closing) * smoothstep(0.0, 0.12, V.z));
-		Sky += DSky_Halos(V, LightDir, Moon, CloudLit.rgb, Halo4, Halo2, Halo3, Veil, Closing);
+		Sky += DSky_Halos(V, LightDir, Moon, CloudLit.rgb, Halo4, Halo2, Halo3, Veil, Closing, Iridescence.y);
 	}
 	// The sun pillar over a low light in the cold air's ice, in the same light.
 	if (SunPillar.x > 0.0)

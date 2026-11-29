@@ -731,8 +731,11 @@ FDreamSurfaceLook DSM_Realistic(float3 Color, float Roughness, float Metallic, f
 		// The waves running out from a step and back.
 		Water = normalize(Water + float3(-Wave.y, -Wave.z, 0.0f) * LookWater.w);
 	}
-	Color = lerp(Color, Color * LookWater.x, Puddle * Dielectric);
-	Roughness = lerp(Roughness, LookWater.y, Puddle);
+	// Its thin edge is a film already smooth enough to mirror the sky; the ground under it darkens only where the water
+	// stands deeper (a dark ring where it is rough and dark both would outline the puddle).
+	float Film = saturate(Puddle * 2.0f);
+	Color = lerp(Color, Color * LookWater.x, Puddle * Puddle * Dielectric);
+	Roughness = lerp(Roughness, LookWater.y, Film);
 	Normal = normalize(lerp(Normal, Water, Puddle));
 
 	// Snow on what faces up first, steep slopes last, thinning out softly over metres where it gets less (a zone's border,

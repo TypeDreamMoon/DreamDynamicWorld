@@ -212,7 +212,9 @@ void DreamSky::LensFlare::MakeSettings(FSettings& Out, const UDreamSkyStyle& Sty
 	// (The leak's ghosts are the flare's: none without a preset, as bright as the flare would draw them.)
 	Out.Flare = FVector4f(Flare, FMath::Max(F.Threshold, 0.0f), float(uint8(Preset)), float(uint8(Preset)));
 	Out.Tint = FVector4f(F.Tint.R, F.Tint.G, F.Tint.B, 1.0f);
-	Out.Look = FVector4f(FMath::Max(F.Ghosts, 0.0f), FMath::Max(F.Halo, 0.0f), FMath::Max(F.HaloRadius, 0.25f), FMath::Max(F.Dispersion, 0.0f));
+	// (Its colour fringes as saturated as the sky's other optics.)
+	Out.Look = FVector4f(FMath::Max(F.Ghosts, 0.0f), FMath::Max(F.Halo, 0.0f), FMath::Max(F.HaloRadius, 0.25f),
+		FMath::Max(F.Dispersion, 0.0f) * FMath::Clamp(Style.OpticsSaturation, 0.0f, 1.0f));
 
 	const FDreamSkyLensLeak& L = Style.LensLeak;
 	const FDreamSkyLensDirt& D = Style.LensDirt;

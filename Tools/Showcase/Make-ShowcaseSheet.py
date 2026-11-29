@@ -37,4 +37,4 @@ sheet('ShowcaseFar.png', ['Far_Noon', 'Far_Evening', 'Far_Overcast', 'Far_Fog'],
       ['ApOn_FogOn', 'ApOff_FogOn', 'ApOn_FogOff', 'ApOff_FogOff'])
 sheet('ShowcaseLook.png', ['GoldenHour', 'AfterRain', 'WinterMorning', 'CityNight', 'Storm', 'SummerNoon'],
       ['Toon', 'Realistic', 'Painted'], prefix='LOOK')
-sheet('ShowcaseLookMirage.png', ['SummerNoon'], ['Realistic', 'MirageForced'], prefix='LOOK')
+sheet('ShowcaseLookMirage.png', ['SummerNoon'], ['Realistic', 'Mirage', 'MirageForced'], prefix='LOOK')
