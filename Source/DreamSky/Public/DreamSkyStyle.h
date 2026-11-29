@@ -453,6 +453,63 @@ struct DREAMSKY_API FDreamSkyLensDirt
 };
 
 /**
+ * Glare from every bright point in the picture: star spikes as the aperture's blades diffract it (as many spikes as
+ * blades when they are even, twice as many when odd), and a long horizontal streak, as an anamorphic lens draws it --
+ * street lamps, headlights, a lit window at night, the sun's glints by day. Drawn from the picture at a quarter of its
+ * resolution over a threshold; the sun itself takes crisp spikes and fine rays round its disk instead. A lens effect,
+ * so off unless the project turns it on.
+ */
+USTRUCT(BlueprintType)
+struct DREAMSKY_API FDreamSkyLensGlare
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Glare")
+	bool bEnabled = false;
+
+	/** How bright a point has to show on screen to glare (1 = white), and how softly it comes in over that (a share of it). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Glare", meta = (ClampMin = "0", UIMax = "50"))
+	float Threshold = 4.0f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Glare", meta = (ClampMin = "0", ClampMax = "1"))
+	float Knee = 0.5f;
+
+	/** The brightest a point counts as (keeps the sun's glints and the like from flooding the spikes). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Glare", meta = (ClampMin = "1", UIMax = "1000"))
+	float MaxBrightness = 200.0f;
+
+	/** How many blades the aperture has (4..8): even, as many spikes; odd, twice as many. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Glare", meta = (ClampMin = "4", ClampMax = "8"))
+	int32 Blades = 6;
+
+	/** How far (degrees) the spikes are turned from upright. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Glare", meta = (UIMin = "0", UIMax = "90"))
+	float Rotation = 15.0f;
+
+	/** How bright the spikes are drawn, and how long (a share of the view's height). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Glare", meta = (ClampMin = "0", UIMax = "4"))
+	float Star = 1.0f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Glare", meta = (ClampMin = "0.01", UIMax = "0.5"))
+	float StarLength = 0.08f;
+
+	/** How bright the horizontal streak is drawn (0: none), how long (a share of the view's width), and its colour. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Glare", meta = (ClampMin = "0", UIMax = "4"))
+	float Streak = 0.5f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Glare", meta = (ClampMin = "0.01", UIMax = "1"))
+	float StreakLength = 0.25f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Glare", meta = (HideAlphaChannel))
+	FLinearColor StreakTint = FLinearColor(0.7f, 0.82f, 1.0f);
+
+	/** The sun's own spikes and the fine rays round its disk (as bright as the lens flare measures it, over its
+	 *  Threshold): how bright each is drawn, and how long (a share of the view's height). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Glare", meta = (ClampMin = "0", UIMax = "4"))
+	float SunStar = 1.0f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Glare", meta = (ClampMin = "0", UIMax = "4"))
+	float SunRays = 0.5f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Glare", meta = (ClampMin = "0.02", UIMax = "1"))
+	float SunStarLength = 0.35f;
+};
+
+/**
  * Rain drops on the camera's lens, over the finished picture: they gather while the view is out in the rain facing
  * into it (looking up catches more than looking down; a roof overhead or a room keeps them off) and dry off indoors
  * or once the rain stops. A lens effect, so off unless the project turns it on.
@@ -1221,6 +1278,9 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Dirt", meta = (ShowOnlyInnerProperties))
 	FDreamSkyLensDirt LensDirt;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Glare", meta = (ShowOnlyInnerProperties))
+	FDreamSkyLensGlare LensGlare;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Screen Droplets", meta = (ShowOnlyInnerProperties))
 	FDreamSkyScreenDroplets ScreenDroplets;

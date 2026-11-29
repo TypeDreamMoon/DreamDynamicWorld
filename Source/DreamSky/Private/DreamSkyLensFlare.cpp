@@ -3,6 +3,7 @@
 #include "DreamSkyLensFlare.h"
 
 #include "DreamSky.h"
+#include "DreamSkyLensGlare.h"
 #include "DreamSkyStyle.h"
 #include "DreamSkySubsystem.h"
 #include "DreamWorldSubsystem.h"
@@ -76,6 +77,8 @@ class FDreamSkyLensFlarePS : public FGlobalShader
 		SHADER_PARAMETER(FVector4f, Flare)
 		SHADER_PARAMETER(FVector4f, FlareTint)
 		SHADER_PARAMETER(FVector4f, FlareLook)
+		SHADER_PARAMETER(FVector4f, SunStar)
+		SHADER_PARAMETER(FVector4f, SunStarShape)
 		SHADER_PARAMETER(FVector4f, Leak)
 		SHADER_PARAMETER(FVector4f, LeakField)
 		SHADER_PARAMETER(FVector4f, LeakSun)
@@ -123,11 +126,17 @@ void DreamSky::LensFlare::MakeSettings(FSettings& Out, const UDreamSkyStyle& Sty
 	const float Flare = Preset != EDreamSkyLensFlarePreset::None ? Strength : 0.0f;
 	const float Leak = LeakStrength(Style);
 	const float Dirt = DirtStrength(Style);
+	const float Glare = DreamSky::LensGlare::Strength(Style);
+	const FDreamSkyLensGlare& G = Style.LensGlare;
+	const float SunSpikes = Glare * FMath::Max(G.SunStar, 0.0f);
+	const float SunRays = Glare * FMath::Max(G.SunRays, 0.0f);
 	const FVector Sun = Clock.GetCelestial().SunDirection;
-	if ((Flare <= 0.0f && Leak <= 0.0f && Dirt <= 0.0f) || Sun.Z <= -0.05)
+	if ((Flare <= 0.0f && Leak <= 0.0f && Dirt <= 0.0f && SunSpikes <= 0.0f && SunRays <= 0.0f) || Sun.Z <= -0.05)
 	{
 		return;
 	}
+	Out.SunStar = FVector4f(SunSpikes, SunRays, FMath::Clamp(G.SunStarLength, 0.02f, 1.0f), float(DreamSky::LensGlare::SpikeCount(G.Blades)));
+	Out.SunStarShape = FVector4f(FMath::DegreesToRadians(G.Rotation), 0.0f, 0.0f, 0.0f);
 	Out.bEnabled = true;
 	Out.SunDirection = FVector4f(float(Sun.X), float(Sun.Y), float(Sun.Z), FMath::DegreesToRadians(FMath::Max(Style.SunDiskSize * Sky.GetLook().SunDiskScale, 0.05f)));
 	// (The leak's ghosts are the flare's: none without a preset, as bright as the flare would draw them.)
@@ -225,6 +234,8 @@ void DreamSky::LensFlare::AddPasses(FRDGBuilder& GraphBuilder, const FSceneView&
 	Params->Flare = Settings.Flare;
 	Params->FlareTint = Settings.Tint;
 	Params->FlareLook = Settings.Look;
+	Params->SunStar = Settings.SunStar;
+	Params->SunStarShape = Settings.SunStarShape;
 	Params->Leak = Settings.Leak;
 	Params->LeakField = Settings.LeakField;
 	Params->LeakSun = Settings.LeakSun;

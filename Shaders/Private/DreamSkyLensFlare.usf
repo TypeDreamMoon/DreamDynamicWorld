@@ -20,6 +20,8 @@ float4 LeakField;      // x the leak's field past the view's edge, y the handove
 float4 LeakSun;        // rgb the sun's disk as the dome draws it, times what reaches the lens past the scene (before the exposure)
 float4 Dirt;           // x intensity (0: none), y its share with the sun ahead, z the pattern's scale, w how far it is water marks
 float4 DirtTint;       // rgb, w 1: Dirt from DirtTexture, 2: the water marks from WetTexture too
+float4 SunStar;        // the sun's spikes: x intensity, y the rays', z length (a share of the view's height), w how many
+float4 SunStarShape;   // x the spikes' angle from upright (rad)
 float4 FlareLook;      // x the ghosts' brightness, y the halo's, z the halo's radius (times the preset's), w how far the colours part
 float4 CloudShadowUV;  // xy where the lens stands in the ground shadow's texture, z 1 while it is read, w how far inside it (0..1)
 int DebugMode;
@@ -236,6 +238,37 @@ float3 DSkyF_FlareGhosts(float2 Q, float2 G, int Preset, float Aa)
 	return Sum * FlareLook.x;
 }
 
+// ---- The sun's spikes and rays --------------------------------------------------------------------------------------
+// The aperture's blades diffract the sun into spikes, Spikes of them about it, thin near the disk and widening and
+// fading out along their Length; and the lens's flaws scatter it into many fine rays of uneven brightness all round
+// (the brightness by the angle about the sun, from a ring of random values: no texture, nothing over frames).
+
+float DSkyF_RingNoise(float Turn, float Cells, float Seed)
+{
+	float T = Turn * Cells;
+	float I = floor(T);
+	float F = T - I;
+	float A = frac(sin((fmod(I, Cells) + Seed) * 78.233) * 43758.5453);
+	float B = frac(sin((fmod(I + 1.0, Cells) + Seed) * 78.233) * 43758.5453);
+	return lerp(A, B, F * F * (3.0 - 2.0 * F));
+}
+
+float DSkyF_SunStar(float2 Q, float2 S, out float Rays)
+{
+	float2 D = Q - S;
+	float R = length(D);
+	float Length = max(SunStar.z * 2.0, 1.0e-3);
+	float Angle = atan2(D.x, -D.y) - SunStarShape.x;
+	float Sector = 6.2831853 / max(SunStar.w, 1.0);
+	float Off = Angle - Sector * round(Angle / Sector);
+	float Across = R * abs(sin(Off));
+	float Spike = exp(-Across / (0.0015 + 0.006 * R)) * exp(-R / Length);
+	float Turn = frac(Angle / 6.2831853);
+	float N = 0.65 * DSkyF_RingNoise(Turn, 89.0, 1.0) + 0.35 * DSkyF_RingNoise(Turn, 233.0, 7.0);
+	Rays = N * N * N * N * exp(-R / (0.5 * Length)) * smoothstep(0.0, 0.03, R);
+	return Spike;
+}
+
 // ---- The dirt on the lens -------------------------------------------------------------------------------------------
 
 float DSkyF_Hash(float2 P)
@@ -373,6 +406,19 @@ void FlarePS(float4 SvPosition : SV_POSITION, out float4 Out : SV_Target0)
 			float3 Ring = float3(exp(-pow((D + 0.012) / 0.025, 2.0)), exp(-pow(D / 0.025, 2.0)), exp(-pow((D - 0.012) / 0.025, 2.0)));
 			float Inner = D < 0.0 ? 0.3 * exp(D / 0.12) : 0.0;
 			Sum += (Ring + Inner) * Light * Leak.x * Leak.w * L.Arc * 0.005;
+		}
+	}
+	// The sun's spikes and rays, as bright as the sun as measured in view, handing over to it as the leak takes it past the
+	// edge.
+	if (SunStar.x + SunStar.y > 0.0)
+	{
+		float Lit = (1.0 - Handover) * Measured + (bLeak ? Leaked * L.Ghosts : 0.0);
+		if (Lit > 0.0)
+		{
+			float3 Colour = normalize(lerp(MeasuredColour, LeakColour, Handover) + 1.0e-4) * 1.7320508;
+			float Rays;
+			float Spike = DSkyF_SunStar(Q, L.Sun, Rays);
+			Sum += Colour * FlareTint.rgb * Lit * (SunStar.x * Spike * 0.02 + SunStar.y * Rays * 0.01);
 		}
 	}
 	// The dirt on the lens, lit by the sun as measured in view handing over to the sun as it would show past the edge.

@@ -1,0 +1,248 @@
+// Copyright DreamMoon. All Rights Reserved.
+
+#include "DreamSkyLensGlare.h"
+
+#include "DreamSkyStyle.h"
+#include "DreamSkySubsystem.h"
+#include "DreamWorldSubsystem.h"
+
+#include "DataDrivenShaderPlatformInfo.h"
+#include "GlobalShader.h"
+#include "HAL/IConsoleManager.h"
+#include "PixelShaderUtils.h"
+#include "RenderGraphBuilder.h"
+#include "RenderGraphUtils.h"
+#include "SceneView.h"
+#include "ShaderParameterStruct.h"
+#include "SystemTextures.h"
+
+static TAutoConsoleVariable<float> CVarDreamSkyLensGlare(
+	TEXT("DreamSky.LensGlare"), -1.0f,
+	TEXT("The glare from the bright points in the picture (star spikes, the horizontal streak, the sun's spikes and rays) at this")
+	TEXT(" intensity whatever the style says (0 = none); -1 = the style's LensGlare."),
+	ECVF_RenderThreadSafe);
+
+namespace DreamSkyLensGlare
+{
+	BEGIN_SHADER_PARAMETER_STRUCT(FCommonParameters, )
+		SHADER_PARAMETER_STRUCT_REF(FViewUniformShaderParameters, View)
+		SHADER_PARAMETER_SAMPLER(SamplerState, LinearSampler)
+		SHADER_PARAMETER(FIntPoint, GlareSize)
+	END_SHADER_PARAMETER_STRUCT()
+
+	/** How much brighter a streak is drawn than its normalised blur leaves it: about what its length spreads a point over. */
+	constexpr float Gain = 0.12f;
+}
+
+class FDreamSkyLensGlareBrightCS : public FGlobalShader
+{
+	DECLARE_GLOBAL_SHADER(FDreamSkyLensGlareBrightCS);
+	SHADER_USE_PARAMETER_STRUCT(FDreamSkyLensGlareBrightCS, FGlobalShader);
+
+	BEGIN_SHADER_PARAMETER_STRUCT(FParameters, )
+		SHADER_PARAMETER_STRUCT_INCLUDE(DreamSkyLensGlare::FCommonParameters, Common)
+		SHADER_PARAMETER(FVector4f, Threshold)
+		SHADER_PARAMETER(FVector4f, SunMask)
+		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, SceneColorTexture)
+		SHADER_PARAMETER(FVector2f, SceneColorInvExtent)
+		SHADER_PARAMETER_RDG_TEXTURE_UAV(RWTexture2D<float4>, OutGlare)
+	END_SHADER_PARAMETER_STRUCT()
+
+	static bool ShouldCompilePermutation(const FGlobalShaderPermutationParameters& Parameters)
+	{
+		return IsFeatureLevelSupported(Parameters.Platform, ERHIFeatureLevel::SM5);
+	}
+};
+
+class FDreamSkyLensGlareStreakCS : public FGlobalShader
+{
+	DECLARE_GLOBAL_SHADER(FDreamSkyLensGlareStreakCS);
+	SHADER_USE_PARAMETER_STRUCT(FDreamSkyLensGlareStreakCS, FGlobalShader);
+
+	BEGIN_SHADER_PARAMETER_STRUCT(FParameters, )
+		SHADER_PARAMETER_STRUCT_INCLUDE(DreamSkyLensGlare::FCommonParameters, Common)
+		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, InputTexture)
+		SHADER_PARAMETER(FVector2f, Direction)
+		SHADER_PARAMETER(float, Step)
+		SHADER_PARAMETER(float, Falloff)
+		SHADER_PARAMETER_RDG_TEXTURE_UAV(RWTexture2D<float4>, OutGlare)
+	END_SHADER_PARAMETER_STRUCT()
+
+	static bool ShouldCompilePermutation(const FGlobalShaderPermutationParameters& Parameters)
+	{
+		return IsFeatureLevelSupported(Parameters.Platform, ERHIFeatureLevel::SM5);
+	}
+};
+
+class FDreamSkyLensGlareAccumulateCS : public FGlobalShader
+{
+	DECLARE_GLOBAL_SHADER(FDreamSkyLensGlareAccumulateCS);
+	SHADER_USE_PARAMETER_STRUCT(FDreamSkyLensGlareAccumulateCS, FGlobalShader);
+
+	BEGIN_SHADER_PARAMETER_STRUCT(FParameters, )
+		SHADER_PARAMETER_STRUCT_INCLUDE(DreamSkyLensGlare::FCommonParameters, Common)
+		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, InputTexture)
+		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, GlareTexture)
+		SHADER_PARAMETER(FVector4f, Tint)
+		SHADER_PARAMETER_RDG_TEXTURE_UAV(RWTexture2D<float4>, OutGlare)
+	END_SHADER_PARAMETER_STRUCT()
+
+	static bool ShouldCompilePermutation(const FGlobalShaderPermutationParameters& Parameters)
+	{
+		return IsFeatureLevelSupported(Parameters.Platform, ERHIFeatureLevel::SM5);
+	}
+};
+
+class FDreamSkyLensGlareCompositePS : public FGlobalShader
+{
+	DECLARE_GLOBAL_SHADER(FDreamSkyLensGlareCompositePS);
+	SHADER_USE_PARAMETER_STRUCT(FDreamSkyLensGlareCompositePS, FGlobalShader);
+
+	BEGIN_SHADER_PARAMETER_STRUCT(FParameters, )
+		SHADER_PARAMETER_STRUCT_INCLUDE(DreamSkyLensGlare::FCommonParameters, Common)
+		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, GlareTexture)
+		RENDER_TARGET_BINDING_SLOTS()
+	END_SHADER_PARAMETER_STRUCT()
+
+	static bool ShouldCompilePermutation(const FGlobalShaderPermutationParameters& Parameters)
+	{
+		return IsFeatureLevelSupported(Parameters.Platform, ERHIFeatureLevel::SM5);
+	}
+};
+
+IMPLEMENT_GLOBAL_SHADER(FDreamSkyLensGlareBrightCS, "/Plugin/DreamDynamicWorld/Private/DreamSkyLensGlare.usf", "BrightCS", SF_Compute);
+IMPLEMENT_GLOBAL_SHADER(FDreamSkyLensGlareStreakCS, "/Plugin/DreamDynamicWorld/Private/DreamSkyLensGlare.usf", "StreakCS", SF_Compute);
+IMPLEMENT_GLOBAL_SHADER(FDreamSkyLensGlareAccumulateCS, "/Plugin/DreamDynamicWorld/Private/DreamSkyLensGlare.usf", "AccumulateCS", SF_Compute);
+IMPLEMENT_GLOBAL_SHADER(FDreamSkyLensGlareCompositePS, "/Plugin/DreamDynamicWorld/Private/DreamSkyLensGlare.usf", "CompositePS", SF_Pixel);
+
+float DreamSky::LensGlare::Strength(const UDreamSkyStyle& Style)
+{
+	const float Forced = CVarDreamSkyLensGlare.GetValueOnAnyThread();
+	return Forced >= 0.0f ? Forced : (Style.LensGlare.bEnabled ? 1.0f : 0.0f);
+}
+
+int32 DreamSky::LensGlare::SpikeCount(int32 Blades)
+{
+	const int32 N = FMath::Clamp(Blades, 4, 8);
+	return (N % 2 == 0) ? N : 2 * N;
+}
+
+void DreamSky::LensGlare::MakeSettings(FSettings& Out, const UDreamSkyStyle& Style, const UDreamSkySubsystem& Sky, const UDreamWorldSubsystem& Clock)
+{
+	Out = FSettings();
+	const float Glare = Strength(Style);
+	const FDreamSkyLensGlare& G = Style.LensGlare;
+	const float Star = Glare * FMath::Max(G.Star, 0.0f);
+	const float Streak = Glare * FMath::Max(G.Streak, 0.0f);
+	if (Star <= 0.0f && Streak <= 0.0f)
+	{
+		return;
+	}
+	Out.bEnabled = true;
+	const float Threshold = FMath::Max(G.Threshold, 0.0f);
+	Out.Threshold = FVector4f(Threshold, FMath::Max(Threshold * FMath::Clamp(G.Knee, 0.0f, 1.0f), 1.0e-3f), FMath::Max(G.MaxBrightness, 1.0f), 0.0f);
+	Out.Star = FVector4f(Star, FMath::Clamp(G.StarLength, 0.01f, 1.0f), FMath::DegreesToRadians(G.Rotation), float(SpikeCount(G.Blades) / 2));
+	Out.Streak = FVector4f(Streak, FMath::Clamp(G.StreakLength, 0.01f, 1.0f), 0.0f, 0.0f);
+	Out.StreakTint = FVector4f(G.StreakTint.R, G.StreakTint.G, G.StreakTint.B, 0.0f);
+	// (The sun draws its own spikes in the flare's pass while they are on: its disk stays out of these.)
+	if (Glare * FMath::Max(G.SunStar + G.SunRays, 0.0f) > 0.0f)
+	{
+		const FVector Sun = Clock.GetCelestial().SunDirection;
+		Out.SunMask = FVector4f(float(Sun.X), float(Sun.Y), float(Sun.Z), FMath::DegreesToRadians(FMath::Max(Style.SunDiskSize * Sky.GetLook().SunDiskScale, 0.05f)));
+	}
+}
+
+void DreamSky::LensGlare::AddPasses(FRDGBuilder& GraphBuilder, const FSceneView& View, const FScreenPassTexture& SceneColor, const FSettings& Settings)
+{
+	if (!Settings.bEnabled || !SceneColor.IsValid())
+	{
+		return;
+	}
+	RDG_EVENT_SCOPE(GraphBuilder, "DreamSky.LensGlare");
+	FGlobalShaderMap* ShaderMap = GetGlobalShaderMap(View.GetFeatureLevel());
+	const FIntPoint Size = FIntPoint::DivideAndRoundUp(SceneColor.ViewRect.Size(), 4);
+	const FRDGTextureDesc Desc = FRDGTextureDesc::Create2D(Size, PF_FloatRGBA, FClearValueBinding::Black, TexCreate_ShaderResource | TexCreate_UAV);
+	auto FillCommon = [&](DreamSkyLensGlare::FCommonParameters& Common)
+	{
+		Common.View = View.ViewUniformBuffer;
+		Common.LinearSampler = TStaticSamplerState<SF_Bilinear, AM_Clamp, AM_Clamp, AM_Clamp>::GetRHI();
+		Common.GlareSize = Size;
+	};
+	const FIntVector Groups = FComputeShaderUtils::GetGroupCount(Size, 8);
+
+	FRDGTextureRef Bright = GraphBuilder.CreateTexture(Desc, TEXT("DreamSky.LensGlareBright"));
+	{
+		FDreamSkyLensGlareBrightCS::FParameters* Params = GraphBuilder.AllocParameters<FDreamSkyLensGlareBrightCS::FParameters>();
+		FillCommon(Params->Common);
+		Params->Threshold = Settings.Threshold;
+		Params->SunMask = Settings.SunMask;
+		Params->SceneColorTexture = SceneColor.Texture;
+		const FIntPoint Extent = SceneColor.Texture->Desc.Extent;
+		Params->SceneColorInvExtent = FVector2f(1.0f / Extent.X, 1.0f / Extent.Y);
+		Params->OutGlare = GraphBuilder.CreateUAV(Bright);
+		TShaderMapRef<FDreamSkyLensGlareBrightCS> Shader(ShaderMap);
+		FComputeShaderUtils::AddPass(GraphBuilder, RDG_EVENT_NAME("Bright %dx%d", Size.X, Size.Y), Shader, Params, Groups);
+	}
+
+	// One streak along Direction, Length texels long, added into the glare at Weight in Tint.
+	FRDGTextureRef Glare = nullptr;
+	auto AddStreak = [&](const FVector2f& Direction, float Length, const FVector3f& Tint, float Weight)
+	{
+		FRDGTextureRef Input = Bright;
+		// (Steps of 1, 4, 16, 64 texels: each pass reaches 3 steps each way, so a few reach out to the length three times.)
+		const int32 Passes = FMath::Clamp(FMath::CeilToInt(FMath::LogX(4.0f, 3.0f * Length + 1.0f)), 1, 4);
+		for (int32 Pass = 0; Pass < Passes; ++Pass)
+		{
+			FRDGTextureRef Output = GraphBuilder.CreateTexture(Desc, TEXT("DreamSky.LensGlareStreak"));
+			FDreamSkyLensGlareStreakCS::FParameters* Params = GraphBuilder.AllocParameters<FDreamSkyLensGlareStreakCS::FParameters>();
+			FillCommon(Params->Common);
+			Params->InputTexture = Input;
+			Params->Direction = Direction;
+			Params->Step = float(1 << (2 * Pass));
+			Params->Falloff = 1.0f / FMath::Max(Length, 1.0f);
+			Params->OutGlare = GraphBuilder.CreateUAV(Output);
+			TShaderMapRef<FDreamSkyLensGlareStreakCS> Shader(ShaderMap);
+			FComputeShaderUtils::AddPass(GraphBuilder, RDG_EVENT_NAME("Streak %d", int32(Params->Step)), Shader, Params, Groups);
+			Input = Output;
+		}
+		FRDGTextureRef Sum = GraphBuilder.CreateTexture(Desc, TEXT("DreamSky.LensGlare"));
+		FDreamSkyLensGlareAccumulateCS::FParameters* Params = GraphBuilder.AllocParameters<FDreamSkyLensGlareAccumulateCS::FParameters>();
+		FillCommon(Params->Common);
+		Params->InputTexture = Input;
+		Params->GlareTexture = Glare ? Glare : GSystemTextures.GetBlackDummy(GraphBuilder);
+		Params->Tint = FVector4f(Tint.X, Tint.Y, Tint.Z, Weight * DreamSkyLensGlare::Gain * FMath::Max(Length, 1.0f));
+		Params->OutGlare = GraphBuilder.CreateUAV(Sum);
+		TShaderMapRef<FDreamSkyLensGlareAccumulateCS> Shader(ShaderMap);
+		FComputeShaderUtils::AddPass(GraphBuilder, RDG_EVENT_NAME("Accumulate"), Shader, Params, Groups);
+		Glare = Sum;
+	};
+
+	// The spikes: a line through each point for every pair of spikes, turned from upright.
+	if (Settings.Star.X > 0.0f)
+	{
+		const int32 Lines = FMath::Clamp(int32(Settings.Star.W + 0.5f), 1, 8);
+		const float Length = Settings.Star.Y * Size.Y;
+		for (int32 Line = 0; Line < Lines; ++Line)
+		{
+			const float Angle = Settings.Star.Z + PI * float(Line) / float(Lines);
+			AddStreak(FVector2f(FMath::Sin(Angle), FMath::Cos(Angle)), Length, FVector3f(1.0f), Settings.Star.X);
+		}
+	}
+	// The horizontal streak.
+	if (Settings.Streak.X > 0.0f)
+	{
+		AddStreak(FVector2f(1.0f, 0.0f), Settings.Streak.Y * Size.X, FVector3f(Settings.StreakTint.X, Settings.StreakTint.Y, Settings.StreakTint.Z), Settings.Streak.X);
+	}
+	if (!Glare)
+	{
+		return;
+	}
+
+	FDreamSkyLensGlareCompositePS::FParameters* Params = GraphBuilder.AllocParameters<FDreamSkyLensGlareCompositePS::FParameters>();
+	FillCommon(Params->Common);
+	Params->GlareTexture = Glare;
+	Params->RenderTargets[0] = FRenderTargetBinding(SceneColor.Texture, ERenderTargetLoadAction::ELoad);
+	TShaderMapRef<FDreamSkyLensGlareCompositePS> Shader(ShaderMap);
+	FPixelShaderUtils::AddFullscreenPass(GraphBuilder, ShaderMap, RDG_EVENT_NAME("Composite"), Shader, Params, SceneColor.ViewRect,
+		TStaticBlendState<CW_RGB, BO_Add, BF_One, BF_One>::GetRHI());
+}

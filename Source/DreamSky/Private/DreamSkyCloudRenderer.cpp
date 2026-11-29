@@ -761,6 +761,7 @@ void FDreamSkyCloudViewExtension::SetupViewFamily(FSceneViewFamily& InViewFamily
 		if (Clock)
 		{
 			DreamSky::LensFlare::MakeSettings(Settings.Flare, *Style, *Sky, *Clock);
+			DreamSky::LensGlare::MakeSettings(Settings.Glare, *Style, *Sky, *Clock);
 			if (Settings.Flare.bEnabled && Settings.bClouds && Settings.Shadow)
 			{
 				Settings.Flare.CloudShadow = Settings.Shadow;
@@ -1294,6 +1295,10 @@ void FDreamSkyCloudViewExtension::SubscribeToPostProcessingPass(EPostProcessingP
 	{
 		InOutPassCallbacks.Add(FPostProcessingPassDelegate::CreateRaw(this, &FDreamSkyCloudViewExtension::DrawScreen));
 	}
+	if (Pass == EPostProcessingPass::AfterDOF && RenderSettings.Glare.bEnabled)
+	{
+		InOutPassCallbacks.Add(FPostProcessingPassDelegate::CreateRaw(this, &FDreamSkyCloudViewExtension::DrawLensGlare));
+	}
 	if (Pass == EPostProcessingPass::AfterDOF && RenderSettings.Flare.bEnabled && InView.IsPerspectiveProjection())
 	{
 		InOutPassCallbacks.Add(FPostProcessingPassDelegate::CreateRaw(this, &FDreamSkyCloudViewExtension::DrawLensFlare));
@@ -1316,6 +1321,13 @@ void FDreamSkyCloudViewExtension::SubscribeToPostProcessingPass(EPostProcessingP
 FScreenPassTexture FDreamSkyCloudViewExtension::DrawScreen(FRDGBuilder& GraphBuilder, const FSceneView& InView, const FPostProcessMaterialInputs& Inputs)
 {
 	return DreamSky::Screen::AddPasses(GraphBuilder, InView, Inputs, RenderSettings.Screen);
+}
+
+FScreenPassTexture FDreamSkyCloudViewExtension::DrawLensGlare(FRDGBuilder& GraphBuilder, const FSceneView& InView, const FPostProcessMaterialInputs& Inputs)
+{
+	FScreenPassTexture SceneColor = FScreenPassTexture::CopyFromSlice(GraphBuilder, Inputs.GetInput(EPostProcessMaterialInput::SceneColor));
+	DreamSky::LensGlare::AddPasses(GraphBuilder, InView, SceneColor, RenderSettings.Glare);
+	return SceneColor;
 }
 
 FScreenPassTexture FDreamSkyCloudViewExtension::DrawLensFlare(FRDGBuilder& GraphBuilder, const FSceneView& InView, const FPostProcessMaterialInputs& Inputs)
