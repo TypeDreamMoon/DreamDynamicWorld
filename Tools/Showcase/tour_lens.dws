@@ -6,7 +6,7 @@ DreamSky.LensDirt 1
 DreamWeather.Set WP_Clear 0
 time 16.5
 settle 20
-wait 60
+wait 300
 move 200 -300 320
 aim sun -4 -20
 wait 3
@@ -54,6 +54,28 @@ wait 3
 settle 8
 shot LENS_Clear_Out7_Debug
 DreamSky.LensFlare.Debug 0
+# The leak's colour fringe, at its default, strong and off.
+aim sun -4 -52
+wait 3
+shot LENS_Fringe_Default
+DreamSky.LensLeak.Fringe 3
+wait 3
+shot LENS_Fringe_Strong
+DreamSky.LensLeak.Fringe 0
+wait 3
+shot LENS_Fringe_Off
+DreamSky.LensLeak.Fringe -1
+# The sun's own spikes and rays, in view.
+DreamSky.LensGlare 1
+aim sun -4 -20
+wait 3
+settle 8
+shot LENS_Glare_SunInView
+DreamSky.LensGlare 0
+wait 3
+shot LENS_Glare_SunInView_Off
+DreamSky.LensGlare -1
+# Indoors: the lens in the hut's shade takes no leak.
 move 2680 850 160
 aim sun -4 -52
 wait 30
@@ -61,12 +83,13 @@ settle 8
 shot LENS_Clear_Indoors
 move 200 -300 320
 DreamWeather.Set WP_Cloudy 0
-wait 120
+wait 300
 settle 20
 aim sun -4 -52
 wait 3
 settle 8
 shot LENS_Cloudy_Out7
+# Water marks: a shower, then the sun out on a wet lens.
 DreamWeather.Set WP_Rain 0
 aim sun 10 -52
 wait 240
@@ -76,44 +99,70 @@ settle 8
 aim sun -4 -52
 wait 3
 shot LENS_AfterRain_Out7
-DreamSky.LensGlare 1
+# Splashes: mud, water and snow thrown at the lens (noon, the weather settled).
 DreamWeather.Set WP_Clear 0
-time 16.5
+time 12
+wait 300
 settle 20
 move 200 -300 320
-aim sun -4 -20
+aim -10 18
 wait 3
-settle 8
-shot LENS_Glare_SunInView
-DreamSky.LensGlare 0
-wait 3
-shot LENS_Glare_SunInView_Off
+DreamSky.Splash mud 0.25 0.7 1.6 9
+wait 2
+shot LENS_Splash_Mud
+DreamSky.Splash.Clear 0
+DreamSky.Splash water 0.65 0.35 1.4 8
+wait 15
+shot LENS_Splash_Water
+DreamSky.Splash.Clear 0
+DreamSky.Splash snow 0.5 0.5 1.4 8
+wait 2
+shot LENS_Splash_Snow
+DreamSky.Splash.Clear 0
+# The flare and the sun's spikes on its disk lifted by the air at sunrise, from 3 km up, seen narrow (the spikes stand
+# where the flare measures the sun): the air's own, three times it and none.
 DreamSky.LensGlare 1
-time 21.5
+move 200 -300 300000
+time 6.03
 settle 20
 wait 60
-move 1600 600 170
-aim -4 0
+fov 20
+aim sun
+wait 3
+aim sun
+settle 8
+DreamSky.LensFlare.Debug 1
+shot LENS_Sunrise_Lifted
+DreamSky.HorizonRefraction 3
+wait 3
+shot LENS_Sunrise_Lifted_x3
+DreamSky.HorizonRefraction 0
+wait 3
+shot LENS_Sunrise_Lifted_Off
+DreamSky.HorizonRefraction -1
+DreamSky.LensFlare.Debug 0
+fov 0
+home
+# Night: the street lamps' spikes and streaks.
+DreamWeather.Set WP_Clear 0
+time 21.5
+wait 300
+settle 20
+move 300 -1000 170
+aim -2 -12
 wait 3
 settle 8
-shot LENS_Glare_NightHut
+shot LENS_Glare_NightLamps
 DreamSky.LensGlare 0
 wait 3
-shot LENS_Glare_NightHut_Off
-DreamSky.LensGlare 1
-move 0 -300 230
-aim -6 -90
-wait 3
-settle 8
-shot LENS_Glare_NightCar
-DreamSky.LensGlare -1
+shot LENS_Glare_NightLamps_Off
+# A freezing fog at night: the lamps' light pillars (the lens glare off).
 DreamSky.LightPillars 1
 DreamWeather.Set WP_FreezingFog 0
-time 21.5
+wait 300
 settle 20
-wait 60
-move 1600 600 170
-aim -4 0
+move 300 -1000 170
+aim -2 -12
 wait 3
 settle 8
 shot LENS_Pillars_FreezingFog
@@ -121,9 +170,12 @@ DreamSky.LightPillars 0
 wait 3
 shot LENS_Pillars_FreezingFog_Off
 DreamSky.LightPillars -1
+DreamSky.LensGlare -1
+# The mist on a lens carried in out of the snow: a while at the door, then into the warm hut.
 DreamSky.LensFog 1
 DreamWeather.Set WP_Snow 0
 time 12
+wait 300
 settle 20
 move 2120 700 165
 aim -6 0
@@ -132,48 +184,17 @@ move 2680 850 160
 aim -6 -140
 wait 45
 shot LENS_Fog_Inside_01s
-wait 300
+wait 270
 shot LENS_Fog_Inside_10s
-wait 600
+wait 150
+shot LENS_Fog_Inside_15s
+wait 150
+shot LENS_Fog_Inside_20s
+wait 300
 shot LENS_Fog_Inside_30s
 wait 900
 shot LENS_Fog_Inside_60s
 DreamSky.LensFog -1
-DreamWeather.Set WP_Clear 0
-time 12
-settle 20
-move 200 -300 320
-aim -10 18
-wait 3
-DreamSky.Splash mud 0.25 0.7 1.4 9
-wait 2
-shot LENS_Splash_Mud
-DreamSky.Splash.Clear 0
-DreamSky.Splash water 0.65 0.35 1.2 8
-wait 15
-shot LENS_Splash_Water
-DreamSky.Splash.Clear 0
-DreamSky.Splash snow 0.5 0.5 1.2 8
-wait 2
-shot LENS_Splash_Snow
-DreamSky.Splash.Clear 0
-DreamWeather.Set WP_Clear 0
-DreamSky.LensFlare.Preset 1
-DreamSky.LensLeak 2
-time 16.5
-settle 20
-move 200 -300 320
-aim sun -4 -52
-wait 3
-settle 8
-shot LENS_Fringe_Default
-DreamSky.LensLeak.Fringe 3
-wait 3
-shot LENS_Fringe_Strong
-DreamSky.LensLeak.Fringe 0
-wait 3
-shot LENS_Fringe_Off
-DreamSky.LensLeak.Fringe -1
 DreamSky.LensFlare.Preset -1
 DreamSky.LensLeak -1
 DreamSky.LensDirt -1
