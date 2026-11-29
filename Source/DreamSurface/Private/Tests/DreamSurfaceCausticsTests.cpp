@@ -4,6 +4,7 @@
 // casters are drawn, and the assets the pass draws with.
 
 #include "DreamSurfaceCaustics.h"
+#include "DreamSurfaceSettings.h"
 #include "DreamSurfaceHlslShim.h"
 
 #include "Components/DecalComponent.h"
@@ -72,6 +73,8 @@ bool FDreamSurfaceCausticsPickTest::RunTest(const FString& Parameters)
 		return false;
 	}
 	TestNotNull(TEXT("the caustics' subsystem"), UDreamSurfaceCausticsSubsystem::Get(World));
+	// The surface the light lands on is taken as a middling ground, as it physically is (CausticSurfaceAlbedo; higher, brighter).
+	TestNearlyEqual(TEXT("the surface taken at an albedo of 0.3 by default"), GetDefault<UDreamSurfaceSettings>()->CausticSurfaceAlbedo, 0.3f, 1e-6f);
 	FActorSpawnParameters Spawn;
 	Spawn.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 	auto Piece = [&](const FVector& At)
