@@ -6,6 +6,7 @@
 #include "DreamSkyCloudRenderer.h"
 #include "DreamSkyEclipse.h"
 #include "DreamSkyFunnels.h"
+#include "DreamSkyLensFlare.h"
 #include "DreamSkyModifier.h"
 #include "DreamSkyModule.h"
 #include "DreamSkyStyle.h"
@@ -14,6 +15,8 @@
 
 #include "Components/PostProcessComponent.h"
 #include "Engine/World.h"
+#include "GameFramework/Pawn.h"
+#include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
 #include "JsonObjectConverter.h"
 #include "Misc/App.h"
@@ -250,6 +253,7 @@ void UDreamSkySubsystem::Update(UDreamWorldSubsystem& Clock, float DeltaTime)
 	ApplyModifiers(Applied, Look, DeltaTime, Clock.IsCinematicMode());
 	ApplyEclipses(Applied, Look, *Style, Celestial);
 	UpdateScreen(Clock, *Style, DeltaTime, bJumped || Clock.IsCinematicMode());
+	UpdateLensSunReach(Clock, *Style, DeltaTime, bJumped || Clock.IsCinematicMode());
 	UpdateModifierPostProcess(Sky);
 
 	// A lightning flash goes on top, so it is as sudden as it should be.
@@ -316,6 +320,57 @@ void UDreamSkySubsystem::UpdateScreen(const UDreamWorldSubsystem& Clock, const U
 	const FDreamSkyScreenDroplets& S = Style.ScreenDroplets;
 	const float Seconds = FMath::Max(Target > ScreenWetness ? S.WetSeconds : S.DrySeconds, 0.01f);
 	ScreenWetness = FMath::Lerp(ScreenWetness, Target, 1.0f - FMath::Exp(-Step / Seconds));
+}
+
+void UDreamSkySubsystem::UpdateLensSunReach(const UDreamWorldSubsystem& Clock, const UDreamSkyStyle& Style, float DeltaTime, bool bAtOnce)
+{
+	const FDreamSkyLensLeak& L = Style.LensLeak;
+	const FVector Sun = Clock.GetCelestial().SunDirection.GetSafeNormal();
+	UWorld* World = GetWorld();
+	const bool bDrawn = DreamSky::LensFlare::LeakStrength(Style) > 0.0f || DreamSky::LensFlare::DirtStrength(Style) > 0.0f;
+	if (!bDrawn || !World || !Clock.HasViewLocation() || L.ShadeDistance <= 0.0f)
+	{
+		LensSunReach = 1.0f;
+		return;
+	}
+	float Target = 0.0f;
+	if (Sun.Z > -0.05)
+	{
+		// Five traces from the lens toward the sun: its middle and four a little round it, so the lens passes into a
+		// shadow over a soft edge (wider the further off what casts it) rather than at once. What the view looks out of
+		// (the player's pawn) is not in the way.
+		FCollisionQueryParams Query(SCENE_QUERY_STAT(DreamSkyLensSunReach), false);
+		if (const APlayerController* Player = World->GetFirstPlayerController())
+		{
+			if (const APawn* Pawn = Player->GetPawn())
+			{
+				Query.AddIgnoredActor(Pawn);
+			}
+			if (const AActor* ViewTarget = Player->GetViewTarget())
+			{
+				Query.AddIgnoredActor(ViewTarget);
+			}
+		}
+		const FVector Start = Clock.GetViewLocation();
+		const double Length = double(L.ShadeDistance) * 100.0;
+		FVector Side, Over;
+		Sun.FindBestAxisVectors(Side, Over);
+		const double Spread = FMath::Tan(FMath::DegreesToRadians(0.75));
+		const FVector Offsets[5] = { FVector::ZeroVector, Side, -Side, Over, -Over };
+		const float Weights[5] = { 0.4f, 0.15f, 0.15f, 0.15f, 0.15f };
+		for (int32 Index = 0; Index < 5; ++Index)
+		{
+			const FVector Direction = (Sun + Offsets[Index] * Spread).GetSafeNormal();
+			FHitResult Hit;
+			if (!World->LineTraceSingleByChannel(Hit, Start, Start + Direction * Length, ECC_Visibility, Query))
+			{
+				Target += Weights[Index];
+			}
+		}
+	}
+	const float Seconds = FMath::Max(L.ShadeSeconds, 0.0f);
+	LensSunReach = (bAtOnce || Seconds <= 0.0f) ? Target
+		: FMath::Lerp(LensSunReach, Target, 1.0f - FMath::Exp(-FMath::Max(DeltaTime, 0.0f) / FMath::Max(Seconds, 0.001f)));
 }
 
 float UDreamSkySubsystem::GetLightShaftStrength() const
