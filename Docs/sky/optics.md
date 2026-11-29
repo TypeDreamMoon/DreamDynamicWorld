@@ -16,7 +16,7 @@ breaks (`CoverStart` to `CoverFull`: a clear sky casts none) and go with the sun
 *Light Shafts* scales them. The march takes the same samples every frame (`DreamSky.LightShafts.Samples`, 24),
 nothing builds up over frames: a cinematic frame or a cut shows them as they are. `DreamSky.LightShafts` multiplies
 them (0 leaves them out); `DreamSky.LightShafts.Debug 1` shows in grey how much of the sun the air along each ray
-gets. They cost some 0.04 ms at 1080p, nothing under a clear sky or with the sun down.
+gets. They cost 0.04 ms (measured at 1080p, `Tools/Showcase/Measure-ShowcaseGpu.ps1`), nothing under a clear sky or with the sun down.
 
 The shafts that pass overhead meet again in the sky opposite the sun -- the anticrepuscular rays, closing on the
 point straight away from it as the shafts toward the sun open from the sun. The march is the same either way (the
@@ -43,7 +43,7 @@ the glass parts its colours a little, red a touch further out and larger than bl
 up over frames. Near the horizon the flare, the glare and the leak stand on the disk where the dome draws it, lifted
 and squashed by the air's refraction (`HorizonRefraction`), and the flare measures the sun over it as drawn. A sky modifier's *Lens
 Flare* scales it; `DreamSky.LensFlare` multiplies it (0 = none) and `DreamSky.LensFlare.Preset` forces a preset. It
-costs some 0.03 ms at 1080p, whatever draws the clouds.
+costs 0.04 ms (the natural preset, measured at 1080p), whatever draws the clouds.
 
 ## Light leaking into the lens
 
@@ -67,7 +67,8 @@ While it shows, the glass parts the picture's colours a little toward its rim, r
 the sun's side (`Fringe`, 0.2, faint: 1 is some 4 pixels at 1080p in the corner; `DreamSky.LensLeak.Fringe` over
 it), in a pass drawn only while the leak shows at the view's angle.
 (`Tools/Showcase/tour_lens.dws`, the part `lens` of `Invoke-ShowcaseTour.ps1`) walks the sun out of the view. The
-leak and the dirt are drawn in the lens flare's own pass, and add some 0.03 ms to it at 1080p.
+leak and the dirt are drawn in the lens flare's own pass: the pass costs 0.07 ms with the sun just out of the view
+and the dirt lit (measured at 1080p).
 
 ## Dirt on the lens
 
@@ -95,7 +96,8 @@ one. The sun takes its own instead, drawn round its disk in the lens flare's pas
 the flare measures it (or, past the view's edge, as the lens leak takes it): crisp spikes (`SunStar`, `SunStarLength`,
 0.35 of the view's height) and fine rays of uneven brightness all round, from a ring of random values about it
 (`SunRays`, 0.5); its disk is left out of the glare. `DreamSky.LensGlare <intensity>` draws it whatever the style
-says (-1 = the style's). The lens tour shoots it by night and with the sun in view.
+says (-1 = the style's). The lens tour shoots it by night and with the sun in view. It costs 0.08 ms with the
+showcase's street lamps at night (measured at 1080p).
 
 ## Light pillars
 
@@ -113,7 +115,8 @@ there is of it (`Intensity` in the thickest), and only in the dark: from the sun
 full once it is `DarkBelow` (-6) -- by day the sky outshines a lamp's pillar. The showcase's street lamps along the
 set's near side stand in them on a freezing night (the lens tour's `LENS_Pillars_FreezingFog`). The sun's and the moon's own pillar is the sky's (*Sun pillar*), and
 their disks are left out of these. `DreamSky.LightPillars <intensity>` draws them whatever the style says (-1 = the
-style's); `DreamSky.LightPillars.Ice <0..1>` holds the ice whatever the weather says.
+style's); `DreamSky.LightPillars.Ice <0..1>` holds the ice whatever the weather says. They cost 0.04 ms over the
+street lamps in a freezing fog (measured at 1080p), in the glare's passes.
 
 ## Mist on the lens
 
@@ -129,7 +132,8 @@ going out into the cold does not mist (the frost on the lens is its own). How mi
 the lens settled and clear. It is drawn over the finished picture after the drops and the frost, in its own pass: `Blur`
 sets how far it blurs, `Whiten` how far it turns the picture toward the light round each point, in `Tint`; `Intensity`
 how thick. `DreamSky.LensFog <intensity>` draws it whatever the style says (-1 = the style's) and
-`DreamSky.LensFog.Amount <0..1>` holds the mist whatever the lens's temperature says.
+`DreamSky.LensFog.Amount <0..1>` holds the mist whatever the lens's temperature says. It costs 0.05 ms held at 0.8
+(measured at 1080p), nothing while the lens is clear.
 
 ## Splashes on the lens
 
@@ -147,7 +151,7 @@ middle and broken toward a ragged rim, lit by the light round it (`MudTint`, `Mu
 faster. They are events, not weather: a cinematic frame or a jump of the clock leaves them. Drawn over the finished
 picture after the mist, in a pass of their own while any shows. `DreamSky.Splash water|mud|snow [x] [y] [size]
 [count]` throws some, `DreamSky.Splash.Clear [seconds]` wipes them, and `DreamSky.LensSplash 0` stops new ones being
-taken.
+taken. Sixteen splats cost 0.05 ms (measured at 1080p), nothing while the lens is clean.
 
 ## Rain on the lens
 
@@ -159,8 +163,8 @@ more than looking down, wind more still -- and dries off under a roof, indoors (
 over `WetSeconds` and `DrySeconds`; a cinematic frame or a jump of the clock shows it as it would be by then. How wet it
 is, `UDreamSkySubsystem::GetScreenWetness`, is kept whether or not the drops are drawn, for a game's own use. The style
 sets how many (`Intensity`), how big (`DropSize`) and how far they bend the picture (`Refraction`);
-`DreamSky.ScreenDroplets <intensity>` draws them whatever the style says (-1 = the style's). They cost some 0.05 ms at
-1080p while the lens is wet, nothing while it is dry.
+`DreamSky.ScreenDroplets <intensity>` draws them whatever the style says (-1 = the style's). They cost 0.05 ms
+(measured at 1080p) while the lens is wet, nothing while it is dry.
 
 ## Frost on the lens
 
@@ -173,7 +177,9 @@ or in the warm it melts over `MeltSeconds`, into drops on the lens when those ar
 of the clock shows it as it would be by then. How frosted it is, `UDreamSkySubsystem::GetScreenFrost`, is kept whether
 or not it is drawn. The style sets how thick (`Intensity`), the crystals' size (`CrystalSize`), how much it blurs
 (`Blur`) and bends (`Refraction`) the picture, and its `Tint`; `DreamSky.ScreenFrost <intensity>` draws it whatever the
-style says (-1 = the style's). It costs some 0.2 ms at 1080p while thick, nothing while the lens is clear.
+style says (-1 = the style's). Its pattern -- a dozen noises a pixel -- is worked out at half the picture's resolution
+once a frame and read back (the glints stay at full resolution): it costs 0.10 ms in the snow (measured at 1080p; 0.20
+before the pattern went to half resolution), nothing while the lens is clear.
 
 ## Heat haze
 
@@ -183,7 +189,8 @@ of the horizon, from `NearDistance` (50 m) out to full at `FullDistance` (400 m)
 so it stands where it is as the view turns. How strong, `UDreamSkySubsystem::GetHeatHaze`, follows the air's
 temperature from `StartsAbove` (24 C) to full at `FullAbove` (36 C), the sun's height, a clear sky and dry air; the
 wind stirs it away. `Intensity` sets how far it shifts the picture (1 = some 2.5 pixels at 1080p), `Speed` how fast
-it shimmers; `DreamSky.HeatHaze <intensity>` draws it whatever the style says (-1 = the style's).
+it shimmers; `DreamSky.HeatHaze <intensity>` draws it whatever the style says (-1 = the style's). It costs 0.08 ms on
+a hot clear day looking along the horizon (measured at 1080p, the whole frame on against off).
 
 The same pass draws the road mirage: over hot ground seen at a grazing angle, far off, the air bends the
 sky's light back up, so the ground there shows what stands over the horizon -- upside down, its lower edge ragged and
@@ -196,7 +203,8 @@ follows the same sun, clear and dry air as the shimmer but not the wind, which s
 (`UDreamSkySubsystem::GetMirage`); it wavers as fast as the shimmer (`Speed`). As in life it is a thin band at a normal
 lens -- some ten pixels under the horizon at 90 degrees and 1080p -- and a long lens's sight: the look walkthrough shows
 it through a 12 degree one (`LOOK_SummerNoon_Mirage`). `DreamSky.Mirage <strength>` draws it
-whatever the style and the weather say (-1 = the style's, as hot as it is).
+whatever the style and the weather say (-1 = the style's, as hot as it is). Forced on it adds 0.04 ms to the pass it
+shares with the shimmer (measured at 1080p).
 
 ## Rainbow
 
@@ -216,7 +224,10 @@ default; `Intensity` sets how bright, `Width` how far its colours spread, `Patch
 it is `UDreamSkySubsystem::GetRainbow` (`GetRainbowLight`, the light's share); `DreamSky.Rainbow <intensity>` draws it
 whatever the style says (-1 = the style's), still only where there is rain. The showcase's `PassingShower` drifts out
 over the sea in the late afternoon of its day (4 km off the shore at four, drifting east along the line the evening bow stands on, gone by six): the look walkthrough's
-`LOOK_AfterRain` stands its bow over it.
+`LOOK_AfterRain` stands its bow over it. The rain each way round the view is read off the weather map once a frame
+into a small table (64 directions, a compute pass of one group); the bow's pixels read it once each. Forced on after
+a shower it costs less than the whole frame on against off can tell (-0.02 ms at 1080p; 0.18 when each pixel read the
+map itself): its pass is the fogbow's below, 0.03 ms.
 
 ## Fogbow
 
@@ -231,8 +242,9 @@ brightest (`FogRadius`, 39 degrees), how much broader than the rainbow's (`FogWi
 `Rainbow`. A drizzle's drops lie in between: rain lighter than `DrizzleBelow` (0.15 of the weather's precipitation)
 turns the bow paler and broader, up to `DrizzleFineness` (0.45) of the way to a fogbow. How fine the drops showing the
 bow are, 0 rain to 1 fog, is `UDreamSkySubsystem::GetRainbowFineness`; `GetRainbow` counts the fog's bow too, and
-`DreamSky.Rainbow` turns both. It costs some 0.04 ms at 1080p -- the pass it shares with the rainbow, the heat haze and
-the lens's drops and frost, which in a fog bank only it runs -- and nothing without fog or rain in the air.
+`DreamSky.Rainbow` turns both. It costs 0.03 ms in a fog bank (measured at 1080p) -- the pass it shares with the
+rainbow, the heat haze and the lens's drops and frost, which there only it runs -- and nothing without fog or rain in
+the air.
 
 ## Glory
 
@@ -249,8 +261,8 @@ gaps. With the toon look the clouds are the dome's, and the glory shows in fog o
 `Radius` (2 degrees; smaller drops, wider rings), its rings fade out over `Fade` (2) radii, `Intensity` sets how bright;
 it shows at any height of the light, the moon's too. How strongly it can show is `UDreamSkySubsystem::GetGlory`
 (`GetGloryInFog` and `GetGloryOnClouds` for each); `DreamSky.Glory <intensity>` draws it whatever the style says
-(-1 = the style's). On the clouds below it costs some 0.03 ms at 1080p (the pass on its own); in fog, beside the
-fogbow, too little to tell from the pass the two share.
+(-1 = the style's). On the clouds below it costs 0.03 ms (the pass on its own, measured at 1080p); in fog, beside the
+fogbow, 0.01 ms.
 
 ## The sun and the moon larger near the horizon
 
@@ -316,7 +328,8 @@ are how far up and down it reaches before it has faded to a third, `Width` (0.8 
 `Intensity` (0.6, of the high cloud's lit colour) how bright. How strongly it shows is
 `UDreamSkySubsystem::GetSunPillar`; `DreamSky.SunPillar <intensity>` draws it whatever the style says (-1 = the style's);
 `DreamSky.SkyDetail 0` leaves it out with the halos. The column of light over a street lamp on a cold night is the
-lens's (the light pillars of the screen), not this. Its cost on the dome is to be measured.
+lens's (the light pillars of the screen), not this. On the dome it costs too little to measure (0.00 ms at 1080p,
+the dome's draws on against off).
 
 ## Green flash
 
