@@ -232,6 +232,14 @@ corona: the style's own thin cirrus, 0.35, shows neither) and how bright (`Inten
 modifier's *High Cloud Cover* brings a sheet over (the showcase's clear morning has one from 8 to 9). A closing
 overcast hides them.
 
+In the same sheet the dome draws the 46 degree halo, round the light outside the 22 degree one -- fainter and
+broader, red on its inner edge, its colours parted more by the crystals' 90 degree prisms (`Halo46`, 0.12; its fade
+`Halo46Width`, 3 degrees) -- and the circumzenithal arc, the brightest of the halos: a short, vivid band round the
+zenith over a light under some 32 degrees, red toward the light, each colour as high as the plate crystals send it (in
+through the top face, out through a side: sin E = sqrt(n^2 - cos^2 h), some 68 degrees up over a light 22 up), at its
+best with the light some 22 degrees up and faint with it low (`CircumzenithalArc`, 0.8; `ArcSpread`, 40 degrees of
+azimuth either side of the light before it fades). Both show with the halos' cover and go with `DreamSky.SkyDetail 0`.
+
 ## Sun pillar
 
 With ice in the cold air, a low sun draws a column of its own light straight up from its disk, and a

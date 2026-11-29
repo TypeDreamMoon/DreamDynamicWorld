@@ -1007,6 +1007,11 @@ void UDreamSkySubsystem::WriteParameters(UDreamWorldSubsystem& Clock, const UDre
 			FMath::Max(H.Corona, 0.0f) * Shows.Y, FMath::Clamp(H.Milkiness, 0.0f, 1.0f) * Shows.X));
 		Clock.SetVectorParameter(MPC_Halo2, FLinearColor(FMath::Clamp(H.Radius, 10.0f, 40.0f), FMath::Max(H.Width, 0.2f), FMath::Max(H.CoronaRadius, 0.5f),
 			FMath::Max(Style.MoonDiskSize * Look.MoonDiskScale, 0.0f)));
+		// (The 46 degree halo, and the circumzenithal arc as strongly as the light's height lets it show.)
+		const float LightHeight = FMath::RadiansToDegrees(FMath::Asin(FMath::Clamp(float(Applied.MainLightDirection.Z), -1.0f, 1.0f)));
+		Clock.SetVectorParameter(MPC_Halo3, FLinearColor(FMath::Max(H.Halo46, 0.0f) * Shows.X,
+			FMath::Max(H.CircumzenithalArc, 0.0f) * Shows.X * UDreamSkyStyle::CircumzenithalArcStrength(LightHeight),
+			FMath::Max(H.Halo46Width, 0.2f), FMath::Max(H.ArcSpread, 5.0f)));
 	}
 	// The sun pillar: a low light in the cold air's ice.
 	{
