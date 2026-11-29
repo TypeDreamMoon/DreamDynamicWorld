@@ -17,25 +17,30 @@ namespace DreamSkyFogTests
 {
 	constexpr EAutomationTestFlags Flags = EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter;
 
-	/** Sets a console variable for the test's length, then puts it back. */
+	/**
+	 * Sets a console variable for the test's length, then puts it back -- at the priority it was set by, so the quality
+	 * levels can still set it after (a higher one would shut them out).
+	 */
 	struct FScopedCVar
 	{
 		IConsoleVariable* Var = nullptr;
 		FString Old;
+		EConsoleVariableFlags By = ECVF_SetByConstructor;
 		FScopedCVar(const TCHAR* Name, const TCHAR* Value)
 		{
 			Var = IConsoleManager::Get().FindConsoleVariable(Name);
 			if (Var)
 			{
 				Old = Var->GetString();
-				Var->Set(Value, ECVF_SetByCode);
+				By = EConsoleVariableFlags(Var->GetFlags() & ECVF_SetByMask);
+				Var->Set(Value, By);
 			}
 		}
 		~FScopedCVar()
 		{
 			if (Var)
 			{
-				Var->Set(*Old, ECVF_SetByCode);
+				Var->Set(*Old, By);
 			}
 		}
 	};
