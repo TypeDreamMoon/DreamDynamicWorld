@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "Subsystems/WorldSubsystem.h"
 #include "DreamSkyTypes.h"
+#include "DreamSkyStyle.h"
 #include "DreamWorldSharedTargets.h"
 #include "DreamSkySubsystem.generated.h"
 
