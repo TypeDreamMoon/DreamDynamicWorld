@@ -35,6 +35,39 @@ static TAutoConsoleVariable<int32> CVarDreamSkySkyDetail(
 	TEXT(" satellites or noctilucent clouds; 0 none of those, nor the aurora or the ice halos."),
 	ECVF_Scalability);
 
+static TAutoConsoleVariable<float> CVarDreamSkySunPillar(
+	TEXT("DreamSky.SunPillar"), -1.0f,
+	TEXT("The sun pillar at this intensity whatever the style says (0 = none); -1 = the style's SunPillar."),
+	ECVF_Default);
+
+static TAutoConsoleVariable<float> CVarDreamSkyHorizonRefraction(
+	TEXT("DreamSky.HorizonRefraction"), -1.0f,
+	TEXT("The sun's and the moon's disks lifted and squashed near the horizon this many times the air's own, whatever the style says (0 = round, where they are); -1 = the style's HorizonRefraction."),
+	ECVF_Default);
+
+static TAutoConsoleVariable<float> CVarDreamSkyGreenFlash(
+	TEXT("DreamSky.GreenFlash"), -1.0f,
+	TEXT("The green flash at this strength (0..1) whatever the horizon, the air and the clock say -- also on a stopped clock, while the sun's upper edge is")
+	TEXT(" within a third of a degree over the horizon (0 = none); -1 = as the sky's bSeaHorizon and the style's GreenFlash say."),
+	ECVF_Default);
+
+namespace DreamSky::Subsystem
+{
+	/** For a disk at a true elevation (degrees): how far to draw it higher and how tall, by the style's HorizonRefraction or DreamSky.HorizonRefraction. */
+	static FVector2f DiskAir(const UDreamSkyStyle& Style, float Elevation)
+	{
+		FDreamSkyHorizonRefraction Air = Style.HorizonRefraction;
+		const float Forced = CVarDreamSkyHorizonRefraction.GetValueOnGameThread();
+		if (Forced >= 0.0f)
+		{
+			Air.bEnabled = true;
+			Air.Lift = Forced;
+			Air.Squash = Forced;
+		}
+		return Air.Evaluate(Elevation);
+	}
+}
+
 static TAutoConsoleVariable<float> CVarDreamSkyMeteors(
 	TEXT("DreamSky.Meteors"), -1.0f,
 	TEXT("Scales the meteors' and satellites' rates whatever the style says (its Meteors.RateScale for the meteors, 1 for the")
@@ -319,6 +352,27 @@ void UDreamSkySubsystem::UpdateScreen(const UDreamWorldSubsystem& Clock, const U
 	const float OverBase = FMath::SmoothStep(Style.CloudLayerHeight - 20000.0f, Style.CloudLayerHeight, ViewZ);
 	const float Cover = Env.bActive ? Env.CloudCoverage : Look.CloudCoverage;
 	GloryOnClouds = FMath::SmoothStep(FMath::Min(Gl.CloudCoverFrom, Gl.CloudCoverFull - 0.01f), Gl.CloudCoverFull, Cover) * OverBase * LightUp;
+
+	// The green flash: the sun's upper edge as drawn (lifted and squashed by the air) over the horizon, and how fast it
+	// moves -- a second or so before it is gone, or after it shows, whatever pace the clock keeps. (A jump of the clock
+	// or a cinematic frame gives no pace: none then.)
+	{
+		const FDreamSkyGreenFlash& G = Style.GreenFlash;
+		const float SunElevation = Clock.GetCelestial().SunElevation;
+		const FVector2f Air = DreamSky::Subsystem::DiskAir(Style, SunElevation);
+		const float Edge = SunElevation + Air.X + Style.SunDiskSize * FMath::Max(Look.SunDiskScale, 0.05f) * Air.Y;
+		const float Rate = !bAtOnce && bHasSunEdge && Step > 0.0f ? (Edge - LastSunEdge) / Step : 0.0f;
+		LastSunEdge = Edge;
+		bHasSunEdge = true;
+		const ADreamSky* SkyActor = GetSky();
+		const float Clean = Env.bActive ? G.CleanAir(Env.Fog, Env.Dust, Look.Haze.A, Env.CloudCoverage) : G.CleanAir(0.0f, 0.0f, Look.Haze.A, Look.CloudCoverage);
+		GreenFlash = G.bEnabled && SkyActor && SkyActor->bSeaHorizon ? G.Envelope(Edge, Rate) * Clean : 0.0f;
+		const float Forced = CVarDreamSkyGreenFlash.GetValueOnGameThread();
+		if (Forced >= 0.0f)
+		{
+			GreenFlash = FMath::Clamp(Forced, 0.0f, 1.0f) * FMath::Max(G.Envelope(Edge, Rate), Edge > 0.0f && Edge < 0.3f ? 1.0f : 0.0f);
+		}
+	}
 
 	if (bAtOnce)
 	{
@@ -777,6 +831,18 @@ void UDreamSkySubsystem::WriteParameters(UDreamWorldSubsystem& Clock, const UDre
 	Clock.SetVectorParameter(MPC_SunDisk, With(Look.SunDisk, Style.SunDiskSize * SunScale));
 	Clock.SetVectorParameter(MPC_MoonDisk, With(Look.MoonDisk * MoonThrough, Style.MoonDiskSize * MoonScale));
 	Clock.SetVectorParameter(MPC_MoonHalo, With(Look.MoonHalo * MoonThrough, FMath::Max(Style.MoonHaloExponent / (MoonScale * MoonScale), 1.0f)));
+	// (The air's refraction near the horizon: each disk drawn higher and squashed, by its true elevation.)
+	{
+		const FVector2f SunAir = DreamSky::Subsystem::DiskAir(Style, Clock.GetCelestial().SunElevation);
+		const FVector2f MoonAir = DreamSky::Subsystem::DiskAir(Style, Clock.GetCelestial().MoonElevation);
+		Clock.SetVectorParameter(MPC_DiskRefraction, FLinearColor(SunAir.X, SunAir.Y, MoonAir.X, MoonAir.Y));
+	}
+	// The green flash on the sun's last (or first) sliver: the tint, as far as it shows; how far down from the edge.
+	{
+		const FDreamSkyGreenFlash& G = Style.GreenFlash;
+		const FLinearColor Tint = G.Tint * (FMath::Clamp(G.Intensity, 0.0f, 1.0f) * GreenFlash / FMath::Max3(G.Tint.R, G.Tint.G, FMath::Max(G.Tint.B, 1.0e-3f)));
+		Clock.SetVectorParameter(MPC_GreenFlash, FLinearColor(Tint.R, Tint.G, Tint.B, FMath::Max(G.Band, 0.05f)));
+	}
 	Clock.SetVectorParameter(MPC_MoonLook, FLinearColor(FMath::Max(Style.MoonTerminatorSoftness, 0.002f), FMath::Max(Style.MoonEarthshine, 0.0f),
 		FMath::Clamp(Style.MoonMaria, 0.0f, 1.0f), FMath::Clamp(Style.MoonFace, 0.0f, 1.0f)));
 	Clock.SetVectorParameter(MPC_Stars, FLinearColor(Look.StarIntensity * NightThrough, Style.StarDensity, Style.StarTwinkle, FMath::Clamp(Look.StarsHidden, 0.0f, 1.0f)));
@@ -938,6 +1004,20 @@ void UDreamSkySubsystem::WriteParameters(UDreamWorldSubsystem& Clock, const UDre
 		Clock.SetVectorParameter(MPC_Halo2, FLinearColor(FMath::Clamp(H.Radius, 10.0f, 40.0f), FMath::Max(H.Width, 0.2f), FMath::Max(H.CoronaRadius, 0.5f),
 			FMath::Max(Style.MoonDiskSize * Look.MoonDiskScale, 0.0f)));
 	}
+	// The sun pillar: a low light in the cold air's ice.
+	{
+		const FDreamSkySunPillar& P = Style.SunPillar;
+		const FDreamWorldEnvironment& Env = Clock.GetEnvironment();
+		const float Elevation = FMath::RadiansToDegrees(FMath::Asin(FMath::Clamp(float(Applied.MainLightDirection.Z), -1.0f, 1.0f)));
+		SunPillar = Env.bActive
+			? P.Evaluate(Elevation, Look.HighCover, Env.Temperature, Env.Fog, Env.Precipitation * Env.SnowRatio, Env.CloudCoverage)
+			: P.Evaluate(Elevation, Look.HighCover, 15.0f, 0.0f, 0.0f, Look.CloudCoverage);
+		const float Shown = SunPillar * (CVarDreamSkySkyDetail.GetValueOnGameThread() >= 1 ? 1.0f : 0.0f);
+		const float Forced = CVarDreamSkySunPillar.GetValueOnGameThread();
+		const float Intensity = Forced >= 0.0f ? Forced : FMath::Max(P.Intensity, 0.0f);
+		Clock.SetVectorParameter(MPC_SunPillar, FLinearColor(Intensity * Shown, FMath::Max(P.Height, 0.5f), FMath::Max(P.Depth, 0.0f),
+			FMath::Max(P.Width, 0.1f)));
+	}
 	Clock.SetVectorParameter(MPC_CloudLit, With(Look.CloudLit, Style.CloudRim));
 	Clock.SetVectorParameter(MPC_CloudShadow, With(Look.CloudShadow, Style.CloudOpacity));
 	// w: 1 while the sky cloud renderer draws the clouds (the dome's sky light capture then shows its panorama), 0 while
@@ -971,11 +1051,13 @@ void UDreamSkySubsystem::LogLighting(UDreamWorldSubsystem& Clock)
 	const FDreamViewOcclusion& Indoors = Clock.GetViewOcclusion();
 	UE_LOG(LogDreamSky, Display,
 		TEXT("Lighting: EV100 %.2f | sun %.0f lx, moon %.2f lx, sky light %.2f | fog %.6f (%.2f, %.2f, %.2f), haze %.2f | interior %.2f overhead %.2f | flash %.2f x%.1f")
-		TEXT(" | weather %s: cover %.2f dark %.2f rain %.2f fog %.2f dust %.2f"),
+		TEXT(" | weather %s: cover %.2f dark %.2f rain %.2f fog %.2f dust %.2f %.1f C | light %.1f deg, high cover %.2f | bow %.2f glory %.2f pillar %.2f"),
 		Applied.ExposureEV100, Applied.SunIlluminance, Applied.MoonIlluminance, Applied.SkyLightIntensity,
 		Applied.FogDensity, Applied.FogColor.R, Applied.FogColor.G, Applied.FogColor.B, Look.Haze.A,
 		Indoors.Interior, Indoors.Overhead, Env.LightningFlash, Applied.FlashGain,
-		Env.bActive ? TEXT("on") : TEXT("off"), Env.CloudCoverage, Env.CloudDarkness, Env.Precipitation, Env.Fog, Env.Dust);
+		Env.bActive ? TEXT("on") : TEXT("off"), Env.CloudCoverage, Env.CloudDarkness, Env.Precipitation, Env.Fog, Env.Dust, Env.Temperature,
+		FMath::RadiansToDegrees(FMath::Asin(FMath::Clamp(float(Applied.MainLightDirection.Z), -1.0f, 1.0f))), Look.HighCover,
+		Rainbow, GetGlory(), SunPillar);
 }
 
 bool UDreamSkySubsystem::RecaptureIfChanged()

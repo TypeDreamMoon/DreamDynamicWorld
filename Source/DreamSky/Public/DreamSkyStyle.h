@@ -816,6 +816,145 @@ struct DREAMSKY_API FDreamSkyHalos
 };
 
 /**
+ * The sun pillar: with ice crystals in the cold air -- plates drifting flat, catching the light on their faces -- a low sun
+ * (or moon) draws a column of its own light straight up from its disk, and a shorter one down. Drawn on the dome, in the
+ * light the high cloud is lit by, as the halos; the same under every look.
+ */
+USTRUCT(BlueprintType)
+struct DREAMSKY_API FDreamSkySunPillar
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sun Pillar")
+	bool bEnabled = true;
+
+	/** How bright it is drawn, by the disk (of the high cloud's lit colour, as the halos). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sun Pillar", meta = (ClampMin = "0", UIMax = "4"))
+	float Intensity = 0.6f;
+
+	/** How far up (degrees) it reaches before it has faded to a third, and how far down. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sun Pillar", meta = (ClampMin = "0.5", UIMax = "30"))
+	float Height = 7.0f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sun Pillar", meta = (ClampMin = "0", UIMax = "15"))
+	float Depth = 2.5f;
+
+	/** How wide (degrees, across its middle); about the disk's. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sun Pillar", meta = (ClampMin = "0.1", UIMax = "4"))
+	float Width = 0.7f;
+
+	/** The light's height (degrees) it shows below, fully below LowFull; it lingers until the light is SetsBelow under the horizon. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sun Pillar", meta = (UIMin = "0", UIMax = "30"))
+	float LowFrom = 12.0f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sun Pillar", meta = (UIMin = "-5", UIMax = "20"))
+	float LowFull = 5.0f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sun Pillar", meta = (UIMin = "0", UIMax = "10"))
+	float SetsBelow = 4.0f;
+
+	/**
+	 * The ice in the air: a sheet of high ice cloud (high cover from HighCoverFrom to HighCoverFull), or the cold (from
+	 * ColdFrom down to ColdFull, C) with fog, snow or -- colder still, below DiamondDustFrom to DiamondDustFull -- the
+	 * diamond dust of a clear frozen morning.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sun Pillar", meta = (ClampMin = "0", ClampMax = "1"))
+	float HighCoverFrom = 0.4f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sun Pillar", meta = (ClampMin = "0", ClampMax = "1"))
+	float HighCoverFull = 0.75f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sun Pillar", meta = (UIMin = "-30", UIMax = "5"))
+	float ColdFrom = -2.0f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sun Pillar", meta = (UIMin = "-40", UIMax = "0"))
+	float ColdFull = -10.0f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sun Pillar", meta = (UIMin = "-40", UIMax = "0"))
+	float DiamondDustFrom = -15.0f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sun Pillar", meta = (UIMin = "-50", UIMax = "0"))
+	float DiamondDustFull = -25.0f;
+
+	/**
+	 * How strongly it shows, 0..1: the light's height (degrees), the high cloud's cover, and the weather's temperature
+	 * (C), fog, snow (precipitation times the snow share) and cloud cover (a closing overcast hides the light).
+	 */
+	float Evaluate(float LightElevation, float HighCover, float Temperature, float Fog, float Snow, float CloudCover) const;
+};
+
+/**
+ * The air's refraction near the horizon: it lifts what lies low -- the sun and the moon show whole while they are
+ * already a little under the horizon -- and lifts their lower edge more than the upper, so their disks are drawn
+ * squashed as they set and rise. Only the disks as seen (and an eclipse on them); their light and its direction stay.
+ */
+USTRUCT(BlueprintType)
+struct DREAMSKY_API FDreamSkyHorizonRefraction
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Horizon Refraction")
+	bool bEnabled = true;
+
+	/** How far the disks are lifted, of the air's own refraction (some half a degree on the horizon). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Horizon Refraction", meta = (ClampMin = "0", UIMax = "3"))
+	float Lift = 1.0f;
+
+	/** How much they are squashed, of the air's own (some 0.85 of their height on the horizon). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Horizon Refraction", meta = (ClampMin = "0", UIMax = "3"))
+	float Squash = 1.0f;
+
+	/** The air's refraction (degrees) at a true elevation (degrees): Saemundsson's, for the standard air. */
+	static float Refraction(float Elevation);
+
+	/** How tall a disk at a true elevation (degrees) shows, of its width: one less how fast the refraction falls off. */
+	static float Flattening(float Elevation);
+
+	/** For a disk at a true elevation (degrees): x how far (degrees) to draw it higher, y how tall to draw it of its width. */
+	FVector2f Evaluate(float Elevation) const;
+};
+
+/**
+ * The green flash: over a sea horizon in clean air (the sky's bSeaHorizon), the air parts the sun's colours as it bends
+ * its light, the green image a little above the red -- the setting sun's last sliver turns green for a second or so,
+ * and the rising sun's first.
+ */
+USTRUCT(BlueprintType)
+struct DREAMSKY_API FDreamSkyGreenFlash
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Green Flash")
+	bool bEnabled = true;
+
+	/** How green the sliver turns, 0 none .. 1 wholly the tint. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Green Flash", meta = (ClampMin = "0", ClampMax = "1"))
+	float Intensity = 0.9f;
+
+	/** Its colour (times the disk's brightness). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Green Flash")
+	FLinearColor Tint = FLinearColor(0.32f, 1.0f, 0.5f, 1.0f);
+
+	/** How long it lasts (seconds of the world): the last this long before the sun is gone, the first after it shows. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Green Flash", meta = (ClampMin = "0.1", UIMax = "5"))
+	float Seconds = 1.2f;
+
+	/** How far down from its upper edge the disk turns green, in disk radii. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Green Flash", meta = (ClampMin = "0.05", UIMax = "1"))
+	float Band = 0.35f;
+
+	/** Clean air: the weather's fog, dust and haze together below CleanBelow (none above DirtyAbove), and the cloud cover under CoverBelow. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Green Flash", meta = (ClampMin = "0", ClampMax = "1"))
+	float CleanBelow = 0.1f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Green Flash", meta = (ClampMin = "0", ClampMax = "1"))
+	float DirtyAbove = 0.3f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Green Flash", meta = (ClampMin = "0", ClampMax = "1"))
+	float CoverBelow = 0.7f;
+
+	/** How clean the air is for it, 0..1, from the weather's fog, dust, the sky's haze and the cloud cover. */
+	float CleanAir(float Fog, float Dust, float Haze, float CloudCover) const;
+
+	/**
+	 * How far into the flash, 0..1, with the sun's upper edge UpperEdge degrees over the horizon and moving at Rate
+	 * degrees a second of the world (down while it sets): fully the last 35% of Seconds before it is gone, the first
+	 * after it shows; none while it stands still, under the horizon or well up.
+	 */
+	float Envelope(float UpperEdge, float Rate) const;
+};
+
+/**
  * The earth's shadow and the Belt of Venus: after sunset the low sky away from the sun lies in the earth's own shadow,
  * blue-grey up to some twice the sun's depression, with a pink band over it. The physical sky has them of itself; these
  * settings draw them over the style's own gradient, as far as the grade's GradientBlend shows it (none at 0).
@@ -1347,6 +1486,15 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Halos", meta = (ShowOnlyInnerProperties))
 	FDreamSkyHalos Halos;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sun Pillar", meta = (ShowOnlyInnerProperties))
+	FDreamSkySunPillar SunPillar;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Horizon Refraction", meta = (ShowOnlyInnerProperties))
+	FDreamSkyHorizonRefraction HorizonRefraction;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Green Flash", meta = (ShowOnlyInnerProperties))
+	FDreamSkyGreenFlash GreenFlash;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Earth Shadow", meta = (ShowOnlyInnerProperties))
 	FDreamSkyEarthShadow EarthShadow;

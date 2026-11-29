@@ -1,11 +1,15 @@
 // Copyright DreamMoon. All Rights Reserved.
 
 #include "DreamSky.h"
+#include "DreamSkyModule.h"
 #include "DreamSkyStyle.h"
 #include "DreamSkySubsystem.h"
+#include "DreamWorldSettings.h"
 #include "DreamWorldSubsystem.h"
 
 #include "Engine/World.h"
+#include "Materials/MaterialParameterCollection.h"
+#include "Materials/MaterialParameterCollectionInstance.h"
 #include "Misc/AutomationTest.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -22,7 +26,7 @@ namespace DreamSky::OpticsTests
 		UDreamSkySubsystem* SkySubsystem = nullptr;
 		ADreamSky* Sky = nullptr;
 
-		FOpticsWorld(const FDateTime& Date, double Latitude, double Longitude, float UtcOffset)
+		FOpticsWorld(const FDateTime& Date, double Latitude, double Longitude, float UtcOffset, float RunningDayMinutes = 0.0f)
 		{
 			World = UWorld::CreateWorld(EWorldType::Game, false);
 			if (!World)
@@ -36,7 +40,8 @@ namespace DreamSky::OpticsTests
 			Sky = World->SpawnActor<ADreamSky>(Params);
 			FDreamWorldClockConfig Config;
 			Config.StartTime = Date;
-			Config.bAnimate = false;
+			Config.bAnimate = RunningDayMinutes > 0.0f;
+			Config.DayLengthMinutes = RunningDayMinutes > 0.0f ? RunningDayMinutes : Config.DayLengthMinutes;
 			Config.Celestial.Mode = EDreamCelestialMode::Realistic;
 			Config.Celestial.Latitude = Latitude;
 			Config.Celestial.Longitude = Longitude;
@@ -52,6 +57,19 @@ namespace DreamSky::OpticsTests
 			}
 		}
 		bool IsValid() const { return World && Clock && SkySubsystem && Sky; }
+
+		/** A vector of the shared parameter collection, as this world's instance holds it. */
+		FLinearColor Parameter(FName Name) const
+		{
+			FLinearColor Value = FLinearColor::Transparent;
+			const UMaterialParameterCollection* Collection = Cast<UMaterialParameterCollection>(UDreamWorldSettings::Get()->ParameterCollection.TryLoad());
+			const UMaterialParameterCollectionInstance* Instance = Collection ? World->GetParameterCollectionInstance(Collection) : nullptr;
+			if (Instance)
+			{
+				Instance->GetVectorParameterValue(Name, Value);
+			}
+			return Value;
+		}
 
 		/** The weather held for Seconds (in half second ticks). */
 		void Hold(float Rain, float Fog, float Coverage, float Seconds)
@@ -174,6 +192,186 @@ bool FDreamSkyGloryTest::RunTest(const FString& Parameters)
 			}
 		}
 	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkySunPillarTest, "DreamSky.Optics.SunPillar", DreamSky::OpticsTests::Flags)
+bool FDreamSkySunPillarTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::OpticsTests;
+
+	// The style's rules on their own: (the light's height, high cover, temperature, fog, snow, cloud cover).
+	const FDreamSkySunPillar Rules;
+	TestTrue(TEXT("on by default: the air's own light"), Rules.bEnabled);
+	TestNearlyEqual(TEXT("a low sun in the diamond dust of a frozen clear morning"), Rules.Evaluate(2.0f, 0.0f, -30.0f, 0.0f, 0.0f, 0.0f), 1.0f, 1e-4f);
+	TestNearlyEqual(TEXT("a low sun through a sheet of ice cloud, whatever the cold"), Rules.Evaluate(2.0f, 0.9f, 10.0f, 0.0f, 0.0f, 0.3f), 1.0f, 1e-4f);
+	TestNearlyEqual(TEXT("a cold fog"), Rules.Evaluate(2.0f, 0.0f, -12.0f, 1.0f, 0.0f, 0.3f), 1.0f, 1e-4f);
+	TestNearlyEqual(TEXT("light snow"), Rules.Evaluate(2.0f, 0.0f, -12.0f, 0.0f, 0.5f, 0.3f), 1.0f, 1e-4f);
+	TestEqual(TEXT("a warm fog has no ice"), Rules.Evaluate(2.0f, 0.0f, 5.0f, 1.0f, 0.0f, 0.3f), 0.0f);
+	TestEqual(TEXT("clear cold air without fog, snow or diamond dust has none"), Rules.Evaluate(2.0f, 0.0f, -8.0f, 0.0f, 0.0f, 0.0f), 0.0f);
+	TestEqual(TEXT("the light too high"), Rules.Evaluate(20.0f, 0.9f, -30.0f, 1.0f, 0.0f, 0.0f), 0.0f);
+	TestNearlyEqual(TEXT("it lingers just after sunset"), Rules.Evaluate(-2.0f, 0.9f, -30.0f, 1.0f, 0.0f, 0.0f), 1.0f, 1e-4f);
+	TestEqual(TEXT("and is gone once the light is well down"), Rules.Evaluate(-7.0f, 0.9f, -30.0f, 1.0f, 0.0f, 0.0f), 0.0f);
+	TestEqual(TEXT("a closing overcast hides the light"), Rules.Evaluate(2.0f, 0.9f, -30.0f, 1.0f, 0.0f, 1.0f), 0.0f);
+	FDreamSkySunPillar Off;
+	Off.bEnabled = false;
+	TestEqual(TEXT("off"), Off.Evaluate(2.0f, 0.9f, -30.0f, 1.0f, 0.0f, 0.0f), 0.0f);
+
+	// A world: a winter sunrise in a cold fog shows it, and the dome is told to draw it.
+	FOpticsWorld W(FDateTime(2026, 1, 20, 7, 0, 0), 35.68, 139.69, 9.0f);
+	if (!TestTrue(TEXT("winter morning world"), W.IsValid()))
+	{
+		return false;
+	}
+	FDreamWorldEnvironment Env;
+	Env.bActive = true;
+	Env.Temperature = -12.0f;
+	Env.Fog = 0.9f;
+	Env.CloudCoverage = 0.2f;
+	W.Clock->SetEnvironment(Env);
+	W.Clock->Tick(0.5f);
+	if (W.Clock->GetEnvironment().Temperature != -12.0f)
+	{
+		AddWarning(TEXT("the world's weather was set over the test's: the pillar is not checked"));
+		return true;
+	}
+	const float Elevation = FMath::RadiansToDegrees(FMath::Asin(float(W.SkySubsystem->GetLighting().MainLightDirection.Z)));
+	if (!TestTrue(FString::Printf(TEXT("the sun low (%.1f degrees)"), Elevation), Elevation > -1.0f && Elevation < 3.0f))
+	{
+		return false;
+	}
+	TestTrue(FString::Printf(TEXT("a pillar over the low sun (%.3f)"), W.SkySubsystem->GetSunPillar()), W.SkySubsystem->GetSunPillar() > 0.85f);
+	TestTrue(TEXT("the dome is told to draw it"), W.Parameter(DreamSky::Names::MPC_SunPillar).R > 0.0f);
+	Env.Temperature = 8.0f;
+	for (int32 Step = 0; Step < 20; ++Step)
+	{
+		W.Clock->SetEnvironment(Env);
+		W.Clock->Tick(0.5f);
+	}
+	// (A mild fog brings no ice: what shows is the high cloud's alone, whatever cover the sky has there.)
+	const float High = W.SkySubsystem->GetLook().HighCover;
+	const float Light = FMath::RadiansToDegrees(FMath::Asin(float(W.SkySubsystem->GetLighting().MainLightDirection.Z)));
+	const float HighOnly = W.Sky->GetEffectiveStyle()->SunPillar.Evaluate(Light, High, 8.0f, 0.0f, 0.0f, 0.2f);
+	TestNearlyEqual(FString::Printf(TEXT("a mild fog adds none (%.1f C, high cover %.2f)"), W.Clock->GetEnvironment().Temperature, High),
+		W.SkySubsystem->GetSunPillar(), HighOnly, 1e-3f);
+	if (HighOnly <= 0.0f)
+	{
+		TestEqual(TEXT("nor is drawn"), W.Parameter(DreamSky::Names::MPC_SunPillar).R, 0.0f);
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyHorizonRefractionTest, "DreamSky.Optics.HorizonRefraction", DreamSky::OpticsTests::Flags)
+bool FDreamSkyHorizonRefractionTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::OpticsTests;
+
+	// The air's own: some half a degree on the horizon, a tenth of one at ten degrees up, next to none overhead; the disk
+	// some 0.85 of its width tall on the horizon, round again high up.
+	const float OnHorizon = FDreamSkyHorizonRefraction::Refraction(0.0f);
+	TestTrue(FString::Printf(TEXT("about half a degree on the horizon (%.3f)"), OnHorizon), OnHorizon > 0.45f && OnHorizon < 0.52f);
+	TestTrue(FString::Printf(TEXT("more just under it (%.3f)"), FDreamSkyHorizonRefraction::Refraction(-0.5f)), FDreamSkyHorizonRefraction::Refraction(-0.5f) > OnHorizon);
+	TestNearlyEqual(TEXT("a tenth of a degree at ten degrees up"), FDreamSkyHorizonRefraction::Refraction(10.0f), 0.09f, 0.01f);
+	TestTrue(TEXT("next to none overhead"), FDreamSkyHorizonRefraction::Refraction(80.0f) < 0.005f);
+	const float Squashed = FDreamSkyHorizonRefraction::Flattening(0.0f);
+	TestTrue(FString::Printf(TEXT("squashed on the horizon (%.3f)"), Squashed), Squashed > 0.8f && Squashed < 0.9f);
+	TestTrue(FString::Printf(TEXT("more so as it sets (%.3f)"), FDreamSkyHorizonRefraction::Flattening(-0.5f)), FDreamSkyHorizonRefraction::Flattening(-0.5f) < Squashed);
+	TestTrue(TEXT("round high up"), FDreamSkyHorizonRefraction::Flattening(30.0f) > 0.995f);
+	TestTrue(TEXT("no runaway well under the horizon"), FMath::IsFinite(FDreamSkyHorizonRefraction::Refraction(-20.0f)) && FDreamSkyHorizonRefraction::Refraction(-20.0f) < 1.0f);
+
+	// The style's: as much of it as it says, none when off.
+	FDreamSkyHorizonRefraction Rules;
+	TestNearlyEqual(TEXT("the air's own lift by default"), Rules.Evaluate(0.0f).X, OnHorizon, 1e-5f);
+	TestNearlyEqual(TEXT("and its squash"), Rules.Evaluate(0.0f).Y, Squashed, 1e-5f);
+	Rules.Lift = 2.0f;
+	Rules.Squash = 2.0f;
+	TestNearlyEqual(TEXT("twice the lift"), Rules.Evaluate(0.0f).X, 2.0f * OnHorizon, 1e-5f);
+	TestNearlyEqual(TEXT("twice the squash"), Rules.Evaluate(0.0f).Y, 1.0f - 2.0f * (1.0f - Squashed), 1e-5f);
+	Rules.bEnabled = false;
+	TestTrue(TEXT("off: as it is"), Rules.Evaluate(0.0f).Equals(FVector2f(0.0f, 1.0f)));
+
+	// A world: the setting sun's disk is told to the dome lifted and squashed; at noon, as it is.
+	{
+		FOpticsWorld W(FDateTime(2026, 1, 20, 16, 45, 0), 35.68, 139.69, 9.0f);
+		if (!TestTrue(TEXT("winter sunset world"), W.IsValid()))
+		{
+			return false;
+		}
+		W.Clock->Tick(0.016f);
+		const float Elevation = W.Clock->GetCelestial().SunElevation;
+		const FLinearColor Air = W.Parameter(DreamSky::Names::MPC_DiskRefraction);
+		const FVector2f Expected = W.Sky->GetEffectiveStyle()->HorizonRefraction.Evaluate(Elevation);
+		TestNearlyEqual(FString::Printf(TEXT("the sun lifted (%.3f degrees at %.1f up)"), Air.R, Elevation), Air.R, Expected.X, 1e-4f);
+		TestNearlyEqual(TEXT("and squashed"), Air.G, Expected.Y, 1e-4f);
+		TestTrue(FString::Printf(TEXT("low enough to show it (%.1f degrees)"), Elevation), Elevation < 5.0f && Air.R > 0.15f && Air.G < 0.97f);
+		W.Clock->SetTimeOfDay(12.0f);
+		W.Clock->Tick(0.016f);
+		const FLinearColor Noon = W.Parameter(DreamSky::Names::MPC_DiskRefraction);
+		TestTrue(FString::Printf(TEXT("at noon next to nothing (%.4f, %.4f)"), Noon.R, Noon.G), Noon.R < 0.03f && Noon.G > 0.995f);
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyGreenFlashTest, "DreamSky.Optics.GreenFlash", DreamSky::OpticsTests::Flags)
+bool FDreamSkyGreenFlashTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::OpticsTests;
+
+	// The style's rules: the last second or so before the upper edge is down (or the first after it shows), whatever
+	// pace the sun keeps; clean air.
+	const FDreamSkyGreenFlash Rules;
+	TestTrue(TEXT("on by default: the air's own light"), Rules.bEnabled);
+	TestNearlyEqual(TEXT("a fifth of a second before it is gone"), Rules.Envelope(0.002f, -0.01f), 1.0f, 1e-4f);
+	TestNearlyEqual(TEXT("as the first sliver shows"), Rules.Envelope(0.002f, 0.01f), 1.0f, 1e-4f);
+	TestEqual(TEXT("five seconds before, not yet"), Rules.Envelope(0.05f, -0.01f), 0.0f);
+	TestNearlyEqual(TEXT("the same at any pace: a fast clock's fifth of a second"), Rules.Envelope(0.2f, -1.0f), 1.0f, 1e-4f);
+	TestEqual(TEXT("gone under the horizon"), Rules.Envelope(-0.01f, -0.01f), 0.0f);
+	TestEqual(TEXT("a stopped clock shows none"), Rules.Envelope(0.002f, 0.0f), 0.0f);
+	TestEqual(TEXT("clean air"), Rules.CleanAir(0.0f, 0.0f, 0.0f, 0.2f), 1.0f);
+	TestEqual(TEXT("not in fog"), Rules.CleanAir(0.5f, 0.0f, 0.0f, 0.2f), 0.0f);
+	TestEqual(TEXT("nor dust"), Rules.CleanAir(0.0f, 0.5f, 0.0f, 0.2f), 0.0f);
+	TestEqual(TEXT("nor a haze"), Rules.CleanAir(0.0f, 0.0f, 0.5f, 0.2f), 0.0f);
+	TestEqual(TEXT("nor under an overcast"), Rules.CleanAir(0.0f, 0.0f, 0.0f, 1.0f), 0.0f);
+
+	// A world: a winter sunset over the sea, the clock running sixty times as fast. The flash comes once, as the sun's
+	// last sliver goes, for about the style's seconds; the dome is told; and not over hills.
+	auto Sunset = [](bool bSea, float& Peak, float& SecondsShown, float& DomePeak)
+	{
+		Peak = 0.0f;
+		SecondsShown = 0.0f;
+		DomePeak = 0.0f;
+		FOpticsWorld W(FDateTime(2026, 1, 20, 16, 50, 0), 35.68, 139.69, 9.0f, 24.0f);
+		if (!W.IsValid())
+		{
+			return false;
+		}
+		W.Sky->bSeaHorizon = bSea;
+		FDreamWorldEnvironment Env;
+		Env.bActive = true;
+		Env.CloudCoverage = 0.1f;
+		const float Step = 0.05f;
+		for (int32 Tick = 0; Tick < 400; ++Tick)
+		{
+			W.Clock->SetEnvironment(Env);
+			W.Clock->Tick(Step);
+			const float Flash = W.SkySubsystem->GetGreenFlash();
+			Peak = FMath::Max(Peak, Flash);
+			SecondsShown += Flash > 0.5f ? Step : 0.0f;
+			DomePeak = FMath::Max(DomePeak, W.Parameter(DreamSky::Names::MPC_GreenFlash).G);
+		}
+		return W.Clock->GetCelestial().SunElevation < -1.0f;
+	};
+	float Peak, Shown, Dome;
+	if (!TestTrue(TEXT("the sun set within the run"), Sunset(true, Peak, Shown, Dome)))
+	{
+		return false;
+	}
+	TestTrue(FString::Printf(TEXT("a flash as the sun went over the sea (%.2f)"), Peak), Peak > 0.9f);
+	TestTrue(FString::Printf(TEXT("for about a second (%.2f s)"), Shown), Shown > 0.3f && Shown < 1.5f);
+	TestTrue(TEXT("the dome is told"), Dome > 0.0f);
+	Sunset(false, Peak, Shown, Dome);
+	TestEqual(TEXT("not over hills"), Peak, 0.0f);
+	TestEqual(TEXT("nor drawn"), Dome, 0.0f);
 	return true;
 }
 

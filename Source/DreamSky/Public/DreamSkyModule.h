@@ -41,6 +41,9 @@ namespace DreamSky::Names
 	inline const FName MPC_FunnelShape[4] = { TEXT("DDW_FunnelShape0"), TEXT("DDW_FunnelShape1"), TEXT("DDW_FunnelShape2"), TEXT("DDW_FunnelShape3") };
 	inline const FName MPC_FunnelDecay(TEXT("DDW_FunnelDecay"));  // how far each of the four has roped out as it dies (x..w: funnel 0..3)
 	inline const FName MPC_Halo2(TEXT("DDW_Halo2"));              // the ring's radius, its width, the corona's first ring, the moon's drawn radius (degrees)
+	inline const FName MPC_SunPillar(TEXT("DDW_SunPillar"));      // the sun pillar: brightness (times how far it shows), its height, depth, width (degrees)
+	inline const FName MPC_GreenFlash(TEXT("DDW_GreenFlash"));    // the green flash: rgb its tint times how far it shows (0 none), a how far down from the sun's upper edge (disk radii)
+	inline const FName MPC_DiskRefraction(TEXT("DDW_DiskRefraction")); // the sun's disk drawn higher (degrees) and as tall (of its width) by the air's refraction; the moon's
 	inline const FName MPC_AuroraShape(TEXT("DDW_AuroraShape"));  // the aurora's ribbons: length, width (km), sharpness; ray spacing (km)
 	inline const FName MPC_AuroraShape2(TEXT("DDW_AuroraShape2")); // ray contrast, upward fade, the banded tones' first two levels
 	inline const FName MPC_AuroraShape3(TEXT("DDW_AuroraShape3")); // lower edge, top (km), the edge band's brightness, the oval's width (ArcWidths)
