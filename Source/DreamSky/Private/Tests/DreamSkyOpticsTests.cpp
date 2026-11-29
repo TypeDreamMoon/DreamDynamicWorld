@@ -546,4 +546,30 @@ bool FDreamSkyAnticrepuscularTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyPaintedSkySlotTest, "DreamSky.Optics.PaintedSkySlot", DreamSky::OpticsTests::Flags)
+bool FDreamSkyPaintedSkySlotTest::RunTest(const FString& Parameters)
+{
+	// The reserved slot: empty by default (the style's own sky), and what the dome is to read once a painting is set.
+	const UDreamSkyStyle* Default = GetDefault<UDreamSkyStyle>();
+	TestFalse(TEXT("no painting by default"), Default->PaintedSky.IsSet());
+	FVector4f Flow;
+	TestEqual(TEXT("so it takes none of the sky"), Default->PaintedSky.DomeParameters(Flow).X, 0.0f);
+
+	FDreamSkyPaintedSky Painted;
+	Painted.Panorama = TSoftObjectPtr<UTexture2D>(FSoftObjectPath(TEXT("/Engine/EngineResources/DefaultTexture.DefaultTexture")));
+	Painted.Coverage = 0.75f;
+	Painted.Yaw = 190.0f;
+	Painted.FlowStrength = 1.0f;
+	Painted.FlowScale = 30.0f;
+	TestTrue(TEXT("a painting set"), Painted.IsSet());
+	const FVector4f Dome = Painted.DomeParameters(Flow);
+	TestNearlyEqual(TEXT("as much of the sky as it says"), Dome.X, 0.75f, 1e-6f);
+	TestNearlyEqual(TEXT("its turn unwound"), Dome.Z, FMath::DegreesToRadians(-170.0f), 1e-5f);
+	TestNearlyEqual(TEXT("the flow's push in radians"), Dome.W, FMath::DegreesToRadians(1.0f), 1e-6f);
+	TestNearlyEqual(TEXT("its swirls' size in radians"), Flow.Y, FMath::DegreesToRadians(30.0f), 1e-6f);
+	Painted.Coverage = 0.0f;
+	TestFalse(TEXT("no coverage: not set"), Painted.IsSet());
+	return true;
+}
+
 #endif

@@ -960,6 +960,59 @@ struct DREAMSKY_API FDreamSkyHalos
 };
 
 /**
+ * A hand-painted sky, reserved: a painted panorama the dome is to lay over its own sky, with a flow stirring the paint.
+ * Only the slot and its settings so far -- the dome does not read it yet, nor blend it with the hour or the weather
+ * (see Docs/sky/optics.md, "Painted sky"). Ground reflections need nothing of their own: the reflection captures take
+ * the dome as it is drawn.
+ */
+USTRUCT(BlueprintType)
+struct DREAMSKY_API FDreamSkyPaintedSky
+{
+	GENERATED_BODY()
+
+	/**
+	 * The painting: an equirectangular (latitude-longitude) panorama, sRGB, +X (north) at its middle column with east to
+	 * the right, the zenith along its top row and the horizon at HorizonRow; what lies under the horizon may be left
+	 * empty.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Painted Sky")
+	TSoftObjectPtr<UTexture2D> Panorama;
+
+	/** How much of the sky it is to take over, 0 the style's own sky .. 1 the painting alone. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Painted Sky", meta = (ClampMin = "0", ClampMax = "1"))
+	float Coverage = 1.0f;
+
+	/** The painting's row (0 top .. 1 bottom) the horizon runs along. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Painted Sky", meta = (ClampMin = "0.3", ClampMax = "1"))
+	float HorizonRow = 0.5f;
+
+	/** Turned about the vertical (degrees), to set where its sun or its brightest part stands. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Painted Sky", meta = (UIMin = "-180", UIMax = "180"))
+	float Yaw = 0.0f;
+
+	/** A tint over it (times its colours). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Painted Sky")
+	FLinearColor Tint = FLinearColor::White;
+
+	/** The flow stirring the paint: how far (degrees) it pushes the painting about, how fast, and how large its swirls (degrees). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Painted Sky|Flow", meta = (ClampMin = "0", UIMax = "5"))
+	float FlowStrength = 0.6f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Painted Sky|Flow", meta = (ClampMin = "0", UIMax = "4"))
+	float FlowSpeed = 0.3f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Painted Sky|Flow", meta = (ClampMin = "1", UIMax = "90"))
+	float FlowScale = 20.0f;
+
+	/** Whether there is a painting to lay over the sky (a panorama set and some coverage). */
+	bool IsSet() const { return !Panorama.IsNull() && Coverage > 0.0f; }
+
+	/**
+	 * What the dome is to read, x how much of the sky it takes (0 none), y the horizon's row, z the turn (radians), w how
+	 * far the flow pushes it (radians); and Flow: x how fast, y the swirls' size (radians), zw unused.
+	 */
+	FVector4f DomeParameters(FVector4f& OutFlow) const;
+};
+
+/**
  * Iridescent clouds: thin cloud near the sun -- its edges and veils, where the droplets are small and alike -- shines in
  * soft pastel bands of pink and green, the droplets' diffraction. On every cloud the sky draws (the cloud renderer's,
  * the high cloud, the flat clouds), the same under every look.
@@ -1676,6 +1729,10 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Iridescence", meta = (ShowOnlyInnerProperties))
 	FDreamSkyIridescence Iridescence;
+
+	/** A hand-painted sky to lay over the style's own: reserved, the dome does not read it yet. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Painted Sky", meta = (ShowOnlyInnerProperties))
+	FDreamSkyPaintedSky PaintedSky;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Horizon Refraction", meta = (ShowOnlyInnerProperties))
 	FDreamSkyHorizonRefraction HorizonRefraction;
