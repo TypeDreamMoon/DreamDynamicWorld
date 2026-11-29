@@ -19,13 +19,13 @@
 // (DSM_ThroughSpectral), the optics Shaders/Shared/DreamSurfaceShared.h (DSF_ThroughOffset, DSF_Spectral*), the same
 // for the CPU tests.
 
-Function float3 DreamDispersion_Seen(in float2 ViewportUV, in float3 Behind, in float3 Ray, in float3 Normal, in float Ior, in float Spread, in float Depth, in float3 Right, in float3 Up, in float2 Proj, in float Distance, in float Count, in float Bands, in float Step)
+Function float3 DreamDispersion_Seen(in float2 ViewportUV, in float3 Behind, in float3 Ray, in float3 Normal, in float Ior, in float Spread, in float Depth, in float3 Right, in float3 Up, in float2 Proj, in float Distance, in float BackDepth, in float Count, in float Bands, in float Step)
 {
 	// What shows through the piece, bent and split (DSM_ThroughSpectral).
 	#include "/Plugin/DreamDynamicWorld/Private/DreamSurfaceMaterial.ush"
 	float3 N = normalize(Normal);
 	N = dot(N, Ray) > 0.0f ? -N : N;
-	return DSM_ThroughSpectral(ViewportUV, Behind, Ray, N, float3(0.0f, 0.0f, 0.0f), 0.0f, Ior, Spread, Depth, Right, Up, Proj, Distance, Count, Bands, Step);
+	return DSM_ThroughSpectral(ViewportUV, Behind, Ray, N, float3(0.0f, 0.0f, 0.0f), 0.0f, Ior, Spread, Depth, Right, Up, Proj, Distance, BackDepth, Count, Bands, Step);
 }
 
 Function float3 DreamDispersion_Emissive(in float3 Emissive, in float3 Seen, in float Opacity)
@@ -70,7 +70,7 @@ ShaderFunction(Name="Surface/MaterialFunctions/MF_DreamDispersion", Root="Plugin
 		float2 Proj = UE.Expression(Class = "ViewProperty", Property = TanHalfFieldOfView, Output = "InvProperty");
 		// The scene straight behind (this node also binds the scene colour the samples read).
 		float4 Behind = UE.Expression(Class = "SceneColor", InputMode = OffsetFraction, Input = float2(0.0, 0.0));
-		float3 Seen = DreamDispersion_Seen(UE.ScreenPosition().ViewportUV, Behind.rgb, Ray, NormalWS, DispersionIor, DispersionSpread, DispersionDepth, ViewRight, ViewUp, Proj, UE.PixelDepth(), Optics.x, DispersionToonBands, DispersionToonStep);
+		float3 Seen = DreamDispersion_Seen(UE.ScreenPosition().ViewportUV, Behind.rgb, Ray, NormalWS, DispersionIor, DispersionSpread, DispersionDepth, ViewRight, ViewUp, Proj, UE.PixelDepth(), UE.SceneDepth(), Optics.x, DispersionToonBands, DispersionToonStep);
 		float Alpha = saturate(Attributes.Opacity);
 		Result = Attributes;
 		Result.BaseColor = Attributes.BaseColor * Alpha;

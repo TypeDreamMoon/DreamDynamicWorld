@@ -412,12 +412,18 @@ float3 DSM_ThroughBend(float3 Ray, float3 N, float3 Bend, float Lens, float Ior,
 // read straight behind it (the material's own SceneColor node, which also has the scene colour bound). Only where it is
 // needed: where the view is bent by less than a tenth of a pixel the pixel shows Behind and reads nothing more; where
 // the colours part by less than half a pixel it reads once, green's. Bands, Step = the toon look's hard fringe
-// (DSF_ThroughView). Ior = green's index, Spread = blue's over red's; the rest as DSM_ThroughBend and DSM_ScreenOffset.
+// (DSF_ThroughView). Ior = green's index, Spread = blue's over red's; PixelDepth = the surface's depth, BackDepth =
+// the scene's behind it (SceneDepth); the rest as DSM_ThroughBend and DSM_ScreenOffset.
 float3 DSM_ThroughSpectral(float2 ViewportUV, float3 Behind, float3 Ray, float3 N, float3 Bend, float Lens, float Ior,
-	float Spread, float Depth, float3 Right, float3 Up, float2 Proj, float Distance, float Count, float Bands, float Step)
+	float Spread, float Depth, float3 Right, float3 Up, float2 Proj, float PixelDepth, float BackDepth, float Count, float Bands, float Step)
 {
 #if SHADING_PATH_DEFERRED || MOBILE_DEFERRED_SHADING
 	float2 Pixels = View.ViewSizeAndInvSize.xy;
+	// What is seen through lies at the scene behind (BackDepth, the opaque depth there): the bent ray goes no further than
+	// it, and its offset shows on the screen at its distance, not the surface's (close to a piece, the background does not
+	// swing across the screen).
+	float Distance = max(BackDepth, PixelDepth + 1.0f);
+	Depth = min(Depth, Distance - PixelDepth);
 	float2 Middle = DSM_ScreenOffset(DSM_ThroughBend(Ray, N, Bend, Lens, Ior, Depth), Right, Up, Proj, Distance);
 	[branch] if (length(Middle * Pixels) < 0.1f)
 	{
