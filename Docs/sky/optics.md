@@ -277,3 +277,25 @@ cloud's light), how far from the sun (`Radius`, 10 degrees) and how many bands a
 broken where the droplets' size changes from patch to patch; it shows while the sun is up, not in the sky light.
 `DreamSky.Iridescence <intensity>` draws it whatever the style says (-1 = the style's). It costs the cloud composite and
 the dome a few operations near the sun, nothing they read.
+
+## Painted sky (reserved)
+
+A hand-painted sky, for a look whose sky is a painting rather than the air's: the style's `PaintedSky` holds
+the slot and its settings, so a project can author for it now; the dome does not read it yet, nor blend it with the
+hour or the weather -- that is to come. What the slot means:
+
+- `Panorama`: an equirectangular (latitude-longitude) texture, sRGB, +X (north) at its middle column with east to its
+  right, the zenith along its top row and the horizon at `HorizonRow` (0.5: the lower half is under the horizon and
+  may be left empty). `Yaw` turns it about the vertical, to set where its sun or its brightest part stands; `Tint`
+  multiplies its colours.
+- `Coverage`: how much of the sky it is to take over, from the style's own (0) to the painting alone (1).
+- The flow stirs the paint as the clouds drift: `FlowStrength` (0.6 degrees) how far it pushes the painting about,
+  `FlowSpeed` (0.3) how fast, `FlowScale` (20 degrees) how large its swirls.
+- `FDreamSkyPaintedSky::DomeParameters` gives what the dome is to read (the coverage, the horizon's row, the turn, the
+  flow), all zero coverage while no panorama is set.
+
+What is planned once the dome reads it: the painting laid over the sky's gradient by its coverage, under the sun and
+the moon, the stars, the halos and the clouds (which stay the sky's own); its brightness following the sky's (by the
+hour), and the weather's haze over it as over the gradient. Ground reflections need nothing of their own: sphere and
+box reflection captures, and the sky light, take the dome as it is drawn, so water and wet roads show the painting as
+soon as the dome draws it.
