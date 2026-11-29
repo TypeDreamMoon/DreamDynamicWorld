@@ -1,7 +1,7 @@
 ShowFlag.EyeAdaptation 0
 DreamWorld.Pause 1
 DreamSky.LensFlare.Preset 1
-DreamSky.LensLeak 1
+DreamSky.LensLeak 2
 DreamSky.LensDirt 1
 DreamWeather.Set WP_Clear 0
 time 16.5
@@ -42,7 +42,7 @@ aim sun -4 -52
 wait 3
 settle 8
 shot LENS_Clear_Out7_Off
-DreamSky.LensLeak 1
+DreamSky.LensLeak 2
 DreamSky.LensDirt 1
 DreamSky.LensFlare.Debug 1
 aim sun -4 -20

@@ -49,7 +49,7 @@ no sun in the picture to measure, so it is as bright as the dome draws the sun's
 texture the clouds' shadow on the ground reads; the dome's flat clouds and the high cloud as the dome dims the disk
 for them), and through what stands round the lens -- five traces from the view toward the sun, over `ShadeDistance`
 (500 m), so stepping into a building's shadow or indoors takes it away over `ShadeSeconds` (0.15 s).
-`UDreamSkySubsystem::GetLensSunReach` gives that share. `Intensity` sets how bright, `Veil`, `Ghosts` and `Arc` each
+`UDreamSkySubsystem::GetLensSunReach` gives that share. `Intensity` (2) sets how bright the veil and the arc are, `Veil`, `Ghosts` and `Arc` scale each
 part; the ghosts are the lens flare's own (none with its preset *None*), drawn as bright as the flare draws them.
 `DreamSky.LensLeak <intensity>` draws it whatever the style says (-1 = the style's); `DreamSky.LensFlare.Debug 1`
 shows, top left, the sun as measured on screen (red) against what the leak expects (green). The showcase's lens tour

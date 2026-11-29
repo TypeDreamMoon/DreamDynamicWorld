@@ -374,7 +374,7 @@ struct DREAMSKY_API FDreamSkyLensLeak
 
 	/** How bright all of it is drawn, for the sun's brightness over the lens flare's Threshold (as the flare is). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Leak", meta = (ClampMin = "0", UIMax = "8"))
-	float Intensity = 1.0f;
+	float Intensity = 2.0f;
 
 	/** The pale wash over the side toward the sun. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Leak", meta = (ClampMin = "0", UIMax = "4"))

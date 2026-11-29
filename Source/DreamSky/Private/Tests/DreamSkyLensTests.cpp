@@ -106,6 +106,8 @@ bool FDreamSkyLensLeakDefaultsTest::RunTest(const FString& Parameters)
 	const UDreamSkyStyle* Style = W.Sky->GetEffectiveStyle();
 	TestTrue(TEXT("the leak is a lens effect: off unless the project turns it on"), !Style->LensLeak.bEnabled);
 	TestTrue(TEXT("and so is the dirt"), !Style->LensDirt.bEnabled);
+	TestEqual(TEXT("turned on, the leak is drawn at twice the flare's scale"), Style->LensLeak.Intensity, 2.0f);
+	TestEqual(TEXT("the dirt at its own"), Style->LensDirt.Intensity, 1.0f);
 	TestEqual(TEXT("nothing traced while neither is drawn"), W.SkySubsystem->GetLensSunReach(), 1.0f);
 	DreamSky::LensFlare::FSettings Settings;
 	DreamSky::LensFlare::MakeSettings(Settings, *Style, *W.SkySubsystem, *W.Clock);
