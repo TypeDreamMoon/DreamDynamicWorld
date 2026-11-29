@@ -491,6 +491,60 @@ struct DREAMSKY_API FDreamSkyRainbow
 	float NearDistance = 20.0f;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rainbow", meta = (ClampMin = "1", UIMax = "5000"))
 	float FullDistance = 250.0f;
+
+	/**
+	 * The fogbow: in fog the drops are too small to part the colours, and the bow turns broad, white and a little
+	 * smaller. It shows from FogFrom of the weather's fog to fully at FogFull (with the light low and out of the clouds,
+	 * as the rainbow).
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rainbow|Fogbow", meta = (ClampMin = "0", ClampMax = "1"))
+	float FogFrom = 0.3f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rainbow|Fogbow", meta = (ClampMin = "0", ClampMax = "1"))
+	float FogFull = 0.7f;
+
+	/** How bright the fogbow is drawn, of the rainbow's Intensity (a fog bank is bright: its bow needs more to show). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rainbow|Fogbow", meta = (ClampMin = "0", UIMax = "8"))
+	float FogIntensity = 2.0f;
+
+	/** Where the fogbow is brightest (degrees from the point away from the light); the rainbow's is 41.5. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rainbow|Fogbow", meta = (ClampMin = "30", ClampMax = "42"))
+	float FogRadius = 39.0f;
+
+	/** How much wider than the rainbow the fogbow's band is. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rainbow|Fogbow", meta = (ClampMin = "1", UIMax = "8"))
+	float FogWidth = 4.0f;
+
+	/** How white it is, 0 the rainbow's colours .. 1 white; what is left is a faint red outside and blue inside. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rainbow|Fogbow", meta = (ClampMin = "0", ClampMax = "1"))
+	float FogWhiteness = 0.85f;
+
+	/** The faint bluish ring inside a fogbow or a drizzle's bow (the supernumerary), of the bow's brightness. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rainbow|Fogbow", meta = (ClampMin = "0", UIMax = "1"))
+	float Supernumerary = 0.25f;
+
+	/** How far off (m) the fog that shows it starts, and where it shows fully: nearer than the rain's. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rainbow|Fogbow", meta = (ClampMin = "0", UIMax = "1000"))
+	float FogNearDistance = 5.0f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rainbow|Fogbow", meta = (ClampMin = "1", UIMax = "5000"))
+	float FogFullDistance = 60.0f;
+
+	/**
+	 * Rain lighter than this (of the weather's precipitation) is a drizzle: its smaller drops make the bow paler and
+	 * broader, up to DrizzleFineness of the way to a fogbow.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rainbow|Fogbow", meta = (ClampMin = "0", ClampMax = "1"))
+	float DrizzleBelow = 0.15f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rainbow|Fogbow", meta = (ClampMin = "0", ClampMax = "1"))
+	float DrizzleFineness = 0.45f;
+
+	/** How much fog shows a bow, 0..1, from the weather's fog. */
+	float FogInAir(float Fog) const;
+
+	/**
+	 * How fine the drops showing the bow are, 0 rain .. 1 fog: the fog's (FogInAir) and the rain's in the air, the rain
+	 * as fine as a drizzle is (Rain, as it falls now).
+	 */
+	float Fineness(float FogAir, float RainAir, float Rain) const;
 };
 
 /**
