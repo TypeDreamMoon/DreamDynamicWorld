@@ -23,6 +23,17 @@ static TAutoConsoleVariable<float> CVarDreamSkyLensGlare(
 	TEXT(" intensity whatever the style says (0 = none); -1 = the style's LensGlare."),
 	ECVF_RenderThreadSafe);
 
+static TAutoConsoleVariable<float> CVarDreamSkyLightPillars(
+	TEXT("DreamSky.LightPillars"), -1.0f,
+	TEXT("The light pillars over bright lights at this intensity whatever the style says (0 = none), still only in the ice;")
+	TEXT(" -1 = the style's LightPillars."),
+	ECVF_RenderThreadSafe);
+
+static TAutoConsoleVariable<float> CVarDreamSkyLightPillarsIce(
+	TEXT("DreamSky.LightPillars.Ice"), -1.0f,
+	TEXT("The ice in the air the light pillars are drawn for, 0..1, whatever the weather says; -1 = the weather's."),
+	ECVF_RenderThreadSafe);
+
 namespace DreamSkyLensGlare
 {
 	BEGIN_SHADER_PARAMETER_STRUCT(FCommonParameters, )
@@ -66,6 +77,7 @@ class FDreamSkyLensGlareStreakCS : public FGlobalShader
 		SHADER_PARAMETER(FVector2f, Direction)
 		SHADER_PARAMETER(float, Step)
 		SHADER_PARAMETER(float, Falloff)
+		SHADER_PARAMETER(float, FalloffBack)
 		SHADER_PARAMETER_RDG_TEXTURE_UAV(RWTexture2D<float4>, OutGlare)
 	END_SHADER_PARAMETER_STRUCT()
 
@@ -122,6 +134,33 @@ float DreamSky::LensGlare::Strength(const UDreamSkyStyle& Style)
 	return Forced >= 0.0f ? Forced : (Style.LensGlare.bEnabled ? 1.0f : 0.0f);
 }
 
+float DreamSky::LensGlare::IceNearGround(const UDreamSkyStyle& Style, const UDreamWorldSubsystem& Clock)
+{
+	const float Forced = CVarDreamSkyLightPillarsIce.GetValueOnAnyThread();
+	if (Forced >= 0.0f)
+	{
+		return FMath::Clamp(Forced, 0.0f, 1.0f);
+	}
+	const FDreamWorldEnvironment& Env = Clock.GetEnvironment();
+	if (!Env.bActive)
+	{
+		return 0.0f;
+	}
+	// (The sun pillar's own reckoning of the ice, with its light held low, no high cloud and nothing overhead: what is
+	// left is the cold air's ice.)
+	FDreamSkySunPillar Ice = Style.SunPillar;
+	Ice.bEnabled = true;
+	return FMath::Clamp(Ice.Evaluate(Ice.LowFull, 0.0f, Env.Temperature, Env.Fog, Env.Precipitation * Env.SnowRatio, 0.0f), 0.0f, 1.0f);
+}
+
+float DreamSky::LensGlare::PillarStrength(const UDreamSkyStyle& Style, const UDreamWorldSubsystem& Clock)
+{
+	const float Forced = CVarDreamSkyLightPillars.GetValueOnAnyThread();
+	const FDreamSkyLightPillars& P = Style.LightPillars;
+	const float Intensity = Forced >= 0.0f ? Forced : (P.bEnabled ? FMath::Max(P.Intensity, 0.0f) : 0.0f);
+	return Intensity > 0.0f ? Intensity * IceNearGround(Style, Clock) : 0.0f;
+}
+
 int32 DreamSky::LensGlare::SpikeCount(int32 Blades)
 {
 	const int32 N = FMath::Clamp(Blades, 4, 8);
@@ -135,7 +174,8 @@ void DreamSky::LensGlare::MakeSettings(FSettings& Out, const UDreamSkyStyle& Sty
 	const FDreamSkyLensGlare& G = Style.LensGlare;
 	const float Star = Glare * FMath::Max(G.Star, 0.0f);
 	const float Streak = Glare * FMath::Max(G.Streak, 0.0f);
-	if (Star <= 0.0f && Streak <= 0.0f)
+	const float Pillar = PillarStrength(Style, Clock);
+	if (Star <= 0.0f && Streak <= 0.0f && Pillar <= 1.0e-3f)
 	{
 		return;
 	}
@@ -145,8 +185,12 @@ void DreamSky::LensGlare::MakeSettings(FSettings& Out, const UDreamSkyStyle& Sty
 	Out.Star = FVector4f(Star, FMath::Clamp(G.StarLength, 0.01f, 1.0f), FMath::DegreesToRadians(G.Rotation), float(SpikeCount(G.Blades) / 2));
 	Out.Streak = FVector4f(Streak, FMath::Clamp(G.StreakLength, 0.01f, 1.0f), 0.0f, 0.0f);
 	Out.StreakTint = FVector4f(G.StreakTint.R, G.StreakTint.G, G.StreakTint.B, 0.0f);
-	// (The sun draws its own spikes in the flare's pass while they are on: its disk stays out of these.)
-	if (Glare * FMath::Max(G.SunStar + G.SunRays, 0.0f) > 0.0f)
+	const FDreamSkyLightPillars& P = Style.LightPillars;
+	Out.Pillar = FVector4f(Pillar > 1.0e-3f ? Pillar : 0.0f, FMath::Clamp(P.Length, 0.02f, 1.0f), FMath::Clamp(P.DownShare, 0.0f, 1.0f), 0.0f);
+	Out.PillarTint = FVector4f(P.Tint.R, P.Tint.G, P.Tint.B, 0.0f);
+	// (The sun draws its own spikes in the flare's pass while they are on, and its own pillar on the dome: its disk stays
+	// out of these.)
+	if (Glare * FMath::Max(G.SunStar + G.SunRays, 0.0f) > 0.0f || Out.Pillar.X > 0.0f)
 	{
 		const FVector Sun = DreamSky::LensFlare::SeenSunDirection(Clock);
 		Out.SunMask = FVector4f(float(Sun.X), float(Sun.Y), float(Sun.Z), FMath::DegreesToRadians(FMath::Max(Style.SunDiskSize * Sky.GetLook().SunDiskScale, 0.05f)));
@@ -187,7 +231,7 @@ void DreamSky::LensGlare::AddPasses(FRDGBuilder& GraphBuilder, const FSceneView&
 
 	// One streak along Direction, Length texels long, added into the glare at Weight in Tint.
 	FRDGTextureRef Glare = nullptr;
-	auto AddStreak = [&](const FVector2f& Direction, float Length, const FVector3f& Tint, float Weight)
+	auto AddStreak = [&](const FVector2f& Direction, float Length, const FVector3f& Tint, float Weight, float BackLength)
 	{
 		FRDGTextureRef Input = Bright;
 		// (Steps of 1, 4, 16, 64 texels: each pass reaches 3 steps each way, so a few reach out to the length three times.)
@@ -201,6 +245,7 @@ void DreamSky::LensGlare::AddPasses(FRDGBuilder& GraphBuilder, const FSceneView&
 			Params->Direction = Direction;
 			Params->Step = float(1 << (2 * Pass));
 			Params->Falloff = 1.0f / FMath::Max(Length, 1.0f);
+			Params->FalloffBack = BackLength > 0.0f ? 1.0f / FMath::Max(BackLength, 0.25f) : 1000.0f;
 			Params->OutGlare = GraphBuilder.CreateUAV(Output);
 			TShaderMapRef<FDreamSkyLensGlareStreakCS> Shader(ShaderMap);
 			FComputeShaderUtils::AddPass(GraphBuilder, RDG_EVENT_NAME("Streak %d", int32(Params->Step)), Shader, Params, Groups);
@@ -211,7 +256,7 @@ void DreamSky::LensGlare::AddPasses(FRDGBuilder& GraphBuilder, const FSceneView&
 		FillCommon(Params->Common);
 		Params->InputTexture = Input;
 		Params->GlareTexture = Glare ? Glare : GSystemTextures.GetBlackDummy(GraphBuilder);
-		Params->Tint = FVector4f(Tint.X, Tint.Y, Tint.Z, Weight * DreamSkyLensGlare::Gain * FMath::Max(Length, 1.0f));
+		Params->Tint = FVector4f(Tint.X, Tint.Y, Tint.Z, Weight * DreamSkyLensGlare::Gain * 0.5f * (FMath::Max(Length, 1.0f) + FMath::Max(BackLength, 1.0f)));
 		Params->OutGlare = GraphBuilder.CreateUAV(Sum);
 		TShaderMapRef<FDreamSkyLensGlareAccumulateCS> Shader(ShaderMap);
 		FComputeShaderUtils::AddPass(GraphBuilder, RDG_EVENT_NAME("Accumulate"), Shader, Params, Groups);
@@ -226,13 +271,21 @@ void DreamSky::LensGlare::AddPasses(FRDGBuilder& GraphBuilder, const FSceneView&
 		for (int32 Line = 0; Line < Lines; ++Line)
 		{
 			const float Angle = Settings.Star.Z + PI * float(Line) / float(Lines);
-			AddStreak(FVector2f(FMath::Sin(Angle), FMath::Cos(Angle)), Length, FVector3f(1.0f), Settings.Star.X);
+			AddStreak(FVector2f(FMath::Sin(Angle), FMath::Cos(Angle)), Length, FVector3f(1.0f), Settings.Star.X, Length);
 		}
 	}
 	// The horizontal streak.
 	if (Settings.Streak.X > 0.0f)
 	{
-		AddStreak(FVector2f(1.0f, 0.0f), Settings.Streak.Y * Size.X, FVector3f(Settings.StreakTint.X, Settings.StreakTint.Y, Settings.StreakTint.Z), Settings.Streak.X);
+		const float Length = Settings.Streak.Y * Size.X;
+		AddStreak(FVector2f(1.0f, 0.0f), Length, FVector3f(Settings.StreakTint.X, Settings.StreakTint.Y, Settings.StreakTint.Z), Settings.Streak.X, Length);
+	}
+	// The light pillars: straight up the view (y down in the texture) from each light, a shorter way down.
+	if (Settings.Pillar.X > 0.0f)
+	{
+		const float Length = Settings.Pillar.Y * Size.Y;
+		AddStreak(FVector2f(0.0f, -1.0f), Length, FVector3f(Settings.PillarTint.X, Settings.PillarTint.Y, Settings.PillarTint.Z), Settings.Pillar.X,
+			Length * Settings.Pillar.Z);
 	}
 	if (!Glare)
 	{

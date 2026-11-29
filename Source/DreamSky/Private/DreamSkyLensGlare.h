@@ -26,6 +26,10 @@ namespace DreamSky::LensGlare
 		/** The horizontal streak: x intensity (0: none), y length (a share of the view's width). */
 		FVector4f Streak = FVector4f(0.0f, 0.25f, 0.0f, 0.0f);
 		FVector4f StreakTint = FVector4f(1.0f, 1.0f, 1.0f, 0.0f);
+		/** The light pillars: x intensity times the ice in the air (0: none), y how far up (a share of the view's height), z
+		 *  how far down (of that). */
+		FVector4f Pillar = FVector4f(0.0f, 0.3f, 0.35f, 0.0f);
+		FVector4f PillarTint = FVector4f(1.0f, 1.0f, 1.0f, 0.0f);
 		/** Toward the sun, w its drawn radius (rad): its disk is left out (it takes its own spikes in the flare's pass);
 		 *  w 0: not left out. */
 		FVector4f SunMask = FVector4f(0.0f, 0.0f, 1.0f, 0.0f);
@@ -36,6 +40,16 @@ namespace DreamSky::LensGlare
 
 	/** How bright the glare is drawn: the style's, or the console's (DreamSky.LensGlare) over it. 0: not drawn. */
 	float Strength(const UDreamSkyStyle& Style);
+
+	/**
+	 * How much ice hangs in the air near the ground, 0..1: the cold with fog, snow or diamond dust, as the sun pillar's
+	 * ice is told (FDreamSkySunPillar's thresholds; its high cloud is too far up for a street lamp's pillar). 0 with no
+	 * weather.
+	 */
+	float IceNearGround(const UDreamSkyStyle& Style, const UDreamWorldSubsystem& Clock);
+
+	/** How bright the light pillars are drawn now: the style's (or DreamSky.LightPillars over it) times the ice. */
+	float PillarStrength(const UDreamSkyStyle& Style, const UDreamWorldSubsystem& Clock);
 
 	/** How many spikes an aperture of so many blades draws round a point: as many as its blades when even, twice as many
 	 *  when odd (the spikes of opposite blades fall on each other only when they stand opposite). */
