@@ -26,6 +26,47 @@ static TAutoConsoleVariable<float> CVarDreamSkyLensFogAmount(
 	TEXT("How misted the lens is drawn, 0..1, whatever the lens's temperature says (to look at it); -1 = the lens's."),
 	ECVF_RenderThreadSafe);
 
+class FDreamSkyLensFogDownCS : public FGlobalShader
+{
+	DECLARE_GLOBAL_SHADER(FDreamSkyLensFogDownCS);
+	SHADER_USE_PARAMETER_STRUCT(FDreamSkyLensFogDownCS, FGlobalShader);
+
+	BEGIN_SHADER_PARAMETER_STRUCT(FParameters, )
+		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, InputTexture)
+		SHADER_PARAMETER_SAMPLER(SamplerState, InputSampler)
+		SHADER_PARAMETER(FVector2f, InputInvExtent)
+		SHADER_PARAMETER(FVector2f, InputRectMin)
+		SHADER_PARAMETER(FVector2f, InputRectSize)
+		SHADER_PARAMETER(FIntPoint, QuarterSize)
+		SHADER_PARAMETER_RDG_TEXTURE_UAV(RWTexture2D<float4>, OutQuarter)
+	END_SHADER_PARAMETER_STRUCT()
+
+	static bool ShouldCompilePermutation(const FGlobalShaderPermutationParameters& Parameters)
+	{
+		return IsFeatureLevelSupported(Parameters.Platform, ERHIFeatureLevel::SM5);
+	}
+};
+
+class FDreamSkyLensFogBlurCS : public FGlobalShader
+{
+	DECLARE_GLOBAL_SHADER(FDreamSkyLensFogBlurCS);
+	SHADER_USE_PARAMETER_STRUCT(FDreamSkyLensFogBlurCS, FGlobalShader);
+
+	BEGIN_SHADER_PARAMETER_STRUCT(FParameters, )
+		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, InputTexture)
+		SHADER_PARAMETER_SAMPLER(SamplerState, InputSampler)
+		SHADER_PARAMETER(FIntPoint, QuarterSize)
+		SHADER_PARAMETER(FVector2f, Direction)
+		SHADER_PARAMETER(float, Step)
+		SHADER_PARAMETER_RDG_TEXTURE_UAV(RWTexture2D<float4>, OutQuarter)
+	END_SHADER_PARAMETER_STRUCT()
+
+	static bool ShouldCompilePermutation(const FGlobalShaderPermutationParameters& Parameters)
+	{
+		return IsFeatureLevelSupported(Parameters.Platform, ERHIFeatureLevel::SM5);
+	}
+};
+
 class FDreamSkyLensFogPS : public FGlobalShader
 {
 	DECLARE_GLOBAL_SHADER(FDreamSkyLensFogPS);
@@ -41,6 +82,9 @@ class FDreamSkyLensFogPS : public FGlobalShader
 		SHADER_PARAMETER(FVector2f, InputRectSize)
 		SHADER_PARAMETER(FVector2f, OutputRectMin)
 		SHADER_PARAMETER(FVector2f, OutputRectSize)
+		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, NearTexture)
+		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, WideTexture)
+		SHADER_PARAMETER(FIntPoint, QuarterSize)
 		RENDER_TARGET_BINDING_SLOTS()
 	END_SHADER_PARAMETER_STRUCT()
 
@@ -50,6 +94,8 @@ class FDreamSkyLensFogPS : public FGlobalShader
 	}
 };
 
+IMPLEMENT_GLOBAL_SHADER(FDreamSkyLensFogDownCS, "/Plugin/DreamDynamicWorld/Private/DreamSkyLensFog.usf", "DownCS", SF_Compute);
+IMPLEMENT_GLOBAL_SHADER(FDreamSkyLensFogBlurCS, "/Plugin/DreamDynamicWorld/Private/DreamSkyLensFog.usf", "BlurCS", SF_Compute);
 IMPLEMENT_GLOBAL_SHADER(FDreamSkyLensFogPS, "/Plugin/DreamDynamicWorld/Private/DreamSkyLensFog.usf", "FogPS", SF_Pixel);
 
 float DreamSky::LensFog::Strength(const UDreamSkyStyle& Style, const UDreamSkySubsystem& Sky)
@@ -90,17 +136,58 @@ FScreenPassTexture DreamSky::LensFog::AddPasses(FRDGBuilder& GraphBuilder, const
 	}
 	RDG_EVENT_SCOPE(GraphBuilder, "DreamSky.LensFog");
 	FGlobalShaderMap* ShaderMap = GetGlobalShaderMap(View.GetFeatureLevel());
+	const FIntPoint Extent = SceneColor.Texture->Desc.Extent;
+	const FVector2f InvExtent(1.0f / Extent.X, 1.0f / Extent.Y);
+	FRHISamplerState* Linear = TStaticSamplerState<SF_Bilinear, AM_Clamp, AM_Clamp, AM_Clamp>::GetRHI();
+
+	// The picture at a quarter of its resolution, blurred a little (the near blur) and then wider (the scattered light).
+	const FIntPoint Quarter = FIntPoint::DivideAndRoundUp(SceneColor.ViewRect.Size(), 4);
+	const FRDGTextureDesc QuarterDesc = FRDGTextureDesc::Create2D(Quarter, PF_FloatRGBA, FClearValueBinding::Black, TexCreate_ShaderResource | TexCreate_UAV);
+	const FIntVector Groups = FComputeShaderUtils::GetGroupCount(Quarter, 8);
+	FRDGTextureRef Down = GraphBuilder.CreateTexture(QuarterDesc, TEXT("DreamSky.LensFogDown"));
+	{
+		FDreamSkyLensFogDownCS::FParameters* P = GraphBuilder.AllocParameters<FDreamSkyLensFogDownCS::FParameters>();
+		P->InputTexture = SceneColor.Texture;
+		P->InputSampler = Linear;
+		P->InputInvExtent = InvExtent;
+		P->InputRectMin = FVector2f(SceneColor.ViewRect.Min);
+		P->InputRectSize = FVector2f(SceneColor.ViewRect.Size());
+		P->QuarterSize = Quarter;
+		P->OutQuarter = GraphBuilder.CreateUAV(Down);
+		TShaderMapRef<FDreamSkyLensFogDownCS> Shader(ShaderMap);
+		FComputeShaderUtils::AddPass(GraphBuilder, RDG_EVENT_NAME("Down %dx%d", Quarter.X, Quarter.Y), Shader, P, Groups);
+	}
+	auto Blur = [&](FRDGTextureRef Input, const FVector2f& Direction, float Step)
+	{
+		FRDGTextureRef Output = GraphBuilder.CreateTexture(QuarterDesc, TEXT("DreamSky.LensFogBlur"));
+		FDreamSkyLensFogBlurCS::FParameters* P = GraphBuilder.AllocParameters<FDreamSkyLensFogBlurCS::FParameters>();
+		P->InputTexture = Input;
+		P->InputSampler = Linear;
+		P->QuarterSize = Quarter;
+		P->Direction = Direction;
+		P->Step = Step;
+		P->OutQuarter = GraphBuilder.CreateUAV(Output);
+		TShaderMapRef<FDreamSkyLensFogBlurCS> Shader(ShaderMap);
+		FComputeShaderUtils::AddPass(GraphBuilder, RDG_EVENT_NAME("Blur"), Shader, P, Groups);
+		return Output;
+	};
+	// (Steps in quarter texels, scaled to the view's height: the same blur at any resolution.)
+	const float Scale = FMath::Max(float(Quarter.Y) / 270.0f, 0.25f);
+	FRDGTextureRef Near = Blur(Blur(Down, FVector2f(1.0f, 0.0f), 1.5f * Scale), FVector2f(0.0f, 1.0f), 1.5f * Scale);
+	FRDGTextureRef Wide = Blur(Blur(Near, FVector2f(1.0f, 0.0f), 4.0f * Scale), FVector2f(0.0f, 1.0f), 4.0f * Scale);
 	FDreamSkyLensFogPS::FParameters* Params = GraphBuilder.AllocParameters<FDreamSkyLensFogPS::FParameters>();
 	Params->Fog = Settings.Fog;
 	Params->FogTint = Settings.Tint;
 	Params->InputTexture = SceneColor.Texture;
-	Params->InputSampler = TStaticSamplerState<SF_Bilinear, AM_Clamp, AM_Clamp, AM_Clamp>::GetRHI();
-	const FIntPoint Extent = SceneColor.Texture->Desc.Extent;
-	Params->InputInvExtent = FVector2f(1.0f / Extent.X, 1.0f / Extent.Y);
+	Params->InputSampler = Linear;
+	Params->InputInvExtent = InvExtent;
 	Params->InputRectMin = FVector2f(SceneColor.ViewRect.Min);
 	Params->InputRectSize = FVector2f(SceneColor.ViewRect.Size());
 	Params->OutputRectMin = FVector2f(Output.ViewRect.Min);
 	Params->OutputRectSize = FVector2f(Output.ViewRect.Size());
+	Params->NearTexture = Near;
+	Params->WideTexture = Wide;
+	Params->QuarterSize = Quarter;
 	Params->RenderTargets[0] = Output.GetRenderTargetBinding();
 	TShaderMapRef<FDreamSkyLensFogPS> Shader(ShaderMap);
 	FPixelShaderUtils::AddFullscreenPass(GraphBuilder, ShaderMap, RDG_EVENT_NAME("Fog"), Shader, Params, Output.ViewRect);
