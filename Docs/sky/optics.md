@@ -135,6 +135,15 @@ temperature from `StartsAbove` (24 C) to full at `FullAbove` (36 C), the sun's h
 wind stirs it away. `Intensity` sets how far it shifts the picture (1 = some 2.5 pixels at 1080p), `Speed` how fast
 it shimmers; `DreamSky.HeatHaze <intensity>` draws it whatever the style says (-1 = the style's).
 
+The same pass draws the road mirage: over hot ground seen at a grazing angle, far off, the air bends the
+sky's light back up, so the ground there shows what stands over the horizon -- upside down, its lower edge ragged and
+the whole of it wavering, like a sheet of water on the road. It is the picture mirrored about the horizon (what the
+mirror would show off the screen is left out), within the style's `HeatHaze.MirageDegrees` (0.6) under the horizon,
+from `MirageNearDistance` (80 m) to fully at `MirageFullDistance` (300 m), as much as `Mirage` (0.8) says. It follows
+the same heat, sun, clear and dry air as the shimmer but not the wind, which stirs the air without cooling the ground
+(`UDreamSkySubsystem::GetMirage`); it wavers as fast as the shimmer (`Speed`). `DreamSky.Mirage <strength>` draws it
+whatever the style and the weather say (-1 = the style's, as hot as it is).
+
 ## Rainbow
 
 In the same pass, the rain beyond shows a rainbow round the point straight away from the main light: the
@@ -202,6 +211,11 @@ and an eclipse on the sun's disk goes with it; only the disks as seen -- their l
 stay where the sun and the moon are. `DreamSky.HorizonRefraction <times>` draws it that many times the air's own
 whatever the style says (0 = round, where they are; -1 = the style's). It costs the dome a few operations, nothing it
 reads.
+
+The refraction is taken at the disk's middle: a stylized sun drawn larger than the real one (some 2.4 degrees in
+radius on the horizon by default) whose middle stands more than two degrees under the horizon while its top still
+shows takes the refraction two degrees down (some 0.74 degrees, held there: the formula runs away below), and no
+squash -- near enough for the look; a disk of the real size never meets it.
 
 ## Halos and the corona
 

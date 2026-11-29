@@ -17,6 +17,7 @@ namespace DreamSurface::Names
 	inline const FName MPC_SurfaceViewHail(TEXT("DDW_SurfaceViewHail")); // and for the hail: hail, flooded, silt, whether the maps may hold hail or silt at all (0: the materials skip them)
 	inline const FName MPC_SurfaceParams(TEXT("DDW_SurfaceParams")); // deepest snow (cm), roof clearance (cm), cover softness (cm), puddle scale (cm)
 	inline const FName MPC_SurfaceTrails(TEXT("DDW_SurfaceTrails")); // the trail map: minus its centre x, y, 1 / extent, 1 when live
+	inline const FName MPC_SurfaceOptics(TEXT("DDW_SurfaceOptics")); // the samples of the spectrum dispersion reads (3, 5 or 7, by the quality level), -, -, -
 }
 
 class FDreamSurfaceModule : public IModuleInterface

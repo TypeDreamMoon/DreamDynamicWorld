@@ -327,6 +327,9 @@ void UDreamSkySubsystem::UpdateScreen(const UDreamWorldSubsystem& Clock, const U
 	const float Clear = 1.0f - FMath::SmoothStep(0.4f, 0.9f, Env.CloudCoverage);
 	const float Dry = 1.0f - FMath::Clamp(Env.Precipitation, 0.0f, 1.0f);
 	HeatHaze = Hot * SunUp * Clear * Dry * (1.0f - 0.5f * Wind);
+	// (The road mirage: the hot ground under the sun, in dry clear air; the wind stirs the air over it but does not cool
+	// the ground.)
+	Mirage = Hot * SunUp * Clear * Dry;
 
 	// The rainbow: rain in the air, the light low and out of the clouds. (Below the horizon its top would be too.)
 	const FDreamSkyRainbow& Rb = Style.Rainbow;

@@ -18,6 +18,7 @@ float4 Frost;           // x how frosted 0..1, y intensity, z crystal size, w ho
 float4 FrostTint;       // rgb the frost's colour, w how far its crystals bend the picture
 float4 Haze;            // x the hot air's shimmer, y the band round the horizon (sine), z/w the distance (cm) it starts / is full
 float4 HazeMotion;      // x how fast it shimmers
+float4 Mirage;          // the road mirage: x how much shows, y how far under the horizon (sine), z/w the distance (cm) it starts / is full
 float4 Rainbow;         // x the rainbow's strength, y the second bow's, z how patchy, w how wide its colours spread
 float4 RainbowAxis;     // xyz away from the main light, w its illuminance (lux)
 float4 RainbowLight;    // rgb the light's colour, w the faint ring inside a fine bow
@@ -313,6 +314,39 @@ float3 DSkyS_Sample(float2 Pixel)
 	return InputTexture.SampleLevel(InputSampler, Pixel * InputInvExtent, 0).rgb;
 }
 
+// The road mirage: far hot ground seen at a grazing angle shows what stands over the horizon, upside down -- the picture
+// mirrored about the horizon, its lower edge ragged and the whole of it wavering -- like a sheet of water. C: the
+// picture here; the mirror is read from the picture too (none where it falls off the screen).
+float3 DSkyS_Mirage(float3 Ray, float Distance, float3 C)
+{
+	float Under = -Ray.z;
+	if (Under <= 0.0)
+	{
+		return C;
+	}
+	float T = Seconds * HazeMotion.x;
+	float Around = atan2(Ray.y, Ray.x);
+	// (Grazing only, out to a band under the horizon whose edge boils; far off only.)
+	float Ragged = 0.7 + 0.6 * DSkyS_Noise(float2(Around * 90.0, T * 1.3));
+	float Grazing = 1.0 - smoothstep(0.4 * Mirage.y, Mirage.y, Under / Ragged);
+	float Amount = Mirage.x * Grazing * smoothstep(Mirage.z, Mirage.w, Distance);
+	if (Amount < 1.0e-3)
+	{
+		return C;
+	}
+	// (Mirrored about the horizon, wavering up and down as the hot air rises.)
+	float3 Mirrored = float3(Ray.xy, Under + Mirage.y * 0.12 * (DSkyS_Noise(float2(Around * 160.0, T * 2.1)) - 0.5));
+	float4 Clip = mul(float4(Mirrored, 0.0), View.TranslatedWorldToClip);
+	if (Clip.w <= 0.0)
+	{
+		return C;
+	}
+	float2 UV = Clip.xy / Clip.w * float2(0.5, -0.5) + 0.5;
+	float OnScreen = saturate(min(min(UV.x, 1.0 - UV.x), min(UV.y, 1.0 - UV.y)) * 30.0);
+	float3 Mirror = DSkyS_Sample(InputRectMin + UV * InputRectSize);
+	return lerp(C, Mirror, Amount * OnScreen);
+}
+
 void ScreenPS(float4 SvPosition : SV_POSITION, out float4 Out : SV_Target0)
 {
 	float2 UV = (SvPosition.xy - OutputRectMin) / OutputRectSize;
@@ -343,7 +377,7 @@ void ScreenPS(float4 SvPosition : SV_POSITION, out float4 Out : SV_Target0)
 	float2 Bent = InPixel + Bend * float2(1.0 / Aspect, 1.0) * InputRectSize;
 	float3 Ray = float3(0.0, 0.0, 1.0);
 	float Distance = 0.0;
-	if (Haze.x > 0.0 || Rainbow.x > 0.0 || Glory.x > 0.0 || Glory.y > 0.0)
+	if (Haze.x > 0.0 || Mirage.x > 0.0 || Rainbow.x > 0.0 || Glory.x > 0.0 || Glory.y > 0.0)
 	{
 		DSkyS_ViewRay(UV, Ray, Distance);
 	}
@@ -352,6 +386,10 @@ void ScreenPS(float4 SvPosition : SV_POSITION, out float4 Out : SV_Target0)
 		Bent += DSkyS_Haze(Ray, Distance) * InputRectSize / OutputRectSize;
 	}
 	float3 C = DSkyS_Sample(Bent);
+	if (Mirage.x > 0.0)
+	{
+		C = DSkyS_Mirage(Ray, Distance, C);
+	}
 	float3 Bow = 0.0;
 	float BowShade = 1.0;
 	if (Rainbow.x > 0.0)

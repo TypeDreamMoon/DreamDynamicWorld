@@ -73,6 +73,7 @@ $Views = @{
     Up      = @('move 200 -300 320', 'aim 10 18')
     Horizon = @('move 200 -300 320', 'aim 0 18')
     Sun     = @('move 200 -300 320', 'aim 60 180')
+    Mirage  = @('move 200 -300 170', 'fov 30', 'aim -0.3 225')
     Sunrise = @('move 200 -300 320', 'aim sun 4', 'wait 3', 'aim sun 4')
     # (The sun 7 degrees past the view's right edge, the hour's low sun.)
     SunOut  = @('move 200 -300 320', 'aim sun -4 -52')
@@ -83,6 +84,9 @@ $Views = @{
     GloryClouds = @('move 200 -300 400000', 'aim antisun')
     Glass   = @('move 400 820 150', 'aim -2 0')
     Grove   = @('move 200 1300 250', 'aim -8 69')
+    Ice     = @('move 520 -640 150', 'aim -4 42')
+    IceFull = @('move 697 -428 30', 'aim 0 28')
+    FrostGround = @('move 700 -150 45', 'aim -25 0')
     # The fogs: the terrain fog held full on a frosty morning over the set, the fog bank in the pond's dip on a foggy
     # morning, the wisps blown over the set in a freezing fog.
     MorningMist = @('move 200 -300 320', 'aim -10 18')
@@ -135,6 +139,8 @@ $Features = @(
         -Reset @('DreamSky.Rainbow -1') -Event '^DreamSky\.Screen')
     (Feature GloryFog 'Glory on fog (from 30 m up)' 'by style, in fog' toggle 9 WP_Fog GloryFog -Off @('DreamSky.Glory 0') -On @('DreamSky.Glory 1') `
         -Reset @('DreamSky.Glory -1') -Event '^DreamSky\.Screen')
+    (Feature Mirage 'Road mirage (forced, in the heat haze''s pass)' 'by style, on a hot day' toggle 13 WP_Clear Mirage -Off @('DreamSky.Mirage 0') -On @('DreamSky.Mirage 1') `
+        -Reset @('DreamSky.Mirage -1', 'fov 0') -Event '^DreamSky\.Screen')
     (Feature SunPillar 'Sun pillar (the dome''s draws)' 'by style, a low sun in ice' toggle 6.6 WP_Clear Sunrise `
         -Setup @('DreamSky.Modifier.Add /DreamDynamicWorld/Showcase/DSM_ShowcaseHalo.DSM_ShowcaseHalo 0') -Off @('DreamSky.SunPillar 0') `
         -On @('DreamSky.SunPillar 1') -Reset @('DreamSky.SunPillar -1', 'DreamSky.Modifier.Clear 0') -Event 'SM_SkySphere')
@@ -143,6 +149,22 @@ $Features = @(
         -Event '^DreamSky\.Screen')
     (Feature Eclipse 'Solar eclipse' 'by date (realistic sky) or modifier' toggle 12 WP_Clear Sun -Off @('DreamSky.Modifier.Clear 0') `
         -On @('DreamSky.Modifier.Add Eclipse 0') -Reset @('DreamSky.Modifier.Clear 0'))
+    # Dispersion, at 3 samples of the spectrum (low and medium) and 7 (epic): the clear ice's draws over a patch of the
+    # screen (icicles and a block) and over all of it (the block before the camera), the window whose drops split what
+    # is seen through them, in the rain; and the frost crystals' fire on a frosty morning: the surface materials' draws
+    # with the sun down (the fire skipped) and up (the fire drawn).
+    (Feature IceSmall3 'Clear ice, a patch of the screen, 3 samples (its draws)' 'per material; low, medium' events 9.2 WP_Clear Ice -Setup @('DreamSurface.Dispersion.Samples 3') `
+        -Reset @('DreamSurface.Dispersion.Samples 7') -Event 'M_DreamIceDemo')
+    (Feature IceSmall7 'Clear ice, a patch of the screen, 7 samples (its draws)' 'per material; epic' events 9.2 WP_Clear Ice -Setup @('DreamSurface.Dispersion.Samples 7') -Event 'M_DreamIceDemo')
+    (Feature IceFull3 'Clear ice over the whole screen, 3 samples (its draws)' 'per material; low, medium' events 9.2 WP_Clear IceFull -Setup @('DreamSurface.Dispersion.Samples 3') `
+        -Reset @('DreamSurface.Dispersion.Samples 7') -Event 'M_DreamIceDemo')
+    (Feature IceFull7 'Clear ice over the whole screen, 7 samples (its draws)' 'per material; epic' events 9.2 WP_Clear IceFull -Setup @('DreamSurface.Dispersion.Samples 7') -Event 'M_DreamIceDemo')
+    (Feature GlassDispersion3 'Window glass with its drops'' dispersion, 3 samples (its draws)' 'off (a switch)' events 12.3 '' Glass -Setup @('DreamSurface.Dispersion.Samples 3') `
+        -Reset @('DreamSurface.Dispersion.Samples 7') -Event 'MI_DreamGlassDispersionDemo')
+    (Feature GlassDispersion7 'Window glass with its drops'' dispersion, 7 samples (its draws)' 'off (a switch)' events 12.3 '' Glass -Setup @('DreamSurface.Dispersion.Samples 7') -Event 'MI_DreamGlassDispersionDemo')
+    (Feature CrystalFire 'Frost crystals'' fire (surface materials'' draws)' 'yes, sunlit frost' toggle 6.9 WP_Frost FrostGround `
+        -Setup @('DreamWorld.DayLength 0.5', 'DreamWorld.Pause 0', 'wait 445', 'DreamWorld.Pause 1', 'time 6.9', 'DreamWorld.DayLength 12') `
+        -Off @('time 6.9') -On @('time 9.2') -Event 'DreamSurface(Terrain|Toon)?Demo|MI_DreamSurface' -Under 'BasePass')
     # (The control: the base pass at the surfaces' view, against which a run's load shows.)
     (Feature BasePass 'Base pass (the control)' 'yes' events 12.3 '' Wide -Event '^BasePass$')
 )

@@ -116,6 +116,11 @@ static TAutoConsoleVariable<float> CVarDreamSkyHeatHaze(
 	TEXT("The hot air's shimmer at this intensity whatever the style says (0 = none); -1 = the style's HeatHaze."),
 	ECVF_RenderThreadSafe);
 
+static TAutoConsoleVariable<float> CVarDreamSkyMirage(
+	TEXT("DreamSky.Mirage"), -1.0f,
+	TEXT("The road mirage at this strength (0..1) whatever the style and the weather say (0 = none); -1 = the style's HeatHaze.Mirage, as hot as the weather is."),
+	ECVF_RenderThreadSafe);
+
 static TAutoConsoleVariable<float> CVarDreamSkyRainbow(
 	TEXT("DreamSky.Rainbow"), -1.0f,
 	TEXT("The rainbow at this intensity whatever the style says (0 = none); -1 = the style's Rainbow."),
@@ -810,6 +815,18 @@ void FDreamSkyCloudViewExtension::SetupViewFamily(FSceneViewFamily& InViewFamily
 			Settings.Screen.Haze = FVector4f(Haze, FMath::Sin(FMath::DegreesToRadians(FMath::Max(Hz.BandDegrees, 0.1f))), Near,
 				FMath::Max(Hz.FullDistance * 100.0f, Near + 100.0f));
 			Settings.Screen.HazeMotion = FVector4f(FMath::Max(Hz.Speed, 0.0f), 0.0f, 0.0f, 0.0f);
+		}
+		// And the road mirage on the far hot ground (shimmering as fast as the haze).
+		const float ForcedMirage = CVarDreamSkyMirage.GetValueOnGameThread();
+		// (Forced: as strong as told, whatever the weather -- to look at it on any day.)
+		const float Mirage = ForcedMirage >= 0.0f ? ForcedMirage : Sky->GetMirage() * (Hz.bEnabled ? FMath::Clamp(Hz.Mirage, 0.0f, 1.0f) : 0.0f);
+		if (Mirage > 1.0e-3f)
+		{
+			Settings.Screen.bEnabled = true;
+			const float Near = FMath::Max(Hz.MirageNearDistance, 0.0f) * 100.0f;
+			Settings.Screen.Mirage = FVector4f(FMath::Min(Mirage, 1.0f), FMath::Sin(FMath::DegreesToRadians(FMath::Max(Hz.MirageDegrees, 0.05f))), Near,
+				FMath::Max(Hz.MirageFullDistance * 100.0f, Near + 100.0f));
+			Settings.Screen.HazeMotion.X = FMath::Max(Hz.Speed, 0.0f);
 		}
 
 		// And the rainbow, while there is rain in the air in the low light.

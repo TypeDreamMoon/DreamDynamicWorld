@@ -28,6 +28,8 @@ namespace DreamSky::Screen
 		FVector4f Haze = FVector4f(0.0f, 0.05f, 5000.0f, 60000.0f);
 		/** x how fast it shimmers. */
 		FVector4f HazeMotion = FVector4f(1.0f, 0.0f, 0.0f, 0.0f);
+		/** The road mirage: x how much of it shows, y how far under the horizon (sine), z/w the distance (cm) it starts / is full. */
+		FVector4f Mirage = FVector4f(0.0f, 0.01f, 8000.0f, 30000.0f);
 		/** The rainbow: x strength, y the second bow's, z how patchy, w how wide its colours spread. */
 		FVector4f Rainbow = FVector4f(0.0f, 0.43f, 0.4f, 1.0f);
 		/** xyz away from the main light, w its illuminance (lux). */

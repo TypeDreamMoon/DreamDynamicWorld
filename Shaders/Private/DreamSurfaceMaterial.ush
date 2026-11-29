@@ -346,6 +346,106 @@ float DSM_GlintDots(float3 WorldPos, float3 Normal)
 	return Lit * (1.0f - smoothstep(0.12f, 0.18f, length(Q - Centre)));
 }
 
+// A crystal facet over a face, per cell of Cell cm in the face's own plane: the face's normal tilted by up to Tilt (a
+// tangent, 0.6: some 30 degrees) toward a direction of its own. Seed picks another set of tilts.
+float3 DSM_CrystalFacet(float3 WorldPos, float3 Normal, float Cell, float Tilt, float Seed)
+{
+	float3 N = normalize(Normal);
+	float3 A = abs(N.z) > 0.9f ? float3(1.0f, 0.0f, 0.0f) : float3(0.0f, 0.0f, 1.0f);
+	A = normalize(A - N * dot(A, N));
+	float3 B = cross(N, A);
+	float2 C = floor(DSM_FacePlane(WorldPos, N) / Cell);
+	float2 G = float2(DSF_Hash(C.x + Seed, C.y + 5.3f), DSF_Hash(C.x - 2.9f, C.y + Seed)) * 2.0f - 1.0f;
+	return normalize(N + (A * G.x + B * G.y) * Tilt);
+}
+
+// The fire of the frost's and rime's crystals (opaque: drawn from their own geometry, DSF_CrystalFire): a tint the
+// crystal takes (rgb, 1 the brightest channel) and how much of it shows (w, 0..1), under the sun. Cell = the crystals'
+// size (cm), each crystal with two facets of its own (DSM_CrystalFacet); Sharp = how tight its beam is
+// (DSF_CrystalFire). ToEye = from the point to the eye (unit); SunDir = DDW_SunDir (direction, w the sun's height / 90
+// degrees); LookFire = (green's index, the spread between red's and blue's, -, -).
+float4 DSM_CrystalFire(float3 WorldPos, float3 Normal, float3 ToEye, float4 SunDir, float4 LookFire, float Cell, float Sharp)
+{
+	float Up = smoothstep(-0.01f, 0.05f, SunDir.w);
+	[branch] if (LookFire.y <= 0.0f || Up <= 0.0f)
+	{
+		return float4(1.0f, 1.0f, 1.0f, 0.0f);
+	}
+	float3 N = normalize(Normal);
+	float3 Entry = DSM_CrystalFacet(WorldPos, N, Cell, 0.6f, 31.7f);
+	float3 Exit = DSM_CrystalFacet(WorldPos, N, Cell, 0.6f, 57.3f);
+	float3 Weights = DSF_CrystalFire(normalize(SunDir.xyz), normalize(ToEye), Entry, Exit, N, DSF_DispersionIors(LookFire.x, LookFire.y), Sharp);
+	float4 Tint = DSF_FireTint(Weights);
+	return float4(Tint.xyz, Tint.w * Up);
+}
+
+// The toon frost's glint dots in their fire's colour: the colour a dot takes (rgb, white where it takes none), in hard
+// levels. The dots' cells (DSM_GlintDots, 5 cm) each a crystal; a dot takes its tint whole once its fire shows past a
+// threshold, the tint's channels set to Bands + 1 levels (DSF_ToonTint). LookFire = (index, spread, how far a dot takes
+// the tint, Bands).
+float3 DSM_ToonCrystalFire(float3 WorldPos, float3 Normal, float3 ToEye, float4 SunDir, float4 LookFire)
+{
+	float4 Fire = DSM_CrystalFire(WorldPos, Normal, ToEye, SunDir, LookFire, 5.0f, 200.0f);
+	float3 Tint = DSF_ToonTint(Fire.xyz, LookFire.w);
+	return lerp(float3(1.0f, 1.0f, 1.0f), Tint, step(0.25f, Fire.w) * saturate(LookFire.z));
+}
+
+// A world offset at a point Distance (cm) from the eye, on the screen (viewport fractions, x right, y down). Right, Up =
+// the view's axes in the world (unit); Proj = 1 / tan of half the field of view (x, y).
+float2 DSM_ScreenOffset(float3 Offset, float3 Right, float3 Up, float2 Proj, float Distance)
+{
+	return float2(dot(Offset, Right) * Proj.x, -dot(Offset, Up) * Proj.y) * (0.5f / max(Distance, 1.0f));
+}
+
+// Where the view through a piece of ice or glass lands for one refractive index, against where it would going straight
+// on (a world offset, cm). Ray = from the eye to the point. Lens 0: bent at the surface (normal N toward the eye) and
+// followed Depth further (DSF_ThroughOffset); Lens 1: a thin lens (a drop), turned by its slope Bend times n - 1 and
+// followed Depth.
+float3 DSM_ThroughBend(float3 Ray, float3 N, float3 Bend, float Lens, float Ior, float Depth)
+{
+	return Lens > 0.5f ? Bend * ((max(Ior, 1.0f) - 1.0f) * Depth) : DSF_ThroughOffset(Ray, N, Ior, Depth);
+}
+
+// What shows through a piece of ice or glass, bent and split into colours: the scene colour read once a sample of the
+// spectrum, where that sample's ray lands, the samples summed into the channels by their weights. Count = the samples
+// (DDW_SurfaceOptics.x: 3, 5 or 7 by the quality level; DSF_SpectralT); ViewportUV = the pixel's; Behind = the scene
+// read straight behind it (the material's own SceneColor node, which also has the scene colour bound). Only where it is
+// needed: where the view is bent by less than a tenth of a pixel the pixel shows Behind and reads nothing more; where
+// the colours part by less than half a pixel it reads once, green's. Bands, Step = the toon look's hard fringe
+// (DSF_ThroughView). Ior = green's index, Spread = blue's over red's; the rest as DSM_ThroughBend and DSM_ScreenOffset.
+float3 DSM_ThroughSpectral(float2 ViewportUV, float3 Behind, float3 Ray, float3 N, float3 Bend, float Lens, float Ior,
+	float Spread, float Depth, float3 Right, float3 Up, float2 Proj, float Distance, float Count, float Bands, float Step)
+{
+#if SHADING_PATH_DEFERRED || MOBILE_DEFERRED_SHADING
+	float2 Pixels = View.ViewSizeAndInvSize.xy;
+	float2 Middle = DSM_ScreenOffset(DSM_ThroughBend(Ray, N, Bend, Lens, Ior, Depth), Right, Up, Proj, Distance);
+	[branch] if (length(Middle * Pixels) < 0.1f)
+	{
+		return Behind;
+	}
+	float3 Green = DecodeSceneColorForMaterialNode(ViewportUVToBufferUV(clamp(ViewportUV + Middle, 0.001f, 0.999f)));
+	float2 Red = DSM_ScreenOffset(DSM_ThroughBend(Ray, N, Bend, Lens, DSF_SpectralIor(0.0f, Ior, Spread), Depth), Right, Up, Proj, Distance);
+	float2 Blue = DSM_ScreenOffset(DSM_ThroughBend(Ray, N, Bend, Lens, DSF_SpectralIor(1.0f, Ior, Spread), Depth), Right, Up, Proj, Distance);
+	[branch] if (length((Red - Blue) * Pixels) < 0.5f)
+	{
+		return Green;
+	}
+	int Samples = clamp(int(Count + 0.5f), 3, 7);
+	float3 Split = float3(0.0f, 0.0f, 0.0f);
+	for (int I = 0; I < Samples; ++I)
+	{
+		float2 At = DSM_ScreenOffset(DSM_ThroughBend(Ray, N, Bend, Lens, DSF_SpectralIor(DSF_SpectralT(I, Samples), Ior, Spread), Depth),
+			Right, Up, Proj, Distance);
+		float3 Seen = DecodeSceneColorForMaterialNode(ViewportUVToBufferUV(clamp(ViewportUV + At, 0.001f, 0.999f)));
+		Split = Split + Seen * DSF_SpectralWeight(I, Samples);
+	}
+	return DSF_ThroughView(Split, Green, Bands, Step);
+#else
+	return Behind;
+#endif
+}
+
+
 // A vehicle's pane (MF_DreamGlassRain with Vehicle Glass): everything in the glass's own frame, so the drops stay put on
 // it as it moves. P, N, Up = the point, the pane's normal and the world's up in that frame; Velocity = the glass's
 // velocity there (xyz, cm/s); Wipers = (seconds per swing out and back, 0 parked; the time they started; the heater
@@ -634,8 +734,12 @@ FDreamSurfaceLook DSM_Realistic(float3 Color, float Roughness, float Metallic, f
 //               crystals' glints tilt the normal [0.5], the rime's brightness over the frost's [1.04])
 //   LookCold2 = (how far a full frost whitens a surface [0.5], a full rime [0.9], the wind for the rime's faces
 //               (DSM_RimeWind) [0, 0])
+//   LookFire  = (the crystals' refractive index [1.31], the spread between red's and blue's [0.012], how far a crystal
+//               takes its fire's tint [1], -): the crystals' dispersion (DSM_CrystalFire), a spread of 0 none
+// ToEye = from the point to the eye (unit), SunDir = DDW_SunDir.
 FDreamSurfaceLook DSM_RealisticCold(FDreamSurfaceLook L, float4 Ice, float3 WorldPos, float3 NormalWS,
-	float4 LookIce, float4 LookIce2, float4 LookFrost, float4 LookCold, float4 LookCold2)
+	float4 LookIce, float4 LookIce2, float4 LookFrost, float4 LookCold, float4 LookCold2,
+	float3 ToEye, float4 SunDir, float4 LookFire)
 {
 	[branch] if (max(max(Ice.x, Ice.y), max(Ice.z, Ice.w)) <= 0.0f)
 	{
@@ -663,6 +767,14 @@ FDreamSurfaceLook DSM_RealisticCold(FDreamSurfaceLook L, float4 Ice, float3 Worl
 	L.Metallic = L.Metallic * (1.0f - White);
 	float2 Glint = DSM_Glints(WorldPos) * (LookCold.z * White);
 	L.Normal = normalize(L.Normal + float3(Glint.x, Glint.y, 0.0f));
+	// The crystals' fire: a crystal turned so that the sun's light leaves it toward the eye takes the colour its prism
+	// splits off there, changing as the eye moves.
+	[branch] if (White > 0.0f && LookFire.y > 0.0f)
+	{
+		float4 Fire = DSM_CrystalFire(WorldPos, NormalWS, ToEye, SunDir, LookFire, 1.5f, 600.0f);
+		float Bright = max(L.Color.x, max(L.Color.y, L.Color.z));
+		L.Color = lerp(L.Color, Fire.xyz * Bright, saturate(Fire.w * LookFire.z) * White);
+	}
 	return L;
 }
 
