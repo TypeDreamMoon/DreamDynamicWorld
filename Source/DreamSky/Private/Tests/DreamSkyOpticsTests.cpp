@@ -422,6 +422,8 @@ bool FDreamSkyMirageTest::RunTest(const FString& Parameters)
 		}
 		TestTrue(FString::Printf(TEXT("a hot clear noon shows it (%.3f)"), Hot), Hot > 0.9f);
 		TestEqual(TEXT("a mild day does not"), Air(W, 18.0f, 0.0f, 0.0f, 0.0f), 0.0f);
+		const float Warm = Air(W, 28.0f, 0.0f, 0.0f, 0.0f);
+		TestTrue(FString::Printf(TEXT("a warm sunny day already shows it, the sun heating the ground (%.3f)"), Warm), Warm > 0.5f);
 		TestTrue(TEXT("nor an overcast"), Air(W, 38.0f, 1.0f, 0.0f, 0.0f) < 0.01f);
 		TestTrue(TEXT("nor the rain"), Air(W, 38.0f, 0.3f, 1.0f, 0.0f) < 0.01f);
 		const float Windy = Air(W, 38.0f, 0.0f, 0.0f, 1.0f);

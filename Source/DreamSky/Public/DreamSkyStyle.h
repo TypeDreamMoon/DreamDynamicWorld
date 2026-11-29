@@ -799,6 +799,15 @@ struct DREAMSKY_API FDreamSkyHeatHaze
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Heat Haze|Mirage", meta = (ClampMin = "0.05", UIMax = "3"))
 	float MirageDegrees = 0.6f;
 
+	/**
+	 * The air's temperature (degrees C) the mirage starts at, and is whole by: lower than the shimmer's, since it is the
+	 * ground the sun heats (dark asphalt runs far hotter than the air) -- a warm sunny day shows it, not only a heat wave.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Heat Haze|Mirage", meta = (UIMin = "0", UIMax = "50"))
+	float MirageStartsAbove = 22.0f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Heat Haze|Mirage", meta = (UIMin = "0", UIMax = "60"))
+	float MirageFullAbove = 31.0f;
+
 	/** How far off (m) the ground shows it, from MirageNearDistance to fully at MirageFullDistance. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Heat Haze|Mirage", meta = (ClampMin = "0", UIMax = "5000"))
 	float MirageNearDistance = 80.0f;

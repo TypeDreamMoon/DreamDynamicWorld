@@ -187,9 +187,13 @@ The same pass draws the road mirage: over hot ground seen at a grazing angle, fa
 sky's light back up, so the ground there shows what stands over the horizon -- upside down, its lower edge ragged and
 the whole of it wavering, like a sheet of water on the road. It is the picture mirrored about the horizon (what the
 mirror would show off the screen is left out), within the style's `HeatHaze.MirageDegrees` (0.6) under the horizon,
-from `MirageNearDistance` (80 m) to fully at `MirageFullDistance` (300 m), as much as `Mirage` (0.8) says. It follows
-the same heat, sun, clear and dry air as the shimmer but not the wind, which stirs the air without cooling the ground
-(`UDreamSkySubsystem::GetMirage`); it wavers as fast as the shimmer (`Speed`). `DreamSky.Mirage <strength>` draws it
+from `MirageNearDistance` (80 m) to fully at `MirageFullDistance` (300 m), as much as `Mirage` (0.8) says. It is the
+ground the sun heats that makes it -- dark asphalt runs far hotter than the air -- so it has its own, lower, temperatures:
+from `MirageStartsAbove` (22 C) to whole by `MirageFullAbove` (31 C), a warm sunny day rather than a heat wave. It
+follows the same sun, clear and dry air as the shimmer but not the wind, which stirs the air without cooling the ground
+(`UDreamSkySubsystem::GetMirage`); it wavers as fast as the shimmer (`Speed`). As in life it is a thin band at a normal
+lens -- some ten pixels under the horizon at 90 degrees and 1080p -- and a long lens's sight: the look walkthrough shows
+it through a 12 degree one (`LOOK_SummerNoon_Mirage`). `DreamSky.Mirage <strength>` draws it
 whatever the style and the weather say (-1 = the style's, as hot as it is).
 
 ## Rainbow
