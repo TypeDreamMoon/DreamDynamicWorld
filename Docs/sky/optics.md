@@ -175,6 +175,19 @@ any latitude and season. Only the disk as seen grows: its glow with it (its expo
 eclipse's corona and a lunar eclipse's shadow on the moon, the moon's corona and the lens flare; the lights' source
 angle, and so the shadows' softness, stays. A sky modifier's *Disk Scale* turns both toward its own.
 
+## The sun and the moon squashed on the horizon
+
+The air bends the light of what lies low: near the horizon the disks are drawn higher than they are --
+some half a degree on the horizon, so a setting sun still shows whole once it is already under it -- and, their lower
+edge lifted more than their upper, squashed, some 0.85 of their width tall on the horizon, round again a few degrees up.
+The amounts are the air's own refraction by each disk's true elevation (Saemundsson's formula for the standard air,
+`FDreamSkyHorizonRefraction::Refraction` and `Flattening`), as much of them as the style's `HorizonRefraction.Lift` and
+`Squash` say (1, 1: the air's own; more to make it read). It goes on top of the disks drawn larger near the horizon,
+and an eclipse on the sun's disk goes with it; only the disks as seen -- their light, its direction and the shadows
+stay where the sun and the moon are. `DreamSky.HorizonRefraction <times>` draws it that many times the air's own
+whatever the style says (0 = round, where they are; -1 = the style's). It costs the dome a few operations, nothing it
+reads.
+
 ## Halos and the corona
 
 Under a sheet of high ice cloud the dome draws the 22 degree halo round the main light (the
@@ -205,3 +218,20 @@ are how far up and down it reaches before it has faded to a third, `Width` (0.7 
 `UDreamSkySubsystem::GetSunPillar`; `DreamSky.SunPillar <intensity>` draws it whatever the style says (-1 = the style's);
 `DreamSky.SkyDetail 0` leaves it out with the halos. The column of light over a street lamp on a cold night is the
 lens's (the light pillars of the screen), not this. Its cost on the dome is to be measured.
+
+## Green flash
+
+Over a sea horizon in clean air the air parts the sun's colours as it bends its light, the green image a
+little above the red: the setting sun's last sliver turns green for a second or so before it is gone, and the rising
+sun's first after it shows. A level whose horizon is open sea (or as flat and far) says so with the sky's
+`bSeaHorizon` (off by default: where hills or buildings stand on the horizon the sun goes behind them first). The flash
+comes as the sun's upper edge, as it is drawn (lifted and squashed by the air, see above), stands over the horizon for
+the style's `GreenFlash.Seconds` (1.2, seconds of the world) at the pace it moves -- fully the last third of that --
+so it lasts as long whatever pace the clock keeps; a stopped clock, a jump of it or a cinematic frame shows none. Clean
+air: the weather's fog and dust (or the sky's haze) under `CleanBelow` (0.1, none over `DirtyAbove` 0.3) and the cloud
+cover under `CoverBelow` (0.7). The dome turns the top `Band` (0.35 disk radii) of the disk the `Tint` (a pale green),
+as bright as the disk was, as far as `Intensity` (0.9) says. How far into a flash the sun is,
+`UDreamSkySubsystem::GetGreenFlash`, is kept whether or not it is drawn; `DreamSky.GreenFlash <strength>` draws it
+whatever the horizon, the air and the clock say -- on a stopped clock too, while the sun's upper edge is under a third
+of a degree over the horizon (0 = none, -1 = as the sky and the style say). The dome's horizon is the view's level,
+as for the disks; a view far above the sea sees its horizon lower than that.

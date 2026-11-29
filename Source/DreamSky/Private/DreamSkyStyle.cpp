@@ -310,6 +310,55 @@ float FDreamSkySunPillar::Evaluate(float LightElevation, float HighCover, float 
 	return Low * Ice * Open;
 }
 
+float FDreamSkyHorizonRefraction::Refraction(float Elevation)
+{
+	// (Saemundsson: R = 1.02' / tan(h + 10.3 / (h + 5.11)), h the true elevation in degrees. Held at its value two
+	// degrees under the horizon below that, where the formula runs away; nothing under it is seen anyway.)
+	const float H = FMath::Max(Elevation, -2.0f);
+	const float ArcMinutes = 1.02f / FMath::Tan(FMath::DegreesToRadians(H + 10.3f / (H + 5.11f)));
+	return FMath::Max(ArcMinutes, 0.0f) / 60.0f;
+}
+
+float FDreamSkyHorizonRefraction::Flattening(float Elevation)
+{
+	// (The lower edge lifted more than the upper by how fast the refraction falls off with height: the disk's height
+	// times one less that slope.)
+	const float Step = 0.25f;
+	const float Slope = (Refraction(Elevation + Step) - Refraction(Elevation - Step)) / (2.0f * Step);
+	return FMath::Clamp(1.0f + Slope, 0.5f, 1.0f);
+}
+
+FVector2f FDreamSkyHorizonRefraction::Evaluate(float Elevation) const
+{
+	if (!bEnabled)
+	{
+		return FVector2f(0.0f, 1.0f);
+	}
+	return FVector2f(FMath::Max(Lift, 0.0f) * Refraction(Elevation),
+		FMath::Clamp(1.0f - FMath::Max(Squash, 0.0f) * (1.0f - Flattening(Elevation)), 0.2f, 1.0f));
+}
+
+float FDreamSkyGreenFlash::CleanAir(float Fog, float Dust, float Haze, float CloudCover) const
+{
+	// (The sky's haze already holds the weather's fog and dust; a modifier's may add more.)
+	const float Murk = FMath::Max(FMath::Clamp(Fog, 0.0f, 1.0f) + FMath::Clamp(Dust, 0.0f, 1.0f), FMath::Clamp(Haze, 0.0f, 1.0f));
+	const float Clean = 1.0f - FMath::SmoothStep(CleanBelow, FMath::Max(DirtyAbove, CleanBelow + 1.0e-3f), Murk);
+	return Clean * (1.0f - FMath::SmoothStep(CoverBelow, FMath::Min(CoverBelow + 0.2f, 1.0f), CloudCover));
+}
+
+float FDreamSkyGreenFlash::Envelope(float UpperEdge, float Rate) const
+{
+	if (UpperEdge <= 0.0f || FMath::Abs(Rate) < 1.0e-6f)
+	{
+		return 0.0f;
+	}
+	// (Seconds to go before the edge is down, or since it came up: either way how far it stands over the horizon at the
+	// rate it moves.)
+	const float Span = FMath::Max(Seconds, 0.1f);
+	const float Time = UpperEdge / FMath::Abs(Rate);
+	return 1.0f - FMath::SmoothStep(0.35f * Span, Span, Time);
+}
+
 float FDreamSkyRainbow::FogInAir(float Fog) const
 {
 	return FMath::SmoothStep(FMath::Min(FogFrom, FogFull - 0.01f), FogFull, FMath::Clamp(Fog, 0.0f, 1.0f));

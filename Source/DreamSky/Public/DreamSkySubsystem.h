@@ -206,6 +206,14 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Dream Sky")
 	float GetSunPillar() const { return SunPillar; }
 
+	/**
+	 * How far into a green flash the sun is, 0..1: over a sea horizon (the sky's bSeaHorizon) in clean air, the last
+	 * second or so (the style's GreenFlash.Seconds, of the world) before its upper edge goes under, or the first after it
+	 * shows. Kept whether or not it is drawn.
+	 */
+	UFUNCTION(BlueprintPure, Category = "Dream Sky")
+	float GetGreenFlash() const { return GreenFlash; }
+
 	/** Of the glory's, the fog's share and the clouds'. */
 	float GetGloryInFog() const { return GloryInFog; }
 	float GetGloryOnClouds() const { return GloryOnClouds; }
@@ -324,6 +332,10 @@ private:
 	float GloryInFog = 0.0f;
 	float GloryOnClouds = 0.0f;
 	float SunPillar = 0.0f;
+	float GreenFlash = 0.0f;
+	/** The sun's upper edge as drawn (degrees over the horizon) the tick before, for how fast it moves. */
+	float LastSunEdge = 0.0f;
+	bool bHasSunEdge = false;
 	float MilkyWayVisibility = 0.0f;
 	float NightSkyThroughShare = 1.0f;
 	FDreamSkyShowerActivity MeteorShower;

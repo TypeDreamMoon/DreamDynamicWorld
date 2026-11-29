@@ -137,6 +137,14 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Clouds", meta = (ShowOnlyInnerProperties))
 	FDreamSkyCloudOverrides CloudOverrides;
 
+	/**
+	 * The level's horizon is open sea (or as flat and far): the setting sun's last sliver and the rising sun's first can
+	 * flash green, in clean air (the style's GreenFlash). Off where hills or buildings stand on the horizon -- the sun
+	 * then goes behind them before the air could part its colours.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sun and Moon")
+	bool bSeaHorizon = false;
+
 	/** This level's sun and moon settings over the style's and the lights' own. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Sun and Moon", meta = (ShowOnlyInnerProperties))
 	FDreamSkyLightOverrides LightOverrides;
