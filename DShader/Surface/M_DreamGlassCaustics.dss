@@ -1,9 +1,10 @@
 // M_DreamGlassCaustics.dss -- the light a piece of glass or ice throws on what lies under it in the sun, in colour: a
 // decal along the sun's way over the square the subsystem took its pictures of (UDreamSurfaceCausticsSubsystem). It reads
 // the caustic map (DreamSurfaceCaustics.usf: how much sunlight lands where, against none bent, red, green and blue) where
-// the point lies on the square, and adds that much of the main light, as on a surface of some 0.3 albedo, only where the
-// point is the scene the map was made on (its depth along the sun's way within a few cm of the picture's): not on the
-// piece itself, nor on what stands between. Like the water's caustics it only adds emissive light.
+// the point lies on the square, and adds that much of the main light, as on a surface of the settings' albedo
+// (CausticSurfaceAlbedo, 0.3), only where the point is the scene the map was made on (its depth along the sun's way
+// within a few cm of the picture's): not on the piece itself, nor on what stands between. Like the water's caustics it
+// only adds emissive light.
 #pragma material(Domain = DeferredDecal, BlendMode = AlphaComposite)
 
 /// @desc The caustic map (rgb: sunlight landing against none bent)
@@ -18,8 +19,8 @@ uniform float4 CausticFrame0 = float4(0.0, 0.0, 0.0, 100.0);
 uniform float4 CausticFrame1 = float4(1.0, 0.0, 0.0, 15.0);
 /// @desc The pictures' up (world), how strong the light is
 uniform float4 CausticFrame2 = float4(0.0, 1.0, 0.0, 1.0);
-/// @desc Toward the sun (world, unit), -
-uniform float4 CausticFrame3 = float4(0.0, 0.0, 1.0, 0.0);
+/// @desc Toward the sun (world, unit), the albedo the surface is taken to have (CausticSurfaceAlbedo)
+uniform float4 CausticFrame3 = float4(0.0, 0.0, 1.0, 0.3);
 
 /// @custom
 float3 DreamGlassCaustics_Light(float3 World, float4 MainLight, float4 MainLightColor, float4 Frame0, float4 Frame1, float4 Frame2,
@@ -40,8 +41,8 @@ float3 DreamGlassCaustics_Light(float3 World, float4 MainLight, float4 MainLight
 		return 0.0;
 	}
 	float3 Landing = Map.SampleLevel(MapSampler, UV, 0).rgb;
-	// Light square to the sun's way, on a surface turned up (some 0.3 albedo), fading as the sun goes low.
-	return MainLightColor.rgb * MainLight.w * (0.3 / 3.14159) * Frame2.w * Landing * saturate(Frame3.z) * saturate(Frame3.z * 4.0);
+	// Light square to the sun's way, on a surface turned up (of the albedo Frame3.w), fading as the sun goes low.
+	return MainLightColor.rgb * MainLight.w * (Frame3.w / 3.14159) * Frame2.w * Landing * saturate(Frame3.z) * saturate(Frame3.z * 4.0);
 }
 
 export void M_DreamGlassCaustics(inout material m)

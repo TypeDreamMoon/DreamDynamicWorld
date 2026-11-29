@@ -90,25 +90,41 @@ void SmoothCS(uint3 Id : SV_DispatchThreadID)
 	SmoothNormalsOut[Id.xy] = float4(normalize(Sum), 1.0f);
 }
 
-// The smoothed normal at a point of the picture (texels), read between the four texels round it that are on the piece.
-// w: how much of the four the piece covers.
-float4 NormalAt(float2 P)
+// The smoothed normals at a point of the picture (texels), read between the four texels round it that are on the
+// piece, as two faces: the nearest corner's face (A: the corners turned within some 40 degrees of it) and, at an edge of
+// the piece, the other face (B: the rest). Each face's weight is how much of the four, by nearness, it covers -- the
+// share of the point's light it sends. So the light from either side of an edge (a block's top and side) or of the
+// piece's outline fades over a texel instead of stepping with the texels (its edge would come out stair-stepped).
+void FacesAt(float2 P, out float4 A, out float4 B)
 {
 	float2 F = P - 0.5f;
 	int2 P0 = int2(floor(F));
 	float2 W1 = F - float2(P0);
-	// (Not across an edge: only the corners on the face the point's own texel is on.)
-	const float3 Own = SmoothNormals.Load(int3(clamp(int2(floor(P)), int2(0, 0), int2(CausticResolution) - 1), 0)).xyz;
-	float4 Sum = 0.0f;
+	float4 E[4];
+	float W[4];
+	float3 Own = 0.0f;
+	float Nearest = 0.0f;
 	for (int Corner = 0; Corner < 4; ++Corner)
 	{
 		int2 Offset = int2(Corner & 1, Corner >> 1);
-		int2 Q = clamp(P0 + Offset, int2(0, 0), int2(CausticResolution) - 1);
-		float4 E = SmoothNormals.Load(int3(Q, 0));
-		float W = (Offset.x == 1 ? W1.x : 1.0f - W1.x) * (Offset.y == 1 ? W1.y : 1.0f - W1.y) * E.w * saturate((dot(E.xyz, Own) - 0.75f) * 5.0f);
-		Sum += float4(E.xyz * W, W);
+		E[Corner] = SmoothNormals.Load(int3(clamp(P0 + Offset, int2(0, 0), int2(CausticResolution) - 1), 0));
+		W[Corner] = (Offset.x == 1 ? W1.x : 1.0f - W1.x) * (Offset.y == 1 ? W1.y : 1.0f - W1.y) * E[Corner].w;
+		if (W[Corner] > Nearest)
+		{
+			Nearest = W[Corner];
+			Own = E[Corner].xyz;
+		}
 	}
-	return float4(Sum.w > 0.0f ? normalize(Sum.xyz) : float3(0.0f, 0.0f, 1.0f), Sum.w);
+	A = 0.0f;
+	B = 0.0f;
+	for (int Corner2 = 0; Corner2 < 4; ++Corner2)
+	{
+		float Same = saturate((dot(E[Corner2].xyz, Own) - 0.75f) * 5.0f);
+		A += float4(E[Corner2].xyz, 1.0f) * (W[Corner2] * Same);
+		B += float4(E[Corner2].xyz, 1.0f) * (W[Corner2] * (1.0f - Same));
+	}
+	A.xyz = A.w > 0.0f ? normalize(A.xyz) : float3(0.0f, 0.0f, 1.0f);
+	B.xyz = B.w > 0.0f ? normalize(B.xyz) : float3(0.0f, 0.0f, 1.0f);
 }
 
 [numthreads(THREADGROUP_SIZE, THREADGROUP_SIZE, 1)]
@@ -118,7 +134,16 @@ void SplatCS(uint3 Id : SV_DispatchThreadID)
 	{
 		return;
 	}
-	if (SmoothNormals.Load(int3(Id.xy, 0)).w <= 0.0f)
+	// (A texel off the piece beside it still sends the share of the light its corner of the outline covers.)
+	float Near = 0.0f;
+	for (int Y = -1; Y <= 1; ++Y)
+	{
+		for (int X = -1; X <= 1; ++X)
+		{
+			Near = max(Near, SmoothNormals.Load(int3(clamp(int2(Id.xy) + int2(X, Y), int2(0, 0), int2(CausticResolution) - 1), 0)).w);
+		}
+	}
+	if (Near <= 0.0f)
 	{
 		return;
 	}
@@ -132,15 +157,18 @@ void SplatCS(uint3 Id : SV_DispatchThreadID)
 	for (uint Point = 0; Point < Sub * Sub; ++Point)
 	{
 		float2 P = float2(Id.xy) + (float2(Point % Sub, Point / Sub) + Jitter) / float(Sub);
-		float4 Normal = NormalAt(P);
-		if (Normal.w < 0.25f)
-		{
-			continue;
-		}
-		float3 N = Normal.xyz;
+		float4 Faces[2];
+		FacesAt(P, Faces[0], Faces[1]);
 		float2 Start = P / float2(CausticResolution);
-		for (uint I = 0; I < Count; ++I)
+		for (uint Ray = 0; Ray < 2 * Count; ++Ray)
 		{
+			const uint I = Ray % Count;
+			const float4 Normal = Faces[Ray / Count];
+			if (Normal.w <= 0.001f)
+			{
+				continue;
+			}
+			const float3 N = Normal.xyz;
 			float3 Exit = DSF_LensExit(ToSun, N, DSF_SpectralIor(DSF_SpectralT(int(I), int(Count)), Ior, Spread));
 			// Across the picture (u right, v down) per cm along the sun's way.
 			float Along = dot(Exit, Down);
@@ -163,7 +191,7 @@ void SplatCS(uint3 Id : SV_DispatchThreadID)
 			float2 F = At * float2(CausticResolution) - 0.5f;
 			int2 P0 = int2(floor(F));
 			float2 W1 = F - float2(P0);
-			float3 Weight = DSF_SpectralWeight(int(I), int(Count)) * Share;
+			float3 Weight = DSF_SpectralWeight(int(I), int(Count)) * (Share * Normal.w);
 			for (int Corner = 0; Corner < 4; ++Corner)
 			{
 				int2 Offset = int2(Corner & 1, Corner >> 1);
@@ -196,7 +224,9 @@ void ResolveCS(uint3 Id : SV_DispatchThreadID)
 		return;
 	}
 	// Softened over the texel's neighbours (the sums are speckled where a few rays land), each by how near it is and how
-	// alike its light is: the spread light's grain smooths out, the focused light's edge stays sharp.
+	// alike its light is: the spread light's grain smooths out, the focused light's edge stays sharp -- to within a
+	// texel: the next texels round are taken whatever their light, so an edge drawn in the texels' steps (a piece's
+	// outline in the picture is) comes out smooth rather than stair-stepped, softened over a texel and no more.
 	const float3 Third = 1.0f / 3.0f;
 	float Here = dot(SumAt(int2(Id.xy)), Third);
 	float3 Sum = 0.0f;
@@ -210,7 +240,7 @@ void ResolveCS(uint3 Id : SV_DispatchThreadID)
 			float L = dot(C, Third);
 			Most = max(Most, L);
 			float Apart = (L - Here) / (0.25f * max(L, Here) + 0.05f);
-			float W = exp(-0.22f * float(X * X + Y * Y)) * exp(-Apart * Apart);
+			float W = exp(-0.22f * float(X * X + Y * Y)) * (max(abs(X), abs(Y)) <= 1 ? 1.0f : exp(-Apart * Apart));
 			Sum += C * W;
 			Total += W;
 		}
