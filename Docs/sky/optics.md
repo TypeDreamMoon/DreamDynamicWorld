@@ -188,6 +188,11 @@ stay where the sun and the moon are. `DreamSky.HorizonRefraction <times>` draws 
 whatever the style says (0 = round, where they are; -1 = the style's). It costs the dome a few operations, nothing it
 reads.
 
+The refraction is taken at the disk's middle: a stylized sun drawn larger than the real one (some 2.4 degrees in
+radius on the horizon by default) whose middle stands more than two degrees under the horizon while its top still
+shows takes the refraction two degrees down (some 0.74 degrees, held there: the formula runs away below), and no
+squash -- near enough for the look; a disk of the real size never meets it.
+
 ## Halos and the corona
 
 Under a sheet of high ice cloud the dome draws the 22 degree halo round the main light (the
