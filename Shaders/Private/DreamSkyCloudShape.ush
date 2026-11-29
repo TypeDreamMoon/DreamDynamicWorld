@@ -132,7 +132,12 @@ float DCS_AirVeil(float Distance, float Up, float Altitude, float Cover, float4 
 	// everything in the last degrees over it. From among the clouds the near ones at eye level stay: it goes by distance,
 	// not by the angle alone, or they would be cut off in a band along the horizon.)
 	float Horizon = (1.0 - smoothstep(0.004, 0.03, abs(Up))) * smoothstep(1000000.0, 3000000.0, Distance);
-	return max(Veil, Horizon);
+	// (Seen from high up -- from 1.5 km, wholly from 4 km -- whatever lies past some 40 km sinks into it as well, nine
+	// tenths by 120 km: a deck shows out to its own horizon some 100 to 160 km off, well under the eye's level, and with
+	// the haze thin up there its far edge stood crisp and bright, its cells' tops a row of blocks against the haze along
+	// the horizon. From the ground what lies that far is in the horizon's own haze already.)
+	float Far = 0.9 * smoothstep(4000000.0, 12000000.0, Distance) * smoothstep(150000.0, 400000.0, Altitude);
+	return max(max(Veil, Horizon), Far);
 }
 
 // Integer hash of a cell, 4 values 0..1 (a float hash loses its low bits at the coordinates drifting clouds reach).
