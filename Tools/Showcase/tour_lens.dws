@@ -139,6 +139,24 @@ shot LENS_Fog_Inside_30s
 wait 900
 shot LENS_Fog_Inside_60s
 DreamSky.LensFog -1
+DreamWeather.Set WP_Clear 0
+time 12
+settle 20
+move 200 -300 320
+aim -10 18
+wait 3
+DreamSky.Splash mud 0.25 0.7 1.4 9
+wait 2
+shot LENS_Splash_Mud
+DreamSky.Splash.Clear 0
+DreamSky.Splash water 0.65 0.35 1.2 8
+wait 15
+shot LENS_Splash_Water
+DreamSky.Splash.Clear 0
+DreamSky.Splash snow 0.5 0.5 1.2 8
+wait 2
+shot LENS_Splash_Snow
+DreamSky.Splash.Clear 0
 DreamSky.LensFlare.Preset -1
 DreamSky.LensLeak -1
 DreamSky.LensDirt -1

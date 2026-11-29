@@ -4,6 +4,8 @@
 #include "DreamSkyLensFlare.h"
 #include "DreamSkyLensGlare.h"
 #include "DreamSkyLensFog.h"
+#include "DreamSkyLensSplash.h"
+#include "DreamSkyLensSplashPass.h"
 #include "DreamSkyModule.h"
 #include "DreamSkyStyle.h"
 #include "DreamSkySubsystem.h"
@@ -502,6 +504,91 @@ bool FDreamSkyLensFogTest::RunTest(const FString& Parameters)
 	W.Clock->Tick(0.016f);
 	TestEqual(TEXT("a cinematic frame shows the lens settled, clear"), W.SkySubsystem->GetLensFog(), 0.0f);
 	W.Clock->SetCinematicModeOverride(false);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyLensSplashTest, "DreamSky.LensSplash", DreamSky::LensTests::Flags)
+bool FDreamSkyLensSplashTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::LensTests;
+	FLensWorld W;
+	UDreamLensSplashSubsystem* Lens = W.World ? W.World->GetSubsystem<UDreamLensSplashSubsystem>() : nullptr;
+	if (!TestTrue(TEXT("a world with the lens's splashes"), W.IsValid() && Lens))
+	{
+		return false;
+	}
+	const FDreamSkyLensSplash& Style = W.Sky->GetEffectiveStyle()->LensSplash;
+	TestEqual(TEXT("a clean lens"), Lens->GetSplatCount(), 0);
+	{
+		DreamSky::LensSplash::FSettings None;
+		DreamSky::LensSplash::MakeSettings(None, *W.Sky->GetEffectiveStyle(), Lens);
+		TestFalse(TEXT("nothing drawn on a clean lens"), None.bEnabled);
+	}
+
+	// Mud from a wheel: the splats land round where it was thrown.
+	Lens->Splash(EDreamLensSplash::Mud, FVector2D(0.3, 0.6), 1.0f, 6, 0.15f);
+	TestEqual(TEXT("as many splats as thrown"), Lens->GetSplatCount(), 6);
+	bool bNear = true;
+	for (const FDreamLensSplat& S : Lens->GetSplats())
+	{
+		bNear &= FVector2f::Distance(S.Where, FVector2f(0.3f, 0.6f)) < 0.2f && S.Kind == EDreamLensSplash::Mud && S.GetShown() > 0.5f;
+	}
+	TestTrue(TEXT("round where it was thrown, thick"), bNear);
+	DreamSky::LensSplash::FSettings Muddy;
+	DreamSky::LensSplash::MakeSettings(Muddy, *W.Sky->GetEffectiveStyle(), Lens);
+	TestTrue(TEXT("and drawn"), Muddy.bEnabled && Muddy.Count == 6 && FMath::IsNearlyEqual(Muddy.Splats[0].W, float(uint8(EDreamLensSplash::Mud))));
+	auto Run = [Lens](float Seconds, float Temperature, float Wetness)
+	{
+		for (float T = 0.0f; T < Seconds; T += 0.1f)
+		{
+			Lens->Advance(0.1f, Temperature, Wetness);
+		}
+	};
+	Run(10.0f, 10.0f, 0.0f);
+	TestEqual(TEXT("mud stays a while on a dry lens"), Lens->GetSplatCount(), 6);
+	Run(Style.MudSeconds * 0.4f, 10.0f, 1.0f);
+	TestEqual(TEXT("the rain washes it off well before its time"), Lens->GetSplatCount(), 0);
+
+	// Water runs down and dries.
+	Lens->Splash(EDreamLensSplash::Water, FVector2D(0.5, 0.3), 1.0f, 1);
+	const float Start = Lens->GetSplats()[0].Where.Y;
+	Run(1.0f, 10.0f, 0.0f);
+	TestTrue(TEXT("water runs down"), Lens->GetSplatCount() == 1 && Lens->GetSplats()[0].Where.Y > Start);
+	Run(Style.WaterSeconds * 1.4f, 10.0f, 0.0f);
+	TestEqual(TEXT("and dries"), Lens->GetSplatCount(), 0);
+
+	// Snow: stays in the cold, melts into water in the warm.
+	Lens->Splash(EDreamLensSplash::Snow, FVector2D(0.5, 0.5), 1.0f, 3);
+	Run(5.0f, -5.0f, 0.0f);
+	TestTrue(TEXT("snow stays snow in the cold"), Lens->GetSplatCount() == 3 && Lens->GetSplats()[0].Kind == EDreamLensSplash::Snow);
+	Run(Style.SnowMeltSeconds + 0.5f, 5.0f, 0.0f);
+	TestTrue(TEXT("and melts into water in the warm"), Lens->GetSplatCount() == 3 && Lens->GetSplats()[0].Kind == EDreamLensSplash::Water);
+
+	// A wipe.
+	Lens->ClearLens(0.3f);
+	Run(0.5f, 5.0f, 0.0f);
+	TestEqual(TEXT("a wipe clears it over its seconds"), Lens->GetSplatCount(), 0);
+	Lens->Splash(EDreamLensSplash::Mud, FVector2D(0.5, 0.5), 1.0f, 4);
+	Lens->ClearLens(0.0f);
+	TestEqual(TEXT("or at once"), Lens->GetSplatCount(), 0);
+
+	// No more than the lens holds: a new splash pushes out the oldest.
+	for (int32 Index = 0; Index < 10; ++Index)
+	{
+		Lens->Splash(EDreamLensSplash::Water, FVector2D(0.5, 0.5), 1.0f, 5);
+	}
+	TestEqual(TEXT("at most so many at once"), Lens->GetSplatCount(), UDreamLensSplashSubsystem::MaxSplats);
+
+	// Turned off at the console: nothing taken.
+	Lens->ClearLens(0.0f);
+	{
+		const FScopedConsole Off(TEXT("DreamSky.LensSplash"), 0.0f);
+		Lens->Splash(EDreamLensSplash::Mud, FVector2D(0.5, 0.5), 1.0f, 4);
+		TestEqual(TEXT("off: no splash taken"), Lens->GetSplatCount(), 0);
+	}
+	// From the world with no view to land on: nothing behind or far off.
+	Lens->SplashFrom(EDreamLensSplash::Water, FVector(1.0e6, 0.0, 0.0), 600.0f, 1.0f);
+	TestEqual(TEXT("nothing from far off"), Lens->GetSplatCount(), 0);
 	return true;
 }
 

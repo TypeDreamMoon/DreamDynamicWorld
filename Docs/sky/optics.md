@@ -122,6 +122,24 @@ sets how far it blurs, `Whiten` how far it turns the picture toward the light ro
 how thick. `DreamSky.LensFog <intensity>` draws it whatever the style says (-1 = the style's) and
 `DreamSky.LensFog.Amount <0..1>` holds the mist whatever the lens's temperature says.
 
+## Splashes on the lens
+
+A game throws things at the lens through `UDreamLensSplashSubsystem` (*Get Dream Lens Splash* in Blueprints): mud
+from a car's wheels, water from a wave or a foot in a puddle, a snowball. `Splash` lands a few splats of a kind
+(*Water*, *Mud*, *Snow*) scattered round a point on the view (0..1 across and down), the first the biggest, the rest
+smaller further out (`Size`, `Count`, `Spread`, `Amount`); `SplashFrom` throws them from a place in the world, as hard
+as it is near the view (none past `Reach`), landing where it stands on the view (nothing from behind); `ClearLens`
+wipes them over some seconds, as a wiper or a sleeve. At most 32 are on the lens at once; a new splash pushes out the
+oldest. The style's `LensSplash` sets how each looks and lasts, each splat a little more or less: water bends the
+picture behind it like a small lens and runs down as it dries over `WaterSeconds` (5); mud covers it, thick in the
+middle and broken toward a ragged rim, lit by the light round it (`MudTint`, `MudOpacity`), and stays `MudSeconds`
+(45); snow whitens and blurs it in clumps (`SnowTint`), stays `SnowSeconds` (20) in the cold and melts into water over
+`SnowMeltSeconds` (3) above `MeltsAbove` (0.5 C). A lens wet with rain washes mud and snow off `RainWashes` (4) times
+faster. They are events, not weather: a cinematic frame or a jump of the clock leaves them. Drawn over the finished
+picture after the mist, in a pass of their own while any shows. `DreamSky.Splash water|mud|snow [x] [y] [size]
+[count]` throws some, `DreamSky.Splash.Clear [seconds]` wipes them, and `DreamSky.LensSplash 0` stops new ones being
+taken.
+
 ## Rain on the lens
 
 With the style's `ScreenDroplets.bEnabled` (off by default: a lens effect is the project's
