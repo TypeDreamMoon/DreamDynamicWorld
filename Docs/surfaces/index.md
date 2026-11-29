@@ -122,7 +122,11 @@ the horizon. (Steep slopes take no dust and hold no standing water, so on the ho
 dusty or flooded plain before it: it keeps its own colour while the plain greys -- under the aerial perspective and the
 fog it hardly shows.) `DDW_SurfaceViewHail.w` says whether the maps may hold hail or silt at all (hail in some step of the
 memory or a zone, a muddy water body); while it is 0 the materials do not read the hail maps. GPU cost: some 0.03 ms a
-frame (both maps and the cover); an integration (a step going by) costs the near map some 0.54 ms and the far one 0.18 ms
-on the showcase (2026-11-23, its pond flooding), the far map a frame after the near one so no frame pays both. The hail's part of the integral is left
-alone without hail in any step or zone, the flood's outside the box the water bodies reach; a material skips the hail,
-the silt and the cold's patterns where there is none of them.
+frame (both maps and the cover); an integration (a step going by) costs the near map some 0.37 ms and the far one 0.20 ms
+on the showcase (2026-11-29), the far map a frame after the near one so no frame pays both. What an integration spends
+goes mostly on the zones: a zone that stands still over the steps has its shape at a texel worked out once, not at
+every step, and a zone that does not reach a texel (or weighs nothing at a step) is passed over -- the same result to
+the bit (`DreamSurface.ZoneCache 0` works every zone out at every step, to compare). The hail's part of the integral is
+stepped only where some step or zone brings hail, the flood's only inside the box the water bodies reach; a material
+skips the hail, the silt and the cold's patterns where there is none of them, and works the cover's exposure and the
+mask brushes out once a pixel for all its layers (the surface materials' draws: some 0.18 ms at the showcase's view).

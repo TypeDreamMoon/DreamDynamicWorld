@@ -29,6 +29,11 @@ namespace DreamSurface::Maps
 		TEXT("1: integrate the surface maps' whole memory on every update (to measure what an integration costs)."),
 		ECVF_Default);
 
+	static TAutoConsoleVariable<int32> CVarZoneCache(
+		TEXT("DreamSurface.ZoneCache"), 1,
+		TEXT("1: the integral works the shape of a zone that stands still out once per texel; 0: at every step (the same result, to measure)."),
+		ECVF_Default);
+
 	/** Float4s per zone record (DreamSurfaceMap.usf's DSM_ZONE_FLOAT4S). */
 	constexpr int32 ZoneFloat4s = 5;
 
@@ -66,6 +71,58 @@ namespace DreamSurface::Maps
 			Box = FVector4f(FMath::Min(Box.X, A.X - EX), FMath::Min(Box.Y, A.Y - EY), FMath::Max(Box.Z, A.X + EX), FMath::Max(Box.W, A.Y + EY));
 		}
 		return Box;
+	}
+
+	/**
+	 * The zones (of the first eight) whose footprint stands where it does now at every whole step -- the integral works
+	 * their shape at a texel out once (DreamSurfaceMap.usf's StaticZones): bit i for zone i.
+	 */
+	uint32 StaticZones(const TArray<FVector4f>& Zones, int32 NumZones, const TArray<FVector4f>& Tracks, int32 NumSteps)
+	{
+		uint32 Bits = 0;
+		for (int32 z = 0; z < FMath::Min(NumZones, 8); ++z)
+		{
+			const int32 Record = z * ZoneFloat4s;
+			if (!Zones.IsValidIndex(Record) || Tracks.Num() < (z + 1) * NumSteps)
+			{
+				continue;
+			}
+			bool bStill = true;
+			for (int32 k = 0; k < NumSteps && bStill; ++k)
+			{
+				const FVector4f& Track = Tracks[z * NumSteps + k];
+				bStill = Track.X == Zones[Record].X && Track.Y == Zones[Record].Y;
+			}
+			Bits |= bStill ? (1u << z) : 0u;
+		}
+		return Bits;
+	}
+
+	/**
+	 * Where the integral steps the hail's part (DreamSurfaceMap.usf's HailWork): bit 31 everywhere -- hail in a whole step,
+	 * or a hail zone that moves (StillBits does not have it) or is past the first eight --; bit z where still hail zone z
+	 * reaches. 0: no hail anywhere.
+	 */
+	uint32 HailWork(const FDreamSurfaceMapSteps& Steps, const TArray<FVector4f>& Zones, int32 NumZones, uint32 StillBits)
+	{
+		uint32 Bits = 0;
+		for (int32 i = 3; i < Steps.Steps.Num(); i += FDreamSurfaceMapSteps::FloatsPerStep)
+		{
+			if (Steps.Steps[i].X > 0.0f)
+			{
+				Bits |= 0x80000000u;
+				break;
+			}
+		}
+		for (int32 z = 0; z < NumZones; ++z)
+		{
+			const int32 Record = z * ZoneFloat4s + 4;
+			if (Zones.IsValidIndex(Record) && Zones[Record].Z > 0.0f)
+			{
+				Bits |= (z < 8 && (StillBits & (1u << z)) != 0u) ? (1u << z) : 0x80000000u;
+			}
+		}
+		return Bits;
 	}
 
 	/** Whether a water body is muddy in some block of the floods (only a muddy flood leaves silt). */
@@ -461,7 +518,9 @@ bool FDreamSurfaceMaps::DrawState(int32 Slot, FMap& Map, const FVector2D& Center
 		const FVector4f Box = DreamSurface::Maps::FloodBounds(Steps.Floods);
 		Args.FloodBounds = FVector4f(Box.X - Margin, Box.Y - Margin, Box.Z + Margin, Box.W + Margin);
 	}
-	Args.bHailWork = DreamSurface::Maps::AnyHail(Steps, LastZones, LastNumZones);
+	Args.StaticZones = DreamSurface::Maps::CVarZoneCache.GetValueOnGameThread() != 0
+		? DreamSurface::Maps::StaticZones(LastZones, LastNumZones, LastZoneTracks, WholeSteps) : 0u;
+	Args.HailWork = DreamSurface::Maps::HailWork(Steps, LastZones, LastNumZones, Args.StaticZones);
 	if (bIntegrate)
 	{
 		Args.ZoneTracks = LastZoneTracks;

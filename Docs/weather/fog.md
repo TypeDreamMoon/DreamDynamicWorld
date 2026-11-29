@@ -96,4 +96,6 @@ fog's opacity alone.
 
 What it costs (1400 x 788 internal, the showcase's morning mist with the camera in it, so every pixel marches): 0.41,
 0.53, 0.68 and 0.94 ms at 16, 24, 32 and 48 samples; the valley fog seen from the set 0.11 ms; the local fog volumes
-0.06 ms.
+0.06 ms. `Measure-ShowcaseGpu.ps1` times the fogs by their own draws (2026-11-29, medium / high / epic): the ground fog
+0.37 / 0.53 / 0.68 ms in the morning mist, 0.40 / 0.51 / 0.58 ms looking into the fog bank in the pond's dip, 0.25 /
+0.30 / 0.31 ms in the freezing fog; the wind fog's pass 0.10 -- 0.13 ms at every level.

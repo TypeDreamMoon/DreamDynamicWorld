@@ -17,17 +17,30 @@
 // edges fall and the covers' colours are material parameters (group "Toon Weather Look"): set them in an instance, or in
 // a parent instance that a set of materials shares.
 
+Function float DreamSurfaceToon_Exposure(in float3 WorldPos, in float4 NearPlace, in float4 Params, in Texture2D CoverMap)
+{
+	// How open the point is to the sky, worked out once: the state, the cold, the hail and the rain take it.
+	#include "/Plugin/DreamDynamicWorld/Private/DreamSurfaceMaterial.ush"
+	return DSM_Exposure(WorldPos, NearPlace, Params, CoverMap, CoverMapSampler);
+}
+
+Function float4 DreamSurfaceToon_Mask(in float3 WorldPos, in float4 NearPlace, in Texture2D MaskMap)
+{
+	// The mask brushes' multipliers over the point, worked out once.
+	#include "/Plugin/DreamDynamicWorld/Private/DreamSurfaceMaterial.ush"
+	return DSM_Mask(WorldPos, NearPlace, MaskMap, MaskMapSampler);
+}
+
 Function float4 DreamSurfaceToon_Shown(
 	in float3 WorldPos,
 	in float4 NearPlace, in float4 FarPlace, in float4 ViewState, in float4 Params,
-	in Texture2D NearMap, in Texture2D FarMap, in Texture2D CoverMap, in Texture2D MaskMap)
+	in Texture2D NearMap, in Texture2D FarMap, in float4 Mask, in float Exposure)
 {
 	#include "/Plugin/DreamDynamicWorld/Private/DreamSurfaceMaterial.ush"
-	float4 Mask = DSM_Mask(WorldPos, NearPlace, MaskMap, MaskMapSampler);
 	float4 State = DSM_State(WorldPos, NearPlace, FarPlace, ViewState, NearMap, NearMapSampler, FarMap, FarMapSampler) * Mask;
 	// The snow fades over metres where it changes (DSM_SnowSoft).
 	State.z = DSM_SnowSoft(WorldPos, NearPlace, FarPlace, ViewState, NearMap, NearMapSampler, FarMap, FarMapSampler) * Mask.z;
-	return DSM_Covered(State, DSM_Exposure(WorldPos, NearPlace, Params, CoverMap, CoverMapSampler));
+	return DSM_Covered(State, Exposure);
 }
 
 Function float4 DreamSurfaceToon_Covers(in float3 WorldPos, in float4 State, in float Up, in float Soft, in float4 NearPlace, in float4 Params, in Texture2D CoverMap)
@@ -45,11 +58,11 @@ Function float4 DreamSurfaceToon_Covers(in float3 WorldPos, in float4 State, in 
 Function float4 DreamSurfaceToon_Ice(
 	in float3 WorldPos,
 	in float4 NearPlace, in float4 FarPlace, in float4 ViewIce, in float4 Params,
-	in Texture2D NearIceMap, in Texture2D FarIceMap, in Texture2D CoverMap, in Texture2D MaskMap)
+	in Texture2D NearIceMap, in Texture2D FarIceMap, in float4 Mask, in float Exposure)
 {
 	#include "/Plugin/DreamDynamicWorld/Private/DreamSurfaceMaterial.ush"
 	float4 Ice = DSM_IceState(WorldPos, NearPlace, FarPlace, ViewIce, NearIceMap, NearIceMapSampler, FarIceMap, FarIceMapSampler);
-	return DSM_IceShown(Ice, DSM_Mask(WorldPos, NearPlace, MaskMap, MaskMapSampler), DSM_Exposure(WorldPos, NearPlace, Params, CoverMap, CoverMapSampler));
+	return DSM_IceShown(Ice, Mask, Exposure);
 }
 
 Function float4 DreamSurfaceToon_ColdCovers(in float3 WorldPos, in float4 Ice, in float Puddle, in float3 Normal, in float Gain, in float4 WindP0)
@@ -69,19 +82,19 @@ Function float2 DreamSurfaceToon_ColdMarks(in float3 WorldPos, in float3 Normal)
 Function float4 DreamSurfaceToon_Hail(
 	in float3 WorldPos,
 	in float4 NearPlace, in float4 FarPlace, in float4 ViewHail, in float4 Params, in float3 Normal, in float Gain,
-	in Texture2D NearHailMap, in Texture2D FarHailMap, in Texture2D CoverMap, in Texture2D MaskMap)
+	in Texture2D NearHailMap, in Texture2D FarHailMap, in float4 Mask, in float Exposure)
 {
 	// The hailstones' cover (the realistic look's stones and heap, soft): the graph hardens their edges.
 	#include "/Plugin/DreamDynamicWorld/Private/DreamSurfaceMaterial.ush"
 	float Hail = DSM_HailState(WorldPos, NearPlace, FarPlace, ViewHail, NearHailMap, NearHailMapSampler, FarHailMap, FarHailMapSampler);
-	Hail = DSM_HailShown(Hail, DSM_Mask(WorldPos, NearPlace, MaskMap, MaskMapSampler), DSM_Exposure(WorldPos, NearPlace, Params, CoverMap, CoverMapSampler));
+	Hail = DSM_HailShown(Hail, Mask, Exposure);
 	return DSM_HailCovers(Hail, Normal, WorldPos, Gain);
 }
 
-Function float DreamSurfaceToon_RainHere(in float3 WorldPos, in float4 NearPlace, in float4 Params, in float4 Weather0, in Texture2D CoverMap)
+Function float DreamSurfaceToon_RainHere(in float4 Weather0, in float Exposure)
 {
 	#include "/Plugin/DreamDynamicWorld/Private/DreamSurfaceMaterial.ush"
-	return DSM_RainHere(Weather0, DSM_Exposure(WorldPos, NearPlace, Params, CoverMap, CoverMapSampler));
+	return DSM_RainHere(Weather0, Exposure);
 }
 
 Function float2 DreamSurfaceToon_Drops(in float3 WorldPos, in float Time, in float Rain, in float Stir)
@@ -231,14 +244,16 @@ ShaderFunction(Name="Surface/MaterialFunctions/MF_DreamSurfaceWeatherToon", Root
 	Graph = {
 		float3 WP = UE.WorldPosition();
 		float Up = saturate(UE.VertexNormalWS().z);
-		float4 State = DreamSurfaceToon_Shown(WP, NearPlace, FarPlace, ViewState, Params, NearMap, FarMap, CoverMap, MaskMap);
+		float Exposure = DreamSurfaceToon_Exposure(WP, NearPlace, Params, CoverMap);
+		float4 Mask = DreamSurfaceToon_Mask(WP, NearPlace, MaskMap);
+		float4 State = DreamSurfaceToon_Shown(WP, NearPlace, FarPlace, ViewState, Params, NearMap, FarMap, Mask, Exposure);
 		float4 Covers = DreamSurfaceToon_Covers(WP, State, Up, Softness, NearPlace, Params, CoverMap);
 		float4 Mud = DreamSurfaceToon_SiltBase(Attributes.BaseColor, Attributes.Roughness, WP, Up, NearPlace, FarPlace, ViewHail, float4(ToonSiltColor.rgb, ToonSiltAmount), ToonSiltRoughness, NearHailMap, FarHailMap);
 		float3 Color = Mud.xyz;
 		float Rough = Mud.w;
 
 		// The rain landing now: hard-edged wet dots where the surface is not soaked yet, rings on the puddles.
-		float Rain = DreamSurfaceToon_RainHere(WP, NearPlace, Params, Weather0, CoverMap);
+		float Rain = DreamSurfaceToon_RainHere(Weather0, Exposure);
 		float4 Trail = DreamSurfaceToon_Trail(WP, TrailPlace, TrailMap);
 		float4 Wave = DreamSurfaceToon_Wave(WP, TrailPlace, TrailMap);
 		float2 Drops = DreamSurfaceToon_Drops(WP, UE.Time(), Rain, Trail.y);
@@ -273,7 +288,7 @@ ShaderFunction(Name="Surface/MaterialFunctions/MF_DreamSurfaceWeatherToon", Root
 
 		// The cold under the snow: a glaze shifts the block toward the ice's tint and widens the highlight band; a frozen
 		// puddle is a pale block with crack lines; frost and rime a white-blue cover with glint dots.
-		float4 Ice = DreamSurfaceToon_Ice(WP, NearPlace, FarPlace, ViewIce, Params, NearIceMap, FarIceMap, CoverMap, MaskMap);
+		float4 Ice = DreamSurfaceToon_Ice(WP, NearPlace, FarPlace, ViewIce, Params, NearIceMap, FarIceMap, Mask, Exposure);
 		float4 Cold = DreamSurfaceToon_ColdCovers(WP, Ice, Covers.x, UE.VertexNormalWS(), ToonFrostCoverGain, WindP0);
 		float2 Marks = DreamSurfaceToon_ColdMarks(WP, UE.VertexNormalWS());
 		float Glaze = smoothstep(ToonIceThreshold - W, ToonIceThreshold + W, Cold.x) * (1.0 - SnowCover);
@@ -287,7 +302,7 @@ ShaderFunction(Name="Surface/MaterialFunctions/MF_DreamSurfaceWeatherToon", Root
 		Rough = lerp(Rough, ToonFrostRoughness, max(FrostCover, RimeCover));
 
 		// Hail under the snow: hard-edged white stones, each with a hard-edged shaded crescent; heaped up, a white cover.
-		float4 Stones = DreamSurfaceToon_Hail(WP, NearPlace, FarPlace, ViewHail, Params, UE.VertexNormalWS(), ToonHailCoverGain, NearHailMap, FarHailMap, CoverMap, MaskMap);
+		float4 Stones = DreamSurfaceToon_Hail(WP, NearPlace, FarPlace, ViewHail, Params, UE.VertexNormalWS(), ToonHailCoverGain, NearHailMap, FarHailMap, Mask, Exposure);
 		float HailCover = smoothstep(ToonHailThreshold - W, ToonHailThreshold + W, max(Stones.x, Stones.w * 0.9)) * (1.0 - SnowCover);
 		float HailShaded = smoothstep(0.25 - W, 0.25 + W, Stones.y - Stones.z);
 		Color = lerp(Color, ToonHailColor.rgb * (1.0 - ToonHailShade * HailShaded), HailCover);

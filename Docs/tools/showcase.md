@@ -87,7 +87,12 @@ tornado half way through its life at the hour the tour shoots it, whose stages' 
 `Tools/Showcase/Measure-ShowcaseGpu.ps1` times the GPU features one at a time on the showcase level at
 1920x1080, each at a fixed view and weather: the surface maps, the surface materials, trails, ripples, window glass,
 the rain, snow, dust and debris particles, the cloud renderer, light shafts, the aurora, the star map, the lens flare,
-drops and frost on the lens, heat haze, the rainbow and an eclipse. A feature with a switch is timed off and on (its own
+drops and frost on the lens, heat haze, the rainbow and an eclipse; the base pass, as a control (a run whose base pass
+reads well above the usual had the GPU shared); and the fogs by their own GPU events -- the ground fog's draws
+(`M_DreamGroundFog`), the wind fog's pass (`M_DreamWindFog`) and the height fog's volumetric fog -- in three views
+(`MorningMist`, the terrain fog held full over the set at dawn; `ValleyFog`, the fog bank in the pond's dip;
+`WindFog`, the wisps in a freezing fog) at medium, high and epic (`-Only MorningMistGround2,ValleyFogWind3,...`). A
+whole frame's difference drowns in another program's use of the GPU; a feature's own events do not. A feature with a switch is timed off and on (its own
 GPU events, or the whole frame), one with passes of its own by those passes; each figure is the median of `-Samples`
 (7) ProfileGPU dumps. It starts only on a quiet GPU (under `-MaxBusy`, 15 %, by nvidia-smi; after `-WaitMinutes` it
 gives up and names the processes using it, stopping none), samples every process's GPU use while it runs, and writes a
