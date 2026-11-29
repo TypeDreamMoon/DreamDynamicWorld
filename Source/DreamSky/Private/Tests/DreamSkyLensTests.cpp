@@ -3,6 +3,9 @@
 #include "DreamSky.h"
 #include "DreamSkyLensFlare.h"
 #include "DreamSkyLensGlare.h"
+#include "DreamSkyLensFog.h"
+#include "DreamSkyLensSplash.h"
+#include "DreamSkyLensSplashPass.h"
 #include "DreamSkyModule.h"
 #include "DreamSkyStyle.h"
 #include "DreamSkySubsystem.h"
@@ -433,6 +436,159 @@ bool FDreamSkyLightPillarsTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("a frozen clear night's diamond dust is"), DreamSky::LensGlare::IceNearGround(*Style, *W.Clock) > 0.95f);
 	Weather(-12.0f, 0.0f, 0.6f);
 	TestTrue(TEXT("and so is falling snow in the cold"), DreamSky::LensGlare::IceNearGround(*Style, *W.Clock) > 0.95f);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyLensFogTest, "DreamSky.LensFog", DreamSky::LensTests::Flags)
+bool FDreamSkyLensFogTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::LensTests;
+	FLensWorld W(FDateTime(2026, 1, 20, 12, 0, 0));
+	if (!TestTrue(TEXT("winter world"), W.IsValid()))
+	{
+		return false;
+	}
+	const UDreamSkyStyle* Style = W.Sky->GetEffectiveStyle();
+	const FDreamSkyLensFog& F = Style->LensFog;
+	TestTrue(TEXT("a lens effect: off unless the project turns it on"), !F.bEnabled);
+	TestNearlyEqual(TEXT("indoors the air is the room's"), F.AirAtLens(-12.0f, 1.0f), F.IndoorTemperature, 1e-5f);
+	TestNearlyEqual(TEXT("out in the open the weather's"), F.AirAtLens(-12.0f, 0.0f), -12.0f, 1e-5f);
+	TestNearlyEqual(TEXT("and a hot day's indoors too (no cooling)"), F.AirAtLens(32.0f, 1.0f), 32.0f, 1e-5f);
+	TestEqual(TEXT("with no weather the lens is clear"), W.SkySubsystem->GetLensFog(), 0.0f);
+
+	auto Air = [&W](float Temperature)
+	{
+		FDreamWorldEnvironment Env;
+		Env.bActive = true;
+		Env.Temperature = Temperature;
+		W.Clock->SetEnvironment(Env);
+	};
+	auto Run = [&W](float Seconds)
+	{
+		for (float T = 0.0f; T < Seconds; T += 0.25f)
+		{
+			W.Clock->Tick(0.25f);
+		}
+	};
+	// Out in the frost a while: the lens takes its cold.
+	Air(-12.0f);
+	Run(5.0f);
+	if (!W.Clock->GetEnvironment().bActive || W.Clock->GetEnvironment().Temperature != -12.0f)
+	{
+		AddWarning(TEXT("the world's weather was set over the test's: the lens is not checked"));
+		return true;
+	}
+	TestNearlyEqual(TEXT("the lens as cold as the frost"), W.SkySubsystem->GetLensTemperature(), -12.0f, 0.1f);
+	TestEqual(TEXT("and clear"), W.SkySubsystem->GetLensFog(), 0.0f);
+	// Into a heated house (its temperature volume warms the air at the view).
+	Air(20.0f);
+	Run(3.0f);
+	const float Misted = W.SkySubsystem->GetLensFog();
+	TestTrue(FString::Printf(TEXT("in the warm the cold lens mists over at once (%.3f)"), Misted), Misted > 0.8f);
+	const FScopedConsole Drawn(TEXT("DreamSky.LensFog"), 1.0f);
+	DreamSky::LensFog::FSettings Settings;
+	DreamSky::LensFog::MakeSettings(Settings, *Style, *W.SkySubsystem);
+	TestTrue(TEXT("and it is drawn so"), Settings.bEnabled && FMath::IsNearlyEqual(Settings.Fog.X, Misted, 1e-4f));
+	Run(25.0f);
+	const float Clearing = W.SkySubsystem->GetLensFog();
+	TestTrue(FString::Printf(TEXT("as the lens warms it clears little by little (%.3f)"), Clearing), Clearing > 0.0f && Clearing < Misted);
+	Run(60.0f);
+	TestEqual(TEXT("warmed through, it is clear"), W.SkySubsystem->GetLensFog(), 0.0f);
+	// Back out into the frost: a warm lens in the cold does not mist.
+	Air(-12.0f);
+	Run(10.0f);
+	TestEqual(TEXT("a warm lens in the cold stays clear"), W.SkySubsystem->GetLensFog(), 0.0f);
+	// A cinematic frame: the lens has long taken the air's temperature.
+	Air(20.0f);
+	W.Clock->SetCinematicModeOverride(true);
+	W.Clock->Tick(0.016f);
+	TestEqual(TEXT("a cinematic frame shows the lens settled, clear"), W.SkySubsystem->GetLensFog(), 0.0f);
+	W.Clock->SetCinematicModeOverride(false);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyLensSplashTest, "DreamSky.LensSplash", DreamSky::LensTests::Flags)
+bool FDreamSkyLensSplashTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::LensTests;
+	FLensWorld W;
+	UDreamLensSplashSubsystem* Lens = W.World ? W.World->GetSubsystem<UDreamLensSplashSubsystem>() : nullptr;
+	if (!TestTrue(TEXT("a world with the lens's splashes"), W.IsValid() && Lens))
+	{
+		return false;
+	}
+	const FDreamSkyLensSplash& Style = W.Sky->GetEffectiveStyle()->LensSplash;
+	TestEqual(TEXT("a clean lens"), Lens->GetSplatCount(), 0);
+	{
+		DreamSky::LensSplash::FSettings None;
+		DreamSky::LensSplash::MakeSettings(None, *W.Sky->GetEffectiveStyle(), Lens);
+		TestFalse(TEXT("nothing drawn on a clean lens"), None.bEnabled);
+	}
+
+	// Mud from a wheel: the splats land round where it was thrown.
+	Lens->Splash(EDreamLensSplash::Mud, FVector2D(0.3, 0.6), 1.0f, 6, 0.15f);
+	TestEqual(TEXT("as many splats as thrown"), Lens->GetSplatCount(), 6);
+	bool bNear = true;
+	for (const FDreamLensSplat& S : Lens->GetSplats())
+	{
+		bNear &= FVector2f::Distance(S.Where, FVector2f(0.3f, 0.6f)) < 0.2f && S.Kind == EDreamLensSplash::Mud && S.GetShown() > 0.5f;
+	}
+	TestTrue(TEXT("round where it was thrown, thick"), bNear);
+	DreamSky::LensSplash::FSettings Muddy;
+	DreamSky::LensSplash::MakeSettings(Muddy, *W.Sky->GetEffectiveStyle(), Lens);
+	TestTrue(TEXT("and drawn"), Muddy.bEnabled && Muddy.Count == 6 && FMath::IsNearlyEqual(Muddy.Splats[0].W, float(uint8(EDreamLensSplash::Mud))));
+	auto Run = [Lens](float Seconds, float Temperature, float Wetness)
+	{
+		for (float T = 0.0f; T < Seconds; T += 0.1f)
+		{
+			Lens->Advance(0.1f, Temperature, Wetness);
+		}
+	};
+	Run(10.0f, 10.0f, 0.0f);
+	TestEqual(TEXT("mud stays a while on a dry lens"), Lens->GetSplatCount(), 6);
+	Run(Style.MudSeconds * 0.4f, 10.0f, 1.0f);
+	TestEqual(TEXT("the rain washes it off well before its time"), Lens->GetSplatCount(), 0);
+
+	// Water runs down and dries.
+	Lens->Splash(EDreamLensSplash::Water, FVector2D(0.5, 0.3), 1.0f, 1);
+	const float Start = Lens->GetSplats()[0].Where.Y;
+	Run(1.0f, 10.0f, 0.0f);
+	TestTrue(TEXT("water runs down"), Lens->GetSplatCount() == 1 && Lens->GetSplats()[0].Where.Y > Start);
+	Run(Style.WaterSeconds * 1.4f, 10.0f, 0.0f);
+	TestEqual(TEXT("and dries"), Lens->GetSplatCount(), 0);
+
+	// Snow: stays in the cold, melts into water in the warm.
+	Lens->Splash(EDreamLensSplash::Snow, FVector2D(0.5, 0.5), 1.0f, 3);
+	Run(5.0f, -5.0f, 0.0f);
+	TestTrue(TEXT("snow stays snow in the cold"), Lens->GetSplatCount() == 3 && Lens->GetSplats()[0].Kind == EDreamLensSplash::Snow);
+	Run(Style.SnowMeltSeconds + 0.5f, 5.0f, 0.0f);
+	TestTrue(TEXT("and melts into water in the warm"), Lens->GetSplatCount() == 3 && Lens->GetSplats()[0].Kind == EDreamLensSplash::Water);
+
+	// A wipe.
+	Lens->ClearLens(0.3f);
+	Run(0.5f, 5.0f, 0.0f);
+	TestEqual(TEXT("a wipe clears it over its seconds"), Lens->GetSplatCount(), 0);
+	Lens->Splash(EDreamLensSplash::Mud, FVector2D(0.5, 0.5), 1.0f, 4);
+	Lens->ClearLens(0.0f);
+	TestEqual(TEXT("or at once"), Lens->GetSplatCount(), 0);
+
+	// No more than the lens holds: a new splash pushes out the oldest.
+	for (int32 Index = 0; Index < 10; ++Index)
+	{
+		Lens->Splash(EDreamLensSplash::Water, FVector2D(0.5, 0.5), 1.0f, 5);
+	}
+	TestEqual(TEXT("at most so many at once"), Lens->GetSplatCount(), UDreamLensSplashSubsystem::MaxSplats);
+
+	// Turned off at the console: nothing taken.
+	Lens->ClearLens(0.0f);
+	{
+		const FScopedConsole Off(TEXT("DreamSky.LensSplash"), 0.0f);
+		Lens->Splash(EDreamLensSplash::Mud, FVector2D(0.5, 0.5), 1.0f, 4);
+		TestEqual(TEXT("off: no splash taken"), Lens->GetSplatCount(), 0);
+	}
+	// From the world with no view to land on: nothing behind or far off.
+	Lens->SplashFrom(EDreamLensSplash::Water, FVector(1.0e6, 0.0, 0.0), 600.0f, 1.0f);
+	TestEqual(TEXT("nothing from far off"), Lens->GetSplatCount(), 0);
 	return true;
 }
 

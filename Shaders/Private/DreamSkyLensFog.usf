@@ -1,0 +1,78 @@
+// Copyright DreamMoon. All Rights Reserved.
+
+// DreamSkyLensFog.usf -- the mist on a lens carried from the cold into warm air (FDreamSkyLensFog), over the finished
+// picture: blurred and whitened toward the light round each point, as thick as the lens is misted. It clears from the
+// rim inward: a point stays misted while the mist is thicker than its own threshold, which rises toward the corners
+// (unevenly, as droplets do).
+
+#include "/Engine/Private/Common.ush"
+
+float4 Fog;            // x how misted (0..1), y how far it blurs, z how far it whitens
+float4 FogTint;
+Texture2D InputTexture;
+SamplerState InputSampler;
+float2 InputInvExtent;
+float2 InputRectMin;
+float2 InputRectSize;
+float2 OutputRectMin;
+float2 OutputRectSize;
+
+static const float3 DSkyM_Luma = float3(0.2126, 0.7152, 0.0722);
+
+float DSkyM_Hash(float2 P)
+{
+	return frac(sin(dot(P, float2(127.1, 311.7))) * 43758.5453);
+}
+
+float DSkyM_Noise(float2 P)
+{
+	float2 I = floor(P);
+	float2 F = frac(P);
+	float2 W = F * F * (3.0 - 2.0 * F);
+	return lerp(lerp(DSkyM_Hash(I), DSkyM_Hash(I + float2(1, 0)), W.x), lerp(DSkyM_Hash(I + float2(0, 1)), DSkyM_Hash(I + float2(1, 1)), W.x), W.y);
+}
+
+float3 DSkyM_Sample(float2 Pixel)
+{
+	float2 Clamped = clamp(Pixel, InputRectMin + 0.5, InputRectMin + InputRectSize - 0.5);
+	return InputTexture.SampleLevel(InputSampler, Clamped * InputInvExtent, 0).rgb;
+}
+
+void FogPS(float4 SvPosition : SV_POSITION, out float4 Out : SV_Target0)
+{
+	float2 UV = (SvPosition.xy - OutputRectMin) / OutputRectSize;
+	float2 Pixel = InputRectMin + UV * InputRectSize;
+	float3 Scene = DSkyM_Sample(Pixel);
+	// How far out toward the corners (0 in the middle, 1 in a corner), and the uneven front the mist clears along.
+	float Aspect = InputRectSize.x / InputRectSize.y;
+	float2 Q = (UV - 0.5) * float2(Aspect, 1.0);
+	float Rim = length(Q) / length(float2(Aspect, 1.0) * 0.5);
+	float Uneven = 0.6 * DSkyM_Noise(Q * 7.0 + 3.7) + 0.4 * DSkyM_Noise(Q * 19.0 + 11.3);
+	float Threshold = 0.06 + 0.82 * pow(Rim, 1.3) + (Uneven - 0.5) * 0.2;
+	float Amount = saturate(Fog.x);
+	float Cover = smoothstep(Threshold - 0.05, Threshold + 0.05, Amount);
+	float Density = saturate(Amount * 1.25) * Cover;
+	if (Density <= 1.0e-3)
+	{
+		Out = float4(Scene, 1.0);
+		return;
+	}
+	// The droplets blur the picture (a ring of taps, as wide as the mist is thick) and scatter the light round each point
+	// over it (a wider ring, toward which the mist whitens).
+	float Radius = Fog.y * 0.012 * InputRectSize.y * Density;
+	float3 Near = Scene;
+	float3 Wide = 0.0;
+	for (int Index = 0; Index < 12; ++Index)
+	{
+		float A = float(Index) * 2.39996323;
+		float R = sqrt((float(Index) + 0.5) / 12.0);
+		float2 Dir = float2(cos(A), sin(A));
+		Near += DSkyM_Sample(Pixel + Dir * R * Radius);
+		Wide += DSkyM_Sample(Pixel + Dir * (0.5 + R) * Radius * 4.0);
+	}
+	Near /= 13.0;
+	Wide /= 12.0;
+	float3 Milk = FogTint.rgb * dot(Wide, DSkyM_Luma);
+	float3 Misted = lerp(Near, Milk, saturate(Fog.z) * Density);
+	Out = float4(lerp(Scene, Misted, Density), 1.0);
+}

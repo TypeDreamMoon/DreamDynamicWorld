@@ -5,6 +5,7 @@
 #include "DreamAtmosphereTables.h"
 #include "Engine/TextureRenderTargetVolume.h"
 #include "DreamSky.h"
+#include "DreamSkyLensSplash.h"
 #include "DreamSkyModule.h"
 #include "DreamSkyStyle.h"
 #include "DreamSkySubsystem.h"
@@ -466,7 +467,7 @@ class FDreamSkyLightShaftsCS : public FGlobalShader
 		SHADER_PARAMETER_RDG_TEXTURE(Texture2D<float>, ShaftShadow)
 		SHADER_PARAMETER_SAMPLER(SamplerState, ShaftShadowSampler)
 		SHADER_PARAMETER(FVector4f, ShadowPlacement)
-		SHADER_PARAMETER_ARRAY(FVector4f, ShaftParameters, [2])
+		SHADER_PARAMETER_ARRAY(FVector4f, ShaftParameters, [3])
 		SHADER_PARAMETER_RDG_TEXTURE_UAV(RWTexture2D<float4>, OutShafts)
 	END_SHADER_PARAMETER_STRUCT()
 
@@ -491,7 +492,7 @@ class FDreamSkyLightShaftsCompositePS : public FGlobalShader
 		SHADER_PARAMETER_STRUCT_INCLUDE(DreamSkyCloudRender::FCommonParameters, Common)
 		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, SceneDepth)
 		SHADER_PARAMETER_RDG_TEXTURE(Texture2D<float4>, Shafts)
-		SHADER_PARAMETER_ARRAY(FVector4f, ShaftParameters, [2])
+		SHADER_PARAMETER_ARRAY(FVector4f, ShaftParameters, [3])
 		RENDER_TARGET_BINDING_SLOTS()
 	END_SHADER_PARAMETER_STRUCT()
 
@@ -566,6 +567,7 @@ const TArray<FName>& FDreamSkyCloudViewExtension::GetParameterNames()
 		TEXT("DDW_Funnel0"), TEXT("DDW_Funnel1"), TEXT("DDW_Funnel2"), TEXT("DDW_Funnel3"),
 		TEXT("DDW_FunnelShape0"), TEXT("DDW_FunnelShape1"), TEXT("DDW_FunnelShape2"), TEXT("DDW_FunnelShape3"),
 		TEXT("DDW_FunnelDecay"),
+		TEXT("DDW_Iridescence"),
 	};
 	check(Names.Num() == NumParameters);
 	return Names;
@@ -759,6 +761,8 @@ void FDreamSkyCloudViewExtension::SetupViewFamily(FSceneViewFamily& InViewFamily
 				FMath::Clamp(S.Anisotropy, -0.9f, 0.9f));
 			Settings.Shafts[1] = FVector4f(FMath::Max(S.Distance, 0.1f) * 1.0e5f, float(FMath::Clamp(CVarDreamSkyLightShaftSamples.GetValueOnGameThread(), 4, 128)),
 				CVarDreamSkyLightShaftsDebug.GetValueOnGameThread() > 0 ? 1.0f : 0.0f, 0.0f);
+			// (And the haze's light sent back away from the sun: the shafts meeting again in the sky opposite it.)
+			Settings.Shafts[2] = FVector4f(FMath::Clamp(S.Backscatter, 0.0f, 2.0f), FMath::Clamp(S.BackAnisotropy, 0.0f, 0.9f), 0.0f, 0.0f);
 			Settings.bShafts = Settings.Shafts[0].Y > 0.0f;
 		}
 	}
@@ -772,6 +776,8 @@ void FDreamSkyCloudViewExtension::SetupViewFamily(FSceneViewFamily& InViewFamily
 		{
 			DreamSky::LensFlare::MakeSettings(Settings.Flare, *Style, *Sky, *Clock);
 			DreamSky::LensGlare::MakeSettings(Settings.Glare, *Style, *Sky, *Clock);
+			DreamSky::LensFog::MakeSettings(Settings.Fog, *Style, *Sky);
+			DreamSky::LensSplash::MakeSettings(Settings.Splash, *Style, ViewWorld ? ViewWorld->GetSubsystem<UDreamLensSplashSubsystem>() : nullptr);
 			if (Settings.Flare.bEnabled && Settings.bClouds && Settings.Shadow)
 			{
 				Settings.Flare.CloudShadow = Settings.Shadow;
@@ -1335,6 +1341,14 @@ void FDreamSkyCloudViewExtension::SubscribeToPostProcessingPass(EPostProcessingP
 	{
 		InOutPassCallbacks.Add(FPostProcessingPassDelegate::CreateRaw(this, &FDreamSkyCloudViewExtension::DrawScreen));
 	}
+	if (Pass == EPostProcessingPass::MotionBlur && RenderSettings.Fog.bEnabled)
+	{
+		InOutPassCallbacks.Add(FPostProcessingPassDelegate::CreateRaw(this, &FDreamSkyCloudViewExtension::DrawLensFog));
+	}
+	if (Pass == EPostProcessingPass::MotionBlur && RenderSettings.Splash.bEnabled)
+	{
+		InOutPassCallbacks.Add(FPostProcessingPassDelegate::CreateRaw(this, &FDreamSkyCloudViewExtension::DrawLensSplash));
+	}
 	if (Pass == EPostProcessingPass::AfterDOF && RenderSettings.Glare.bEnabled)
 	{
 		InOutPassCallbacks.Add(FPostProcessingPassDelegate::CreateRaw(this, &FDreamSkyCloudViewExtension::DrawLensGlare));
@@ -1370,6 +1384,16 @@ FScreenPassTexture FDreamSkyCloudViewExtension::DrawScreen(FRDGBuilder& GraphBui
 		Clouds.Downsample = Entry->Downsample;
 	}
 	return DreamSky::Screen::AddPasses(GraphBuilder, InView, Inputs, RenderSettings.Screen, Clouds);
+}
+
+FScreenPassTexture FDreamSkyCloudViewExtension::DrawLensSplash(FRDGBuilder& GraphBuilder, const FSceneView& InView, const FPostProcessMaterialInputs& Inputs)
+{
+	return DreamSky::LensSplash::AddPasses(GraphBuilder, InView, Inputs, RenderSettings.Splash);
+}
+
+FScreenPassTexture FDreamSkyCloudViewExtension::DrawLensFog(FRDGBuilder& GraphBuilder, const FSceneView& InView, const FPostProcessMaterialInputs& Inputs)
+{
+	return DreamSky::LensFog::AddPasses(GraphBuilder, InView, Inputs, RenderSettings.Fog);
 }
 
 FScreenPassTexture FDreamSkyCloudViewExtension::DrawLensGlare(FRDGBuilder& GraphBuilder, const FSceneView& InView, const FPostProcessMaterialInputs& Inputs)
@@ -1439,6 +1463,7 @@ FScreenPassTexture FDreamSkyCloudViewExtension::DrawLightShafts(FRDGBuilder& Gra
 		Params->ShadowPlacement = Settings.ShadowPlacement;
 		Params->ShaftParameters[0] = Settings.Shafts[0];
 		Params->ShaftParameters[1] = Settings.Shafts[1];
+		Params->ShaftParameters[2] = Settings.Shafts[2];
 		Params->OutShafts = GraphBuilder.CreateUAV(Shafts);
 		TShaderMapRef<FDreamSkyLightShaftsCS> Shader(ShaderMap);
 		FComputeShaderUtils::AddPass(GraphBuilder, RDG_EVENT_NAME("March %dx%d", Half.X, Half.Y), Shader, Params, FComputeShaderUtils::GetGroupCount(Half, 8));
@@ -1449,6 +1474,7 @@ FScreenPassTexture FDreamSkyCloudViewExtension::DrawLightShafts(FRDGBuilder& Gra
 	Params->Shafts = Shafts;
 	Params->ShaftParameters[0] = Settings.Shafts[0];
 	Params->ShaftParameters[1] = Settings.Shafts[1];
+	Params->ShaftParameters[2] = Settings.Shafts[2];
 	Params->RenderTargets[0] = FRenderTargetBinding(SceneColor.Texture, ERenderTargetLoadAction::ELoad);
 	TShaderMapRef<FDreamSkyLightShaftsCompositePS> Shader(ShaderMap);
 	FPixelShaderUtils::AddFullscreenPass(GraphBuilder, ShaderMap, RDG_EVENT_NAME("Composite"), Shader, Params, SceneColor.ViewRect,

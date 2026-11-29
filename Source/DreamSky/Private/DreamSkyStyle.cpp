@@ -282,6 +282,29 @@ float UDreamSkyStyle::SunDogAzimuth(float LightElevation, float RefractiveIndex)
 	return FMath::RadiansToDegrees(2.0f * FMath::Asin(Effective * 0.5f)) - 60.0f;
 }
 
+float UDreamSkyStyle::CircumzenithalArcElevation(float LightElevation, float RefractiveIndex)
+{
+	// (Plate crystals floating flat: in through the top face, out through a side. The ray keeps its horizontal share
+	// cos h through the top and its vertical share through the side: it leaves sqrt(n^2 - cos^2 h) steep -- none once
+	// that is over 1, the light over some 32 degrees.)
+	if (LightElevation <= 0.0f)
+	{
+		return -1.0f;
+	}
+	const float H = FMath::DegreesToRadians(FMath::Min(LightElevation, 89.0f));
+	const float Steep = RefractiveIndex * RefractiveIndex - FMath::Square(FMath::Cos(H));
+	if (Steep < 0.0f || Steep > 1.0f)
+	{
+		return -1.0f;
+	}
+	return FMath::RadiansToDegrees(FMath::Asin(FMath::Sqrt(Steep)));
+}
+
+float UDreamSkyStyle::CircumzenithalArcStrength(float LightElevation)
+{
+	return FMath::SmoothStep(0.0f, 10.0f, LightElevation) * (1.0f - FMath::SmoothStep(26.0f, 32.0f, LightElevation));
+}
+
 float UDreamSkyStyle::NightSkyThrough(float Haze, float Fog, float CloudCover) const
 {
 	const float Air = FMath::Pow(1.0f - FMath::Clamp(Haze, 0.0f, 1.0f), FMath::Max(NightSkyHazeExponent, 0.5f));
@@ -357,6 +380,25 @@ float FDreamSkyGreenFlash::Envelope(float UpperEdge, float Rate) const
 	const float Span = FMath::Max(Seconds, 0.1f);
 	const float Time = UpperEdge / FMath::Abs(Rate);
 	return 1.0f - FMath::SmoothStep(0.35f * Span, Span, Time);
+}
+
+FVector4f FDreamSkyPaintedSky::DomeParameters(FVector4f& OutFlow) const
+{
+	OutFlow = FVector4f(FMath::Max(FlowSpeed, 0.0f), FMath::DegreesToRadians(FMath::Max(FlowScale, 1.0f)), 0.0f, 0.0f);
+	return FVector4f(IsSet() ? FMath::Clamp(Coverage, 0.0f, 1.0f) : 0.0f, FMath::Clamp(HorizonRow, 0.3f, 1.0f),
+		FMath::DegreesToRadians(FMath::UnwindDegrees(Yaw)), FMath::DegreesToRadians(FMath::Max(FlowStrength, 0.0f)));
+}
+
+float FDreamSkyLightShafts::ShaftPhase(float CosTheta, float G)
+{
+	const float G2 = G * G;
+	return (1.0f - G2) / (4.0f * PI * FMath::Pow(FMath::Max(1.0f + G2 - 2.0f * G * CosTheta, 1.0e-4f), 1.5f));
+}
+
+float FDreamSkyLightShafts::Phase(float CosTheta) const
+{
+	return ShaftPhase(CosTheta, FMath::Clamp(Anisotropy, -0.9f, 0.9f))
+		+ FMath::Clamp(Backscatter, 0.0f, 2.0f) * ShaftPhase(CosTheta, -FMath::Clamp(BackAnisotropy, 0.0f, 0.9f));
 }
 
 float FDreamSkyRainbow::FogInAir(float Fog) const

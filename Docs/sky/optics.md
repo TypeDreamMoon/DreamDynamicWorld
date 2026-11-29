@@ -18,6 +18,13 @@ nothing builds up over frames: a cinematic frame or a cut shows them as they are
 them (0 leaves them out); `DreamSky.LightShafts.Debug 1` shows in grey how much of the sun the air along each ray
 gets. They cost some 0.04 ms at 1080p, nothing under a clear sky or with the sun down.
 
+The shafts that pass overhead meet again in the sky opposite the sun -- the anticrepuscular rays, closing on the
+point straight away from it as the shafts toward the sun open from the sun. The march is the same either way (the
+perspective draws them together); what shows them is the haze's light sent back: on top of the forward scattering
+(`Anisotropy`) the style's `LightShafts.Backscatter` (0.3) adds a lobe sent back away from the sun, `BackAnisotropy`
+(0.5) how tightly, so the shafts opposite the sun come out some seven times as bright as forward scattering alone gives
+and those toward it as they were (`FDreamSkyLightShafts::Phase`). 0 leaves them as faint as before.
+
 ## Lens flare
 
 With the sun in view the sky draws its lens flare over the scene after the depth of field, in one of
@@ -98,6 +105,40 @@ It is the air's own light, so the style's `LightPillars` is on by default; it sh
 there is of it (`Intensity` in the thickest). The sun's and the moon's own pillar is the sky's (*Sun pillar*), and
 their disks are left out of these. `DreamSky.LightPillars <intensity>` draws them whatever the style says (-1 = the
 style's); `DreamSky.LightPillars.Ice <0..1>` holds the ice whatever the weather says.
+
+## Mist on the lens
+
+With the style's `LensFog.bEnabled` (off by default) a lens carried from the cold into warm air mists over: out of
+the frost into a heated room, the whole picture goes milky and soft at once, then clears from the rim inward, along an
+uneven front, as the lens warms. The lens has a temperature of its own, `UDreamSkySubsystem::GetLensTemperature`, that
+follows the air round it over `WarmSeconds` (20); the mist forms over `FormSeconds` (1.5) when the air is warmer than
+the lens by `FogsAbove` (4 C), full by `FullAbove` (14 C), and goes as the difference does -- so a minute or so after
+stepping in from a hard frost. The air round the lens is the weather's at the view (a temperature volume's warmth in it)
+and, as far as the view probe finds the view indoors, at least the room's `IndoorTemperature` (20 C). A warm lens
+going out into the cold does not mist (the frost on the lens is its own). How misted it is,
+`UDreamSkySubsystem::GetLensFog`, is kept whether or not it is drawn; a cinematic frame or a jump of the clock shows
+the lens settled and clear. It is drawn over the finished picture after the drops and the frost, in its own pass: `Blur`
+sets how far it blurs, `Whiten` how far it turns the picture toward the light round each point, in `Tint`; `Intensity`
+how thick. `DreamSky.LensFog <intensity>` draws it whatever the style says (-1 = the style's) and
+`DreamSky.LensFog.Amount <0..1>` holds the mist whatever the lens's temperature says.
+
+## Splashes on the lens
+
+A game throws things at the lens through `UDreamLensSplashSubsystem` (*Get Dream Lens Splash* in Blueprints): mud
+from a car's wheels, water from a wave or a foot in a puddle, a snowball. `Splash` lands a few splats of a kind
+(*Water*, *Mud*, *Snow*) scattered round a point on the view (0..1 across and down), the first the biggest, the rest
+smaller further out (`Size`, `Count`, `Spread`, `Amount`); `SplashFrom` throws them from a place in the world, as hard
+as it is near the view (none past `Reach`), landing where it stands on the view (nothing from behind); `ClearLens`
+wipes them over some seconds, as a wiper or a sleeve. At most 32 are on the lens at once; a new splash pushes out the
+oldest. The style's `LensSplash` sets how each looks and lasts, each splat a little more or less: water bends the
+picture behind it like a small lens and runs down as it dries over `WaterSeconds` (5); mud covers it, thick in the
+middle and broken toward a ragged rim, lit by the light round it (`MudTint`, `MudOpacity`), and stays `MudSeconds`
+(45); snow whitens and blurs it in clumps (`SnowTint`), stays `SnowSeconds` (20) in the cold and melts into water over
+`SnowMeltSeconds` (3) above `MeltsAbove` (0.5 C). A lens wet with rain washes mud and snow off `RainWashes` (4) times
+faster. They are events, not weather: a cinematic frame or a jump of the clock leaves them. Drawn over the finished
+picture after the mist, in a pass of their own while any shows. `DreamSky.Splash water|mud|snow [x] [y] [size]
+[count]` throws some, `DreamSky.Splash.Clear [seconds]` wipes them, and `DreamSky.LensSplash 0` stops new ones being
+taken.
 
 ## Rain on the lens
 
@@ -232,6 +273,14 @@ corona: the style's own thin cirrus, 0.35, shows neither) and how bright (`Inten
 modifier's *High Cloud Cover* brings a sheet over (the showcase's clear morning has one from 8 to 9). A closing
 overcast hides them.
 
+In the same sheet the dome draws the 46 degree halo, round the light outside the 22 degree one -- fainter and
+broader, red on its inner edge, its colours parted more by the crystals' 90 degree prisms (`Halo46`, 0.12; its fade
+`Halo46Width`, 3 degrees) -- and the circumzenithal arc, the brightest of the halos: a short, vivid band round the
+zenith over a light under some 32 degrees, red toward the light, each colour as high as the plate crystals send it (in
+through the top face, out through a side: sin E = sqrt(n^2 - cos^2 h), some 68 degrees up over a light 22 up), at its
+best with the light some 22 degrees up and faint with it low (`CircumzenithalArc`, 0.6; `ArcSpread`, 40 degrees of
+azimuth either side of the light before it fades). Both show with the halos' cover and go with `DreamSky.SkyDetail 0`.
+
 ## Sun pillar
 
 With ice in the cold air, a low sun draws a column of its own light straight up from its disk, and a
@@ -242,7 +291,7 @@ is `SetsBelow` (4 degrees) under the horizon, and with ice in the air: a sheet o
 `HighCoverFrom` 0.4 to `HighCoverFull` 0.75: the style's own thin cirrus, 0.35, shows none), or the cold (from `ColdFrom`
 -2 C down to `ColdFull` -10 C) with fog, falling snow or, colder still (`DiamondDustFrom` -15 C to `DiamondDustFull`
 -25 C), the diamond dust of a clear frozen morning. A closing overcast hides it. `Height` (7 degrees) and `Depth` (2.5)
-are how far up and down it reaches before it has faded to a third, `Width` (0.7 degrees, about the disk's) how wide,
+are how far up and down it reaches before it has faded to a third, `Width` (0.8 of the disk's diameter as it is drawn, however large the style draws it) how wide,
 `Intensity` (0.6, of the high cloud's lit colour) how bright. How strongly it shows is
 `UDreamSkySubsystem::GetSunPillar`; `DreamSky.SunPillar <intensity>` draws it whatever the style says (-1 = the style's);
 `DreamSky.SkyDetail 0` leaves it out with the halos. The column of light over a street lamp on a cold night is the
@@ -254,13 +303,48 @@ Over a sea horizon in clean air the air parts the sun's colours as it bends its 
 little above the red: the setting sun's last sliver turns green for a second or so before it is gone, and the rising
 sun's first after it shows. A level whose horizon is open sea (or as flat and far) says so with the sky's
 `bSeaHorizon` (off by default: where hills or buildings stand on the horizon the sun goes behind them first). The flash
-comes as the sun's upper edge, as it is drawn (lifted and squashed by the air, see above), stands over the horizon for
+comes as the disk is last seen (or first): its upper edge, as it is drawn (lifted and squashed by the air, see above),
+going under the horizon or -- in a style whose disk fades as it sets -- its colour going, whichever comes first, over
 the style's `GreenFlash.Seconds` (1.2, seconds of the world) at the pace it moves -- fully the last third of that --
 so it lasts as long whatever pace the clock keeps; a stopped clock, a jump of it or a cinematic frame shows none. Clean
 air: the weather's fog and dust (or the sky's haze) under `CleanBelow` (0.1, none over `DirtyAbove` 0.3) and the cloud
-cover under `CoverBelow` (0.7). The dome turns the top `Band` (0.35 disk radii) of the disk the `Tint` (a pale green),
-as bright as the disk was, as far as `Intensity` (0.9) says. How far into a flash the sun is,
+cover under `CoverBelow` (0.7). The dome turns the top `Band` (0.25 disk radii) of the disk the `Tint` (a pale green),
+as bright as the disk shows on the horizon (by then a style may have faded its disk away), as far as `Intensity` (0.8) says. How far into a flash the sun is,
 `UDreamSkySubsystem::GetGreenFlash`, is kept whether or not it is drawn; `DreamSky.GreenFlash <strength>` draws it
 whatever the horizon, the air and the clock say -- on a stopped clock too, while the sun's upper edge is under a third
 of a degree over the horizon (0 = none, -1 = as the sky and the style say). The dome's horizon is the view's level,
 as for the disks; a view far above the sea sees its horizon lower than that.
+
+## Iridescent clouds
+
+Thin cloud near the sun -- its edges and veils, where the droplets are small and alike -- shines in soft
+pastel bands of pink and green, the droplets' diffraction. Every cloud the sky draws shows it: the sky cloud
+renderer's (on its composite), the high cloud and the flat clouds (on the dome), the same under every look. The
+colour goes round the cloud's own brightness, so the cloud keeps its tone; it is strongest where the cloud is half
+transparent and gone where it is solid or clear. The style's `Iridescence` sets how strongly (`Intensity`, 0.8, of the
+cloud's light), how far from the sun (`Radius`, 10 degrees) and how many bands a degree (`Bands`, 0.35), the bands
+broken where the droplets' size changes from patch to patch; it shows while the sun is up, not in the sky light.
+`DreamSky.Iridescence <intensity>` draws it whatever the style says (-1 = the style's). It costs the cloud composite and
+the dome a few operations near the sun, nothing they read.
+
+## Painted sky (reserved)
+
+A hand-painted sky, for a look whose sky is a painting rather than the air's: the style's `PaintedSky` holds
+the slot and its settings, so a project can author for it now; the dome does not read it yet, nor blend it with the
+hour or the weather -- that is to come. What the slot means:
+
+- `Panorama`: an equirectangular (latitude-longitude) texture, sRGB, +X (north) at its middle column with east to its
+  right, the zenith along its top row and the horizon at `HorizonRow` (0.5: the lower half is under the horizon and
+  may be left empty). `Yaw` turns it about the vertical, to set where its sun or its brightest part stands; `Tint`
+  multiplies its colours.
+- `Coverage`: how much of the sky it is to take over, from the style's own (0) to the painting alone (1).
+- The flow stirs the paint as the clouds drift: `FlowStrength` (0.6 degrees) how far it pushes the painting about,
+  `FlowSpeed` (0.3) how fast, `FlowScale` (20 degrees) how large its swirls.
+- `FDreamSkyPaintedSky::DomeParameters` gives what the dome is to read (the coverage, the horizon's row, the turn, the
+  flow), all zero coverage while no panorama is set.
+
+What is planned once the dome reads it: the painting laid over the sky's gradient by its coverage, under the sun and
+the moon, the stars, the halos and the clouds (which stay the sky's own); its brightness following the sky's (by the
+hour), and the weather's haze over it as over the gradient. Ground reflections need nothing of their own: sphere and
+box reflection captures, and the sky light, take the dome as it is drawn, so water and wet roads show the painting as
+soon as the dome draws it.

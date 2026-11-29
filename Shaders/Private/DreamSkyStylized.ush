@@ -1556,11 +1556,14 @@ float DSky_BesselJ1(float X)
 // (degrees). Veil: the high
 // cloud's cover here (the halos are brightest in its veils). The ring has a sharp red inner edge, its colours running
 // out to a whitish fade; the dogs stand either side at the light's height, red toward it with a white tail outward,
-// moving out as it climbs; the corona's rings (the moon's, in thin cloud) are the droplets' diffraction.
-float3 DSky_Halos(float3 V, float3 LightDir, float3 Moon, float3 Lit, float4 Halo, float4 Halo2, float Veil, float Closing)
+// moving out as it climbs; the corona's rings (the moon's, in thin cloud) are the droplets' diffraction. Halo3 = the 46
+// degree halo's brightness, the circumzenithal arc's (each as far as they show), the 46's outer fade (degrees), how far
+// round (degrees of azimuth) the arc reaches: the 46 a broad faint ring, red inside; the arc a vivid band round the
+// zenith over a light under 32 degrees, red toward the light.
+float3 DSky_Halos(float3 V, float3 LightDir, float3 Moon, float3 Lit, float4 Halo, float4 Halo2, float4 Halo3, float Veil, float Closing)
 {
 	float Shows = (1.0 - Closing) * smoothstep(-0.03, 0.02, LightDir.z);
-	if (Shows <= 0.0 || dot(Halo.xyz, float3(1, 1, 1)) <= 0.0)
+	if (Shows <= 0.0 || dot(Halo.xyz, float3(1, 1, 1)) + Halo3.x + Halo3.y <= 0.0)
 	{
 		return float3(0, 0, 0);
 	}
@@ -1568,6 +1571,24 @@ float3 DSky_Halos(float3 V, float3 LightDir, float3 Moon, float3 Lit, float4 Hal
 	const float3 Index = float3(1.307, 1.311, 1.317);
 	float Angle = degrees(acos(clamp(dot(V, LightDir), -1.0, 1.0)));
 	float3 Light = float3(0, 0, 0);
+	// The 46 degree ring (the crystals' 90 degree prisms part the colours more).
+	if (Halo3.x > 0.0)
+	{
+		float3 Edge = 46.0 + 1.6 * Dispersion;
+		float3 Ring = smoothstep(Edge - 0.5, Edge + 0.3, Angle) * exp(-max(Angle - Edge, 0.0) / Halo3.z);
+		Light += Halo3.x * Ring * lerp(0.55, 1.0, Veil);
+	}
+	// The circumzenithal arc: round the zenith, each colour sqrt(n^2 - cos^2 h) high, toward the light.
+	if (Halo3.y > 0.0 && dot(V.xy, V.xy) > 1.0e-6 && dot(LightDir.xy, LightDir.xy) > 1.0e-6)
+	{
+		float CosH = cos(asin(clamp(LightDir.z, -1.0, 1.0)));
+		float3 Steep = Index * Index - CosH * CosH;
+		float3 ArcHeight = degrees(asin(sqrt(saturate(Steep))));
+		float Height = degrees(asin(clamp(V.z, -1.0, 1.0)));
+		float Around = degrees(acos(clamp(dot(normalize(V.xy), normalize(LightDir.xy)), -1.0, 1.0)));
+		float3 Band = exp(-Square((Height - ArcHeight) / 0.6)) * step(Steep, 1.0);
+		Light += Halo3.y * Band * exp(-Square(Around / Halo3.w)) * lerp(0.6, 1.0, Veil);
+	}
 	// The 22 degree ring.
 	if (Halo.x > 0.0)
 	{
@@ -1613,8 +1634,8 @@ float3 DSky_Halos(float3 V, float3 LightDir, float3 Moon, float3 Lit, float4 Hal
 
 // The sun pillar (the moon's too: LightDir is the main light): a column of the light's own colour (Lit) straight up from
 // its disk and a shorter one down, as the flat-lying ice plates reflect it. Pillar = brightness (times how far it shows),
-// how far up and down (degrees, to a third), its width (degrees). A closing overcast hides it.
-float3 DSky_SunPillar(float3 V, float3 LightDir, float3 Lit, float4 Pillar, float Closing)
+// how far up and down (degrees, to a third), its width (of the disk as drawn, RadiusDeg its radius). A closing overcast hides it.
+float3 DSky_SunPillar(float3 V, float3 LightDir, float3 Lit, float4 Pillar, float RadiusDeg, float Closing)
 {
 	float Flat = length(LightDir.xy);
 	if (Flat < 1.0e-4 || Closing >= 1.0)
@@ -1630,10 +1651,35 @@ float3 DSky_SunPillar(float3 V, float3 LightDir, float3 Lit, float4 Pillar, floa
 	// (Across: the angle off the vertical plane through the light; Up: above or below the light's height.)
 	float Across = degrees(asin(clamp(dot(V.xy, float2(-Toward.y, Toward.x)), -1.0, 1.0)));
 	float Up = degrees(asin(clamp(V.z, -1.0, 1.0)) - asin(clamp(LightDir.z, -1.0, 1.0)));
-	float Column = exp(-Square(Across / (0.5 * Pillar.w)));
+	float Column = exp(-Square(Across / max(Pillar.w * RadiusDeg, 0.05)));
 	float Along = Up >= 0.0 ? exp(-1.1 * Up / Pillar.y) : (Pillar.z > 0.0 ? exp(1.1 * Up / Pillar.z) : 0.0);
 	// (Not on the dome under the horizon, which the ground hides.)
 	return Lit * Pillar.x * Column * Along * (1.0 - Closing) * smoothstep(-0.05, 0.0, V.z);
+}
+
+// Iridescent cloud: thin cloud near the sun -- its edges and veils (Cover, how much of the view it hides here, between
+// none and whole) -- shines in soft pastel bands, the droplets' diffraction. Iris = (how strongly, -, how far from the
+// sun, degrees; bands a degree). Light: the cloud's own light here (premultiplied). Returns what to add to it: colour
+// round the cloud's own brightness (it sums to none), so the cloud keeps its tone.
+float3 DSky_Iridescence(float3 V, float3 Sun, float3 Light, float Cover, float4 Iris)
+{
+	if (Iris.x <= 0.0 || Cover <= 0.0)
+	{
+		return float3(0, 0, 0);
+	}
+	float Angle = degrees(acos(clamp(dot(V, Sun), -1.0, 1.0)));
+	if (Angle > Iris.z)
+	{
+		return float3(0, 0, 0);
+	}
+	float Near = 1.0 - smoothstep(0.55 * Iris.z, Iris.z, Angle);
+	float Edge = saturate(4.0 * Cover * (1.0 - Cover));
+	// (The bands run round the sun, broken where the droplets' size changes from patch to patch.)
+	float2 P = V.xy / (abs(V.z) + 0.3) * 30.0;
+	float Phase = Angle * Iris.w + 1.5 * DSky_ValueNoise(P) + 0.6 * DSky_ValueNoise(P * 3.1 + 7.0);
+	float3 C = 0.5 + 0.5 * cos(6.2831853 * (Phase + float3(0.0, 0.33, 0.67)));
+	float3 Chroma = C - dot(C, float3(1.0, 1.0, 1.0) / 3.0);
+	return dot(Light, float3(0.2126, 0.7152, 0.0722)) * Chroma * Iris.x * Near * Edge;
 }
 
 // Meteors and satellites (real-time Seconds). M: sporadic and shower meteors an hour, the head's brightness, satellites
@@ -1982,7 +2028,7 @@ float3 DSky_Shade(float3 V, float4 SunDir, float4 MoonDir, float4 Time, float4 Z
 	float4 SunHalo, float4 SunDisk, float4 MoonDisk, float4 MoonHalo, float4 Stars, float4 Cloud0, float4 Cloud1,
 	float4 Cloud2, float4 Cloud3, float4 CloudLit, float4 CloudShadow, float4 MainLight, float4 MainLightColor, float4 CloudLayer,
 	float4 MapParams, float4 Flash, float4 Extra, float4 Haze, float4 Aurora, float4 AuroraLow, float4 AuroraHigh, float4 NightGlow,
-	float4 LightPollution, float4 Eclipse, float4 LunarEclipse, float4 Halo4, float4 Halo2, float4 EarthShadow, float4 EarthBelt, float4 Noctilucent, float4 NoctilucentColor, float4 Meteors, float4 MeteorRadiant, float4 MeteorLook, float4 FlatClouds, float4 CloudClearing, float4 SunPillar, float4 DiskRefraction, float4 GreenFlash,
+	float4 LightPollution, float4 Eclipse, float4 LunarEclipse, float4 Halo4, float4 Halo2, float4 Halo3, float4 EarthShadow, float4 EarthBelt, float4 Noctilucent, float4 NoctilucentColor, float4 Meteors, float4 MeteorRadiant, float4 MeteorLook, float4 FlatClouds, float4 CloudClearing, float4 SunPillar, float4 DiskRefraction, float4 GreenFlash, float4 Iridescence,
 	Texture2D WeatherMap, SamplerState WeatherMapSampler, Texture3D Noise, SamplerState NoiseSampler, Texture2D Panorama,
 	SamplerState PanoramaSampler, float4 AuroraTones, float4 AuroraShape, float4 AuroraShape2, float4 AuroraShape3, float4 MoonLook, float4 StarLook, float4 StarPole, float4 StarEquinox, Texture2D StarMap, float4 MilkyWay,
 	float4 MilkyWayDust, Texture2D Galaxy, SamplerState GalaxySampler, Texture2D MoonFace, SamplerState MoonFaceSampler, float3 Camera,
@@ -2042,6 +2088,12 @@ float3 DSky_Shade(float3 V, float4 SunDir, float4 MoonDir, float4 Time, float4 Z
 		Flat = DSky_FlatClouds(V, Camera, LightDir, Cloud0, Cloud1, Cloud3, CloudLayer, MapParams, FlatClouds, CloudLit, CloudShadow,
 			Base + Halo, Halo, Thin, WeatherMap, WeatherMapSampler, Noise, NoiseSampler);
 	}
+	// (Thin cloud near the sun iridescent: the high cloud's veils, the flat clouds' edges. Not in the sky light.)
+	if (Iridescence.x > 0.0 && Capture < 0.5)
+	{
+		High.rgb += DSky_Iridescence(V, Sun, High.rgb, High.a, Iridescence);
+		Flat.rgb += DSky_Iridescence(V, Sun, Flat.rgb, Flat.a, Iridescence);
+	}
 	float Clear = (1.0 - VC.a) * (1.0 - 0.6 * High.a) * (1.0 - Flat.a);
 
 	// (The disks as the air's refraction shows them near the horizon: drawn higher, squashed.)
@@ -2073,7 +2125,8 @@ float3 DSky_Shade(float3 V, float4 SunDir, float4 MoonDir, float4 Time, float4 Z
 	// (In an eclipse the moon's disk masks the sun's; the corona shows round it at totality.)
 	float3 Corona;
 	float SunShows = DSky_Eclipse(VSun, SunSeen, SunDisk.a, Eclipse, SunDisk.rgb, Corona);
-	// (The green flash: the sun's last or first sliver, its top Band radii, turning the tint, as bright as it was.)
+	// (The green flash: the sun's last or first sliver, its top Band radii, turning its colour -- as bright as the disk on
+	// the horizon, whatever is left of the disk by then.)
 	float3 SunColor = SunDisk.rgb;
 	float Greening = max(GreenFlash.r, max(GreenFlash.g, GreenFlash.b));
 	if (Greening > 0.0)
@@ -2082,9 +2135,7 @@ float3 DSky_Shade(float3 V, float4 SunDir, float4 MoonDir, float4 Time, float4 Z
 		float Height = degrees(asin(clamp(dot(VSun, cross(SunSeen, Across)), -1.0, 1.0)));
 		float From = SunDisk.a * (1.0 - GreenFlash.a);
 		float Band = smoothstep(From - 0.15 * SunDisk.a, From, Height);
-		float3 Tint = GreenFlash.rgb / Greening;
-		float3 Green = Tint * dot(SunColor, float3(0.2126, 0.7152, 0.0722)) / max(dot(Tint, float3(0.2126, 0.7152, 0.0722)), 1.0e-3);
-		SunColor = lerp(SunColor, Green, saturate(Greening) * Band);
+		SunColor = lerp(SunColor, GreenFlash.rgb, Band);
 	}
 	Sky += SunColor * DSky_Disk(VSun, SunSeen, SunDisk.a) * smoothstep(-0.02, 0.0, V.z) * Clear * Clear * Clear * Clear * SunShare * SunShows;
 	Sky += Corona * Clear * (1.0 - Capture);
@@ -2096,17 +2147,19 @@ float3 DSky_Shade(float3 V, float4 SunDir, float4 MoonDir, float4 Time, float4 Z
 	Sky += DSky_Noctilucent(V, Sun, Camera, Noctilucent, NoctilucentColor, Seconds, Noise, NoiseSampler);
 	// The ice halos in a sheet of high cloud, the corona in thin cloud round the moon: the sheet milks the sky a little,
 	// the halos are in its light (behind the high cloud's veils, which they brighten).
-	if (any(Halo4 > 0.0))
+	if (any(Halo4 > 0.0) || any(Halo3.xy > 0.0))
 	{
 		float Closing = smoothstep(0.7, 0.95, Cloud0.x);
 		float Veil = saturate(High.a / 0.2);
 		Sky = lerp(Sky, CloudLit.rgb * 0.85, Halo4.w * (1.0 - Closing) * smoothstep(0.0, 0.12, V.z));
-		Sky += DSky_Halos(V, LightDir, Moon, CloudLit.rgb, Halo4, Halo2, Veil, Closing);
+		Sky += DSky_Halos(V, LightDir, Moon, CloudLit.rgb, Halo4, Halo2, Halo3, Veil, Closing);
 	}
 	// The sun pillar over a low light in the cold air's ice, in the same light.
 	if (SunPillar.x > 0.0)
 	{
-		Sky += DSky_SunPillar(V, LightDir, CloudLit.rgb, SunPillar, smoothstep(0.7, 0.95, Cloud0.x));
+		// (As wide as the disk the light has, the sun's or the moon's, as drawn.)
+		float LightRadius = dot(LightDir, Sun) >= dot(LightDir, Moon) ? SunDisk.a : MoonDisk.a;
+		Sky += DSky_SunPillar(V, LightDir, CloudLit.rgb, SunPillar, LightRadius, smoothstep(0.7, 0.95, Cloud0.x));
 	}
 
 	Sky = Sky * (1.0 - High.a) + High.rgb;

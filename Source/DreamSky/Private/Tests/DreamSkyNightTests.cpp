@@ -794,7 +794,8 @@ bool FDreamSkyHalosTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("the default sky: nothing"), W.Parameter(MPC_Halo).Equals(FLinearColor::Transparent, 1e-6f));
 	// (The live style is the shared default: put its high cloud back for the tests after this one.)
 	const float HighCoverWas = Live->CloudHighCover;
-	ON_SCOPE_EXIT { Live->CloudHighCover = HighCoverWas; };
+	const bool bHalosWere = Live->Halos.bEnabled;
+	ON_SCOPE_EXIT { Live->CloudHighCover = HighCoverWas; Live->Halos.bEnabled = bHalosWere; };
 	Live->CloudHighCover = 0.9f;
 	W.Clock->Tick(0.016f);
 	const FLinearColor H = W.Parameter(MPC_Halo);
@@ -1160,7 +1161,7 @@ bool FDreamSkyFunnelsTest::RunTest(const FString& Parameters)
 
 	// The renderer reads them after its other parameters, as DreamSkyCloudRender.usf's DSKY_FUNNEL_A / _B have them.
 	const TArray<FName>& Names = FDreamSkyCloudViewExtension::GetParameterNames();
-	TestTrue(TEXT("the renderer's parameters: the funnels at 31..34, their shapes at 35..38, their decay at 39"), Names.Num() == 40
+	TestTrue(TEXT("the renderer's parameters: the funnels at 31..34, their shapes at 35..38, their decay at 39"), Names.Num() >= 40
 		&& Names[31] == MPC_Funnel[0] && Names[34] == MPC_Funnel[3] && Names[35] == MPC_FunnelShape[0] && Names[38] == MPC_FunnelShape[3]
 		&& Names[39] == MPC_FunnelDecay);
 

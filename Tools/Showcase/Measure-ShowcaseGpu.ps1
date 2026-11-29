@@ -129,6 +129,11 @@ $Features = @(
         -Off @('DreamSky.LensGlare 0') -On @('DreamSky.LensGlare 1') -Reset @('DreamSky.LensGlare -1') -Event '^DreamSky\.LensGlare')
     (Feature LightPillars 'Light pillars (bright points, freezing fog at night)' 'yes, in the ice' toggle 21.5 WP_FreezingFog NightHut `
         -Off @('DreamSky.LightPillars 0') -On @('DreamSky.LightPillars 1') -Reset @('DreamSky.LightPillars -1') -Event '^DreamSky\.LensGlare')
+    (Feature LensFog 'Mist on the lens (held at 0.8)' 'by style, cold into warm' toggle 12 WP_Clear Wide -Setup @('DreamSky.LensFog.Amount 0.8') `
+        -Off @('DreamSky.LensFog 0') -On @('DreamSky.LensFog 1') -Reset @('DreamSky.LensFog -1', 'DreamSky.LensFog.Amount -1') -Event '^DreamSky\.LensFog')
+    (Feature LensSplash 'Splashes on the lens (16 mud and water splats)' 'when the game throws them' toggle 12 WP_Clear Wide `
+        -Off @('DreamSky.Splash.Clear 0') -On @('DreamSky.Splash.Clear 0', 'DreamSky.Splash mud 0.3 0.6 1.2 8', 'DreamSky.Splash water 0.7 0.4 1.2 8') `
+        -Reset @('DreamSky.Splash.Clear 0') -Event '^DreamSky\.LensSplash')
     (Feature ScreenDroplets 'Rain drops on the lens' 'by style, in rain' toggle 12 WP_Rain Wide -Off @('DreamSky.ScreenDroplets 0') -On @('DreamSky.ScreenDroplets 1') `
         -Reset @('DreamSky.ScreenDroplets -1') -Event '^DreamSky\.Screen')
     (Feature Frost 'Frost on the lens' 'by style, in the cold' toggle 12 WP_Snow Wide -Off @('DreamSky.ScreenFrost 0') -On @('DreamSky.ScreenFrost 1') `

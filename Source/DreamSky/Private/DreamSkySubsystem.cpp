@@ -40,6 +40,11 @@ static TAutoConsoleVariable<float> CVarDreamSkySunPillar(
 	TEXT("The sun pillar at this intensity whatever the style says (0 = none); -1 = the style's SunPillar."),
 	ECVF_Default);
 
+static TAutoConsoleVariable<float> CVarDreamSkyIridescence(
+	TEXT("DreamSky.Iridescence"), -1.0f,
+	TEXT("Iridescent clouds at this intensity whatever the style says (0 = none); -1 = the style's Iridescence."),
+	ECVF_Default);
+
 static TAutoConsoleVariable<float> CVarDreamSkyHorizonRefraction(
 	TEXT("DreamSky.HorizonRefraction"), -1.0f,
 	TEXT("The sun's and the moon's disks lifted and squashed near the horizon this many times the air's own, whatever the style says (0 = round, where they are); -1 = the style's HorizonRefraction."),
@@ -287,6 +292,7 @@ void UDreamSkySubsystem::Update(UDreamWorldSubsystem& Clock, float DeltaTime)
 	ApplyEclipses(Applied, Look, *Style, Celestial);
 	UpdateScreen(Clock, *Style, DeltaTime, bJumped || Clock.IsCinematicMode());
 	UpdateLensSunReach(Clock, *Style, DeltaTime, bJumped || Clock.IsCinematicMode());
+	UpdateLensFog(Clock, *Style, DeltaTime, bJumped || Clock.IsCinematicMode());
 	UpdateModifierPostProcess(Sky);
 
 	// A lightning flash goes on top, so it is as sudden as it should be.
@@ -356,24 +362,30 @@ void UDreamSkySubsystem::UpdateScreen(const UDreamWorldSubsystem& Clock, const U
 	const float Cover = Env.bActive ? Env.CloudCoverage : Look.CloudCoverage;
 	GloryOnClouds = FMath::SmoothStep(FMath::Min(Gl.CloudCoverFrom, Gl.CloudCoverFull - 0.01f), Gl.CloudCoverFull, Cover) * OverBase * LightUp;
 
-	// The green flash: the sun's upper edge as drawn (lifted and squashed by the air) over the horizon, and how fast it
-	// moves -- a second or so before it is gone, or after it shows, whatever pace the clock keeps. (A jump of the clock
-	// or a cinematic frame gives no pace: none then.)
+	// The green flash: the sun's disk as it is last seen (or first) -- its upper edge, as drawn (lifted and squashed by
+	// the air), going under the horizon, or, in a style whose disk fades as it sets, its colour going -- whichever comes
+	// first: a second or so before, or after it shows, whatever pace the clock keeps. (A jump of the clock or a cinematic
+	// frame gives no pace: none then.)
 	{
 		const FDreamSkyGreenFlash& G = Style.GreenFlash;
 		const float SunElevation = Clock.GetCelestial().SunElevation;
 		const FVector2f Air = DreamSky::Subsystem::DiskAir(Style, SunElevation);
 		const float Edge = SunElevation + Air.X + Style.SunDiskSize * FMath::Max(Look.SunDiskScale, 0.05f) * Air.Y;
-		const float Rate = !bAtOnce && bHasSunEdge && Step > 0.0f ? (Edge - LastSunEdge) / Step : 0.0f;
+		const float Shown = Style.SunDiskColor.GetLinearColorValue(SunElevation).GetLuminance();
+		const bool bPace = !bAtOnce && bHasSunEdge && Step > 0.0f;
+		const float Rate = bPace ? (Edge - LastSunEdge) / Step : 0.0f;
+		const float ShownRate = bPace ? (Shown - LastSunShown) / Step : 0.0f;
 		LastSunEdge = Edge;
+		LastSunShown = Shown;
 		bHasSunEdge = true;
+		const float Flash = Edge > 0.0f && Shown > 0.0f ? FMath::Max(G.Envelope(Edge, Rate), G.Envelope(Shown, ShownRate)) : 0.0f;
 		const ADreamSky* SkyActor = GetSky();
 		const float Clean = Env.bActive ? G.CleanAir(Env.Fog, Env.Dust, Look.Haze.A, Env.CloudCoverage) : G.CleanAir(0.0f, 0.0f, Look.Haze.A, Look.CloudCoverage);
-		GreenFlash = G.bEnabled && SkyActor && SkyActor->bSeaHorizon ? G.Envelope(Edge, Rate) * Clean : 0.0f;
+		GreenFlash = G.bEnabled && SkyActor && SkyActor->bSeaHorizon ? Flash * Clean : 0.0f;
 		const float Forced = CVarDreamSkyGreenFlash.GetValueOnGameThread();
 		if (Forced >= 0.0f)
 		{
-			GreenFlash = FMath::Clamp(Forced, 0.0f, 1.0f) * FMath::Max(G.Envelope(Edge, Rate), Edge > 0.0f && Edge < 0.3f ? 1.0f : 0.0f);
+			GreenFlash = FMath::Clamp(Forced, 0.0f, 1.0f) * FMath::Max(Flash, Edge > 0.0f && Edge < 0.3f ? 1.0f : 0.0f);
 		}
 	}
 
@@ -444,6 +456,28 @@ void UDreamSkySubsystem::UpdateLensSunReach(const UDreamWorldSubsystem& Clock, c
 	const float Seconds = FMath::Max(L.ShadeSeconds, 0.0f);
 	LensSunReach = (bAtOnce || Seconds <= 0.0f) ? Target
 		: FMath::Lerp(LensSunReach, Target, 1.0f - FMath::Exp(-FMath::Max(DeltaTime, 0.0f) / FMath::Max(Seconds, 0.001f)));
+}
+
+void UDreamSkySubsystem::UpdateLensFog(const UDreamWorldSubsystem& Clock, const UDreamSkyStyle& Style, float DeltaTime, bool bAtOnce)
+{
+	const FDreamSkyLensFog& F = Style.LensFog;
+	const FDreamWorldEnvironment& Env = Clock.GetEnvironment();
+	const FDreamViewOcclusion& Occlusion = Clock.GetViewOcclusion();
+	// (With no weather there is no air to tell: the lens is as warm as a room and clear.)
+	const float Air = Env.bActive ? F.AirAtLens(Env.Temperature, Occlusion.bValid ? Occlusion.Interior : 0.0f) : F.IndoorTemperature;
+	if (!Env.bActive || bAtOnce || !bLensTemperatureSet)
+	{
+		// (A cinematic frame or a jump of the clock: the lens has long taken the air's temperature.)
+		LensTemperature = Air;
+		LensFog = 0.0f;
+		bLensTemperatureSet = Env.bActive;
+		return;
+	}
+	const float Step = FMath::Max(DeltaTime, 0.0f);
+	LensTemperature = FMath::Lerp(LensTemperature, Air, 1.0f - FMath::Exp(-Step / FMath::Max(F.WarmSeconds, 1.0f)));
+	const float Target = F.MistFor(Air - LensTemperature);
+	// (It forms over FormSeconds, and goes as the lens warms.)
+	LensFog = Target > LensFog ? FMath::Lerp(LensFog, Target, 1.0f - FMath::Exp(-Step / FMath::Max(F.FormSeconds, 0.01f))) : Target;
 }
 
 float UDreamSkySubsystem::GetLightShaftStrength() const
@@ -841,10 +875,13 @@ void UDreamSkySubsystem::WriteParameters(UDreamWorldSubsystem& Clock, const UDre
 		const FVector2f MoonAir = DreamSky::Subsystem::DiskAir(Style, Clock.GetCelestial().MoonElevation);
 		Clock.SetVectorParameter(MPC_DiskRefraction, FLinearColor(SunAir.X, SunAir.Y, MoonAir.X, MoonAir.Y));
 	}
-	// The green flash on the sun's last (or first) sliver: the tint, as far as it shows; how far down from the edge.
+	// The green flash on the sun's last (or first) sliver: its colour, as bright as the disk on the horizon and as far as it
+	// shows; how far down from the edge.
 	{
 		const FDreamSkyGreenFlash& G = Style.GreenFlash;
-		const FLinearColor Tint = G.Tint * (FMath::Clamp(G.Intensity, 0.0f, 1.0f) * GreenFlash / FMath::Max3(G.Tint.R, G.Tint.G, FMath::Max(G.Tint.B, 1.0e-3f)));
+		// (As bright as the disk shows on the horizon: by the time of the flash a style may have faded its disk away.)
+		const float Bright = Style.SunDiskColor.GetLinearColorValue(0.0f).GetLuminance() / FMath::Max(G.Tint.GetLuminance(), 1.0e-3f);
+		const FLinearColor Tint = G.Tint * (FMath::Clamp(G.Intensity, 0.0f, 1.0f) * GreenFlash * Bright);
 		Clock.SetVectorParameter(MPC_GreenFlash, FLinearColor(Tint.R, Tint.G, Tint.B, FMath::Max(G.Band, 0.05f)));
 	}
 	Clock.SetVectorParameter(MPC_MoonLook, FLinearColor(FMath::Max(Style.MoonTerminatorSoftness, 0.002f), FMath::Max(Style.MoonEarthshine, 0.0f),
@@ -1007,6 +1044,19 @@ void UDreamSkySubsystem::WriteParameters(UDreamWorldSubsystem& Clock, const UDre
 			FMath::Max(H.Corona, 0.0f) * Shows.Y, FMath::Clamp(H.Milkiness, 0.0f, 1.0f) * Shows.X));
 		Clock.SetVectorParameter(MPC_Halo2, FLinearColor(FMath::Clamp(H.Radius, 10.0f, 40.0f), FMath::Max(H.Width, 0.2f), FMath::Max(H.CoronaRadius, 0.5f),
 			FMath::Max(Style.MoonDiskSize * Look.MoonDiskScale, 0.0f)));
+		// (The 46 degree halo, and the circumzenithal arc as strongly as the light's height lets it show.)
+		const float LightHeight = FMath::RadiansToDegrees(FMath::Asin(FMath::Clamp(float(Applied.MainLightDirection.Z), -1.0f, 1.0f)));
+		Clock.SetVectorParameter(MPC_Halo3, FLinearColor(FMath::Max(H.Halo46, 0.0f) * Shows.X,
+			FMath::Max(H.CircumzenithalArc, 0.0f) * Shows.X * UDreamSkyStyle::CircumzenithalArcStrength(LightHeight),
+			FMath::Max(H.Halo46Width, 0.2f), FMath::Max(H.ArcSpread, 5.0f)));
+	}
+	// Iridescent clouds: the sun up, its thin cloud near it (the shaders find the thin cloud).
+	{
+		const FDreamSkyIridescence& I = Style.Iridescence;
+		const float Forced = CVarDreamSkyIridescence.GetValueOnGameThread();
+		const float Strength = Forced >= 0.0f ? Forced : (I.bEnabled ? FMath::Max(I.Intensity, 0.0f) : 0.0f);
+		const float SunUp = FMath::SmoothStep(-1.0f, 2.0f, Clock.GetCelestial().SunElevation);
+		Clock.SetVectorParameter(MPC_Iridescence, FLinearColor(Strength * SunUp, 0.0f, FMath::Max(I.Radius, 1.0f), FMath::Max(I.Bands, 0.05f)));
 	}
 	// The sun pillar: a low light in the cold air's ice.
 	{

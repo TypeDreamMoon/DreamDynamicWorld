@@ -1,0 +1,130 @@
+// Copyright DreamMoon. All Rights Reserved.
+
+// DreamSkyLensSplash.usf -- what a game threw at the lens (UDreamLensSplashSubsystem, FDreamSkyLensSplash), over the
+// finished picture, one splat over another:
+//   water  bends the picture behind it like a small lens (the far side seen through it), its rim a little darker, a
+//          glint on its upper side;
+//   mud    covers it, thick in the middle, thinning and broken toward its ragged rim, lit by the light round it;
+//   snow   whitens it and blurs it through, in clumps.
+// Positions are in the view's height (x across times the aspect); a splat is skipped wherever it does not reach.
+
+#include "/Engine/Private/Common.ush"
+
+#define MAX_SPLATS 32
+
+float4 Splats[MAX_SPLATS];       // xy where (0..1 across and down), z radius (a share of the view's height), w kind (0 water, 1 mud, 2 snow)
+float4 SplatLooks[MAX_SPLATS];   // x how thick it shows, y its seed
+int SplatCount;
+float4 SplashLook;               // x how far water bends the picture, y mud's opacity
+float4 MudTint;
+float4 SnowTint;
+Texture2D InputTexture;
+SamplerState InputSampler;
+float2 InputInvExtent;
+float2 InputRectMin;
+float2 InputRectSize;
+float2 OutputRectMin;
+float2 OutputRectSize;
+
+static const float3 DSkyS_Luma = float3(0.2126, 0.7152, 0.0722);
+
+float DSkyS_Hash(float2 P)
+{
+	return frac(sin(dot(P, float2(127.1, 311.7))) * 43758.5453);
+}
+
+float DSkyS_Noise(float2 P)
+{
+	float2 I = floor(P);
+	float2 F = frac(P);
+	float2 W = F * F * (3.0 - 2.0 * F);
+	return lerp(lerp(DSkyS_Hash(I), DSkyS_Hash(I + float2(1, 0)), W.x), lerp(DSkyS_Hash(I + float2(0, 1)), DSkyS_Hash(I + float2(1, 1)), W.x), W.y);
+}
+
+float3 DSkyS_Sample(float2 Pixel)
+{
+	float2 Clamped = clamp(Pixel, InputRectMin + 0.5, InputRectMin + InputRectSize - 0.5);
+	return InputTexture.SampleLevel(InputSampler, Clamped * InputInvExtent, 0).rgb;
+}
+
+// How far a ragged rim reaches out at the angle of D (1 = the splat's radius).
+float DSkyS_Rim(float2 D, float Seed, float Raggedness)
+{
+	float A = atan2(D.y, D.x);
+	float2 Ring = float2(cos(A), sin(A)) * 1.7 + Seed;
+	return 1.0 + Raggedness * (DSkyS_Noise(Ring) - 0.5) * 2.0 + 0.5 * Raggedness * (DSkyS_Noise(Ring * 2.7 + 9.1) - 0.5);
+}
+
+void SplashPS(float4 SvPosition : SV_POSITION, out float4 Out : SV_Target0)
+{
+	float2 UV = (SvPosition.xy - OutputRectMin) / OutputRectSize;
+	float2 Pixel = InputRectMin + UV * InputRectSize;
+	float3 Colour = DSkyS_Sample(Pixel);
+	float Aspect = InputRectSize.x / InputRectSize.y;
+	float2 P = UV * float2(Aspect, 1.0);
+	for (int Index = 0; Index < SplatCount; ++Index)
+	{
+		float4 S = Splats[Index];
+		float Shown = SplatLooks[Index].x;
+		float Seed = SplatLooks[Index].y;
+		float Radius = max(S.z, 1.0e-4);
+		float2 D = (P - S.xy * float2(Aspect, 1.0)) / Radius;
+		if (dot(D, D) > 2.6 || Shown <= 0.0)
+		{
+			continue;
+		}
+		int Kind = int(S.w + 0.5);
+		float RadiusPixels = Radius * InputRectSize.y;
+		// The light round the splat (what lights mud and snow on the lens).
+		float2 Centre = InputRectMin + S.xy * InputRectSize;
+		float Lit = 0.25 * dot(DSkyS_Sample(Centre + float2(2.0, 0.0) * RadiusPixels) + DSkyS_Sample(Centre - float2(2.0, 0.0) * RadiusPixels)
+			+ DSkyS_Sample(Centre + float2(0.0, 2.0) * RadiusPixels) + DSkyS_Sample(Centre - float2(0.0, 2.0) * RadiusPixels), DSkyS_Luma);
+		if (Kind == 0)
+		{
+			// Water: a bead, a little longer above where it has run from.
+			float2 Bead = D * float2(1.0, D.y < 0.0 ? 0.75 : 1.0);
+			float R = length(Bead) / DSkyS_Rim(D, Seed, 0.12);
+			float Mask = smoothstep(1.0, 0.85, R);
+			if (Mask <= 0.0)
+			{
+				continue;
+			}
+			// (A lens: the picture behind turned about through it, further toward its rim.)
+			float2 Bend = -Bead * sqrt(saturate(1.0 - R * R) + 0.2) * RadiusPixels * 0.9 * SplashLook.x;
+			float3 Through = DSkyS_Sample(Pixel + Bend) * (1.0 - 0.35 * smoothstep(0.65, 1.0, R));
+			float Glint = smoothstep(0.35, 0.1, length(Bead - float2(-0.3, -0.35))) * 0.6 * Lit;
+			Colour = lerp(Colour, Through + Glint, Mask * Shown);
+		}
+		else if (Kind == 1)
+		{
+			// Mud: thick in the middle, broken and thin toward its ragged rim.
+			float R = length(D) / DSkyS_Rim(D, Seed, 0.35);
+			float Grain = DSkyS_Noise(D * 4.0 + Seed * 3.1);
+			float Thick = smoothstep(1.0, 0.35, R) * (0.65 + 0.35 * Grain);
+			float Cover = SplashLook.y * Shown * saturate(Thick * 1.8 - 0.15 * (1.0 - Grain));
+			if (Cover <= 0.0)
+			{
+				continue;
+			}
+			float3 Mud = MudTint.rgb * (Lit * 1.2 + 0.01) * (0.7 + 0.5 * Grain);
+			Colour = lerp(Colour, Mud, Cover);
+		}
+		else
+		{
+			// Snow: clumps that whiten and blur what is behind them.
+			float R = length(D) / DSkyS_Rim(D, Seed, 0.4);
+			float Clumps = 0.55 + 0.45 * DSkyS_Noise(D * 6.0 + Seed * 1.7);
+			float Density = smoothstep(1.0, 0.3, R) * Clumps * Shown;
+			if (Density <= 0.0)
+			{
+				continue;
+			}
+			float Blur = RadiusPixels * 0.35;
+			float3 Behind = 0.25 * (DSkyS_Sample(Pixel + float2(Blur, 0.0)) + DSkyS_Sample(Pixel - float2(Blur, 0.0))
+				+ DSkyS_Sample(Pixel + float2(0.0, Blur)) + DSkyS_Sample(Pixel - float2(0.0, Blur)));
+			float3 Snow = SnowTint.rgb * (Lit * 1.6 + 0.02);
+			Colour = lerp(Colour, lerp(Behind, Snow, 0.7), saturate(Density * 0.95));
+		}
+	}
+	Out = float4(Colour, 1.0);
+}
