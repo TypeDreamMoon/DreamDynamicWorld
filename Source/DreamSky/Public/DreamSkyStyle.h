@@ -233,7 +233,7 @@ struct DREAMSKY_API FDreamSkyLightShafts
 	 * goes back (0 every way .. toward 1 straight back).
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Light Shafts", meta = (ClampMin = "0", UIMax = "1"))
-	float Backscatter = 0.15f;
+	float Backscatter = 0.3f;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Light Shafts", meta = (ClampMin = "0", ClampMax = "0.9"))
 	float BackAnisotropy = 0.5f;
 
@@ -999,7 +999,7 @@ struct DREAMSKY_API FDreamSkyHalos
 	 * side of the light it reaches before it has faded.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Halos", meta = (ClampMin = "0", UIMax = "4"))
-	float CircumzenithalArc = 0.8f;
+	float CircumzenithalArc = 0.6f;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Halos", meta = (ClampMin = "5", UIMax = "90"))
 	float ArcSpread = 40.0f;
 };
@@ -1072,7 +1072,7 @@ struct DREAMSKY_API FDreamSkyIridescence
 
 	/** How strongly the colours show, of the cloud's own light. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Iridescence", meta = (ClampMin = "0", UIMax = "2"))
-	float Intensity = 0.5f;
+	float Intensity = 0.8f;
 
 	/** How far (degrees) from the sun the cloud shows them. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Iridescence", meta = (ClampMin = "1", UIMax = "30"))
@@ -1106,9 +1106,9 @@ struct DREAMSKY_API FDreamSkySunPillar
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sun Pillar", meta = (ClampMin = "0", UIMax = "15"))
 	float Depth = 2.5f;
 
-	/** How wide (degrees, across its middle); about the disk's. */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sun Pillar", meta = (ClampMin = "0.1", UIMax = "4"))
-	float Width = 0.7f;
+	/** How wide across its middle, of the disk as it is drawn (its diameter, however large the style draws it). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sun Pillar", meta = (ClampMin = "0.1", UIMax = "2"))
+	float Width = 0.8f;
 
 	/** The light's height (degrees) it shows below, fully below LowFull; it lingers until the light is SetsBelow under the horizon. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sun Pillar", meta = (UIMin = "0", UIMax = "30"))
@@ -1189,7 +1189,7 @@ struct DREAMSKY_API FDreamSkyGreenFlash
 
 	/** How green the sliver turns, 0 none .. 1 wholly the tint. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Green Flash", meta = (ClampMin = "0", ClampMax = "1"))
-	float Intensity = 0.9f;
+	float Intensity = 0.8f;
 
 	/** Its colour (times the disk's brightness). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Green Flash")
@@ -1201,7 +1201,7 @@ struct DREAMSKY_API FDreamSkyGreenFlash
 
 	/** How far down from its upper edge the disk turns green, in disk radii. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Green Flash", meta = (ClampMin = "0.05", UIMax = "1"))
-	float Band = 0.35f;
+	float Band = 0.25f;
 
 	/** Clean air: the weather's fog, dust and haze together below CleanBelow (none above DirtyAbove), and the cloud cover under CoverBelow. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Green Flash", meta = (ClampMin = "0", ClampMax = "1"))
