@@ -147,15 +147,15 @@ public:
 
 	/** The air temperature at the view (Celsius) where the crystals start to show, and where they are at their most. */
 	UPROPERTY(Config, EditAnywhere, Category = "Diamond Dust")
-	FVector2D DiamondDustTemperature = FVector2D(-10.0, -20.0);
+	FVector2D DiamondDustTemperature = FVector2D(-5.0, -15.0);
 
 	/** The cloud cover above which there are none (a little cloud thins them first). */
 	UPROPERTY(Config, EditAnywhere, Category = "Diamond Dust", meta = (ClampMin = "0", ClampMax = "1"))
 	float DiamondDustMaxCloud = 0.4f;
 
 	/** Crystals spawned per second at the most (each lives some 5 s round the view). */
-	UPROPERTY(Config, EditAnywhere, Category = "Diamond Dust", meta = (ClampMin = "0", UIMax = "3000"))
-	float DiamondDustPerSecond = 600.0f;
+	UPROPERTY(Config, EditAnywhere, Category = "Diamond Dust", meta = (ClampMin = "0", UIMax = "10000"))
+	float DiamondDustPerSecond = 3000.0f;
 
 	/** Fall paths kept per kind of precipitation. More = less visible repetition, more traces. */
 	UPROPERTY(Config, EditAnywhere, Category = "Fall Paths", meta = (ClampMin = "16", UIMax = "8192"))

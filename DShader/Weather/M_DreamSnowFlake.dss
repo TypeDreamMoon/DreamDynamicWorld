@@ -1,7 +1,8 @@
 // M_DreamSnowFlake.dss -- a snowflake: a soft round dot on a camera-facing Niagara sprite.
 //
-// Lit by the sky like the rain (ambient plus a share of the main light), so snow glows pale blue at night and
-// warm in a low sun; the particle colour tints it and its alpha fades it; it fades out where it meets geometry.
+// Lit by the sky like the rain (ambient plus a share of the main light, scattered on forward, though less than by
+// rain), so snow glows pale blue at night, warm in a low sun and brightest against it; the particle colour tints it
+// and its alpha fades it; it fades out where it meets geometry.
 #pragma material(ShadingModel = Unlit, BlendMode = Translucent, TwoSided = true, bUsedWithNiagaraSprites = true)
 
 /// @group Look @desc How bright a flake is against the light around it
@@ -9,6 +10,12 @@ uniform float Brightness = 1.8;
 
 /// @group Look @desc Share of the main (sun / moon) light a flake catches
 uniform float MainLightShare = 0.12;
+
+/// @group Look @desc How far a flake sends the main light on forward (0 evenly, toward 1 all forward): snow scatters more evenly than rain
+uniform float ForwardScatterG = 0.35;
+
+/// @group Look @desc The most the forward scatter may brighten a flake, of an even scatter
+uniform float ForwardScatterCap = 4.0;
 
 /// @group Look @desc Distance over which a flake fades into geometry, cm
 uniform float SoftEdge = 20.0;
@@ -22,6 +29,14 @@ float SnowDot(float2 UV)
     return saturate(1.0 - R2) * lerp(0.6, 1.0, saturate(1.0 - R2 * 3.0));
 }
 
+/// @custom
+float ForwardScatter(float3 Look, float4 MainLight, float G, float Cap)
+{
+    #include "/Plugin/DreamDynamicWorld/Shared/DreamWeatherShared.h"
+    // Look = from the eye to the drop; MainLight.xyz = toward the light.
+    return DWX_ForwardScatter(dot(normalize(Look), normalize(MainLight.xyz)), G, Cap);
+}
+
 export void M_DreamSnowFlake(inout material m)
 {
     float2 UV = UE.TexCoord(Index = 0);
@@ -30,7 +45,9 @@ export void M_DreamSnowFlake(inout material m)
     float4 MainLight = UE.CollectionParameter(Collection = "/DreamDynamicWorld/MPC_DreamDynamicWorld.MPC_DreamDynamicWorld", Parameter = "DDW_MainLight");
     float4 MainColor = UE.CollectionParameter(Collection = "/DreamDynamicWorld/MPC_DreamDynamicWorld.MPC_DreamDynamicWorld", Parameter = "DDW_MainLightColor");
 
-    float3 Light = Ambient.rgb + MainColor.rgb * MainLight.w * MainLightShare;
+    // The main light scattered on forward: bright against the light, dim with it behind the eye.
+    float Scatter = ForwardScatter(-UE.CameraVectorWS(), MainLight, ForwardScatterG, ForwardScatterCap);
+    float3 Light = Ambient.rgb + MainColor.rgb * MainLight.w * MainLightShare * Scatter;
     m.EmissiveColor = Particle.rgb * Light * Brightness;
     // Flakes right at the lens would be big soft blobs: fade them out within half a metre of the camera.
     float Near = saturate((UE.PixelDepth() - 20.0) / 40.0);

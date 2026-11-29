@@ -24,9 +24,9 @@ System(Name="Weather/Effects/NS_DreamDiamondDust", Root="Plugin.DreamDynamicWorl
         float  Settle     = 4.0               [ Group="Motion"; Description="How fast a crystal sinks, cm/s." ];
         float  WindDrag   = 0.5               [ Group="Motion"; Description="How fast a crystal takes up the wind, 1/s." ];
         float  Tumble     = 0.35              [ Group="Motion"; Description="How far a plate wobbles off its rest (a tangent): more, glints come and go faster." ];
-        float  Sharpness  = 900.0             [ Group="Look"; Description="How tight a plate's mirror flash is (a power of the cosine: 900 some 3 degrees)." ];
-        float  Twinkle    = 0.12              [ Group="Look"; Description="How bright the crystals seen toward the sun twinkle, of a full glint." ];
-        float  PixelSize  = 0.0015            [ Group="Look"; Description="A crystal's size per cm of distance (some 1.5 pixels at 1080p), so far ones stay points." ];
+        float  Sharpness  = 150.0             [ Group="Look"; Description="How tight a plate's mirror flash is (a power of the cosine: 150 some 7 degrees)." ];
+        float  Twinkle    = 0.8               [ Group="Look"; Description="How bright the crystals seen toward the sun twinkle (light bent through them), of a full glint." ];
+        float  PixelSize  = 0.004             [ Group="Look"; Description="A crystal's size per cm of distance (some 4 pixels at 1080p: a smaller point flickers out under temporal anti-aliasing), so far ones stay points." ];
         Color  Tint       = (1.0, 1.0, 1.0, 1.0) [ Group="Look" ];
     }
 
@@ -37,7 +37,7 @@ System(Name="Weather/Effects/NS_DreamDiamondDust", Root="Plugin.DreamDynamicWorl
             LocalSpace         = false;
             Determinism        = false;
             AllocationMode     = Fixed;
-            PreAllocationCount = 8192;
+            PreAllocationCount = 32768;
             FixedBounds        = box(-1500, -1500, -1000, 1500, 1500, 1000);
         }
 
@@ -60,9 +60,9 @@ System(Name="Weather/Effects/NS_DreamDiamondDust", Root="Plugin.DreamDynamicWorl
             Position Particles.Position = hlsl {
                 Engine.Owner.Position + float3(rand(2.0) - 1.0, rand(2.0) - 1.0, rand(1.2) - 0.7) * User.Radius
             };
-            // A plate's rest: most lie nearly flat as they sink (a sun pillar's crystals), the rest at any angle.
+            // A plate's rest: some lie nearly flat as they sink (a sun pillar's crystals), most at any angle.
             Vector Particles.Plate = hlsl {
-                normalize(lerp(float3(rand(2.0) - 1.0, rand(2.0) - 1.0, rand(2.0) - 1.0), float3(0.0, 0.0, 1.0), step(0.4, rand(1.0)) * 0.85))
+                normalize(lerp(float3(rand(2.0) - 1.0, rand(2.0) - 1.0, rand(2.0) - 1.0), float3(0.0, 0.0, 1.0), step(0.7, rand(1.0)) * 0.85))
             };
             float Particles.Phase = hlsl { rand(6.2831853) };
             Vector Particles.Velocity = hlsl { float3(0.0, 0.0, -User.Settle) };
@@ -85,7 +85,7 @@ System(Name="Weather/Effects/NS_DreamDiamondDust", Root="Plugin.DreamDynamicWorl
                 pow(saturate(abs(dot(normalize(normalize(User.SunDir) + normalize(Particles.ToEye)), Particles.PlateNow))), User.Sharpness)
             };
             float Particles.Toward = hlsl {
-                pow(saturate(dot(-normalize(Particles.ToEye), normalize(User.SunDir))), 6.0) * (0.5 + 0.5 * sin(Particles.Age * 11.0 + Particles.Phase * 5.0))
+                pow(saturate(dot(-normalize(Particles.ToEye), normalize(User.SunDir))), 6.0) * (0.5 + 0.5 * sin(Particles.Age * 3.0 + Particles.Phase * 5.0))
             };
             float Particles.Shown = hlsl {
                 (Particles.Glint + Particles.Toward * User.Twinkle) * User.Intensity
@@ -94,7 +94,7 @@ System(Name="Weather/Effects/NS_DreamDiamondDust", Root="Plugin.DreamDynamicWorl
             };
             Color Particles.Color = hlsl { float4(User.Tint.rgb * Particles.Shown, Particles.Shown) };
             Vector2 Particles.SpriteSize = hlsl {
-                float2(1.0, 1.0) * max(0.25, length(Engine.Owner.Position - Particles.Position) * User.PixelSize)
+                float2(1.0, 1.0) * max(0.5, length(Particles.ToEye) * User.PixelSize)
             };
         }
 

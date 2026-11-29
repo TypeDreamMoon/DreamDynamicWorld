@@ -24,6 +24,18 @@ deviation its particles take. On the surfaces the sleet lands half as rain, half
 own layer ([surfaces: hail](../surfaces/index.md#hail)); the split of what falls is one function both use, `DWX_SplitPrecipitation` in
 `Shaders/Shared/DreamWeatherShared.h`.
 
+## Rain and snow against the light
+
+A drop or a flake sends most of the sun's (or the moon's) light on forward, so rain seen against a low sun glows in
+bright streaks and with the sun behind the eye goes dim. The drops' and flakes' materials scatter the main light so
+(`DWX_ForwardScatter` in `Shaders/Shared/DreamWeatherShared.h`, a Henyey–Greenstein lobe that averages to an even
+scatter over every direction, so they bring no light of their own): `M_DreamRainDrop` (rain and sleet)
+`ForwardScatterG` 0.6, some ten times an even scatter looking into the light, capped at `ForwardScatterCap` 6, a
+sixth of it with the light behind; `M_DreamSnowFlake` (snow and hail) 0.35, capped at 4: snow scatters more evenly.
+The ambient part is as it was. The preset `WP_Sunshower` (rain from a broken sky with the sun out) shows it; the optics
+tour's *Sunshower* views look toward the sun, away from it and across it. `DreamWeather.FX.ForwardScatter` checks the
+lobe and the materials' defaults.
+
 ## Dust and debris
 
 The weather's effects have a third layer of fall paths, the **dust layer** (*Dream Weather Effects ▸ Dust and
@@ -37,16 +49,16 @@ wind field carries it. How much debris and its colour follow the season (`Debris
 
 ## Diamond dust
 
-On a clear, still day of hard frost the air holds a few ice crystals, too few to see until one turns its face to the
+On a clear, still day of frost the air holds a few ice crystals, too few to see until one turns its face to the
 sun and the eye and flashes. `NS_DreamDiamondDust` keeps them round the view (*Dream Weather Effects ▸ Diamond Dust*):
-small plates drifting with the wind and sinking slowly, most lying nearly flat, each wobbling a little, so a crystal
+small plates drifting with the wind and sinking slowly, some lying nearly flat, each wobbling a little, so a crystal
 glints for a moment where its face lies halfway between the sun and the eye (a mirror flash) and those seen toward the
-sun twinkle faintly; a point a pixel or so across, added to the scene and lit by the main light (`M_DreamDiamondDust`:
-warm in a low sun). How much the air holds (`UDreamWeatherFXSubsystem::DiamondDustAmount`) is the cold at the view —
-none warmer than `DiamondDustTemperature`'s first value (−10 °C), all of it by its second (−20 °C) — times a clear sky
+sun twinkle, the light bent through them (diamond dust is seen best toward the sun); a point a pixel or so across,
+added to the scene and lit by the main light (`M_DreamDiamondDust`: warm in a low sun). How much the air holds (`UDreamWeatherFXSubsystem::DiamondDustAmount`) is the cold at the view —
+none warmer than `DiamondDustTemperature`'s first value (−5 °C), all of it by its second (−15 °C) — times a clear sky
 (none above `DiamondDustMaxCloud`, 0.4; a little cloud thins it), nothing falling (snowflakes are not diamond dust), the
 sun up and the open air: none in a room that keeps the weather out or under a roof. What is flying fades with it in a
-few seconds (a cloud over the sun, a step indoors). `DiamondDustPerSecond` (600) crystals spawn at the most, each
+few seconds (a cloud over the sun, a step indoors). `DiamondDustPerSecond` (3000) crystals spawn at the most, each
 living some five seconds within 6 m of the view, fewer at a lower particle density. The preset `WP_DiamondDust` (clear,
 calm, −24 °C on the climate) makes it; the cold tour's *DiamondDust* views look toward the sun, across it and from
 inside the hut (none). `DreamWeather.FX.DiamondDust.*` checks when the air holds it and the effect at the view.

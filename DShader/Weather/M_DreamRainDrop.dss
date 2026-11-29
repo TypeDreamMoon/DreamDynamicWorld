@@ -1,8 +1,9 @@
 // M_DreamRainDrop.dss -- a falling rain drop: a thin streak on a velocity-aligned Niagara sprite.
 //
-// The streak is lit by the sky (ambient plus a share of the main light, from the shared parameter
-// collection), so rain reads pale in daylight, dim at night and flashes with the lightning. The sprite's
-// colour (particle colour) tints it and its alpha fades it; the drop fades out where it meets geometry.
+// The streak is lit by the sky (ambient plus a share of the main light, from the shared parameter collection), so
+// rain reads pale in daylight, dim at night and flashes with the lightning; the main light is scattered on forward
+// (DWX_ForwardScatter), so rain seen against the sun or the moon glows and with the light behind the eye goes dim.
+// The sprite's colour (particle colour) tints it and its alpha fades it; the drop fades out where it meets geometry.
 #pragma material(ShadingModel = Unlit, BlendMode = Translucent, TwoSided = true, bUsedWithNiagaraSprites = true)
 
 /// @group Look @desc How bright the drop is against the light around it
@@ -10,6 +11,12 @@ uniform float Brightness = 2.4;
 
 /// @group Look @desc Share of the main (sun / moon) light the drop catches
 uniform float MainLightShare = 0.08;
+
+/// @group Look @desc How far a drop sends the main light on forward (0 evenly, toward 1 all forward): against the light rain glows, with it behind the eye it dims
+uniform float ForwardScatterG = 0.6;
+
+/// @group Look @desc The most the forward scatter may brighten a drop, of an even scatter
+uniform float ForwardScatterCap = 6.0;
 
 /// @group Look @desc Width of the bright core across the streak, 0..1
 uniform float CoreWidth = 0.35;
@@ -33,6 +40,14 @@ float RainStreak(float2 UV, float Core)
     return Width * Along;
 }
 
+/// @custom
+float ForwardScatter(float3 Look, float4 MainLight, float G, float Cap)
+{
+    #include "/Plugin/DreamDynamicWorld/Shared/DreamWeatherShared.h"
+    // Look = from the eye to the drop; MainLight.xyz = toward the light.
+    return DWX_ForwardScatter(dot(normalize(Look), normalize(MainLight.xyz)), G, Cap);
+}
+
 export void M_DreamRainDrop(inout material m)
 {
     float2 UV = UE.TexCoord(Index = 0);
@@ -41,7 +56,9 @@ export void M_DreamRainDrop(inout material m)
     float4 MainLight = UE.CollectionParameter(Collection = "/DreamDynamicWorld/MPC_DreamDynamicWorld.MPC_DreamDynamicWorld", Parameter = "DDW_MainLight");
     float4 MainColor = UE.CollectionParameter(Collection = "/DreamDynamicWorld/MPC_DreamDynamicWorld.MPC_DreamDynamicWorld", Parameter = "DDW_MainLightColor");
 
-    float3 Light = Ambient.rgb + MainColor.rgb * MainLight.w * MainLightShare;
+    // The main light scattered on forward: bright against the light, dim with it behind the eye.
+    float Scatter = ForwardScatter(-UE.CameraVectorWS(), MainLight, ForwardScatterG, ForwardScatterCap);
+    float3 Light = Ambient.rgb + MainColor.rgb * MainLight.w * MainLightShare * Scatter;
     m.EmissiveColor = Particle.rgb * Light * Brightness;
     // A drop brushing past the lens would draw a sheet across the screen: fade drops out near the camera.
     float Near = saturate((UE.PixelDepth() - NearClip) / NearFade);

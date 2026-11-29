@@ -174,4 +174,16 @@ DWX_FN float4 DWX_SplitPrecipitation(float Precipitation, float SnowRatio, float
 	return float4(Left * (1.0f - Snow), Left * Snow, Precipitation * HailShare, Precipitation * SleetShare);
 }
 
+// How much of the sun's (or the moon's) light a falling drop or flake sends toward the eye, against an even scatter
+// (1): drops and flakes send most of it on forward, so rain and snow seen against the light glow and with the light
+// behind the eye go dim. CosAngle = the cosine between the way the eye looks at the drop and the way to the light (1
+// looking into the light); G = how forward it goes (Henyey-Greenstein's asymmetry: 0 even, 0.6 rain, 0.35 snow);
+// Cap = the most it may reach (the lobe's peak is (1 + G) / (1 - G)^2). Over every direction it averages 1, uncapped.
+DWX_FN float DWX_ForwardScatter(float CosAngle, float G, float Cap)
+{
+	float G2 = G * G;
+	float Base = max(1.0f + G2 - 2.0f * G * CosAngle, 1.0e-4f);
+	return min((1.0f - G2) / (Base * sqrt(Base)), max(Cap, 0.0f));
+}
+
 #endif // DREAMWEATHER_SHARED_H

@@ -144,9 +144,9 @@ keeps working. Parameters (group *Glass Dispersion*): `DropIor` 1.33, `DropDispe
 tour's *Rain_Window* view).
 
 **Frost and rime** (`MF_DreamSurfaceWeather`, `...Terrain`, `...Toon`). They hide what lies behind them, so their fire
-is drawn from their own geometry: each crystal (a 1.5 cm cell; a toon glint dot's 5 cm) has two facets of its own,
-sunlight enters by one, is reflected off the face it sits on and leaves by the other, each channel its own way
-(`DSF_CrystalExit`). A crystal whose beam reaches the eye takes the colour its prism sends there, so the sparkles
+is drawn from their own geometry: a crystal (a small point in one 1.5 cm cell in five; a toon glint dot) has two
+facets of its own, sunlight enters by one, is reflected off the face it sits on and leaves by the other, each channel
+its own way (`DSF_CrystalExit`). A crystal whose beam reaches the eye takes the colour its prism sends there, so the sparkles
 change colour as the eye moves; two facets that are mirror images, or a flat crystal, send white. Only under the sun
 (`DDW_SunDir`; none once it has set). The tint goes into the crystal's colour rather than into a light of its own, so
 where the geometry lines up a crystal in shadow keeps its tint as well (as a faint colour, lit by the sky). The toon
