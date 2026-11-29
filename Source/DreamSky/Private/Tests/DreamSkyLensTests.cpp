@@ -209,6 +209,8 @@ bool FDreamSkyLensLeakShadeTest::RunTest(const FString& Parameters)
 	DreamSky::LensFlare::FSettings Open;
 	DreamSky::LensFlare::MakeSettings(Open, *Style, *W.SkySubsystem, *W.Clock);
 	TestTrue(TEXT("the leak is drawn"), Open.bEnabled && Open.Leak.X > 0.0f);
+	const FDreamSkyLensFlare& Flare = Style->LensFlare;
+	TestTrue(TEXT("the flare's ghosts, halo and dispersion come from the style"), Open.Look.Equals(FVector4f(Flare.Ghosts, Flare.Halo, Flare.HaloRadius, Flare.Dispersion), 1e-5f));
 	const float OpenSun = Open.LeakSun.X + Open.LeakSun.Y + Open.LeakSun.Z;
 	TestTrue(FString::Printf(TEXT("as bright as the dome draws the sun (%.3f)"), OpenSun), OpenSun > 0.0f);
 
