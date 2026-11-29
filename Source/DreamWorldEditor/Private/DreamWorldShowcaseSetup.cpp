@@ -952,6 +952,8 @@ namespace DreamWorld::ShowcaseSetup
 			Light->SetAttenuationRadius(1200.0f);
 			Light->SetSourceRadius(12.0f);
 			Light->SetCastShadows(false);
+			// (In a fog the volumetric fog's glow round each lamp stays a halo, not a cloud of light over the street.)
+			Light->SetVolumetricScatteringIntensity(0.35f);
 			Lamp->SetActorLabel(TEXT("StreetLamp_Light"));
 		}
 	}
