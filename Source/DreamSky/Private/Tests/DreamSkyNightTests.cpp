@@ -1161,7 +1161,7 @@ bool FDreamSkyFunnelsTest::RunTest(const FString& Parameters)
 
 	// The renderer reads them after its other parameters, as DreamSkyCloudRender.usf's DSKY_FUNNEL_A / _B have them.
 	const TArray<FName>& Names = FDreamSkyCloudViewExtension::GetParameterNames();
-	TestTrue(TEXT("the renderer's parameters: the funnels at 31..34, their shapes at 35..38, their decay at 39"), Names.Num() == 40
+	TestTrue(TEXT("the renderer's parameters: the funnels at 31..34, their shapes at 35..38, their decay at 39"), Names.Num() >= 40
 		&& Names[31] == MPC_Funnel[0] && Names[34] == MPC_Funnel[3] && Names[35] == MPC_FunnelShape[0] && Names[38] == MPC_FunnelShape[3]
 		&& Names[39] == MPC_FunnelDecay);
 

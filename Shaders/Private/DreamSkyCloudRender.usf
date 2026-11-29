@@ -42,7 +42,7 @@ SamplerState SkyTableSampler;
 
 // The shared parameter collection's vectors (FDreamSkyCloudViewExtension::GetParameterNames). (Before the cloud shape:
 // its every read of the weather map takes the sky modifiers' change to it, DCS_MAP_ADJUST.)
-float4 Parameters[40];
+float4 Parameters[41];
 #define P_SunDir       Parameters[0]
 #define P_Zenith       Parameters[1]
 #define P_Horizon      Parameters[2]
@@ -78,6 +78,7 @@ float4 Parameters[40];
 #define DSKY_FUNNEL_A(i) Parameters[31 + (i)]
 #define DSKY_FUNNEL_B(i) Parameters[35 + (i)]
 #define DSKY_FUNNEL_DECAY(i) Parameters[39][(i)]
+#define P_Iridescence  Parameters[40]
 #define DCS_MAP_ADJUST P_SkyModClouds
 
 // The realistic, painted and toon looks' settings (FDreamSkyCloudViewExtension::PackLookParameters): the volumetric cloud
@@ -1442,6 +1443,8 @@ void CompositePS(float4 SvPosition : SV_POSITION, out float4 Out : SV_Target0)
 		return;
 	}
 	Out = CloudColor.SampleLevel(CloudSampler, (Local / float(Downsample)) * CloudInvExtent, 0);
+	// (Their thin edges near the sun iridescent.)
+	Out.rgb += DSky_Iridescence(DSkyR_ViewDir(Pixel), normalize(P_SunDir.xyz), Out.rgb, 1.0 - Out.a, P_Iridescence);
 	// Lightning lights the clouds toward the strike, their solid middles more than their edges, as the dome lights its
 	// own (its flash on the sky behind sees no clouds: theirs is added here), held back against a dark sky by the sky's
 	// own brightness so a night storm keeps its shapes. Here, after the frames are blended: a flash lasts a frame or two,

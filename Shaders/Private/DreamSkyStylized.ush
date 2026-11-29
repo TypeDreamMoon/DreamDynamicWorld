@@ -1657,6 +1657,31 @@ float3 DSky_SunPillar(float3 V, float3 LightDir, float3 Lit, float4 Pillar, floa
 	return Lit * Pillar.x * Column * Along * (1.0 - Closing) * smoothstep(-0.05, 0.0, V.z);
 }
 
+// Iridescent cloud: thin cloud near the sun -- its edges and veils (Cover, how much of the view it hides here, between
+// none and whole) -- shines in soft pastel bands, the droplets' diffraction. Iris = (how strongly, -, how far from the
+// sun, degrees; bands a degree). Light: the cloud's own light here (premultiplied). Returns what to add to it: colour
+// round the cloud's own brightness (it sums to none), so the cloud keeps its tone.
+float3 DSky_Iridescence(float3 V, float3 Sun, float3 Light, float Cover, float4 Iris)
+{
+	if (Iris.x <= 0.0 || Cover <= 0.0)
+	{
+		return float3(0, 0, 0);
+	}
+	float Angle = degrees(acos(clamp(dot(V, Sun), -1.0, 1.0)));
+	if (Angle > Iris.z)
+	{
+		return float3(0, 0, 0);
+	}
+	float Near = 1.0 - smoothstep(0.55 * Iris.z, Iris.z, Angle);
+	float Edge = saturate(4.0 * Cover * (1.0 - Cover));
+	// (The bands run round the sun, broken where the droplets' size changes from patch to patch.)
+	float2 P = V.xy / (abs(V.z) + 0.3) * 30.0;
+	float Phase = Angle * Iris.w + 1.5 * DSky_ValueNoise(P) + 0.6 * DSky_ValueNoise(P * 3.1 + 7.0);
+	float3 C = 0.5 + 0.5 * cos(6.2831853 * (Phase + float3(0.0, 0.33, 0.67)));
+	float3 Chroma = C - dot(C, float3(1.0, 1.0, 1.0) / 3.0);
+	return dot(Light, float3(0.2126, 0.7152, 0.0722)) * Chroma * Iris.x * Near * Edge;
+}
+
 // Meteors and satellites (real-time Seconds). M: sporadic and shower meteors an hour, the head's brightness, satellites
 // an hour; Radiant: xyz the shower's radiant, w the satellites' brightness; Look: rgb the meteors' colour, a their
 // trails' length. Each second may hold a few meteors, each a short-lived streak along a great circle: the shower's
@@ -2003,7 +2028,7 @@ float3 DSky_Shade(float3 V, float4 SunDir, float4 MoonDir, float4 Time, float4 Z
 	float4 SunHalo, float4 SunDisk, float4 MoonDisk, float4 MoonHalo, float4 Stars, float4 Cloud0, float4 Cloud1,
 	float4 Cloud2, float4 Cloud3, float4 CloudLit, float4 CloudShadow, float4 MainLight, float4 MainLightColor, float4 CloudLayer,
 	float4 MapParams, float4 Flash, float4 Extra, float4 Haze, float4 Aurora, float4 AuroraLow, float4 AuroraHigh, float4 NightGlow,
-	float4 LightPollution, float4 Eclipse, float4 LunarEclipse, float4 Halo4, float4 Halo2, float4 Halo3, float4 EarthShadow, float4 EarthBelt, float4 Noctilucent, float4 NoctilucentColor, float4 Meteors, float4 MeteorRadiant, float4 MeteorLook, float4 FlatClouds, float4 CloudClearing, float4 SunPillar, float4 DiskRefraction, float4 GreenFlash,
+	float4 LightPollution, float4 Eclipse, float4 LunarEclipse, float4 Halo4, float4 Halo2, float4 Halo3, float4 EarthShadow, float4 EarthBelt, float4 Noctilucent, float4 NoctilucentColor, float4 Meteors, float4 MeteorRadiant, float4 MeteorLook, float4 FlatClouds, float4 CloudClearing, float4 SunPillar, float4 DiskRefraction, float4 GreenFlash, float4 Iridescence,
 	Texture2D WeatherMap, SamplerState WeatherMapSampler, Texture3D Noise, SamplerState NoiseSampler, Texture2D Panorama,
 	SamplerState PanoramaSampler, float4 AuroraTones, float4 AuroraShape, float4 AuroraShape2, float4 AuroraShape3, float4 MoonLook, float4 StarLook, float4 StarPole, float4 StarEquinox, Texture2D StarMap, float4 MilkyWay,
 	float4 MilkyWayDust, Texture2D Galaxy, SamplerState GalaxySampler, Texture2D MoonFace, SamplerState MoonFaceSampler, float3 Camera,
@@ -2062,6 +2087,12 @@ float3 DSky_Shade(float3 V, float4 SunDir, float4 MoonDir, float4 Time, float4 Z
 	{
 		Flat = DSky_FlatClouds(V, Camera, LightDir, Cloud0, Cloud1, Cloud3, CloudLayer, MapParams, FlatClouds, CloudLit, CloudShadow,
 			Base + Halo, Halo, Thin, WeatherMap, WeatherMapSampler, Noise, NoiseSampler);
+	}
+	// (Thin cloud near the sun iridescent: the high cloud's veils, the flat clouds' edges. Not in the sky light.)
+	if (Iridescence.x > 0.0 && Capture < 0.5)
+	{
+		High.rgb += DSky_Iridescence(V, Sun, High.rgb, High.a, Iridescence);
+		Flat.rgb += DSky_Iridescence(V, Sun, Flat.rgb, Flat.a, Iridescence);
 	}
 	float Clear = (1.0 - VC.a) * (1.0 - 0.6 * High.a) * (1.0 - Flat.a);
 

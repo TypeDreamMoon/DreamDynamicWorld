@@ -1,6 +1,7 @@
 // Copyright DreamMoon. All Rights Reserved.
 
 #include "DreamSky.h"
+#include "DreamSkyCloudRenderer.h"
 #include "DreamSkyModule.h"
 #include "DreamSkyStyle.h"
 #include "DreamSkySubsystem.h"
@@ -480,6 +481,39 @@ bool FDreamSkyHaloFamilyTest::RunTest(const FString& Parameters)
 	const FLinearColor Clear = W.Parameter(DreamSky::Names::MPC_Halo3);
 	TestEqual(TEXT("no sheet: no 46"), Clear.R, 0.0f);
 	TestEqual(TEXT("nor the arc"), Clear.G, 0.0f);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyIridescenceTest, "DreamSky.Optics.Iridescence", DreamSky::OpticsTests::Flags)
+bool FDreamSkyIridescenceTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::OpticsTests;
+
+	const FDreamSkyIridescence Rules;
+	TestTrue(TEXT("the air's own: on by default"), Rules.bEnabled && Rules.Intensity > 0.0f);
+	TestTrue(TEXT("near the sun only"), Rules.Radius > 2.0f && Rules.Radius < 20.0f);
+	{
+		FOpticsWorld W(FDateTime(2026, 7, 20, 10, 0, 0), 35.68, 139.69, 9.0f);
+		if (!TestTrue(TEXT("summer morning world"), W.IsValid()))
+		{
+			return false;
+		}
+		W.Clock->Tick(0.016f);
+		const FLinearColor Day = W.Parameter(DreamSky::Names::MPC_Iridescence);
+		TestNearlyEqual(TEXT("the sun up: the clouds are told how strongly"), Day.R, W.Sky->GetEffectiveStyle()->Iridescence.Intensity, 1e-4f);
+		TestNearlyEqual(TEXT("and how far from the sun"), Day.B, W.Sky->GetEffectiveStyle()->Iridescence.Radius, 1e-4f);
+		// (The cloud renderer reads it after the funnels, as DreamSkyCloudRender.usf's P_Iridescence has it.)
+		const TArray<FName>& Names = FDreamSkyCloudViewExtension::GetParameterNames();
+		TestTrue(TEXT("the cloud renderer reads it at 40"), Names.Num() == FDreamSkyCloudViewExtension::NumParameters && Names.Num() == 41 && Names[40] == DreamSky::Names::MPC_Iridescence);
+	}
+	{
+		FOpticsWorld W(FDateTime(2026, 7, 20, 23, 0, 0), 35.68, 139.69, 9.0f);
+		if (TestTrue(TEXT("summer night world"), W.IsValid()))
+		{
+			W.Clock->Tick(0.016f);
+			TestEqual(TEXT("no sun, none"), W.Parameter(DreamSky::Names::MPC_Iridescence).R, 0.0f);
+		}
+	}
 	return true;
 }
 

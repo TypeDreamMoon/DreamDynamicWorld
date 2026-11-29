@@ -258,3 +258,15 @@ as bright as the disk was, as far as `Intensity` (0.9) says. How far into a flas
 whatever the horizon, the air and the clock say -- on a stopped clock too, while the sun's upper edge is under a third
 of a degree over the horizon (0 = none, -1 = as the sky and the style say). The dome's horizon is the view's level,
 as for the disks; a view far above the sea sees its horizon lower than that.
+
+## Iridescent clouds
+
+Thin cloud near the sun -- its edges and veils, where the droplets are small and alike -- shines in soft
+pastel bands of pink and green, the droplets' diffraction. Every cloud the sky draws shows it: the sky cloud
+renderer's (on its composite), the high cloud and the flat clouds (on the dome), the same under every look. The
+colour goes round the cloud's own brightness, so the cloud keeps its tone; it is strongest where the cloud is half
+transparent and gone where it is solid or clear. The style's `Iridescence` sets how strongly (`Intensity`, 0.5, of the
+cloud's light), how far from the sun (`Radius`, 10 degrees) and how many bands a degree (`Bands`, 0.35), the bands
+broken where the droplets' size changes from patch to patch; it shows while the sun is up, not in the sky light.
+`DreamSky.Iridescence <intensity>` draws it whatever the style says (-1 = the style's). It costs the cloud composite and
+the dome a few operations near the sun, nothing they read.

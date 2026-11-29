@@ -41,6 +41,7 @@ namespace DreamSky::Names
 	inline const FName MPC_FunnelShape[4] = { TEXT("DDW_FunnelShape0"), TEXT("DDW_FunnelShape1"), TEXT("DDW_FunnelShape2"), TEXT("DDW_FunnelShape3") };
 	inline const FName MPC_FunnelDecay(TEXT("DDW_FunnelDecay"));  // how far each of the four has roped out as it dies (x..w: funnel 0..3)
 	inline const FName MPC_Halo2(TEXT("DDW_Halo2"));              // the ring's radius, its width, the corona's first ring, the moon's drawn radius (degrees)
+	inline const FName MPC_Iridescence(TEXT("DDW_Iridescence"));  // iridescent clouds: strength (the sun up), -, how far from the sun (degrees), bands a degree
 	inline const FName MPC_Halo3(TEXT("DDW_Halo3"));              // the 46 degree halo's brightness, the circumzenithal arc's (each times how far it shows), the 46's fade width, the arc's spread (degrees)
 	inline const FName MPC_SunPillar(TEXT("DDW_SunPillar"));      // the sun pillar: brightness (times how far it shows), its height, depth, width (degrees)
 	inline const FName MPC_GreenFlash(TEXT("DDW_GreenFlash"));    // the green flash: rgb its tint times how far it shows (0 none), a how far down from the sun's upper edge (disk radii)
