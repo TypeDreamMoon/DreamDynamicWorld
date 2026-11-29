@@ -144,7 +144,7 @@ keeps working. Parameters (group *Glass Dispersion*): `DropIor` 1.33, `DropDispe
 tour's *Rain_Window* view).
 
 **Frost and rime** (`MF_DreamSurfaceWeather`, `...Terrain`, `...Toon`). They hide what lies behind them, so their fire
-is drawn from their own geometry: a crystal (a small point in one 1.5 cm cell in five; a toon glint dot) has two
+is drawn from their own geometry: a crystal (a small point at the middle of one crystal in five; a toon glint dot) has two
 facets of its own, sunlight enters by one, is reflected off the face it sits on and leaves by the other, each channel
 its own way (`DSF_CrystalExit`). A crystal whose beam reaches the eye takes the colour its prism sends there, so the sparkles
 change colour as the eye moves; two facets that are mirror images, or a flat crystal, send white. Only under the sun
@@ -152,6 +152,13 @@ change colour as the eye moves; two facets that are mirror images, or a flat cry
 where the geometry lines up a crystal in shadow keeps its tint as well (as a faint colour, lit by the sky). The toon
 function colours its glint dots so, each channel set to one of `ToonFireBands` + 1 levels. The cold tour's *Fire* view
 looks at sunlit frost. Parameters: in *Tuning the look* above.
+
+The realistic frost's crystals (`DSM_FrostCrystal`) are irregular polygons some centimetre across, each point taking the
+nearest of a jittered set of crystal centres in the face's own plane (four looked at), not a grid of squares. Each
+crystal tilts the normal its own way for its glint (`DSM_Glints`); most lie nearly flat and a few stand steeply (the
+tilt's size the cube of a random number), so sunlit frost is an even white with sparkles in it rather than tiles of
+unequal brightness, and where the crystals shrink under a pixel the tilts fade to a fifth (no shimmer far off). The
+glints and the fire share the crystals: the fire's points sit at the middle of their crystal.
 
 ## Caustics from glass and ice
 

@@ -37,8 +37,10 @@
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
 #include "Components/PointLightComponent.h"
+#include "Components/SpotLightComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/PointLight.h"
+#include "Engine/SpotLight.h"
 #include "Engine/CollisionProfile.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/StaticMeshActor.h"
@@ -745,6 +747,26 @@ namespace DreamWorld::ShowcaseSetup
 		ADreamSurfaceRoofCapture* Capture = World.SpawnActor<ADreamSurfaceRoofCapture>(Center + FVector(0.0, 0.0, 180.0), FRotator::ZeroRotator);
 		Capture->Roof->Extent = FVector(HalfX + 60.0, HalfY + 60.0, 180.0);
 		Capture->SetActorLabel(TEXT("Porch_RoofCapture"));
+
+		// A lantern under the porch roof, shining down by the door (warm, 2700 K, as bright as a 60 W bulb): a pool of
+		// light on the ground on a clear night, a cone of lit air in a fog (the engine's volumetric fog). No shadows: the
+		// cone is the spot's own, and an unshadowed light costs the fog next to nothing.
+		ASpotLight* Lantern = World.SpawnActor<ASpotLight>(Center + FVector(HalfX - 40.0, 0.0, Height - 25.0), FRotator::ZeroRotator);
+		// (Set after: a spawn rotation is put on top of the spot's own, which already points down.)
+		Lantern->SetActorRotation(FRotator(-90.0, 0.0, 0.0));
+		USpotLightComponent* Light = CastChecked<USpotLightComponent>(Lantern->GetLightComponent());
+		Light->SetMobility(EComponentMobility::Movable);
+		Light->IntensityUnits = ELightUnits::Candelas;
+		Light->SetIntensity(60.0f);
+		Light->bUseTemperature = true;
+		Light->SetTemperature(2700.0f);
+		Light->SetAttenuationRadius(1200.0f);
+		Light->SetInnerConeAngle(20.0f);
+		Light->SetOuterConeAngle(40.0f);
+		Light->SetSourceRadius(5.0f);
+		Light->SetCastShadows(false);
+		Light->SetVolumetricScatteringIntensity(1.0f);
+		Lantern->SetActorLabel(TEXT("Porch_Lantern"));
 	}
 
 	/** A window standing in the open, the rain on its glass. */

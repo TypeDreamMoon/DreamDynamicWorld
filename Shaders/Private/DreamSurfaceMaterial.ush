@@ -327,12 +327,40 @@ float DSM_IceCracks(float3 WorldPos)
 	return 1.0f - smoothstep(0.0f, 0.02f, abs(frac(H * 3.0f) - 0.5f));
 }
 
-// A crystal's glint: per cell of some 1.5 cm a tilt of the normal (tangent space x, y), so under the sun or a lamp a
-// frosted surface sparkles.
-float2 DSM_Glints(float3 WorldPos)
+// The frost's crystals over a face, Cell cm across, in the face's own plane: each point belongs to the nearest of a
+// jittered set of crystal centres (one in each cell of a grid; the four round the point are looked at), so the crystals
+// are irregular polygons of unequal size, not a grid of squares. Returns (the crystal's id x, y: the seed of its own
+// tilts and fire; the point's distance from the crystal's centre, in cells; how far a crystal is under a pixel, 0 at a
+// few pixels across, 1 at one). (The ids wrap every 289 cells, so the hash keeps its precision far from the origin.)
+float4 DSM_FrostCrystal(float3 WorldPos, float3 Normal, float Cell)
 {
-	float2 C = floor(float2(WorldPos.x + WorldPos.z, WorldPos.y - WorldPos.z) / 1.5f);
-	return float2(DSF_Hash(C.x + 7.3f, C.y), DSF_Hash(C.x, C.y + 19.1f)) - 0.5f;
+	float2 Q = DSM_FacePlane(WorldPos, Normal) / Cell;
+	float2 Base = floor(Q - 0.5f);
+	float Best = 4.0f;
+	float2 Id = float2(0.0f, 0.0f);
+	[unroll] for (int Corner = 0; Corner < 4; ++Corner)
+	{
+		float2 C = Base + float2(float(Corner & 1), float(Corner >> 1));
+		float2 W = C - 289.0f * floor(C / 289.0f);
+		float2 Site = C + 0.5f + 0.8f * (float2(DSF_Hash(W.x + 7.3f, W.y), DSF_Hash(W.x, W.y + 19.1f)) - 0.5f);
+		float2 D = Q - Site;
+		float Dist = dot(D, D);
+		Id = Dist < Best ? W : Id;
+		Best = min(Best, Dist);
+	}
+	return float4(Id, sqrt(Best), saturate(length(fwidth(Q)) * 1.5f - 0.5f));
+}
+
+// A crystal's glint: per crystal (DSM_FrostCrystal) a tilt of the normal (tangent space x, y), so under the sun or a lamp
+// a frosted surface sparkles crystal by crystal. Most crystals lie nearly flat and a few stand steeply (the tilt's size
+// the cube of a random number, up to 0.7), so a frost reads as an even white with sparkles in it, not as tiles of
+// unequal brightness. Where the crystals shrink under a pixel the tilts fade to a fifth (a pixel's worth of random
+// tilts only shimmers).
+float2 DSM_Glints(float4 Crystal)
+{
+	float Turn = 6.2831853f * DSF_Hash(Crystal.x + 3.1f, Crystal.y + 11.7f);
+	float Size = DSF_Hash(Crystal.x - 5.9f, Crystal.y + 2.3f);
+	return float2(cos(Turn), sin(Turn)) * (0.7f * Size * Size * Size * (1.0f - 0.8f * Crystal.w));
 }
 
 // A toon frost's glint dots, 0..1: a round dot in one cell of 5 cm in some fourteen, in the face's own plane (the cell
@@ -346,25 +374,26 @@ float DSM_GlintDots(float3 WorldPos, float3 Normal)
 	return Lit * (1.0f - smoothstep(0.12f, 0.18f, length(Q - Centre)));
 }
 
-// A crystal facet over a face, per cell of Cell cm in the face's own plane: the face's normal tilted by up to Tilt (a
-// tangent, 0.6: some 30 degrees) toward a direction of its own. Seed picks another set of tilts.
-float3 DSM_CrystalFacet(float3 WorldPos, float3 Normal, float Cell, float Tilt, float Seed)
+// A crystal facet over a face: the face's normal tilted by up to Tilt (a tangent, 0.6: some 30 degrees) toward a
+// direction of the crystal's own. Id = the crystal's id (DSM_FrostCrystal's, or a cell's); Seed picks another set of
+// tilts.
+float3 DSM_CrystalFacet(float3 Normal, float2 Id, float Tilt, float Seed)
 {
 	float3 N = normalize(Normal);
 	float3 A = abs(N.z) > 0.9f ? float3(1.0f, 0.0f, 0.0f) : float3(0.0f, 0.0f, 1.0f);
 	A = normalize(A - N * dot(A, N));
 	float3 B = cross(N, A);
-	float2 C = floor(DSM_FacePlane(WorldPos, N) / Cell);
-	float2 G = float2(DSF_Hash(C.x + Seed, C.y + 5.3f), DSF_Hash(C.x - 2.9f, C.y + Seed)) * 2.0f - 1.0f;
+	float2 G = float2(DSF_Hash(Id.x + Seed, Id.y + 5.3f), DSF_Hash(Id.x - 2.9f, Id.y + Seed)) * 2.0f - 1.0f;
 	return normalize(N + (A * G.x + B * G.y) * Tilt);
 }
 
 // The fire of the frost's and rime's crystals (opaque: drawn from their own geometry, DSF_CrystalFire): a tint the
-// crystal takes (rgb, 1 the brightest channel) and how much of it shows (w, 0..1), under the sun. Cell = the crystals'
-// size (cm), each crystal with two facets of its own (DSM_CrystalFacet); Sharp = how tight its beam is
-// (DSF_CrystalFire). ToEye = from the point to the eye (unit); SunDir = DDW_SunDir (direction, w the sun's height / 90
-// degrees); LookFire = (green's index, the spread between red's and blue's, -, -).
-float4 DSM_CrystalFire(float3 WorldPos, float3 Normal, float3 ToEye, float4 SunDir, float4 LookFire, float Cell, float Sharp, float Sparse)
+// crystal takes (rgb, 1 the brightest channel) and how much of it shows (w, 0..1), under the sun. Crystal = the crystal
+// the point lies in (DSM_FrostCrystal: its id, the distance from its centre in cells), each crystal with two facets of
+// its own (DSM_CrystalFacet); Sharp = how tight its beam is (DSF_CrystalFire). ToEye = from the point to the eye
+// (unit); SunDir = DDW_SunDir (direction, w the sun's height / 90 degrees); LookFire = (green's index, the spread
+// between red's and blue's, -, -).
+float4 DSM_CrystalFire(float3 Normal, float4 Crystal, float3 ToEye, float4 SunDir, float4 LookFire, float Sharp, float Sparse)
 {
 	float Up = smoothstep(-0.01f, 0.05f, SunDir.w);
 	[branch] if (LookFire.y <= 0.0f || Up <= 0.0f)
@@ -372,20 +401,13 @@ float4 DSM_CrystalFire(float3 WorldPos, float3 Normal, float3 ToEye, float4 SunD
 		return float4(1.0f, 1.0f, 1.0f, 0.0f);
 	}
 	float3 N = normalize(Normal);
-	float3 Entry = DSM_CrystalFacet(WorldPos, N, Cell, 0.6f, 31.7f);
-	float3 Exit = DSM_CrystalFacet(WorldPos, N, Cell, 0.6f, 57.3f);
+	float3 Entry = DSM_CrystalFacet(N, Crystal.xy, 0.6f, 31.7f);
+	float3 Exit = DSM_CrystalFacet(N, Crystal.xy, 0.6f, 57.3f);
 	float3 Weights = DSF_CrystalFire(normalize(SunDir.xyz), normalize(ToEye), Entry, Exit, N, DSF_DispersionIors(LookFire.x, LookFire.y), Sharp);
 	float4 Tint = DSF_FireTint(Weights);
-	// Sparse > 0: only that share of the cells hold a crystal, a small round point in it (a frost's sparkles, not a
-	// mosaic of tinted cells); 0: the whole cell (the toon's glint dots, which are points already).
-	float Here = 1.0f;
-	[branch] if (Sparse > 0.0f)
-	{
-		float2 Q = DSM_FacePlane(WorldPos, N) / Cell;
-		float2 C = floor(Q);
-		float2 Centre = C + 0.25f + 0.5f * float2(DSF_Hash(C.x + 4.1f, C.y), DSF_Hash(C.x, C.y + 6.3f));
-		Here = step(DSF_Hash(C.x + 9.7f, C.y - 3.3f), Sparse) * (1.0f - smoothstep(0.15f, 0.25f, length(Q - Centre)));
-	}
+	// Sparse > 0: only that share of the crystals catch it, in a small round point at the crystal's centre (a frost's
+	// sparkles, not a mosaic of tinted crystals); 0: the whole cell (the toon's glint dots, which are points already).
+	float Here = Sparse > 0.0f ? step(DSF_Hash(Crystal.x + 9.7f, Crystal.y - 3.3f), Sparse) * (1.0f - smoothstep(0.15f, 0.25f, Crystal.z)) : 1.0f;
 	return float4(Tint.xyz, Tint.w * Up * Here);
 }
 
@@ -395,7 +417,8 @@ float4 DSM_CrystalFire(float3 WorldPos, float3 Normal, float3 ToEye, float4 SunD
 // the tint, Bands).
 float3 DSM_ToonCrystalFire(float3 WorldPos, float3 Normal, float3 ToEye, float4 SunDir, float4 LookFire)
 {
-	float4 Fire = DSM_CrystalFire(WorldPos, Normal, ToEye, SunDir, LookFire, 5.0f, 200.0f, 0.0f);
+	float2 Cell = floor(DSM_FacePlane(WorldPos, Normal) / 5.0f);
+	float4 Fire = DSM_CrystalFire(Normal, float4(Cell, 0.0f, 0.0f), ToEye, SunDir, LookFire, 200.0f, 0.0f);
 	float3 Tint = DSF_ToonTint(Fire.xyz, LookFire.w);
 	return lerp(float3(1.0f, 1.0f, 1.0f), Tint, step(0.25f, Fire.w) * saturate(LookFire.z));
 }
@@ -781,13 +804,15 @@ FDreamSurfaceLook DSM_RealisticCold(FDreamSurfaceLook L, float4 Ice, float3 Worl
 	L.Color = lerp(L.Color, Crystal, max(C.z * LookCold2.x, C.w * LookCold2.y));
 	L.Roughness = lerp(L.Roughness, saturate(LookFrost.w + 0.1f * C.w), White);
 	L.Metallic = L.Metallic * (1.0f - White);
-	float2 Glint = DSM_Glints(WorldPos) * (LookCold.z * White);
+	// The crystals, some centimetre across: their glints, and the fire of a few of them.
+	float4 Crystals = DSM_FrostCrystal(WorldPos, NormalWS, 1.0f);
+	float2 Glint = DSM_Glints(Crystals) * (LookCold.z * White);
 	L.Normal = normalize(L.Normal + float3(Glint.x, Glint.y, 0.0f));
 	// The crystals' fire: a crystal turned so that the sun's light leaves it toward the eye takes the colour its prism
 	// splits off there, changing as the eye moves.
 	[branch] if (White > 0.0f && LookFire.y > 0.0f)
 	{
-		float4 Fire = DSM_CrystalFire(WorldPos, NormalWS, ToEye, SunDir, LookFire, 1.5f, 600.0f, 0.2f);
+		float4 Fire = DSM_CrystalFire(NormalWS, Crystals, ToEye, SunDir, LookFire, 600.0f, 0.2f);
 		float Bright = max(L.Color.x, max(L.Color.y, L.Color.z));
 		L.Color = lerp(L.Color, Fire.xyz * min(Bright * 1.5f, 1.0f), saturate(Fire.w * LookFire.z) * White);
 	}

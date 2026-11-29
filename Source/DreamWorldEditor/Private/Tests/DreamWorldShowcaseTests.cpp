@@ -36,6 +36,8 @@
 #include "Engine/World.h"
 #include "Components/PointLightComponent.h"
 #include "Engine/PointLight.h"
+#include "Engine/SpotLight.h"
+#include "Components/SpotLightComponent.h"
 #include "Engine/StaticMesh.h"
 #include "LevelSequence.h"
 #include "Materials/MaterialInterface.h"
@@ -199,6 +201,23 @@ bool FDreamWorldShowcaseContentsTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("the lamp is dim"), Light->IntensityUnits == ELightUnits::Candelas && Light->Intensity > 0.0f && Light->Intensity <= 50.0f);
 	}
 	TestEqual(TEXT("one lamp in the hut"), Lamps, 1);
+	// The porch's lantern: a cone of lit air in a fog, so it scatters in the volumetric fog, and casts no shadow.
+	int32 Lanterns = 0;
+	for (ASpotLight* Lantern : ActorsOf<ASpotLight>(World))
+	{
+		const USpotLightComponent* Light = Cast<USpotLightComponent>(Lantern->GetLightComponent());
+		if (!Light || !Lantern->GetActorLabel().StartsWith(TEXT("Porch_Lantern")))
+		{
+			continue;
+		}
+		++Lanterns;
+		const FVector At = Lantern->GetActorLocation();
+		TestTrue(TEXT("the lantern is under the porch roof"), FMath::Abs(At.X - 1960.0) < 200.0 && FMath::Abs(At.Y - 700.0) < 250.0 && At.Z > 150.0 && At.Z < 260.0);
+		TestTrue(TEXT("shining down"), Light->GetDirection().Z < -0.99);
+		TestTrue(TEXT("it scatters in the fog"), Light->VolumetricScatteringIntensity > 0.0f);
+		TestFalse(TEXT("unshadowed"), Light->CastShadows != 0);
+	}
+	TestEqual(TEXT("one lantern on the porch"), Lanterns, 1);
 	TestTrue(TEXT("roofs the rain knows (hut, porch)"), CountTagged(World, FDreamWeatherFallPaths::RoofTag) >= 2);
 	TestEqual(TEXT("a porch roof capture box"), ActorsOf<ADreamSurfaceRoofCapture>(World).Num(), 1);
 	TestEqual(TEXT("a fog bank"), ActorsOf<ADreamFogBank>(World).Num(), 1);
