@@ -253,7 +253,8 @@ lens's (the light pillars of the screen), not this. Its cost on the dome is to b
 
 Over a sea horizon in clean air the air parts the sun's colours as it bends its light, the green image a
 little above the red: the setting sun's last sliver turns green for a second or so before it is gone, and the rising
-sun's first after it shows. A level whose horizon is open sea (or as flat and far) says so with the sky's
+sun's first after it shows. It is off by default (the style's `GreenFlash.bEnabled`): a flash of green on the sun suits
+few games, and a project that wants it turns it on. A level whose horizon is open sea (or as flat and far) says so with the sky's
 `bSeaHorizon` (off by default: where hills or buildings stand on the horizon the sun goes behind them first). The flash
 comes as the disk is last seen (or first): its upper edge, as it is drawn (lifted and squashed by the air, see above),
 going under the horizon or -- in a style whose disk fades as it sets -- its colour going, whichever comes first, over
@@ -263,7 +264,7 @@ air: the weather's fog and dust (or the sky's haze) under `CleanBelow` (0.1, non
 cover under `CoverBelow` (0.7). The dome turns the top `Band` (0.25 disk radii) of the disk the `Tint` (a pale green),
 as bright as the disk shows on the horizon (by then a style may have faded its disk away), as far as `Intensity` (0.8) says. How far into a flash the sun is,
 `UDreamSkySubsystem::GetGreenFlash`, is kept whether or not it is drawn; `DreamSky.GreenFlash <strength>` draws it
-whatever the horizon, the air and the clock say -- on a stopped clock too, while the sun's upper edge is under a third
+whatever the style's switch, the horizon, the air and the clock say -- on a stopped clock too, while the sun's upper edge is under a third
 of a degree over the horizon (0 = none, -1 = as the sky and the style say). The dome's horizon is the view's level,
 as for the disks; a view far above the sea sees its horizon lower than that.
 

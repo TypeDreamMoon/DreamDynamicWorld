@@ -52,7 +52,7 @@ static TAutoConsoleVariable<float> CVarDreamSkyHorizonRefraction(
 
 static TAutoConsoleVariable<float> CVarDreamSkyGreenFlash(
 	TEXT("DreamSky.GreenFlash"), -1.0f,
-	TEXT("The green flash at this strength (0..1) whatever the horizon, the air and the clock say -- also on a stopped clock, while the sun's upper edge is")
+	TEXT("The green flash at this strength (0..1) whatever the style's switch, the horizon, the air and the clock say -- also on a stopped clock, while the sun's upper edge is")
 	TEXT(" within a third of a degree over the horizon (0 = none); -1 = as the sky's bSeaHorizon and the style's GreenFlash say."),
 	ECVF_Default);
 

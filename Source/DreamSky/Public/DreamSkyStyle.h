@@ -1050,8 +1050,9 @@ struct DREAMSKY_API FDreamSkyGreenFlash
 {
 	GENERATED_BODY()
 
+	/** Off by default: a flash of green on the sun suits few games -- a project turns it on. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Green Flash")
-	bool bEnabled = true;
+	bool bEnabled = false;
 
 	/** How green the sliver turns, 0 none .. 1 wholly the tint. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Green Flash", meta = (ClampMin = "0", ClampMax = "1"))
