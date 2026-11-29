@@ -720,7 +720,15 @@ FDCloudShape DCS_Field(float2 P, float2 World2, float3 Rel, float Z, float2 Weat
 	float Billow = saturate(Worley + 0.4 * (E.r - 0.5));
 	float Rim = 1.0 - smoothstep(0.0, 0.2, Base);
 	float Depth = lerp(1.0, 0.4, smoothstep(0.35, 0.8, Base));
-	float Shape = Base - (pow(saturate(1.0 - Billow), 1.5) + 0.08 * Rim) * Cloud2.y * Profile.z * Depth;
+	float Erode = (pow(saturate(1.0 - Billow), 1.5) + 0.08 * Rim) * Cloud2.y * Profile.z * Depth;
+	// (Under a thinning cover -- a shower clearing, some 0.2 to 0.5 of the sky, not a clear day's few small cumulus -- a
+	// cloud stands barely over its threshold all through, and carved by the billows' pattern as deep as a fair-weather
+	// cumulus' rim all that was left of it were their borders: rings and hooks, curling like ink in water. There most of
+	// the pattern gives way to its mean -- as much is pared off, evenly -- so the cloud thins as a cloud does, smaller and
+	// ragged at its edge, its size as before.)
+	float Thin = smoothstep(0.15, 0.3, Cover) * (1.0 - smoothstep(0.3, 0.5, Cover));
+	float ErodeMean = (0.4 + 0.08 * Rim) * Cloud2.y * Profile.z * Depth;
+	float Shape = Base - lerp(Erode, ErodeMean, 0.7 * Thin);
 	// Near the view a finer octave frays the edges (it fades out with distance, as UDS's high frequency does), within
 	// the body, not off its thinnest rim.
 	if (Detail > 0.0 && Shape > 0.0)
