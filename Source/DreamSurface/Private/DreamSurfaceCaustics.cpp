@@ -1,6 +1,7 @@
 // Copyright DreamMoon. All Rights Reserved.
 
 #include "DreamSurfaceCaustics.h"
+#include "DreamSurfaceModule.h"
 #include "DreamSurfaceSettings.h"
 #include "DreamWorldSubsystem.h"
 
@@ -106,6 +107,8 @@ namespace DreamSurface::Caustics
 		Target->RenderTargetFormat = Format;
 		Target->ClearColor = Clear;
 		Target->bCanCreateUAV = bUav;
+		// (Read between its texels: the decal's light comes out smooth, not in the texels' squares.)
+		Target->Filter = TF_Bilinear;
 		Target->InitAutoFormat(Size, Size);
 		Target->UpdateResourceImmediate(true);
 		return Target;
@@ -633,6 +636,11 @@ void UDreamSurfaceCausticsSubsystem::Draw(FDreamCausticSlot& Slot, UDreamCaustic
 		Slot.ReceiverDistance = FindReceiver(*World, Caster.GetOwner(), Piece, ToSun, double(Range));
 	}
 	const FCausticFrame Frame = MakeFrame(Piece, ToSun, S->CausticFootprint, Slot.ReceiverDistance, S->CausticReach, S->CausticMaxWidth);
+	if (bTakePictures)
+	{
+		UE_LOG(LogDreamSurface, Verbose, TEXT("Caustics: %s, a square %.0f cm across (%.1f cm a texel), the scene under it %.0f cm along the sun's way"),
+			*GetNameSafe(Caster.GetOwner()), Frame.Width, Frame.Width / double(Size), Slot.ReceiverDistance);
+	}
 	// The decal along the sun's way, from the pictures' plane down past the scene under the piece.
 	Slot.Decal->SetWorldLocationAndRotation(Frame.Origin - Frame.ToSun * (0.5 * Range), Frame.Rotation);
 	Slot.Decal->DecalSize = FVector(0.5 * Range, 0.5 * Frame.Width, 0.5 * Frame.Width);
@@ -642,7 +650,8 @@ void UDreamSurfaceCausticsSubsystem::Draw(FDreamCausticSlot& Slot, UDreamCaustic
 	Slot.Material->SetVectorParameterValue(TEXT("CausticFrame0"), FLinearColor(float(Frame.Origin.X), float(Frame.Origin.Y), float(Frame.Origin.Z), float(Frame.Width)));
 	Slot.Material->SetVectorParameterValue(TEXT("CausticFrame1"), FLinearColor(float(Frame.Right.X), float(Frame.Right.Y), float(Frame.Right.Z), 15.0f));
 	Slot.Material->SetVectorParameterValue(TEXT("CausticFrame2"), FLinearColor(float(Frame.Up.X), float(Frame.Up.Y), float(Frame.Up.Z), Caster.Strength));
-	Slot.Material->SetVectorParameterValue(TEXT("CausticFrame3"), FLinearColor(float(Frame.ToSun.X), float(Frame.ToSun.Y), float(Frame.ToSun.Z), 0.0f));
+	Slot.Material->SetVectorParameterValue(TEXT("CausticFrame3"), FLinearColor(float(Frame.ToSun.X), float(Frame.ToSun.Y), float(Frame.ToSun.Z),
+		FMath::Clamp(S->CausticSurfaceAlbedo, 0.0f, 1.0f)));
 	if (!bTakePictures)
 	{
 		return;

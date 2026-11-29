@@ -187,6 +187,15 @@ public:
 	UPROPERTY(Config, EditAnywhere, Category = "Glass Caustics", meta = (ClampMin = "50", Units = "cm"))
 	float CausticMaxWidth = 1200.0f;
 
+	/**
+	 * How light the surface the caustics land on is taken to be (its albedo, 0..1): the decal adds its light as on a
+	 * surface this light (a decal cannot read the surface's own colour). 0.3 is a middling ground, as it physically is;
+	 * set it higher and the caustics on a pale plinth or a light floor are brighter -- in a low sun's light, too, where
+	 * they otherwise read as a faint patch in the shade.
+	 */
+	UPROPERTY(Config, EditAnywhere, Category = "Glass Caustics", meta = (ClampMin = "0", ClampMax = "1"))
+	float CausticSurfaceAlbedo = 0.3f;
+
 	/** How far along the sun's way under a piece its light may land, cm (a low sun throws it far). */
 	UPROPERTY(Config, EditAnywhere, Category = "Glass Caustics", meta = (ClampMin = "100", Units = "cm"))
 	float CausticDepthRange = 2000.0f;
