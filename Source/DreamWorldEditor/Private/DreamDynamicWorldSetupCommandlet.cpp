@@ -548,6 +548,8 @@ namespace DreamWorld::Setup
 			{ TEXT("WP_Sleet"), TEXT("Sleet"), { { Coverage, 1.0f }, { Dark, 0.3f }, { Precip, 0.6f }, { SleetShare, 1.0f }, { Wind, 0.4f }, { Fog, 0.15f }, { Temperature, -9.0f }, { Wet, 1.0f } } },
 			// A freezing fog in a breeze: rime builds on everything.
 			{ TEXT("WP_FreezingFog"), TEXT("Freezing Fog"), { { Coverage, 0.7f }, { Dark, 0.1f }, { Fog, 0.95f }, { Wind, 0.5f }, { Temperature, -14.0f } } },
+			// Diamond dust: a clear, still day of hard frost; ice crystals hang in the air and flash in the sun.
+			{ TEXT("WP_DiamondDust"), TEXT("Diamond Dust"), { { Coverage, 0.0f }, { Wind, 0.03f }, { Temperature, -24.0f } } },
 		};
 		TMap<FString, UDreamWeatherPreset*> Out;
 		for (const FPresetSpec& Spec : Specs)
