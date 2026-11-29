@@ -10,6 +10,7 @@
 #include "DreamSurfaceRoofCapture.h"
 #include "DreamSurfaceDripLine.h"
 #include "DreamSurfaceSetup.h"
+#include "DreamSurfaceCaustics.h"
 #include "DreamSurfaceVehicleGlass.h"
 #include "DreamSurfaceWalker.h"
 #include "DreamWeather.h"
@@ -671,6 +672,8 @@ namespace DreamWorld::ShowcaseSetup
 		AddBox(World, Kit, Kit.Wood, Window - FVector(0.0, 0.0, Window.Z * 0.5 + 42.5), FVector(10.0, 40.0, Window.Z - 85.0), TEXT("Window_Stand"));
 	}
 
+	void AddCausticCaster(AActor* Piece, float Ior, float Spread);
+
 	/**
 	 * Clear ice (M_DreamIceDemo: what lies behind it bent and split into colours): a row of icicles hanging from a bar
 	 * on two posts, and a block of ice at its foot. The cold morning's views look at it against the square.
@@ -690,8 +693,32 @@ namespace DreamWorld::ShowcaseSetup
 			PassThrough(SurfaceSetup::AddMesh(World, Kit.Cone, Kit.Ice, Center + FVector(0.0, -60.0 + 20.0 * i, Bar - Length * 0.5),
 				FVector(Thick, Thick, Length / 100.0), FRotator(180.0, 15.0 * i, 0.0), *FString::Printf(TEXT("Ice_Icicle%d"), i)));
 		}
-		PassThrough(SurfaceSetup::AddMesh(World, Kit.Cube, Kit.Ice, Center + FVector(-30.0, 10.0, 30.0), FVector(0.45, 0.45, 0.6),
-			FRotator(0.0, 28.0, 0.0), TEXT("Ice_Block")));
+		AStaticMeshActor* Block = SurfaceSetup::AddMesh(World, Kit.Cube, Kit.Ice, Center + FVector(-30.0, 10.0, 30.0), FVector(0.45, 0.45, 0.6),
+			FRotator(0.0, 28.0, 0.0), TEXT("Ice_Block"));
+		PassThrough(Block);
+		// The sun through the block and through a glass ball on a white plinth beside it throws caustics in colour.
+		AddCausticCaster(Block, 1.31f, 0.01f);
+		const FVector Plinth = Center + FVector(-60.0, 130.0, 0.0);
+		PassThrough(AddBox(World, Kit, Kit.Paving, Plinth + FVector(0.0, 0.0, 40.0), FVector(70.0, 70.0, 80.0), TEXT("Glass_Plinth")));
+		AStaticMeshActor* Ball = SurfaceSetup::AddMesh(World, Kit.Sphere, Kit.Ice, Plinth + FVector(0.0, 0.0, 80.0 + 14.0), FVector(0.28),
+			FRotator::ZeroRotator, TEXT("Glass_Ball"));
+		PassThrough(Ball);
+		AddCausticCaster(Ball, 1.5f, 0.02f);
+	}
+
+	/** A Dream Caustic Caster on a piece of glass or ice: the sun through it lands bent and split into colour under it. */
+	void AddCausticCaster(AActor* Piece, float Ior, float Spread)
+	{
+		if (!Piece)
+		{
+			return;
+		}
+		UDreamCausticCasterComponent* Caster = NewObject<UDreamCausticCasterComponent>(Piece, TEXT("Caustics"));
+		Caster->Ior = Ior;
+		Caster->Spread = Spread;
+		Caster->SetupAttachment(Piece->GetRootComponent());
+		Piece->AddInstanceComponent(Caster);
+		Caster->RegisterComponent();
 	}
 
 	/** A few trees on the rolling ground whose crowns are leaves to the rain (the rain sounds on them, drips under them). */

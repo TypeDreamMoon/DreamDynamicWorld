@@ -249,6 +249,16 @@ aim -62 38
 wait 3
 settle 8
 shot SHOW_Caustics_Close
+move 560 -150 170
+aim -32 -45
+wait 30
+settle 8
+shot SHOW_GlassCaustics
+move 640 -230 120
+aim -50 -45
+wait 3
+settle 8
+shot SHOW_GlassCaustics_Close
 move 400 -600 250
 aim -20 -45
 wait 3
