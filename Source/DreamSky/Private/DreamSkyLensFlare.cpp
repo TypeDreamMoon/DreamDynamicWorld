@@ -4,12 +4,16 @@
 
 #include "DreamSky.h"
 #include "DreamSkyLensGlare.h"
+#include "DreamSkyModule.h"
 #include "DreamSkyStyle.h"
 #include "DreamSkySubsystem.h"
 #include "DreamWorldSubsystem.h"
 
 #include "DataDrivenShaderPlatformInfo.h"
 #include "Engine/Texture2D.h"
+#include "Engine/World.h"
+#include "Materials/MaterialParameterCollection.h"
+#include "Materials/MaterialParameterCollectionInstance.h"
 #include "GlobalShader.h"
 #include "HAL/IConsoleManager.h"
 #include "PixelShaderUtils.h"
@@ -57,6 +61,7 @@ class FDreamSkyLensFlareMeasureCS : public FGlobalShader
 		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, SceneColorTexture)
 		SHADER_PARAMETER_SAMPLER(SamplerState, SceneColorSampler)
 		SHADER_PARAMETER(FVector2f, SceneColorInvExtent)
+		SHADER_PARAMETER(float, SunSquash)
 		SHADER_PARAMETER_RDG_TEXTURE_UAV(RWTexture2D<float4>, OutMeasure)
 	END_SHADER_PARAMETER_STRUCT()
 
@@ -116,6 +121,36 @@ float DreamSky::LensFlare::DirtStrength(const UDreamSkyStyle& Style)
 	return Forced >= 0.0f ? Forced : (Style.LensDirt.bEnabled ? FMath::Max(Style.LensDirt.Intensity, 0.0f) : 0.0f);
 }
 
+FVector DreamSky::LensFlare::LiftDirection(const FVector& Dir, float LiftDegrees)
+{
+	const double Flat = FVector2D(Dir.X, Dir.Y).Size();
+	if (LiftDegrees <= 0.0f || Flat < 1.0e-4)
+	{
+		return Dir;
+	}
+	const double Height = FMath::Asin(FMath::Clamp(Dir.Z, -1.0, 1.0)) + FMath::DegreesToRadians(double(LiftDegrees));
+	return FVector(Dir.X / Flat * FMath::Cos(Height), Dir.Y / Flat * FMath::Cos(Height), FMath::Sin(Height));
+}
+
+FVector DreamSky::LensFlare::SeenSunDirection(const UDreamWorldSubsystem& Clock, float* OutSquash)
+{
+	const FVector Sun = Clock.GetCelestial().SunDirection.GetSafeNormal();
+	// (Read back from the shared parameters as the sky wrote them: the style's refraction and the console's over it, in
+	// one place. A collection made before the parameter was added has none: no lift.)
+	FLinearColor Air(0.0f, 1.0f, 0.0f, 1.0f);
+	UWorld* World = Clock.GetWorld();
+	const UMaterialParameterCollection* Collection = Clock.GetParameterCollection();
+	if (const UMaterialParameterCollectionInstance* Instance = (World && Collection) ? World->GetParameterCollectionInstance(Collection) : nullptr)
+	{
+		Instance->GetVectorParameterValue(DreamSky::Names::MPC_DiskRefraction, Air);
+	}
+	if (OutSquash)
+	{
+		*OutSquash = FMath::Clamp(Air.G, 0.2f, 1.0f);
+	}
+	return LiftDirection(Sun, Air.R);
+}
+
 void DreamSky::LensFlare::MakeSettings(FSettings& Out, const UDreamSkyStyle& Style, const UDreamSkySubsystem& Sky, const UDreamWorldSubsystem& Clock)
 {
 	Out = FSettings();
@@ -130,7 +165,8 @@ void DreamSky::LensFlare::MakeSettings(FSettings& Out, const UDreamSkyStyle& Sty
 	const FDreamSkyLensGlare& G = Style.LensGlare;
 	const float SunSpikes = Glare * FMath::Max(G.SunStar, 0.0f);
 	const float SunRays = Glare * FMath::Max(G.SunRays, 0.0f);
-	const FVector Sun = Clock.GetCelestial().SunDirection;
+	float Squash = 1.0f;
+	const FVector Sun = SeenSunDirection(Clock, &Squash);
 	if ((Flare <= 0.0f && Leak <= 0.0f && Dirt <= 0.0f && SunSpikes <= 0.0f && SunRays <= 0.0f) || Sun.Z <= -0.05)
 	{
 		return;
@@ -138,7 +174,8 @@ void DreamSky::LensFlare::MakeSettings(FSettings& Out, const UDreamSkyStyle& Sty
 	Out.SunStar = FVector4f(SunSpikes, SunRays, FMath::Clamp(G.SunStarLength, 0.02f, 1.0f), float(DreamSky::LensGlare::SpikeCount(G.Blades)));
 	Out.SunStarShape = FVector4f(FMath::DegreesToRadians(G.Rotation), 0.0f, 0.0f, 0.0f);
 	Out.bEnabled = true;
-	Out.SunDirection = FVector4f(float(Sun.X), float(Sun.Y), float(Sun.Z), FMath::DegreesToRadians(FMath::Max(Style.SunDiskSize * Sky.GetLook().SunDiskScale, 0.05f)));
+	Out.SunSquash = Squash;
+	Out.SunDirection =FVector4f(float(Sun.X), float(Sun.Y), float(Sun.Z), FMath::DegreesToRadians(FMath::Max(Style.SunDiskSize * Sky.GetLook().SunDiskScale, 0.05f)));
 	// (The leak's ghosts are the flare's: none without a preset, as bright as the flare would draw them.)
 	Out.Flare = FVector4f(Flare, FMath::Max(F.Threshold, 0.0f), float(uint8(Preset)), float(uint8(Preset)));
 	Out.Tint = FVector4f(F.Tint.R, F.Tint.G, F.Tint.B, 1.0f);
@@ -224,6 +261,7 @@ void DreamSky::LensFlare::AddPasses(FRDGBuilder& GraphBuilder, const FSceneView&
 		Params->SceneColorSampler = TStaticSamplerState<SF_Bilinear, AM_Clamp, AM_Clamp, AM_Clamp>::GetRHI();
 		const FIntPoint Extent = SceneColor.Texture->Desc.Extent;
 		Params->SceneColorInvExtent = FVector2f(1.0f / Extent.X, 1.0f / Extent.Y);
+		Params->SunSquash = FMath::Clamp(Settings.SunSquash, 0.2f, 1.0f);
 		Params->OutMeasure = GraphBuilder.CreateUAV(Measure);
 		TShaderMapRef<FDreamSkyLensFlareMeasureCS> Shader(ShaderMap);
 		FComputeShaderUtils::AddPass(GraphBuilder, RDG_EVENT_NAME("Measure"), Shader, Params, FIntVector(1, 1, 1));

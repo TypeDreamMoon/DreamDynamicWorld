@@ -12,7 +12,9 @@
 
 #include "/Engine/Private/Common.ush"
 
-float4 SunDirection;   // toward the sun (translated world = world for a direction), w = the disk's angular radius (rad)
+float4 SunDirection;   // toward the sun's disk as the dome draws it (lifted near the horizon; translated world = world for a
+                       // direction), w = the disk's angular radius (rad)
+float SunSquash;       // MeasureCS: how tall the disk shows of its width (squashed near the horizon)
 float4 Flare;          // x intensity (0: no flare in view), y threshold, z preset (1 natural, 2 anamorphic, 3 stylized), w the leak ghosts' preset
 float4 FlareTint;
 float4 Leak;           // x intensity (0: none), y veil, z ghosts, w arc
@@ -65,7 +67,17 @@ void MeasureCS(uint Index : SV_GroupIndex)
 	// 64 points over the disk (a sunflower spiral), each counted where it falls in the view.
 	float R = sqrt((float(Index) + 0.5) / 64.0) * max(Radius, 1.0);
 	float A = float(Index) * 2.39996323;
-	float2 P = Sun + R * float2(cos(A), sin(A));
+	float2 Offset = R * float2(cos(A), sin(A));
+	// (Squashed as the dome draws the disk near the horizon: shorter along the world's up as it falls on screen.)
+	if (bFront && SunSquash < 1.0)
+	{
+		float4 Above = mul(float4(normalize(SunDirection.xyz + float3(0.0, 0.0, 0.01)), 0.0), View.TranslatedWorldToClip);
+		float2 AbovePixel = View.ViewRectMin.xy + (Above.xy / max(Above.w, 1.0e-4) * float2(0.5, -0.5) + 0.5) * View.ViewSizeAndInvSize.xy;
+		float2 Up = AbovePixel - Sun;
+		Up = dot(Up, Up) > 1.0e-6 ? normalize(Up) : float2(0.0, -1.0);
+		Offset -= Up * dot(Offset, Up) * (1.0 - SunSquash);
+	}
+	float2 P = Sun + Offset;
 	float2 Local = P - View.ViewRectMin.xy;
 	bool bInside = bFront && all(Local >= 0.0) && all(Local < View.ViewSizeAndInvSize.xy);
 	float3 C = bInside ? SceneColorTexture.SampleLevel(SceneColorSampler, P * SceneColorInvExtent, 0).rgb : 0.0;

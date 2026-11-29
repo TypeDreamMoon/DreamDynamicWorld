@@ -73,6 +73,7 @@ $Views = @{
     Up      = @('move 200 -300 320', 'aim 10 18')
     Horizon = @('move 200 -300 320', 'aim 0 18')
     Sun     = @('move 200 -300 320', 'aim 60 180')
+    Mirage  = @('move 200 -300 170', 'fov 30', 'aim -0.3 225')
     Sunrise = @('move 200 -300 320', 'aim sun 4', 'wait 3', 'aim sun 4')
     # (The sun 7 degrees past the view's right edge, the hour's low sun.)
     SunOut  = @('move 200 -300 320', 'aim sun -4 -52')
@@ -125,6 +126,8 @@ $Features = @(
         -Reset @('DreamSky.LensLeak -1', 'DreamSky.LensDirt -1', 'DreamSky.LensFlare.Preset -1') -Event '^DreamSky\.LensFlare')
     (Feature LensGlare 'Lens glare (spikes and streak from bright points, night)' 'by style' toggle 21.5 WP_Clear NightHut `
         -Off @('DreamSky.LensGlare 0') -On @('DreamSky.LensGlare 1') -Reset @('DreamSky.LensGlare -1') -Event '^DreamSky\.LensGlare')
+    (Feature LightPillars 'Light pillars (bright points, freezing fog at night)' 'yes, in the ice' toggle 21.5 WP_FreezingFog NightHut `
+        -Off @('DreamSky.LightPillars 0') -On @('DreamSky.LightPillars 1') -Reset @('DreamSky.LightPillars -1') -Event '^DreamSky\.LensGlare')
     (Feature ScreenDroplets 'Rain drops on the lens' 'by style, in rain' toggle 12 WP_Rain Wide -Off @('DreamSky.ScreenDroplets 0') -On @('DreamSky.ScreenDroplets 1') `
         -Reset @('DreamSky.ScreenDroplets -1') -Event '^DreamSky\.Screen')
     (Feature Frost 'Frost on the lens' 'by style, in the cold' toggle 12 WP_Snow Wide -Off @('DreamSky.ScreenFrost 0') -On @('DreamSky.ScreenFrost 1') `
@@ -137,6 +140,8 @@ $Features = @(
         -Reset @('DreamSky.Rainbow -1') -Event '^DreamSky\.Screen')
     (Feature GloryFog 'Glory on fog (from 30 m up)' 'by style, in fog' toggle 9 WP_Fog GloryFog -Off @('DreamSky.Glory 0') -On @('DreamSky.Glory 1') `
         -Reset @('DreamSky.Glory -1') -Event '^DreamSky\.Screen')
+    (Feature Mirage 'Road mirage (forced, in the heat haze''s pass)' 'by style, on a hot day' toggle 13 WP_Clear Mirage -Off @('DreamSky.Mirage 0') -On @('DreamSky.Mirage 1') `
+        -Reset @('DreamSky.Mirage -1', 'fov 0') -Event '^DreamSky\.Screen')
     (Feature SunPillar 'Sun pillar (the dome''s draws)' 'by style, a low sun in ice' toggle 6.6 WP_Clear Sunrise `
         -Setup @('DreamSky.Modifier.Add /DreamDynamicWorld/Showcase/DSM_ShowcaseHalo.DSM_ShowcaseHalo 0') -Off @('DreamSky.SunPillar 0') `
         -On @('DreamSky.SunPillar 1') -Reset @('DreamSky.SunPillar -1', 'DreamSky.Modifier.Clear 0') -Event 'SM_SkySphere')

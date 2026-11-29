@@ -31,7 +31,8 @@ it or take it away, and it fades as the sun leaves the view (or, with the lens l
 sits at its own share of the way along that line and fades toward the rim of the picture, where the aperture cuts it;
 the glass parts its colours a little, red a touch further out and larger than blue, and the halo's the same way
 (`Dispersion`, 0.5; 0 none). `Ghosts` and `Halo` scale the preset's own, `HaloRadius` the halo's size. Nothing builds
-up over frames. A sky modifier's *Lens
+up over frames. Near the horizon the flare, the glare and the leak stand on the disk where the dome draws it, lifted
+and squashed by the air's refraction (`HorizonRefraction`), and the flare measures the sun over it as drawn. A sky modifier's *Lens
 Flare* scales it; `DreamSky.LensFlare` multiplies it (0 = none) and `DreamSky.LensFlare.Preset` forces a preset. It
 costs some 0.03 ms at 1080p, whatever draws the clouds.
 
@@ -84,6 +85,20 @@ the flare measures it (or, past the view's edge, as the lens leak takes it): cri
 (`SunRays`, 0.5); its disk is left out of the glare. `DreamSky.LensGlare <intensity>` draws it whatever the style
 says (-1 = the style's). The lens tour shoots it by night and with the sun in view.
 
+## Light pillars
+
+On a freezing night with ice in the air near the ground -- a freezing fog, snow falling in the cold, or the diamond
+dust of a clear night far below freezing, as the sun pillar's ice is told (`SunPillar`'s `ColdFrom`/`ColdFull` and
+`DiamondDustFrom`/`DiamondDustFull`; its high cloud is too far up for a street lamp's) -- every bright light stands in a
+column of its own light straight up, and a shorter one down: the flat crystals drifting level in the air reflect it.
+Street lamps, lit windows and headlights take them, nothing placed by hand: they are drawn from the picture's bright
+points as the lens glare gathers them (over its `Threshold`) in the same pass, whether or not the lens glare itself is
+on, `Length` (0.3 of the view's height) up and `DownShare` (0.35) of that down, in the light's own colour times `Tint`.
+It is the air's own light, so the style's `LightPillars` is on by default; it shows only in the ice, as strongly as
+there is of it (`Intensity` in the thickest). The sun's and the moon's own pillar is the sky's (*Sun pillar*), and
+their disks are left out of these. `DreamSky.LightPillars <intensity>` draws them whatever the style says (-1 = the
+style's); `DreamSky.LightPillars.Ice <0..1>` holds the ice whatever the weather says.
+
 ## Rain on the lens
 
 With the style's `ScreenDroplets.bEnabled` (off by default: a lens effect is the project's
@@ -119,6 +134,15 @@ so it stands where it is as the view turns. How strong, `UDreamSkySubsystem::Get
 temperature from `StartsAbove` (24 C) to full at `FullAbove` (36 C), the sun's height, a clear sky and dry air; the
 wind stirs it away. `Intensity` sets how far it shifts the picture (1 = some 2.5 pixels at 1080p), `Speed` how fast
 it shimmers; `DreamSky.HeatHaze <intensity>` draws it whatever the style says (-1 = the style's).
+
+The same pass draws the road mirage: over hot ground seen at a grazing angle, far off, the air bends the
+sky's light back up, so the ground there shows what stands over the horizon -- upside down, its lower edge ragged and
+the whole of it wavering, like a sheet of water on the road. It is the picture mirrored about the horizon (what the
+mirror would show off the screen is left out), within the style's `HeatHaze.MirageDegrees` (0.6) under the horizon,
+from `MirageNearDistance` (80 m) to fully at `MirageFullDistance` (300 m), as much as `Mirage` (0.8) says. It follows
+the same heat, sun, clear and dry air as the shimmer but not the wind, which stirs the air without cooling the ground
+(`UDreamSkySubsystem::GetMirage`); it wavers as fast as the shimmer (`Speed`). `DreamSky.Mirage <strength>` draws it
+whatever the style and the weather say (-1 = the style's, as hot as it is).
 
 ## Rainbow
 
@@ -187,6 +211,11 @@ and an eclipse on the sun's disk goes with it; only the disks as seen -- their l
 stay where the sun and the moon are. `DreamSky.HorizonRefraction <times>` draws it that many times the air's own
 whatever the style says (0 = round, where they are; -1 = the style's). It costs the dome a few operations, nothing it
 reads.
+
+The refraction is taken at the disk's middle: a stylized sun drawn larger than the real one (some 2.4 degrees in
+radius on the horizon by default) whose middle stands more than two degrees under the horizon while its top still
+shows takes the refraction two degrees down (some 0.74 degrees, held there: the formula runs away below), and no
+squash -- near enough for the look; a disk of the real size never meets it.
 
 ## Halos and the corona
 

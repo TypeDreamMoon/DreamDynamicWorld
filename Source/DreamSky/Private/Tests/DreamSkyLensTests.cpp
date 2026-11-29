@@ -3,6 +3,7 @@
 #include "DreamSky.h"
 #include "DreamSkyLensFlare.h"
 #include "DreamSkyLensGlare.h"
+#include "DreamSkyModule.h"
 #include "DreamSkyStyle.h"
 #include "DreamSkySubsystem.h"
 #include "DreamWorldSubsystem.h"
@@ -12,6 +13,8 @@
 #include "Engine/StaticMeshActor.h"
 #include "Engine/World.h"
 #include "HAL/IConsoleManager.h"
+#include "Materials/MaterialParameterCollection.h"
+#include "Materials/MaterialParameterCollectionInstance.h"
 #include "Misc/AutomationTest.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -28,7 +31,7 @@ namespace DreamSky::LensTests
 		UDreamSkySubsystem* SkySubsystem = nullptr;
 		ADreamSky* Sky = nullptr;
 
-		FLensWorld()
+		FLensWorld(const FDateTime& Date = FDateTime(2026, 6, 21, 12, 0, 0))
 		{
 			World = UWorld::CreateWorld(EWorldType::Game, false);
 			if (!World)
@@ -41,7 +44,7 @@ namespace DreamSky::LensTests
 			Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 			Sky = World->SpawnActor<ADreamSky>(Params);
 			FDreamWorldClockConfig Config;
-			Config.StartTime = FDateTime(2026, 6, 21, 12, 0, 0);
+			Config.StartTime = Date;
 			Config.bAnimate = false;
 			Config.Celestial.Mode = EDreamCelestialMode::Realistic;
 			Config.Celestial.Latitude = 35.68;
@@ -328,6 +331,108 @@ bool FDreamSkyLensGlareTest::RunTest(const FString& Parameters)
 	DreamSky::LensFlare::MakeSettings(Flare, *Style, *W.SkySubsystem, *W.Clock);
 	TestTrue(TEXT("the sun's own spikes and rays, in the flare's pass even with its preset None"), Flare.bEnabled && Flare.SunStar.X > 0.0f && Flare.SunStar.Y > 0.0f);
 	TestEqual(TEXT("as many as the aperture draws"), Flare.SunStar.W, float(DreamSky::LensGlare::SpikeCount(G.Blades)));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyLensSeenSunTest, "DreamSky.LensFlare.SeenSun", DreamSky::LensTests::Flags)
+bool FDreamSkyLensSeenSunTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::LensTests;
+
+	// The lift itself: higher by so many degrees, the same way round.
+	const FVector Horizon(0.6, 0.8, 0.0);
+	const FVector Lifted = DreamSky::LensFlare::LiftDirection(Horizon, 0.5f);
+	TestNearlyEqual(TEXT("half a degree up"), float(FMath::RadiansToDegrees(FMath::Asin(Lifted.Z))), 0.5f, 1e-4f);
+	TestNearlyEqual(TEXT("the same way round"), float(FMath::Atan2(Lifted.Y, Lifted.X)), float(FMath::Atan2(0.8, 0.6)), 1e-5f);
+	TestNearlyEqual(TEXT("still a direction"), float(Lifted.Size()), 1.0f, 1e-5f);
+	TestTrue(TEXT("no lift: as it is"), DreamSky::LensFlare::LiftDirection(Horizon, 0.0f).Equals(Horizon, 1e-9));
+
+	// A winter sunset: the flare, the glare and the leak stand on the disk where the dome draws it.
+	FLensWorld W(FDateTime(2026, 1, 20, 16, 45, 0));
+	if (!TestTrue(TEXT("winter sunset world"), W.IsValid()))
+	{
+		return false;
+	}
+	W.Clock->Tick(0.016f);
+	const FVector Sun = W.Clock->GetCelestial().SunDirection.GetSafeNormal();
+	FLinearColor Air(0.0f, 1.0f, 0.0f, 1.0f);
+	const UMaterialParameterCollection* Collection = W.Clock->GetParameterCollection();
+	const UMaterialParameterCollectionInstance* Instance = Collection ? W.World->GetParameterCollectionInstance(Collection) : nullptr;
+	const bool bHasParameter = Instance && Instance->GetVectorParameterValue(DreamSky::Names::MPC_DiskRefraction, Air);
+	float Squash = 0.0f;
+	const FVector Seen = DreamSky::LensFlare::SeenSunDirection(*W.Clock, &Squash);
+	if (!bHasParameter)
+	{
+		AddInfo(TEXT("the shared parameters carry no DDW_DiskRefraction yet (made before it): the sun is not lifted"));
+		TestTrue(TEXT("then as it is"), Seen.Equals(Sun, 1e-6) && Squash == 1.0f);
+		return true;
+	}
+	const FVector2f Expected = W.Sky->GetEffectiveStyle()->HorizonRefraction.Evaluate(W.Clock->GetCelestial().SunElevation);
+	const float Up = float(FMath::RadiansToDegrees(FMath::Asin(Seen.Z) - FMath::Asin(Sun.Z)));
+	TestNearlyEqual(FString::Printf(TEXT("lifted as the dome draws it (%.3f degrees)"), Up), Up, Expected.X, 1e-3f);
+	TestNearlyEqual(TEXT("and measured over the disk as squashed"), Squash, FMath::Clamp(Expected.Y, 0.2f, 1.0f), 1e-4f);
+	const FScopedConsole Leak(TEXT("DreamSky.LensLeak"), 1.0f);
+	const FScopedConsole Glare(TEXT("DreamSky.LensGlare"), 1.0f);
+	DreamSky::LensFlare::FSettings Flare;
+	DreamSky::LensFlare::MakeSettings(Flare, *W.Sky->GetEffectiveStyle(), *W.SkySubsystem, *W.Clock);
+	TestTrue(TEXT("the flare's sun is the seen one"), FVector(Flare.SunDirection.X, Flare.SunDirection.Y, Flare.SunDirection.Z).Equals(Seen, 1e-5));
+	DreamSky::LensGlare::FSettings Spikes;
+	DreamSky::LensGlare::MakeSettings(Spikes, *W.Sky->GetEffectiveStyle(), *W.SkySubsystem, *W.Clock);
+	TestTrue(TEXT("and the disk the glare leaves out"), FVector(Spikes.SunMask.X, Spikes.SunMask.Y, Spikes.SunMask.Z).Equals(Seen, 1e-5));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyLightPillarsTest, "DreamSky.LightPillars", DreamSky::LensTests::Flags)
+bool FDreamSkyLightPillarsTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::LensTests;
+	FLensWorld W(FDateTime(2026, 1, 20, 22, 0, 0));
+	if (!TestTrue(TEXT("winter night world"), W.IsValid()))
+	{
+		return false;
+	}
+	const UDreamSkyStyle* Style = W.Sky->GetEffectiveStyle();
+	TestTrue(TEXT("the air's own light: on by default"), Style->LightPillars.bEnabled);
+	TestEqual(TEXT("with no weather, no ice and no pillars"), DreamSky::LensGlare::PillarStrength(*Style, *W.Clock), 0.0f);
+	{
+		DreamSky::LensGlare::FSettings None;
+		DreamSky::LensGlare::MakeSettings(None, *Style, *W.SkySubsystem, *W.Clock);
+		TestFalse(TEXT("so nothing is drawn (the lens glare being off)"), None.bEnabled);
+	}
+	auto Weather = [&W](float Temperature, float Fog, float Snow)
+	{
+		FDreamWorldEnvironment Env;
+		Env.bActive = true;
+		Env.Temperature = Temperature;
+		Env.Fog = Fog;
+		Env.Precipitation = Snow;
+		Env.SnowRatio = 1.0f;
+		W.Clock->SetEnvironment(Env);
+		W.Clock->Tick(0.016f);
+	};
+	Weather(-12.0f, 1.0f, 0.0f);
+	if (!W.Clock->GetEnvironment().bActive || W.Clock->GetEnvironment().Temperature != -12.0f)
+	{
+		AddWarning(TEXT("the world's weather was set over the test's: the pillars are not checked"));
+		return true;
+	}
+	const float FreezingFog = DreamSky::LensGlare::IceNearGround(*Style, *W.Clock);
+	TestTrue(FString::Printf(TEXT("a freezing fog is full of ice (%.3f)"), FreezingFog), FreezingFog > 0.95f);
+	DreamSky::LensGlare::FSettings Cold;
+	DreamSky::LensGlare::MakeSettings(Cold, *Style, *W.SkySubsystem, *W.Clock);
+	TestTrue(TEXT("the lamps stand in pillars, the lens glare off or not"), Cold.bEnabled && Cold.Pillar.X > 0.9f * Style->LightPillars.Intensity);
+	TestEqual(TEXT("and only pillars: no spikes, no streak"), Cold.Star.X + Cold.Streak.X, 0.0f);
+	TestTrue(TEXT("shorter down than up"), Cold.Pillar.Z < 1.0f);
+	TestTrue(TEXT("the sun's disk left out of them (its pillar is the sky's)"), Cold.SunMask.W > 0.0f);
+	Weather(5.0f, 1.0f, 0.0f);
+	TestEqual(TEXT("a fog in the warm holds no ice"), DreamSky::LensGlare::IceNearGround(*Style, *W.Clock), 0.0f);
+	Weather(-4.0f, 0.0f, 0.0f);
+	TestTrue(FString::Printf(TEXT("a little frost on a clear night: not enough (%.3f)"), DreamSky::LensGlare::IceNearGround(*Style, *W.Clock)),
+		DreamSky::LensGlare::IceNearGround(*Style, *W.Clock) < 0.05f);
+	Weather(-28.0f, 0.0f, 0.0f);
+	TestTrue(TEXT("a frozen clear night's diamond dust is"), DreamSky::LensGlare::IceNearGround(*Style, *W.Clock) > 0.95f);
+	Weather(-12.0f, 0.0f, 0.6f);
+	TestTrue(TEXT("and so is falling snow in the cold"), DreamSky::LensGlare::IceNearGround(*Style, *W.Clock) > 0.95f);
 	return true;
 }
 

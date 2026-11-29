@@ -510,6 +510,37 @@ struct DREAMSKY_API FDreamSkyLensGlare
 };
 
 /**
+ * Light pillars: in the cold, with ice in the air near the ground (fog, snow or the diamond dust of a frozen clear
+ * night, as the sun pillar's ice is told), every bright light -- street lamps, lit windows, headlights -- stands in a
+ * column of its own light straight up, and a shorter one down, the flat crystals' reflection of it. Drawn from the
+ * picture's bright points as the lens glare gathers them (over its Threshold), whether or not the lens glare is on; the
+ * sun's and the moon's own pillar is the sky's (FDreamSkySunPillar). The air's own light, so on by default; it shows
+ * only in the ice.
+ */
+USTRUCT(BlueprintType)
+struct DREAMSKY_API FDreamSkyLightPillars
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Light Pillars")
+	bool bEnabled = true;
+
+	/** How bright the pillars are drawn in the thickest ice. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Light Pillars", meta = (ClampMin = "0", UIMax = "4"))
+	float Intensity = 1.0f;
+
+	/** How far they reach up (a share of the view's height) before fading to a third, and how far down of that. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Light Pillars", meta = (ClampMin = "0.02", UIMax = "1"))
+	float Length = 0.3f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Light Pillars", meta = (ClampMin = "0", ClampMax = "1"))
+	float DownShare = 0.35f;
+
+	/** Over the light's own colour. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Light Pillars", meta = (HideAlphaChannel))
+	FLinearColor Tint = FLinearColor::White;
+};
+
+/**
  * Rain drops on the camera's lens, over the finished picture: they gather while the view is out in the rain facing
  * into it (looking up catches more than looking down; a roof overhead or a room keeps them off) and dry off indoors
  * or once the rain stops. A lens effect, so off unless the project turns it on.
@@ -621,6 +652,24 @@ struct DREAMSKY_API FDreamSkyHeatHaze
 	/** How fast it shimmers. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Heat Haze", meta = (ClampMin = "0", UIMax = "4"))
 	float Speed = 1.0f;
+
+	/**
+	 * The road mirage: over hot ground seen at a grazing angle, far off, the air bends the sky's light back up -- the
+	 * ground there shows what stands above the horizon, upside down and shimmering, like a sheet of water. How much of it
+	 * shows at its strongest (0 none).
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Heat Haze|Mirage", meta = (ClampMin = "0", ClampMax = "1"))
+	float Mirage = 0.8f;
+
+	/** How far (degrees) under the horizon the ground shows it: only at a grazing angle. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Heat Haze|Mirage", meta = (ClampMin = "0.05", UIMax = "3"))
+	float MirageDegrees = 0.6f;
+
+	/** How far off (m) the ground shows it, from MirageNearDistance to fully at MirageFullDistance. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Heat Haze|Mirage", meta = (ClampMin = "0", UIMax = "5000"))
+	float MirageNearDistance = 80.0f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Heat Haze|Mirage", meta = (ClampMin = "1", UIMax = "10000"))
+	float MirageFullDistance = 300.0f;
 };
 
 /**
@@ -1468,6 +1517,9 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Glare", meta = (ShowOnlyInnerProperties))
 	FDreamSkyLensGlare LensGlare;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Light Pillars", meta = (ShowOnlyInnerProperties))
+	FDreamSkyLightPillars LightPillars;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Screen Droplets", meta = (ShowOnlyInnerProperties))
 	FDreamSkyScreenDroplets ScreenDroplets;
