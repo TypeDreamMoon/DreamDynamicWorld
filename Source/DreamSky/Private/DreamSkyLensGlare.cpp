@@ -43,7 +43,7 @@ namespace DreamSkyLensGlare
 	END_SHADER_PARAMETER_STRUCT()
 
 	/** How much brighter a streak is drawn than its normalised blur leaves it: about what its length spreads a point over. */
-	constexpr float Gain = 0.12f;
+	constexpr float Gain = 0.012f;
 }
 
 class FDreamSkyLensGlareBrightCS : public FGlobalShader
@@ -158,7 +158,15 @@ float DreamSky::LensGlare::PillarStrength(const UDreamSkyStyle& Style, const UDr
 	const float Forced = CVarDreamSkyLightPillars.GetValueOnAnyThread();
 	const FDreamSkyLightPillars& P = Style.LightPillars;
 	const float Intensity = Forced >= 0.0f ? Forced : (P.bEnabled ? FMath::Max(P.Intensity, 0.0f) : 0.0f);
-	return Intensity > 0.0f ? Intensity * IceNearGround(Style, Clock) : 0.0f;
+	if (Intensity <= 0.0f)
+	{
+		return 0.0f;
+	}
+	// (A lamp's pillar is a sight of the dark: by day the sky outshines it. From the sun's setting, as the sky's twilight
+	// goes, to the night.)
+	const float SunElevation = Clock.GetCelestial().SunElevation;
+	const float Dark = 1.0f - FMath::SmoothStep(FMath::Min(P.DarkBelow, P.DarkFrom - 0.1f), P.DarkFrom, SunElevation);
+	return Intensity * Dark * IceNearGround(Style, Clock);
 }
 
 int32 DreamSky::LensGlare::SpikeCount(int32 Blades)
