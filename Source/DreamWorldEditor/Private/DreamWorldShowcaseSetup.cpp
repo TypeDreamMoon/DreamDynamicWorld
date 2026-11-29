@@ -545,7 +545,7 @@ namespace DreamWorld::ShowcaseSetup
 			Plane = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Plane.Plane"));
 			VehicleGlass = EnsureVehicleGlass();
 			// Dark, worn asphalt for the summer road (the hot air's mirage lies on it).
-			Asphalt = SurfaceSetup::EnsureInstance(TEXT("MI_DreamSurfaceAsphalt"), Demo, FLinearColor(0.055f, 0.055f, 0.06f), 0.55f, 0.0f);
+			Asphalt = SurfaceSetup::EnsureInstance(TEXT("MI_DreamSurfaceAsphalt"), Demo, FLinearColor(0.055f, 0.055f, 0.06f), 0.85f, 0.0f);
 			Road = EnsureRoad();
 			return Cube && Cylinder && Sphere && Cone && Ground && Figure && Terrain && Water && Glass && Stone && Paving && Metal && Wood
 				&& ToonRed && ToonBlue && ToonYellow && Leaves && Pond && FarLand && Plane && VehicleGlass && GlassDispersion && Ice && IceToon
