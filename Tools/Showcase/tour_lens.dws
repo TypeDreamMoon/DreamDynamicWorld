@@ -1,7 +1,7 @@
 ShowFlag.EyeAdaptation 0
 DreamWorld.Pause 1
 DreamSky.LensFlare.Preset 1
-DreamSky.LensLeak 1
+DreamSky.LensLeak 2
 DreamSky.LensDirt 1
 DreamWeather.Set WP_Clear 0
 time 16.5
@@ -42,7 +42,7 @@ aim sun -4 -52
 wait 3
 settle 8
 shot LENS_Clear_Out7_Off
-DreamSky.LensLeak 1
+DreamSky.LensLeak 2
 DreamSky.LensDirt 1
 DreamSky.LensFlare.Debug 1
 aim sun -4 -20
@@ -76,6 +76,37 @@ settle 8
 aim sun -4 -52
 wait 3
 shot LENS_AfterRain_Out7
+DreamSky.LensGlare 1
+DreamWeather.Set WP_Clear 0
+time 16.5
+settle 20
+move 200 -300 320
+aim sun -4 -20
+wait 3
+settle 8
+shot LENS_Glare_SunInView
+DreamSky.LensGlare 0
+wait 3
+shot LENS_Glare_SunInView_Off
+DreamSky.LensGlare 1
+time 21.5
+settle 20
+wait 60
+move 1600 600 170
+aim -4 0
+wait 3
+settle 8
+shot LENS_Glare_NightHut
+DreamSky.LensGlare 0
+wait 3
+shot LENS_Glare_NightHut_Off
+DreamSky.LensGlare 1
+move 0 -300 230
+aim -6 -90
+wait 3
+settle 8
+shot LENS_Glare_NightCar
+DreamSky.LensGlare -1
 DreamSky.LensFlare.Preset -1
 DreamSky.LensLeak -1
 DreamSky.LensDirt -1

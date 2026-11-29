@@ -27,7 +27,11 @@ and a crisp ring, for the toon and painted looks); *None*, the default, draws no
 choice to turn on. It is as bright as the sun shows on screen over
 `LensFlare.Threshold` (1 = white), times `Intensity`, in the sun's own colour times `Tint`: the brightness is measured
 from the frame itself over the sun's disk, so clouds drifting over the sun, a wall in front of it or an eclipse weaken
-it or take it away, and it fades as the sun leaves the view. Nothing builds up over frames. A sky modifier's *Lens
+it or take it away, and it fades as the sun leaves the view (or, with the lens leak on, hands over to it). Each ghost
+sits at its own share of the way along that line and fades toward the rim of the picture, where the aperture cuts it;
+the glass parts its colours a little, red a touch further out and larger than blue, and the halo's the same way
+(`Dispersion`, 0.5; 0 none). `Ghosts` and `Halo` scale the preset's own, `HaloRadius` the halo's size. Nothing builds
+up over frames. A sky modifier's *Lens
 Flare* scales it; `DreamSky.LensFlare` multiplies it (0 = none) and `DreamSky.LensFlare.Preset` forces a preset. It
 costs some 0.03 ms at 1080p, whatever draws the clouds.
 
@@ -45,7 +49,7 @@ no sun in the picture to measure, so it is as bright as the dome draws the sun's
 texture the clouds' shadow on the ground reads; the dome's flat clouds and the high cloud as the dome dims the disk
 for them), and through what stands round the lens -- five traces from the view toward the sun, over `ShadeDistance`
 (500 m), so stepping into a building's shadow or indoors takes it away over `ShadeSeconds` (0.15 s).
-`UDreamSkySubsystem::GetLensSunReach` gives that share. `Intensity` sets how bright, `Veil`, `Ghosts` and `Arc` each
+`UDreamSkySubsystem::GetLensSunReach` gives that share. `Intensity` (2) sets how bright the veil and the arc are, `Veil`, `Ghosts` and `Arc` scale each
 part; the ghosts are the lens flare's own (none with its preset *None*), drawn as bright as the flare draws them.
 `DreamSky.LensLeak <intensity>` draws it whatever the style says (-1 = the style's); `DreamSky.LensFlare.Debug 1`
 shows, top left, the sun as measured on screen (red) against what the leak expects (green). The showcase's lens tour
@@ -62,6 +66,23 @@ is wet (`UDreamSkySubsystem::GetScreenWetness`, up to `WetFull`) the smudges giv
 drops leave. They are drawn procedurally at `Scale`, in `Tint` over the light's colour, unless the style gives a
 `Texture` (and a `WetTexture`), stretched over the view. `DreamSky.LensDirt <intensity>` draws it whatever the style
 says (-1 = the style's).
+
+## Glare from bright points
+
+With the style's `LensGlare.bEnabled` (off by default) every bright point in the picture glares as a lens draws it:
+star spikes, as the aperture's blades diffract it -- as many spikes as `Blades` (6) when they are even, twice as many
+when odd -- turned `Rotation` (15) degrees from upright, `StarLength` (0.08 of the view's height) long; and a long
+horizontal streak in `StreakTint`, as an anamorphic lens draws it (`Streak`, 0.5; `StreakLength`, a quarter of the
+view's width). Street lamps, headlights and lit windows at night take them, and the sun's glints by day. What glares
+is the picture's own brightness over `Threshold` (4, where 1 is white on screen), soft over its `Knee` and held to
+`MaxBrightness`, so nothing is placed by hand and nothing builds up over frames. It is drawn at a quarter of the
+picture's resolution: the bright points are gathered there, and each spike or streak is drawn out from them in a
+few passes whose taps lie further apart each time (1, 4, 16, 64 texels), so a long one costs little more than a short
+one. The sun takes its own instead, drawn round its disk in the lens flare's pass at full resolution and as bright as
+the flare measures it (or, past the view's edge, as the lens leak takes it): crisp spikes (`SunStar`, `SunStarLength`,
+0.35 of the view's height) and fine rays of uneven brightness all round, from a ring of random values about it
+(`SunRays`, 0.5); its disk is left out of the glare. `DreamSky.LensGlare <intensity>` draws it whatever the style
+says (-1 = the style's). The lens tour shoots it by night and with the sun in view.
 
 ## Rain on the lens
 

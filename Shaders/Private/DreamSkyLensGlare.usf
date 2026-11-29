@@ -1,0 +1,114 @@
+// Copyright DreamMoon. All Rights Reserved.
+
+// DreamSkyLensGlare.usf -- glare from the bright points in the picture (FDreamSkyLensGlare), over the scene after the
+// depth of field, at a quarter of its resolution:
+//   BrightCS     the scene's bright points over the threshold (soft over its knee, held to the brightest they count as),
+//                the sun's disk left out when it takes its own spikes; each texel the mean of a 4 x 4 block.
+//   StreakCS     one step of a long streak along a line: seven taps each side of a texel, Step texels apart, weighed down
+//                the way the light falls off along it. Steps of 1, 4, 16 and 64 texels in turn draw it out to hundreds of
+//                texels in a few cheap passes (each pass's taps land between the last pass's).
+//   AccumulateCS a finished streak, tinted, added to the glare so far (GlareTexture) into a new one.
+//   CompositePS  the glare over the scene.
+
+#include "/Engine/Private/Common.ush"
+
+float4 Threshold;      // x threshold, y knee, z the brightest a point counts as (pre-exposed)
+float4 SunMask;        // toward the sun, w its drawn radius (rad; 0: not left out)
+Texture2D SceneColorTexture;
+SamplerState LinearSampler;
+float2 SceneColorInvExtent;
+int2 GlareSize;
+RWTexture2D<float4> OutGlare;
+
+Texture2D InputTexture;
+float2 Direction;      // the line, in texels
+float Step;            // texels between taps
+float Falloff;         // per texel along it
+
+float4 Tint;           // AccumulateCS: rgb, w the streak's weight
+
+
+Texture2D GlareTexture;
+
+static const float3 DSkyG_Luma = float3(0.2126, 0.7152, 0.0722);
+
+[numthreads(8, 8, 1)]
+void BrightCS(uint2 Id : SV_DispatchThreadID)
+{
+	if (any(int2(Id) >= GlareSize))
+	{
+		return;
+	}
+	// The block of 4 x 4 pixels this texel stands for, in four bilinear taps.
+	float2 Centre = View.ViewRectMin.xy + (float2(Id) + 0.5) * 4.0;
+	float3 C = 0.0;
+	C += SceneColorTexture.SampleLevel(LinearSampler, (Centre + float2(-1.0, -1.0)) * SceneColorInvExtent, 0).rgb;
+	C += SceneColorTexture.SampleLevel(LinearSampler, (Centre + float2(1.0, -1.0)) * SceneColorInvExtent, 0).rgb;
+	C += SceneColorTexture.SampleLevel(LinearSampler, (Centre + float2(-1.0, 1.0)) * SceneColorInvExtent, 0).rgb;
+	C += SceneColorTexture.SampleLevel(LinearSampler, (Centre + float2(1.0, 1.0)) * SceneColorInvExtent, 0).rgb;
+	C = max(C * 0.25, 0.0);
+	float Luma = dot(C, DSkyG_Luma);
+	// (Held to the brightest a point counts as, then soft over the knee: as much as stands over the threshold.)
+	C *= min(1.0, Threshold.z / max(Luma, 1.0e-4));
+	Luma = min(Luma, Threshold.z);
+	float Knee = max(Threshold.y, 1.0e-4);
+	float Soft = clamp(Luma - Threshold.x + Knee, 0.0, 2.0 * Knee);
+	Soft = Soft * Soft / (4.0 * Knee);
+	float Over = max(Soft, Luma - Threshold.x) / max(Luma, 1.0e-4);
+	C *= Over;
+	// The sun's disk, which draws its own spikes.
+	if (SunMask.w > 0.0)
+	{
+		float4 Clip = mul(float4(SunMask.xyz, 0.0), View.TranslatedWorldToClip);
+		if (Clip.w > 1.0e-4)
+		{
+			float2 Sun = View.ViewRectMin.xy + (Clip.xy / Clip.w * float2(0.5, -0.5) + 0.5) * View.ViewSizeAndInvSize.xy;
+			float Radius = tan(SunMask.w) * View.ViewToClip[1][1] * 0.5 * View.ViewSizeAndInvSize.y;
+			C *= smoothstep(Radius * 2.0, Radius * 4.0 + 8.0, length(Centre - Sun));
+		}
+	}
+	OutGlare[Id] = float4(C, 0.0);
+}
+
+[numthreads(8, 8, 1)]
+void StreakCS(uint2 Id : SV_DispatchThreadID)
+{
+	if (any(int2(Id) >= GlareSize))
+	{
+		return;
+	}
+	float2 InvSize = 1.0 / float2(GlareSize);
+	float2 P = float2(Id) + 0.5;
+	float3 Sum = 0.0;
+	float Weights = 0.0;
+	for (int S = -3; S <= 3; ++S)
+	{
+		float W = exp(-Falloff * Step * abs(float(S)));
+		Sum += InputTexture.SampleLevel(LinearSampler, (P + Direction * Step * float(S)) * InvSize, 0).rgb * W;
+		Weights += W;
+	}
+	OutGlare[Id] = float4(Sum / Weights, 0.0);
+}
+
+[numthreads(8, 8, 1)]
+void AccumulateCS(uint2 Id : SV_DispatchThreadID)
+{
+	if (any(int2(Id) >= GlareSize))
+	{
+		return;
+	}
+	OutGlare[Id] = float4(GlareTexture.Load(int3(Id, 0)).rgb + InputTexture.Load(int3(Id, 0)).rgb * Tint.rgb * Tint.w, 0.0);
+}
+
+void CompositePS(float4 SvPosition : SV_POSITION, out float4 Out : SV_Target0)
+{
+	float2 UV = (SvPosition.xy - View.ViewRectMin.xy) * View.ViewSizeAndInvSize.zw;
+	// (The quarter texture covers the view's rect from its corner, a texel to every 4 x 4 pixels.)
+	float2 GlareUV = UV * View.ViewSizeAndInvSize.xy * 0.25 / float2(GlareSize);
+	float3 Glare = GlareTexture.SampleLevel(LinearSampler, GlareUV, 0).rgb;
+	if (all(Glare <= 0.0))
+	{
+		discard;
+	}
+	Out = float4(Glare, 0.0);
+}

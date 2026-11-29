@@ -7,6 +7,7 @@
 #include "SceneViewExtension.h"
 #include "ScreenPass.h"
 #include "DreamSkyLensFlare.h"
+#include "DreamSkyLensGlare.h"
 #include "DreamSkyScreen.h"
 
 class FTextureResource;
@@ -79,6 +80,8 @@ private:
 		FVector4f Shafts[2];
 		/** The sun's lens flare (drawn whether or not the clouds are). */
 		DreamSky::LensFlare::FSettings Flare;
+		/** The glare from the bright points in the picture (drawn whether or not the clouds are). */
+		DreamSky::LensGlare::FSettings Glare;
 		/** What the weather leaves on the lens (drawn whether or not the clouds are). */
 		DreamSky::Screen::FSettings Screen;
 		/** The sun maps: in how many slices a cascade is redrawn over the frames (DreamSky.CloudRender.SunMapSlices; 1:
@@ -138,6 +141,8 @@ private:
 	static void FillAtmosphere(DreamSkyCloudRender::FCommonParameters& Common, const FFrameSettings& Settings);
 	FScreenPassTexture DrawScreen(FRDGBuilder& GraphBuilder, const FSceneView& InView, const FPostProcessMaterialInputs& Inputs);
 	FScreenPassTexture DrawLensFlare(FRDGBuilder& GraphBuilder, const FSceneView& InView, const FPostProcessMaterialInputs& Inputs);
+	/** The glare from the bright points in the picture, over the scene after the depth of field (before the flare). */
+	FScreenPassTexture DrawLensGlare(FRDGBuilder& GraphBuilder, const FSceneView& InView, const FPostProcessMaterialInputs& Inputs);
 	FScreenPassTexture DrawLightShafts(FRDGBuilder& GraphBuilder, const FSceneView& InView, const FPostProcessMaterialInputs& Inputs);
 	void UpdateSunMaps(FRDGBuilder& GraphBuilder, const FSceneView& InView, FGlobalShaderMap* ShaderMap, FRDGTextureRef WeatherMap,
 		FRDGTextureRef CloudNoise, TFunctionRef<void(DreamSkyCloudRender::FCommonParameters&)> FillCommon);

@@ -2,6 +2,7 @@
 
 #include "DreamSky.h"
 #include "DreamSkyLensFlare.h"
+#include "DreamSkyLensGlare.h"
 #include "DreamSkyStyle.h"
 #include "DreamSkySubsystem.h"
 #include "DreamWorldSubsystem.h"
@@ -106,6 +107,8 @@ bool FDreamSkyLensLeakDefaultsTest::RunTest(const FString& Parameters)
 	const UDreamSkyStyle* Style = W.Sky->GetEffectiveStyle();
 	TestTrue(TEXT("the leak is a lens effect: off unless the project turns it on"), !Style->LensLeak.bEnabled);
 	TestTrue(TEXT("and so is the dirt"), !Style->LensDirt.bEnabled);
+	TestEqual(TEXT("turned on, the leak is drawn at twice the flare's scale"), Style->LensLeak.Intensity, 2.0f);
+	TestEqual(TEXT("the dirt at its own"), Style->LensDirt.Intensity, 1.0f);
 	TestEqual(TEXT("nothing traced while neither is drawn"), W.SkySubsystem->GetLensSunReach(), 1.0f);
 	DreamSky::LensFlare::FSettings Settings;
 	DreamSky::LensFlare::MakeSettings(Settings, *Style, *W.SkySubsystem, *W.Clock);
@@ -209,6 +212,8 @@ bool FDreamSkyLensLeakShadeTest::RunTest(const FString& Parameters)
 	DreamSky::LensFlare::FSettings Open;
 	DreamSky::LensFlare::MakeSettings(Open, *Style, *W.SkySubsystem, *W.Clock);
 	TestTrue(TEXT("the leak is drawn"), Open.bEnabled && Open.Leak.X > 0.0f);
+	const FDreamSkyLensFlare& Flare = Style->LensFlare;
+	TestTrue(TEXT("the flare's ghosts, halo and dispersion come from the style"), Open.Look.Equals(FVector4f(Flare.Ghosts, Flare.Halo, Flare.HaloRadius, Flare.Dispersion), 1e-5f));
 	const float OpenSun = Open.LeakSun.X + Open.LeakSun.Y + Open.LeakSun.Z;
 	TestTrue(FString::Printf(TEXT("as bright as the dome draws the sun (%.3f)"), OpenSun), OpenSun > 0.0f);
 
@@ -282,6 +287,47 @@ bool FDreamSkyLensDirtTest::RunTest(const FString& Parameters)
 	DreamSky::LensFlare::MakeSettings(Wet, *Style, *W.SkySubsystem, *W.Clock);
 	TestTrue(FString::Printf(TEXT("in the rain, on a wet lens, water marks take over (%.3f at wetness %.3f)"), Wet.Dirt.W, W.SkySubsystem->GetScreenWetness()),
 		Wet.Dirt.W > 0.9f);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyLensGlareTest, "DreamSky.LensGlare", DreamSky::LensTests::Flags)
+bool FDreamSkyLensGlareTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::LensTests;
+	TestEqual(TEXT("six blades, six spikes"), DreamSky::LensGlare::SpikeCount(6), 6);
+	TestEqual(TEXT("eight blades, eight spikes"), DreamSky::LensGlare::SpikeCount(8), 8);
+	TestEqual(TEXT("five blades, ten spikes (an odd aperture's opposite blades' spikes do not fall on each other)"), DreamSky::LensGlare::SpikeCount(5), 10);
+	TestEqual(TEXT("seven blades, fourteen"), DreamSky::LensGlare::SpikeCount(7), 14);
+	TestEqual(TEXT("held to 4..8 blades"), DreamSky::LensGlare::SpikeCount(2), 4);
+
+	FLensWorld W;
+	if (!TestTrue(TEXT("noon world"), W.IsValid()))
+	{
+		return false;
+	}
+	const UDreamSkyStyle* Style = W.Sky->GetEffectiveStyle();
+	const FDreamSkyLensGlare& G = Style->LensGlare;
+	TestTrue(TEXT("glare is a lens effect: off unless the project turns it on"), !G.bEnabled);
+	{
+		DreamSky::LensGlare::FSettings Off;
+		DreamSky::LensGlare::MakeSettings(Off, *Style, *W.SkySubsystem, *W.Clock);
+		TestFalse(TEXT("nothing drawn by default"), Off.bEnabled);
+		DreamSky::LensFlare::FSettings Flare;
+		DreamSky::LensFlare::MakeSettings(Flare, *Style, *W.SkySubsystem, *W.Clock);
+		TestEqual(TEXT("nor the sun's spikes"), Flare.SunStar.X + Flare.SunStar.Y, 0.0f);
+	}
+	const FScopedConsole Glare(TEXT("DreamSky.LensGlare"), 1.0f);
+	DreamSky::LensGlare::FSettings On;
+	DreamSky::LensGlare::MakeSettings(On, *Style, *W.SkySubsystem, *W.Clock);
+	TestTrue(TEXT("turned on, the spikes and the streak are drawn"), On.bEnabled && On.Star.X > 0.0f && On.Streak.X > 0.0f);
+	TestEqual(TEXT("a line through each point for each pair of spikes"), On.Star.W, float(DreamSky::LensGlare::SpikeCount(G.Blades) / 2));
+	TestNearlyEqual(TEXT("over the style's threshold"), On.Threshold.X, G.Threshold, 1e-5f);
+	TestTrue(TEXT("the knee no wider than the threshold"), On.Threshold.Y <= FMath::Max(G.Threshold, 1e-3f) + 1e-5f);
+	TestTrue(TEXT("the sun's disk left out of them, as it draws its own"), On.SunMask.W > 0.0f);
+	DreamSky::LensFlare::FSettings Flare;
+	DreamSky::LensFlare::MakeSettings(Flare, *Style, *W.SkySubsystem, *W.Clock);
+	TestTrue(TEXT("the sun's own spikes and rays, in the flare's pass even with its preset None"), Flare.bEnabled && Flare.SunStar.X > 0.0f && Flare.SunStar.Y > 0.0f);
+	TestEqual(TEXT("as many as the aperture draws"), Flare.SunStar.W, float(DreamSky::LensGlare::SpikeCount(G.Blades)));
 	return true;
 }
 

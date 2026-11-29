@@ -339,6 +339,20 @@ struct DREAMSKY_API FDreamSkyLensFlare
 	/** Over the sun's own colour. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Flare", meta = (HideAlphaChannel))
 	FLinearColor Tint = FLinearColor::White;
+
+	/** How bright the ghosts are drawn, against the preset's own. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Flare", meta = (ClampMin = "0", UIMax = "4"))
+	float Ghosts = 1.0f;
+
+	/** How bright the halo round the sun is drawn (the natural and stylized presets), and how large, against the preset's. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Flare", meta = (ClampMin = "0", UIMax = "4"))
+	float Halo = 1.0f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Flare", meta = (ClampMin = "0.25", UIMax = "3"))
+	float HaloRadius = 1.0f;
+
+	/** How far the glass parts the colours of the ghosts and the halo (red a touch further out, blue in): 0 none. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Flare", meta = (ClampMin = "0", UIMax = "2"))
+	float Dispersion = 0.5f;
 };
 
 /**
@@ -360,7 +374,7 @@ struct DREAMSKY_API FDreamSkyLensLeak
 
 	/** How bright all of it is drawn, for the sun's brightness over the lens flare's Threshold (as the flare is). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Leak", meta = (ClampMin = "0", UIMax = "8"))
-	float Intensity = 1.0f;
+	float Intensity = 2.0f;
 
 	/** The pale wash over the side toward the sun. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Leak", meta = (ClampMin = "0", UIMax = "4"))
@@ -436,6 +450,63 @@ struct DREAMSKY_API FDreamSkyLensDirt
 	/** The water marks the same way, instead of the procedural. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Dirt")
 	TObjectPtr<UTexture2D> WetTexture;
+};
+
+/**
+ * Glare from every bright point in the picture: star spikes as the aperture's blades diffract it (as many spikes as
+ * blades when they are even, twice as many when odd), and a long horizontal streak, as an anamorphic lens draws it --
+ * street lamps, headlights, a lit window at night, the sun's glints by day. Drawn from the picture at a quarter of its
+ * resolution over a threshold; the sun itself takes crisp spikes and fine rays round its disk instead. A lens effect,
+ * so off unless the project turns it on.
+ */
+USTRUCT(BlueprintType)
+struct DREAMSKY_API FDreamSkyLensGlare
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Glare")
+	bool bEnabled = false;
+
+	/** How bright a point has to show on screen to glare (1 = white), and how softly it comes in over that (a share of it). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Glare", meta = (ClampMin = "0", UIMax = "50"))
+	float Threshold = 4.0f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Glare", meta = (ClampMin = "0", ClampMax = "1"))
+	float Knee = 0.5f;
+
+	/** The brightest a point counts as (keeps the sun's glints and the like from flooding the spikes). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Glare", meta = (ClampMin = "1", UIMax = "1000"))
+	float MaxBrightness = 200.0f;
+
+	/** How many blades the aperture has (4..8): even, as many spikes; odd, twice as many. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Glare", meta = (ClampMin = "4", ClampMax = "8"))
+	int32 Blades = 6;
+
+	/** How far (degrees) the spikes are turned from upright. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Glare", meta = (UIMin = "0", UIMax = "90"))
+	float Rotation = 15.0f;
+
+	/** How bright the spikes are drawn, and how long (a share of the view's height). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Glare", meta = (ClampMin = "0", UIMax = "4"))
+	float Star = 1.0f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Glare", meta = (ClampMin = "0.01", UIMax = "0.5"))
+	float StarLength = 0.08f;
+
+	/** How bright the horizontal streak is drawn (0: none), how long (a share of the view's width), and its colour. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Glare", meta = (ClampMin = "0", UIMax = "4"))
+	float Streak = 0.5f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Glare", meta = (ClampMin = "0.01", UIMax = "1"))
+	float StreakLength = 0.25f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Glare", meta = (HideAlphaChannel))
+	FLinearColor StreakTint = FLinearColor(0.7f, 0.82f, 1.0f);
+
+	/** The sun's own spikes and the fine rays round its disk (as bright as the lens flare measures it, over its
+	 *  Threshold): how bright each is drawn, and how long (a share of the view's height). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Glare", meta = (ClampMin = "0", UIMax = "4"))
+	float SunStar = 1.0f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Glare", meta = (ClampMin = "0", UIMax = "4"))
+	float SunRays = 0.5f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Glare", meta = (ClampMin = "0.02", UIMax = "1"))
+	float SunStarLength = 0.35f;
 };
 
 /**
@@ -1315,6 +1386,9 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Dirt", meta = (ShowOnlyInnerProperties))
 	FDreamSkyLensDirt LensDirt;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lens Glare", meta = (ShowOnlyInnerProperties))
+	FDreamSkyLensGlare LensGlare;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Screen Droplets", meta = (ShowOnlyInnerProperties))
 	FDreamSkyScreenDroplets ScreenDroplets;
