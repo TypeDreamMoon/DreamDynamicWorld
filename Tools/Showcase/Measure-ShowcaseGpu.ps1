@@ -22,7 +22,7 @@
       Measure-ShowcaseGpu.ps1 -Only LensFlare,Rain -Samples 1
 
     Features (-Only takes the keys): SurfaceMaps, SurfaceMaterial, Trails, Ripples, Glass, Rain, Snow, Dust, Debris,
-    Clouds, LightShafts, Aurora, StarMap, LensFlare, ScreenDroplets, Frost, HeatHaze, Rainbow, Eclipse, BasePass (the
+    Clouds, LightShafts, Aurora, StarMap, LensFlare, LensLeak, ScreenDroplets, Frost, HeatHaze, Rainbow, Eclipse, BasePass (the
     control), and the fogs by their own events, <View><Part><Q> for the views MorningMist, ValleyFog, WindFog, the parts
     Ground (M_DreamGroundFog's draws), Wind (M_DreamWindFog's pass), Volumetric (the height fog's) and the quality levels
     1 medium, 2 high, 3 epic (MorningMistGround2, WindFogWind3, ...).
@@ -73,6 +73,8 @@ $Views = @{
     Up      = @('move 200 -300 320', 'aim 10 18')
     Horizon = @('move 200 -300 320', 'aim 0 18')
     Sun     = @('move 200 -300 320', 'aim 60 180')
+    # (The sun 7 degrees past the view's right edge, the hour's low sun.)
+    SunOut  = @('move 200 -300 320', 'aim sun -4 -52')
     NightUp = @('move 200 -300 320', 'aim 45 18')
     Rainbow = @('move 200 -300 320', 'aim 15 60')
     Glass   = @('move 400 820 150', 'aim -2 0')
@@ -110,6 +112,9 @@ $Features = @(
         -Reset @('DreamSky.StarField -1'))
     (Feature LensFlare 'Lens flare (natural preset)' 'by style' toggle 12 WP_Clear Sun -Off @('DreamSky.LensFlare.Preset 0') -On @('DreamSky.LensFlare.Preset 1') `
         -Reset @('DreamSky.LensFlare.Preset -1') -Event '^DreamSky\.LensFlare')
+    (Feature LensLeak 'Lens leak and lit dirt (sun out of view)' 'by style' toggle 16.5 WP_Clear SunOut -Setup @('DreamSky.LensFlare.Preset 1') `
+        -Off @('DreamSky.LensLeak 0', 'DreamSky.LensDirt 0') -On @('DreamSky.LensLeak 1', 'DreamSky.LensDirt 1') `
+        -Reset @('DreamSky.LensLeak -1', 'DreamSky.LensDirt -1', 'DreamSky.LensFlare.Preset -1') -Event '^DreamSky\.LensFlare')
     (Feature ScreenDroplets 'Rain drops on the lens' 'by style, in rain' toggle 12 WP_Rain Wide -Off @('DreamSky.ScreenDroplets 0') -On @('DreamSky.ScreenDroplets 1') `
         -Reset @('DreamSky.ScreenDroplets -1') -Event '^DreamSky\.Screen')
     (Feature Frost 'Frost on the lens' 'by style, in the cold' toggle 12 WP_Snow Wide -Off @('DreamSky.ScreenFrost 0') -On @('DreamSky.ScreenFrost 1') `
