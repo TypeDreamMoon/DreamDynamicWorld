@@ -30,4 +30,4 @@
 - 一个主题只在它自己的页面里改，用普通 Markdown 和仓库内相对链接。每页开头的 frontmatter 写 `title` 和 `description`，站点从这里取标题和简介。
 - 文档站的 `docs-sync/config.json` 把这些文件映射到固定的页面 ID：挪动文件要在那里改映射，公开网址不变。本页是仓库导航，站点不发布，手工翻译。
 - `zh-CN/` 与英文路径一一对应。旁边的 `zh-CN/.align/` 记着每段中文是从哪段英文翻来的，英文改了只重翻改过的段落。翻译不对就直接改中文页，下次运行会保留。
-- 翻译用 [dreamdocs](https://github.com/TypeDreamMoon/dreamdocs) 生成和检查：`dreamdocs status` 列出过期和缺失的段落，`dreamdocs translate --plugin .` 翻译它们，CI 跑的是 `dreamdocs check --plugin .`。本插件的设置在 `dreamdocs.json`，术语表和给译者的说明在 `zh-CN/.dreamdocs/`。`dev` 上的文档改动后，CI 会翻译过期的段落并开一个 PR。`sky/cloud-volumes.md` 原本用中文写成，现在以英文为原文。
+- 翻译用 [dreamdocs](https://github.com/TypeDreamMoon/dreamdocs) 生成和检查：`dreamdocs status` 列出过期和缺失的段落，`dreamdocs translate --plugin .` 翻译它们，CI 跑的是 `dreamdocs check --plugin .`。本插件的设置在 `dreamdocs.json`，术语表和给译者的说明在 `zh-CN/.dreamdocs/`。`main` 上的文档改动后，CI 会翻译过期的段落并开一个 PR。`sky/cloud-volumes.md` 原本用中文写成，现在以英文为原文。
