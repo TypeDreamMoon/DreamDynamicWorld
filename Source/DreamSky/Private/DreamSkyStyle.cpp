@@ -692,6 +692,30 @@ float DreamSky::CumulusGrowth(float Hours)
 	return Keys[0].Y;
 }
 
+float DreamSky::CumulusGrowthAt(float Hours, float SunElevation, float EveningFrom, float EveningGrowth)
+{
+	const float ByHour = CumulusGrowth(Hours);
+	const float H = FMath::Fmod(FMath::Fmod(Hours, 24.0f) + 24.0f, 24.0f);
+	// (The afternoon only: the morning's are still growing. Down to the night's evening level, never under what the
+	// hour already gives: past it, as at midnight, nothing changes.)
+	const float Evening = (H > 12.0f ? 1.0f : 0.0f) * (1.0f - FMath::SmoothStep(0.0f, FMath::Max(EveningFrom, 1.0f), SunElevation));
+	return FMath::Lerp(ByHour, FMath::Min(ByHour, EveningGrowth), Evening);
+}
+
+float DreamSky::StormCellClock(double WorldSeconds, float LifeMinutes, float Stage)
+{
+	if (Stage >= 0.0f)
+	{
+		return 10.0f + FMath::Min(Stage, 1.0f);
+	}
+	if (LifeMinutes <= 0.0f)
+	{
+		return -1.0f;
+	}
+	// (Whole lives past 1024 dropped: the fraction keeps some 1e-4 of a life, a fraction of a game second.)
+	return float(FMath::Fmod(WorldSeconds / (60.0 * double(LifeMinutes)), 1024.0));
+}
+
 float DreamSky::CloudFormation(double WorldSeconds, float Speed)
 {
 	// (In double until it is wrapped: the clock runs for days of game seconds.)

@@ -107,6 +107,23 @@ bool FDreamSkyStyleContinuityTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyCumulusEveningTest, "DreamSky.Style.CumulusFallApartAsTheSunSinks", DreamSky::Tests::Flags)
+bool FDreamSkyCumulusEveningTest::RunTest(const FString& Parameters)
+{
+	using DreamSky::CumulusGrowth;
+	using DreamSky::CumulusGrowthAt;
+	// A summer afternoon, the sun high: as the hour has it.
+	TestNearlyEqual(TEXT("a high afternoon sun changes nothing"), CumulusGrowthAt(17.5f, 30.0f), CumulusGrowth(17.5f), 1e-5f);
+	TestNearlyEqual(TEXT("nor does the morning"), CumulusGrowthAt(8.0f, 3.0f), CumulusGrowth(8.0f), 1e-5f);
+	// A winter's late afternoon, the sun a few degrees up: the afternoon's cumulus mostly gone.
+	TestTrue(TEXT("a low afternoon sun: fewer, flatter"), CumulusGrowthAt(17.5f, 5.0f) < 0.65f);
+	TestTrue(TEXT("lower still at sunset"), CumulusGrowthAt(17.5f, 0.0f) <= CumulusGrowthAt(17.5f, 5.0f));
+	// No jump through the night: at the evening level the sun changes nothing, midnight the same from either side.
+	TestNearlyEqual(TEXT("the night unchanged"), CumulusGrowthAt(23.9f, -30.0f), CumulusGrowth(23.9f), 1e-5f);
+	TestNearlyEqual(TEXT("midnight joins up"), CumulusGrowthAt(23.999f, -30.0f), CumulusGrowthAt(0.0f, -30.0f), 1e-3f);
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyCumulusGrowthTest, "DreamSky.Style.CumulusFollowTheHour", DreamSky::Tests::Flags)
 bool FDreamSkyCumulusGrowthTest::RunTest(const FString& Parameters)
 {
@@ -125,6 +142,24 @@ bool FDreamSkyCumulusGrowthTest::RunTest(const FString& Parameters)
 		Last = CumulusGrowth(H);
 	}
 	TestTrue(TEXT("no jumps through the day"), bSmooth);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyStormCellClockTest, "DreamSky.Clouds.StormCellsAge", DreamSky::Tests::Flags)
+bool FDreamSkyStormCellClockTest::RunTest(const FString& Parameters)
+{
+	using DreamSky::StormCellClock;
+	// Some game days in: a storm cell's life (an hour) still advances by the minute.
+	const double Start = 40.0 * 86400.0 + 16.0 * 3600.0;
+	auto Gap = [](float A, float B) { const float D = FMath::Abs(A - B); return FMath::Min(D, 1.0f - D); };
+	TestNearlyEqual(TEXT("a quarter of an hour's life in 15 minutes"), Gap(FMath::Frac(StormCellClock(Start, 60.0f)), FMath::Frac(StormCellClock(Start + 900.0, 60.0f))), 0.25f, 1e-3f);
+	TestNearlyEqual(TEXT("a game minute moves it a sixtieth"), Gap(FMath::Frac(StormCellClock(Start, 60.0f)), FMath::Frac(StormCellClock(Start + 60.0, 60.0f))), 1.0f / 60.0f, 1e-3f);
+	TestTrue(TEXT("no life: always grown"), StormCellClock(Start, 0.0f) < 0.0f);
+	TestNearlyEqual(TEXT("a stage held"), StormCellClock(Start, 60.0f, 0.3f), 10.3f, 1e-5f);
+	TestTrue(TEXT("within a float's reach"), StormCellClock(Start, 1.0f) < 1024.0f);
+	// The sky writes it beside the formation phase.
+	UDreamSkyStyle* Style = GetMutableDefault<UDreamSkyStyle>();
+	TestTrue(TEXT("cells live an hour by default"), FMath::IsNearlyEqual(Style->StormCellLife, 60.0f));
 	return true;
 }
 
@@ -772,7 +807,7 @@ bool FDreamSkyCloudLookParametersTest::RunTest(const FString& Parameters)
 	TestNearlyEqual(TEXT("its tone"), P.LitToneAt, Tuned.LitToneAt, 1e-6f);
 	TestTrue(TEXT("its shade tint"), P.PaintShadeTint.Equals(Tuned.PaintShadeTint, 1e-6f));
 	TestNearlyEqual(TEXT("the shading's reach"), P.ShadowReach, Tuned.ShadowReach, 1.0f);
-	TestTrue(TEXT("the multiple scattering: the octaves"), P.MultipleScattering == EDreamSkyMultipleScattering::Octaves);
+	TestTrue(TEXT("the multiple scattering: the tails with the field's confidence"), P.MultipleScattering == EDreamSkyMultipleScattering::Combined);
 
 	UDreamSkyStyle* Style = NewObject<UDreamSkyStyle>(GetTransientPackage());
 	Style->RealisticClouds.Extinction = 0.12f;
@@ -845,6 +880,15 @@ bool FDreamSkyCloudLookParametersTest::RunTest(const FString& Parameters)
 	TestNearlyEqual(TEXT("painted in use: it takes the extinction"), P.PaintExtinction, 0.2f, 1e-5f);
 	TestNearlyEqual(TEXT("and the realistic keeps its own"), P.Extinction, RealisticExtinction, 1e-5f);
 	TestNearlyEqual(TEXT("the style itself is left as it was"), Style->PaintedClouds.Extinction, 0.45f, 1e-6f);
+#if WITH_EDITOR
+	// An artist dragging a slider on the style asset: the sky takes it at once -- through its private copy too, where
+	// the level overrides some of the style (as here) -- and the renderer reads it every frame.
+	Style->RealisticClouds.LongTail = 1.4f;
+	FPropertyChangedEvent Dragged(FDreamSkyRealisticClouds::StaticStruct()->FindPropertyByName(TEXT("LongTail")), EPropertyChangeType::Interactive);
+	FCoreUObjectDelegates::OnObjectPropertyChanged.Broadcast(Style, Dragged);
+	Sky.GetCloudLookParameters(P);
+	TestNearlyEqual(TEXT("a style edit reaches the renderer's settings at once"), P.LongTail, 1.4f, 1e-6f);
+#endif
 	return true;
 }
 

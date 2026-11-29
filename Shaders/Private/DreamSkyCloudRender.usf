@@ -241,8 +241,7 @@ SamplerState CloudSampler;
 float2 CloudInvExtent;
 uint DebugMode;
 
-// The farthest the clouds are drawn (cm), and where the fine fraying near the view has faded out.
-static const float DSkyR_MaxDist = 9000000.0;
+// Where the fine fraying near the view has faded out (cm).
 static const float DSkyR_DetailEnd = 6000000.0;
 
 int2 DSkyR_RaySize()
@@ -271,8 +270,29 @@ bool DSkyR_IsSky(int2 Pixel)
 float DSkyR_SceneDistance(int2 Pixel, float3 V)
 {
 	float DeviceZ = SceneDepth.Load(int3(Pixel, 0)).r;
-	return DeviceZ <= 0.0 ? 1.0e10 : ConvertFromDeviceZ(DeviceZ) / max(dot(V, View.ViewForward), 1.0e-3);
+	if (DeviceZ <= 0.0)
+	{
+		return 1.0e10;
+	}
+	float T = ConvertFromDeviceZ(DeviceZ) / max(dot(V, View.ViewForward), 1.0e-3);
+	// The level's ground and sea are flat; the clouds sink with the planet's curve. Looking down from high up, a ray
+	// some tens of kilometres out met the flat ground before the sunk deck, and the clouds there counted as behind it:
+	// between the deck and the horizon a band of the far ground showed, the towers' columns cut off in it. Ground that
+	// far and that low stands under the horizon on a round planet: the clouds go over it. (Not a mountain or a tower:
+	// only what stands below half the clouds' base.)
+	float HitZ = CameraWorld.z + V.z * T;
+	return T > 2000000.0 && V.z < 0.0 && HitZ < 0.5 * max(P_CloudLayer.x, 10000.0) ? 1.0e10 : T;
 }
+
+// The farthest the clouds are drawn (cm): 90 km from the ground, where the last of them sink into the haze along the
+// horizon well short of it; from high over the layer out to 250 km, as far as a deck's top shows before the planet's
+// curve hides it (from 5 km up, some 160 km): cut off at 90 km, a band of bare ground lay between the deck and the
+// horizon, the towers' columns cut off in it.
+float DSkyR_MaxDistance()
+{
+	return lerp(9000000.0, 25000000.0, saturate((CameraWorld.z - P_CloudLayer.x) / 300000.0));
+}
+#define DSkyR_MaxDist DSkyR_MaxDistance()
 
 FDSkyCloudField DSkyR_Field()
 {
@@ -700,6 +720,26 @@ float4 DSkyR_Toon(float3 V, int2 Ray, float SceneT, out float SurfaceDepth)
 	bool bNear = !S.bHit && BestSigned > F.Iso - 0.025;
 	if (!S.bHit && !bNear)
 	{
+		// (Looking down over a deck from high up, the walk's grazing rays ran out of samples before they reached it, or
+		// stepped over its top, and the ground beyond showed between the near deck and the horizon. Where the ray ends
+		// inside the clouds, or gave out over a closed deck, the far deck stands there in the haze -- as the realistic
+		// look veils it, the sky behind it; over broken clouds a ray that gave out keeps its gap.)
+		if (V.z < 0.0 && T1 > 3000000.0)
+		{
+			FDSkyCloudSample End = DSkyR_Sample(V, T1 * 0.999, F, Anchor);
+			float Fill = End.Signed > F.Iso ? 1.0 : (S.M.T < 0.98 * T1 ? smoothstep(0.55, 0.85, P_Cloud0.x) : 0.0);
+			if (Fill > 0.0)
+			{
+				float3 FarHalo;
+				float3 FarTone;
+				float3 FarSky;
+				// (The sky at the horizon on this bearing: under it the haze of a far deck meets the sky over it without
+				// an edge.)
+				DSkyR_Sky(normalize(float3(V.xy, 0.0) + float3(0.0, 0.0, 1.0e-4)), FarHalo, FarTone, FarSky);
+				SurfaceDepth = T1;
+				return float4(FarSky, 1.0) * Fill * P_CloudShadow.a;
+			}
+		}
 		return float4(0, 0, 0, 0);
 	}
 
@@ -1567,6 +1607,25 @@ void CompositePS(float4 SvPosition : SV_POSITION, out float4 Out : SV_Target0)
 		return;
 	}
 	Out = CloudColor.SampleLevel(CloudSampler, (Local / float(Downsample)) * CloudInvExtent, 0);
+	// Seen from over the clouds, a round planet's horizon falls away under the eye's level by sqrt(2 h / R) -- some 2.3
+	// degrees from 5 km up -- and between the two a ray passes over the clouds and the planet's curve into the sky's haze;
+	// the dome below its horizon is painted as ground, and it showed there, a dark seam between the clouds and the sky.
+	// Behind the clouds, that stretch takes the sky at the horizon. (Only over the clouds' base: from the ground the dip
+	// is a hair, and whatever stands at the horizon there is the scene's.)
+	{
+		float3 Vd = DSkyR_ViewDir(Pixel);
+		float Dip = sqrt(2.0 * max(CameraWorld.z, 0.0) / DSky_PlanetRadius);
+		if (CameraWorld.z > P_CloudLayer.x - 20000.0 && Vd.z < 0.0 && Vd.z > -Dip - 0.002)
+		{
+			float3 Halo;
+			float3 Tone;
+			float3 SkyBehind;
+			DSkyR_Sky(normalize(float3(Vd.xy, 1.0e-4)), Halo, Tone, SkyBehind);
+			float Over = smoothstep(-Dip - 0.002, -Dip, Vd.z);
+			Out.rgb += SkyBehind * View.PreExposure * P_CloudShadow.a * Out.a * Over;
+			Out.a *= 1.0 - Over;
+		}
+	}
 	// (Their thin edges near the sun iridescent.)
 	Out.rgb += DSky_Iridescence(DSkyR_ViewDir(Pixel), normalize(P_SunDir.xyz), Out.rgb, 1.0 - Out.a, P_Iridescence);
 	// Lightning lights the clouds toward the strike, their solid middles more than their edges, as the dome lights its

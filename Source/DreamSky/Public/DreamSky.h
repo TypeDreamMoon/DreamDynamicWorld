@@ -128,7 +128,8 @@ public:
 	/**
 	 * How strongly the sun's and the moon's light scatters in the realistic and painted clouds. Their multiple
 	 * scattering is an approximation that loses light: at 1 sunlit cloud faces come out light grey where a real cumulus
-	 * is near white.
+	 * is near white. (Only for the style's RealisticClouds.MultipleScattering = Octaves: the other models carry the
+	 * brightness in their diffuse field.)
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Clouds", meta = (ClampMin = "0", UIMax = "5"))
 	float CloudSunScattering = 2.5f;
@@ -316,6 +317,13 @@ private:
 	TObjectPtr<UTextureCube> AppliedSkyLightCubemap;
 	/** What the view being indoors adds to the height fog's start distance now (cm; UDreamSkyStyle::InteriorFogStart). */
 	float FogStartIndoors = 0.0f;
+	/**
+	 * Turns the height fog's volumetric fog on or off: the ambient overrides' if ticked, else DreamSky.VolumetricFog's (the
+	 * quality levels': on from high), else (-1) the fog's own (bRestoreUnticked: the sky's default fog's).
+	 */
+	void ApplyVolumetricFog(bool bRestoreUnticked);
+	/** DreamSky.VolumetricFog as last applied (to apply it again when it changes: a quality level set while playing). */
+	int32 AppliedVolumetricFogSetting = -2;
 	FVector4f CloudShadowPlacement = FVector4f(0.0f, 0.0f, 1.0f, 0.0f);
 
 	/** The conditional post processes' components and weights (UpdateConditions), and the conditional modifiers' weights. */

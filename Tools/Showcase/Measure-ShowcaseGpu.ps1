@@ -91,6 +91,7 @@ $Views = @{
     RainSun = @('move 200 -300 200', 'aim sun -2 0')
     Basin = @('move 2540 -1640 190', 'aim -48 38')
     GlassBall = @('move 560 -150 170', 'aim -32 -45')
+    Lantern = @('move 1500 400 170', 'aim -5 27')
     # The fogs: the terrain fog held full on a frosty morning over the set, the fog bank in the pond's dip on a foggy
     # morning, the wisps blown over the set in a freezing fog.
     MorningMist = @('move 200 -300 320', 'aim -10 18')
@@ -183,6 +184,9 @@ $Features = @(
     (Feature CrystalFire 'Frost crystals'' fire (surface materials'' draws)' 'yes, sunlit frost' toggle 6.9 WP_Frost FrostGround `
         -Setup @('DreamWorld.DayLength 0.5', 'DreamWorld.Pause 0', 'wait 445', 'DreamWorld.Pause 1', 'time 6.9') `
         -On @('time 7.3') -Reset @('DreamWorld.DayLength 12') -Event 'DreamSurface(Terrain|Toon)?Demo|MI_DreamSurface' -Under 'BasePass')
+    # The engine's volumetric fog (on from high) on a foggy night, the porch lantern's cone of lit air before the camera.
+    (Feature VolumetricFog 'Volumetric fog (its passes), a foggy night at the porch lantern' 'on from high' events 22 WP_Fog Lantern `
+        -Setup @('DreamWorld.Pause 0', 'wait 60', 'DreamWorld.Pause 1', 'time 22') -Event '^VolumetricFog')
     # (The control: the base pass at the surfaces' view, against which a run's load shows.)
     (Feature BasePass 'Base pass (the control)' 'yes' events 12.3 '' Wide -Event '^BasePass$')
 )

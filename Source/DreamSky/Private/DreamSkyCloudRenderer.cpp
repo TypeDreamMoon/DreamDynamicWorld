@@ -99,13 +99,8 @@ static TAutoConsoleVariable<int32> CVarDreamSkyCloudRenderAtmosphere(
 
 static TAutoConsoleVariable<int32> CVarDreamSkyCloudRenderMultipleScattering(
 	TEXT("DreamSky.CloudRender.MultipleScattering"), -1,
-	TEXT("The realistic clouds' multiple scattering whatever the style says: 0 octaves, 1 two exponential tails, 2 a diffuse field, 3 the tails with the field's confidence; -1 = the style's."),
+	TEXT("(Debugging) The realistic clouds' multiple scattering whatever the style says: 0 octaves, 1 two exponential tails, 2 a diffuse field, 3 the tails with the field's confidence (the default); -1 = the style's."),
 	ECVF_RenderThreadSafe);
-
-static TAutoConsoleVariable<FString> CVarDreamSkyCloudRenderMultipleScatteringTune(
-	TEXT("DreamSky.CloudRender.MultipleScatteringTune"), TEXT(""),
-	TEXT("(Tuning, while the models are compared) up to 12 numbers over the style's multiple scattering, in order: short tail, its falloff, long tail, its falloff, their occlusions (short, long), build-up, (model, ignored), field strength, its fade, lee slope, base recovery; '-' keeps one."),
-	ECVF_Default);
 
 static TAutoConsoleVariable<int32> CVarDreamSkyCloudRenderColours(
 	TEXT("DreamSky.CloudRender.Colours"), -1,
@@ -747,17 +742,6 @@ void FDreamSkyCloudViewExtension::SetupViewFamily(FSceneViewFamily& InViewFamily
 			Look.Toon = Sky->GetLook().Toon;
 		}
 		PackLookParameters(Look, Settings.LookParameters);
-		{
-			TArray<FString> Tune;
-			CVarDreamSkyCloudRenderMultipleScatteringTune.GetValueOnGameThread().ParseIntoArrayWS(Tune);
-			for (int32 Index = 0; Index < FMath::Min(Tune.Num(), 12); ++Index)
-			{
-				if (Index != 7 && Tune[Index] != TEXT("-"))
-				{
-					Settings.LookParameters[163 + Index / 4][Index % 4] = FCString::Atof(*Tune[Index]);
-				}
-			}
-		}
 
 		Settings.Downsample = FMath::Clamp(CVarDreamSkyCloudRenderDownsample.GetValueOnGameThread(), 1, 4);
 		Settings.MaxSamples = FMath::Clamp(CVarDreamSkyCloudRenderSamples.GetValueOnGameThread(), 16, 512);

@@ -15,9 +15,9 @@ game runs swaps them in place -- the clouds keep drawing, their history starting
 |---|---|---|---|---|---|
 | Low | the flat clouds (`DreamSky.Clouds.Flat 1`) | off | none (no aurora, halos, meteors, noctilucent clouds) | 35% | off |
 | Medium | a third resolution, 96 samples, sun maps in 8 slices | off, 12 samples | aurora and halos; no meteors, satellites or noctilucent clouds | 60% | off |
-| High | half resolution, 128 samples, 6 slices | on, 16 samples | all | 85% | the sky's |
-| Epic | half resolution, 160 samples, 6 slices (as tuned) | on, 24 samples | all | 100% | the sky's |
-| Cinematic | full resolution, 256 samples, the sun maps whole | on, 48 samples | all | 100% | the sky's |
+| High | half resolution, 128 samples, 6 slices | on, 16 samples | all | 85% | on |
+| Epic | half resolution, 160 samples, 6 slices (as tuned) | on, 24 samples | all | 100% | on |
+| Cinematic | full resolution, 256 samples, the sun maps whole | on, 48 samples | all | 100% | on |
 
 The wind takes its level from `r.DreamWind.Quality` (-1 = as above); only the GPU's field changes with it -- the CPU's
 wind (`SampleWind`, forces, gameplay) is the same at every level:

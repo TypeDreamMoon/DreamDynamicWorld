@@ -60,7 +60,12 @@ namespace DreamSurface::Caustics
 		double CasterDistance = 50.0;
 	};
 
-	static FCausticFrame MakeFrame(const FBoxSphereBounds& Bounds, const FVector& ToSun, float Footprint)
+	/**
+	 * The square: Footprint piece widths at the least, wider by Reach per cm the scene under the piece lies from it along
+	 * the sun's way (ReceiverDistance; the light bent off the sun's way lands further out the further it falls), at most
+	 * MaxWidth.
+	 */
+	static FCausticFrame MakeFrame(const FBoxSphereBounds& Bounds, const FVector& ToSun, float Footprint, double ReceiverDistance, float Reach, float MaxWidth)
 	{
 		FCausticFrame F;
 		const double Radius = FMath::Max(Bounds.SphereRadius, 5.0);
@@ -71,8 +76,28 @@ namespace DreamSurface::Caustics
 		F.Rotation = Look.Rotator();
 		F.Right = Look.GetUnitAxis(EAxis::Y);
 		F.Up = Look.GetUnitAxis(EAxis::Z);
-		F.Width = 2.0 * Radius * FMath::Max(Footprint, 1.0f);
+		const double Least = 2.0 * Radius * FMath::Max(Footprint, 1.0f);
+		const double Reached = 2.0 * Radius + double(FMath::Max(Reach, 0.0f)) * FMath::Max(ReceiverDistance, 0.0);
+		F.Width = FMath::Max(Least, FMath::Min(Reached, double(MaxWidth)));
 		return F;
+	}
+
+	/**
+	 * How far along the sun's way from the piece's middle the scene under it lies (cm), by its collision (complex: a
+	 * ground mesh's own triangles). 0 when nothing with collision is hit: the square stays Footprint widths (a wider one
+	 * for a ground that could not be found would only coarsen the light).
+	 */
+	static double FindReceiver(const UWorld& World, const AActor* Piece, const FBoxSphereBounds& Bounds, const FVector& ToSun, double Range)
+	{
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(DreamSurfaceCausticsReceiver), true, Piece);
+		FHitResult Hit;
+		const FVector Down = -ToSun.GetSafeNormal();
+		const FVector From = Bounds.Origin + Down * Bounds.SphereRadius;
+		if (World.LineTraceSingleByChannel(Hit, From, From + Down * Range, ECC_Visibility, Params))
+		{
+			return Bounds.SphereRadius + Hit.Distance;
+		}
+		return 0.0;
 	}
 
 	static UTextureRenderTarget2D* MakeTarget(UObject* Outer, int32 Size, ETextureRenderTargetFormat Format, const FLinearColor& Clear, bool bUav)
@@ -88,6 +113,29 @@ namespace DreamSurface::Caustics
 }
 
 // ---- The passes ------------------------------------------------------------------------------------------------------
+
+class FDreamCausticsSmoothCS : public FGlobalShader
+{
+	DECLARE_GLOBAL_SHADER(FDreamCausticsSmoothCS);
+	SHADER_USE_PARAMETER_STRUCT(FDreamCausticsSmoothCS, FGlobalShader);
+
+	BEGIN_SHADER_PARAMETER_STRUCT(FParameters, )
+		SHADER_PARAMETER(FUintVector2, CausticResolution)
+		SHADER_PARAMETER_RDG_TEXTURE(Texture2D<float4>, CasterNormals)
+		SHADER_PARAMETER_RDG_TEXTURE_UAV(RWTexture2D<float4>, SmoothNormalsOut)
+	END_SHADER_PARAMETER_STRUCT()
+
+	static bool ShouldCompilePermutation(const FGlobalShaderPermutationParameters& Parameters)
+	{
+		return IsFeatureLevelSupported(Parameters.Platform, ERHIFeatureLevel::SM5);
+	}
+	static void ModifyCompilationEnvironment(const FGlobalShaderPermutationParameters& Parameters, FShaderCompilerEnvironment& OutEnvironment)
+	{
+		FGlobalShader::ModifyCompilationEnvironment(Parameters, OutEnvironment);
+		OutEnvironment.SetDefine(TEXT("THREADGROUP_SIZE"), DreamSurface::Caustics::GroupSize);
+	}
+};
+IMPLEMENT_GLOBAL_SHADER(FDreamCausticsSmoothCS, "/Plugin/DreamDynamicWorld/Private/DreamSurfaceCaustics.usf", "SmoothCS", SF_Compute);
 
 class FDreamCausticsSplatCS : public FGlobalShader
 {
@@ -105,8 +153,9 @@ class FDreamCausticsSplatCS : public FGlobalShader
 		SHADER_PARAMETER(float, Ior)
 		SHADER_PARAMETER(float, Spread)
 		SHADER_PARAMETER(uint32, Samples)
+		SHADER_PARAMETER(uint32, SubSamples)
 		SHADER_PARAMETER(float, Transmission)
-		SHADER_PARAMETER_RDG_TEXTURE(Texture2D<float4>, CasterNormals)
+		SHADER_PARAMETER_RDG_TEXTURE(Texture2D<float4>, SmoothNormals)
 		SHADER_PARAMETER_RDG_TEXTURE(Texture2D<float4>, ReceiverDepth)
 		SHADER_PARAMETER_RDG_TEXTURE_UAV(RWTexture2D<uint>, SumR)
 		SHADER_PARAMETER_RDG_TEXTURE_UAV(RWTexture2D<uint>, SumG)
@@ -164,6 +213,8 @@ namespace DreamSurface::Caustics
 		float Spread = 0.02f;
 		float Transmission = 0.9f;
 		int32 Samples = 7;
+		/** Points a side each texel of the piece sends its light from. */
+		int32 SubSamples = 3;
 	};
 
 	static void AddPasses(FRDGBuilder& GraphBuilder, const FPassArgs& Args)
@@ -189,6 +240,16 @@ namespace DreamSurface::Caustics
 			AddClearUAVPass(GraphBuilder, GraphBuilder.CreateUAV(Sum), 0u);
 		}
 
+		const FRDGTextureDesc SmoothDesc = FRDGTextureDesc::Create2D(Resolution, PF_FloatRGBA, FClearValueBinding::Black, TexCreate_ShaderResource | TexCreate_UAV);
+		FRDGTextureRef Smooth = GraphBuilder.CreateTexture(SmoothDesc, TEXT("DreamSurface.CausticSmoothNormals"));
+		FDreamCausticsSmoothCS::FParameters* Smoothing = GraphBuilder.AllocParameters<FDreamCausticsSmoothCS::FParameters>();
+		Smoothing->CausticResolution = FUintVector2(uint32(Args.Size), uint32(Args.Size));
+		Smoothing->CasterNormals = Normals;
+		Smoothing->SmoothNormalsOut = GraphBuilder.CreateUAV(Smooth);
+		TShaderMapRef<FDreamCausticsSmoothCS> SmoothShader(GetGlobalShaderMap(GMaxRHIFeatureLevel));
+		FComputeShaderUtils::AddPass(GraphBuilder, RDG_EVENT_NAME("DreamSurfaceCaustics.Smooth"), SmoothShader, Smoothing,
+			FComputeShaderUtils::GetGroupCount(Resolution, GroupSize));
+
 		FDreamCausticsSplatCS::FParameters* Splat = GraphBuilder.AllocParameters<FDreamCausticsSplatCS::FParameters>();
 		Splat->CausticResolution = FUintVector2(uint32(Args.Size), uint32(Args.Size));
 		Splat->OrthoWidth = float(Args.Frame.Width);
@@ -200,14 +261,15 @@ namespace DreamSurface::Caustics
 		Splat->Ior = Args.Ior;
 		Splat->Spread = Args.Spread;
 		Splat->Samples = uint32(Args.Samples);
+		Splat->SubSamples = uint32(FMath::Clamp(Args.SubSamples, 1, 4));
 		Splat->Transmission = Args.Transmission;
-		Splat->CasterNormals = Normals;
+		Splat->SmoothNormals = Smooth;
 		Splat->ReceiverDepth = Depth;
 		Splat->SumR = GraphBuilder.CreateUAV(Sums[0]);
 		Splat->SumG = GraphBuilder.CreateUAV(Sums[1]);
 		Splat->SumB = GraphBuilder.CreateUAV(Sums[2]);
 		TShaderMapRef<FDreamCausticsSplatCS> SplatShader(GetGlobalShaderMap(GMaxRHIFeatureLevel));
-		FComputeShaderUtils::AddPass(GraphBuilder, RDG_EVENT_NAME("DreamSurfaceCaustics.Splat %dx%d, %d samples", Args.Size, Args.Size, Args.Samples),
+		FComputeShaderUtils::AddPass(GraphBuilder, RDG_EVENT_NAME("DreamSurfaceCaustics.Splat %dx%d, %d samples, %dx%d points", Args.Size, Args.Size, Args.Samples, Args.SubSamples, Args.SubSamples),
 			SplatShader, Splat, FComputeShaderUtils::GetGroupCount(Resolution, GroupSize));
 
 		FDreamCausticsResolveCS::FParameters* Resolve = GraphBuilder.AllocParameters<FDreamCausticsResolveCS::FParameters>();
@@ -515,7 +577,7 @@ void UDreamSurfaceCausticsSubsystem::Draw(FDreamCausticSlot& Slot, UDreamCaustic
 	const int32 Size = FMath::Clamp(S->CausticResolution, 32, 1024);
 	if (!Slot.Normals || Slot.Normals->SizeX != Size)
 	{
-		Slot.Normals = MakeTarget(this, Size, RTF_RGBA8, FLinearColor::Black, false);
+		Slot.Normals = MakeTarget(this, Size, RTF_RGBA16f, FLinearColor::Black, false);
 		Slot.Depth = MakeTarget(this, Size, RTF_R32f, FLinearColor(1.0e7f, 0.0f, 0.0f, 0.0f), false);
 		Slot.Caustics = MakeTarget(this, Size, RTF_RGBA16f, FLinearColor::Black, true);
 		bTakePictures = true;
@@ -538,7 +600,8 @@ void UDreamSurfaceCausticsSubsystem::Draw(FDreamCausticSlot& Slot, UDreamCaustic
 	};
 	if (!Slot.NormalCapture)
 	{
-		Slot.NormalCapture = MakeCapture(SCS_BaseColor);
+		// The G-buffer's normal (10 bits a channel), kept in half floats: the base colour's 8 bits would step the light.
+		Slot.NormalCapture = MakeCapture(SCS_Normal);
 		Slot.NormalCapture->PrimitiveRenderMode = ESceneCapturePrimitiveRenderMode::PRM_UseShowOnlyList;
 	}
 	if (!Slot.DepthCapture)
@@ -562,8 +625,14 @@ void UDreamSurfaceCausticsSubsystem::Draw(FDreamCausticSlot& Slot, UDreamCaustic
 		Slot.Decal->RegisterComponentWithWorld(World);
 	}
 
-	const FCausticFrame Frame = MakeFrame(Caster.GetPieceBounds(), ToSun, S->CausticFootprint);
 	const float Range = FMath::Max(S->CausticDepthRange, 100.0f);
+	const FBoxSphereBounds Piece = Caster.GetPieceBounds();
+	if (bTakePictures)
+	{
+		// (The square and the decal change with it only when new pictures are taken, so they always match the map.)
+		Slot.ReceiverDistance = FindReceiver(*World, Caster.GetOwner(), Piece, ToSun, double(Range));
+	}
+	const FCausticFrame Frame = MakeFrame(Piece, ToSun, S->CausticFootprint, Slot.ReceiverDistance, S->CausticReach, S->CausticMaxWidth);
 	// The decal along the sun's way, from the pictures' plane down past the scene under the piece.
 	Slot.Decal->SetWorldLocationAndRotation(Frame.Origin - Frame.ToSun * (0.5 * Range), Frame.Rotation);
 	Slot.Decal->DecalSize = FVector(0.5 * Range, 0.5 * Frame.Width, 0.5 * Frame.Width);

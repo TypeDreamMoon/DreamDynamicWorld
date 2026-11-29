@@ -54,14 +54,14 @@ UENUM(BlueprintType)
 enum class EDreamSkyMultipleScattering : uint8
 {
 	/** Octaves of the single scattering, each through less of the depth (Wrenninge), brightened by CloudSunScattering
-	 *  (the default). */
+	 *  (the look before the diffuse field). */
 	Octaves,
 	/** A diffuse field of two exponential tails over the depth toward the light, built up by the local density. */
 	DualExponential,
 	/** A diffuse field from the light deposited along the way toward the light, spread by a diffusion kernel; the
 	 *  sunlit boundary trusted, the shaded one and the base not. */
 	DiffuseField,
-	/** The two tails, with the diffuse field's boundary and base confidence. */
+	/** The two tails, with the diffuse field's boundary and base confidence (the default). */
 	Combined,
 };
 
@@ -111,57 +111,99 @@ struct DREAMSKY_API FDreamSkyRealisticClouds
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Scattering", meta = (ClampMin = "0", ClampMax = "1"))
 	float ScatterBlend = 0.5f;
 
-	/** Multiple scattering: how much light keeps scattering inside. */
+	/** (Octaves only) How much light keeps scattering inside: higher = the shaded parts of a cloud brighter. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Scattering", meta = (ClampMin = "0", ClampMax = "1"))
 	float MultiScatter = 0.85f;
 
-	/** How much the cloud occludes its own multiple scattering: higher = the light spreads less deep, the bases darker. */
+	/** (Octaves only) How much a cloud shades its own inner light: higher = the light reaches less deep, the bases darker. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Scattering", meta = (ClampMin = "0", ClampMax = "1"))
 	float MultiScatterOcclusion = 0.5f;
 
-	/** How directional multiple scattering stays. */
+	/**
+	 * How much the light scattered inside still keeps its direction. Higher = the inner glow brighter looking toward
+	 * the sun (backlit clouds shine through, the silver lining spreads inward) and dimmer with the sun behind you;
+	 * 0 = it glows the same from every side.
+	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Scattering", meta = (ClampMin = "0", ClampMax = "1"))
 	float MultiScatterEccentricity = 0.5f;
 
-	/** How the light scattered many times inside is taken (the console's DreamSky.CloudRender.MultipleScattering over it).
-	 *  All but Octaves take the light as it is, without CloudSunScattering: the diffuse field carries the brightness. */
+	/**
+	 * How the light scattered many times inside a cloud is drawn -- what makes a cloud white and soft rather than a
+	 * grey shell. Combined (the default): a bright, translucent body with darker bases and darker shaded sides.
+	 * DualExponential: as bright and translucent, flatter. DiffuseField: the brightest and the most colourful at
+	 * sunset, the flattest. Octaves: the look before, darker and greyer in the shade. All but Octaves ignore the sky
+	 * actor's CloudSunScattering. (DreamSky.CloudRender.MultipleScattering 0..3 overrides this for comparing; -1 = this.)
+	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Multiple Scattering")
-	EDreamSkyMultipleScattering MultipleScattering = EDreamSkyMultipleScattering::Octaves;
+	EDreamSkyMultipleScattering MultipleScattering = EDreamSkyMultipleScattering::Combined;
 
-	/** The diffuse field's short tail: its strength (of the light over pi) and how fast it falls with the depth toward the light. */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Multiple Scattering", meta = (ClampMin = "0", UIMax = "3"))
+	/**
+	 * (Combined, DualExponential) How bright the glow just under a cloud's sunlit surface is. Higher = brighter, whiter
+	 * faces and edges; too high and the cloud turns into one flat white shape.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Multiple Scattering", meta = (ClampMin = "0", UIMin = "0", UIMax = "2"))
 	float ShortTail = 0.9f;
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Multiple Scattering", meta = (ClampMin = "0", UIMax = "0.5"))
+
+	/**
+	 * (Combined, DualExponential) How quickly that surface glow dies away going into the cloud. Higher = only a thin
+	 * bright skin, more contrast; lower = the glow reaches deeper.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Multiple Scattering", meta = (ClampMin = "0", UIMin = "0.01", UIMax = "0.3"))
 	float ShortTailFalloff = 0.06f;
 
-	/** Its long tail, deep into the cloud. */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Multiple Scattering", meta = (ClampMin = "0", UIMax = "3"))
+	/**
+	 * (Combined, DualExponential) How bright the deep glow inside the body is -- what makes a backlit or shaded cloud
+	 * look translucent, like lit cotton. Higher = brighter, more see-through bodies; too high and the shaded side loses
+	 * its shape.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Multiple Scattering", meta = (ClampMin = "0", UIMin = "0", UIMax = "2"))
 	float LongTail = 0.75f;
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Multiple Scattering", meta = (ClampMin = "0", UIMax = "0.1"))
+
+	/**
+	 * (Combined, DualExponential) How quickly the deep glow fades through the body. Higher = big clouds darker in their
+	 * middle and on the side away from the sun; lower = the whole cloud glows.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Multiple Scattering", meta = (ClampMin = "0", UIMin = "0.001", UIMax = "0.02"))
 	float LongTailFalloff = 0.004f;
 
-	/** How much the clouds' envelope toward the light (gaps filled) dims each tail: the crevices between towers darker. */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Multiple Scattering", meta = (ClampMin = "0", UIMax = "0.05"))
+	/**
+	 * (Combined, DualExponential) How much other clouds between this one and the sun dim its surface glow. Higher =
+	 * darker crevices between towers and clouds shaded by their neighbours.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Multiple Scattering", meta = (ClampMin = "0", UIMin = "0", UIMax = "0.08"))
 	float ShortTailOcclusion = 0.02f;
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Multiple Scattering", meta = (ClampMin = "0", UIMax = "0.05"))
+
+	/** (Combined, DualExponential) The same for the deep glow: higher = clouds deep in a cloud field darker inside. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Multiple Scattering", meta = (ClampMin = "0", UIMin = "0", UIMax = "0.05"))
 	float LongTailOcclusion = 0.01f;
 
-	/** How fast the field builds up with the local density (per 100 m of it): thin wisps take little of it. */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Multiple Scattering", meta = (ClampMin = "0", UIMax = "4"))
+	/**
+	 * (Combined, DualExponential) How thick a cloud must be before it glows inside. Higher = even thin wisps glow;
+	 * lower = thin edges and small fragments stay darker and greyer than the bodies.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Multiple Scattering", meta = (ClampMin = "0", UIMin = "0.1", UIMax = "2"))
 	float BuildUp = 0.6f;
 
-	/** DiffuseField: its strength, and how fast it fades through the cloud (sqrt(3 (1 - single scattering albedo))). */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Multiple Scattering", meta = (ClampMin = "0", UIMax = "4"))
+	/** (DiffuseField) How bright its inner glow is. Higher = brighter, whiter clouds. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Multiple Scattering", meta = (ClampMin = "0", UIMin = "0", UIMax = "3"))
 	float FieldStrength = 0.8f;
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Multiple Scattering", meta = (ClampMin = "0", UIMax = "0.3"))
+
+	/** (DiffuseField) How quickly its glow fades into a thick cloud. Higher = darker cores; lower = the glow fills the cloud. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Multiple Scattering", meta = (ClampMin = "0", UIMin = "0.01", UIMax = "0.15"))
 	float FieldFade = 0.055f;
 
-	/** DiffuseField, Combined: how steeply the clouds may rise toward the light (height over distance, some 250 m on)
-	 *  before the field here is halved -- the lee of a taller tower, its boundary toward the light shaded -- and how high
-	 *  over the base the field recovers (of the cloud's height). */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Multiple Scattering", meta = (ClampMin = "0.01", UIMax = "2"))
+	/**
+	 * (Combined, DiffuseField) How much a cloud in the shadow of a taller one toward the sun loses its inner glow.
+	 * Lower = sharper, darker shadowed sides of towers; higher = the glow reaches round into them.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Multiple Scattering", meta = (ClampMin = "0.01", UIMin = "0.1", UIMax = "1.5"))
 	float LeeSlope = 0.5f;
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Multiple Scattering", meta = (ClampMin = "0.01", UIMax = "1"))
+
+	/**
+	 * (Combined, DiffuseField) How far up from a cloud's base its inner glow comes back (of the cloud's height). Higher =
+	 * darker, heavier bases and more volume; lower = bright bases, flatter clouds.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Multiple Scattering", meta = (ClampMin = "0.01", UIMin = "0.05", UIMax = "0.8"))
 	float BaseRecovery = 0.4f;
 };
 
@@ -524,7 +566,7 @@ struct FDreamSkyCloudLookParameters
 	float MultiScatter = 0.85f;
 	float MultiScatterOcclusion = 0.5f;
 	float MultiScatterEccentricity = 0.5f;
-	EDreamSkyMultipleScattering MultipleScattering = EDreamSkyMultipleScattering::Octaves;
+	EDreamSkyMultipleScattering MultipleScattering = EDreamSkyMultipleScattering::Combined;
 	float ShortTail = 0.9f;
 	float ShortTailFalloff = 0.06f;
 	float LongTail = 0.75f;

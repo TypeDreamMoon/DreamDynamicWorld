@@ -2,6 +2,7 @@
 
 #include "DreamWorldEditorModule.h"
 #include "DreamWorldEditorUI.h"
+#include "DreamWorldTestWorlds.h"
 #include "DreamSky.h"
 #include "DreamSkySubsystem.h"
 #include "DreamWorldSubsystem.h"
@@ -139,6 +140,7 @@ namespace DreamWorld::EditorUI
 
 void FDreamWorldEditorModule::StartupModule()
 {
+	DreamWorld::TestWorlds::Register();
 	UToolMenus::RegisterStartupCallback(FSimpleMulticastDelegate::FDelegate::CreateRaw(this, &FDreamWorldEditorModule::RegisterMenus));
 	FGlobalTabmanager::Get()->RegisterNomadTabSpawner(DreamWorld::EditorUI::CloudPaintTabName, FOnSpawnTab::CreateStatic(&DreamWorld::EditorUI::SpawnCloudPaintTab))
 		.SetDisplayName(LOCTEXT("CloudPaintTab", "Dream Cloud Paint"))
@@ -148,6 +150,7 @@ void FDreamWorldEditorModule::StartupModule()
 
 void FDreamWorldEditorModule::ShutdownModule()
 {
+	DreamWorld::TestWorlds::Unregister();
 	if (FSlateApplication::IsInitialized())
 	{
 		FGlobalTabmanager::Get()->UnregisterNomadTabSpawner(DreamWorld::EditorUI::CloudPaintTabName);

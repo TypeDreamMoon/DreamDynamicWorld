@@ -84,6 +84,11 @@ static TAutoConsoleVariable<float> CVarDreamSkyMeteors(
 	TEXT(" satellites; 100 = a dense sky to look at); -1 = the style's."),
 	ECVF_Default);
 
+static TAutoConsoleVariable<float> CVarDreamSkyStormCellStage(
+	TEXT("DreamSky.StormCellStage"), -1.0f,
+	TEXT("Holds every storm cell's cumulonimbus at this point of its life (0 none yet, 0.3 a tower near the top, 0.5 grown, 0.85 dying); -1 = the world clock's."),
+	ECVF_Default);
+
 static TAutoConsoleVariable<float> CVarDreamSkyCloudClearing(
 	TEXT("DreamSky.CloudClearing"), -1.0f,
 	TEXT("Scales the clouds' clearing round the sun and the moon whatever the style says (0 = none, to compare); -1 = the style's."),
@@ -972,8 +977,9 @@ void UDreamSkySubsystem::WriteParameters(UDreamWorldSubsystem& Clock, const UDre
 	Clock.SetVectorParameter(MPC_Cloud0, FLinearColor(Look.CloudCoverage, 0.0f, Style.CloudScale, float(Style.CloudBands)));
 	// z: how far the clouds have grown and dissolved (the formation noise's phase, from the world time as well).
 	Clock.SetVectorParameter(MPC_Cloud1, FLinearColor(float(FMath::Cos(Yaw) * Distance), float(FMath::Sin(Yaw) * Distance),
-		DreamSky::CloudFormation(Clock.GetWorldSeconds(), Style.CloudFormationSpeed), 0.0f));
-	const float Grown = FMath::Lerp(1.0f, DreamSky::CumulusGrowth(Clock.GetTimeOfDay()), FMath::Clamp(Style.CloudDiurnal, 0.0f, 1.0f));
+		DreamSky::CloudFormation(Clock.GetWorldSeconds(), Style.CloudFormationSpeed),
+		DreamSky::StormCellClock(Clock.GetWorldSeconds(), Style.StormCellLife, CVarDreamSkyStormCellStage.GetValueOnGameThread())));
+	const float Grown = FMath::Lerp(1.0f, DreamSky::CumulusGrowthAt(Clock.GetTimeOfDay(), Applied.SunElevation, Style.CloudEveningFrom, Style.CloudEveningGrowth), FMath::Clamp(Style.CloudDiurnal, 0.0f, 1.0f));
 	Clock.SetVectorParameter(MPC_Cloud2, FLinearColor(Grown, Style.CloudErosion, Style.CloudDetail, 0.0f));
 	Clock.SetVectorParameter(MPC_Cloud3, FLinearColor(Style.CloudVisibility, Style.CloudHazeHeight, Look.HighCover, Style.CloudHighAltitude));
 	// The clouds clearing round the sun and the moon (the renderer and the dome read it).
