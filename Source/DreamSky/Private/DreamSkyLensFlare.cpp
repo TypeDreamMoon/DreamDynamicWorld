@@ -35,7 +35,7 @@ static TAutoConsoleVariable<int32> CVarDreamSkyLensFlarePreset(
 
 static TAutoConsoleVariable<int32> CVarDreamSkyLensFlareDebug(
 	TEXT("DreamSky.LensFlare.Debug"), 0,
-	TEXT("1 = two bars at the view's top left: how bright the sun is measured on screen (red) and how bright the lens leak")
+	TEXT("1 = two bars at the view's bottom left: how bright the sun is measured on screen (red) and how bright the lens leak")
 	TEXT(" expects it (green), each as far as log10 of it from -1 to 4. 0 = off."),
 	ECVF_RenderThreadSafe);
 

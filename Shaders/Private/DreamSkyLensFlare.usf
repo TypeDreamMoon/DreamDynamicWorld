@@ -444,16 +444,16 @@ void FlarePS(float4 SvPosition : SV_POSITION, out float4 Out : SV_Target0)
 			Sum += Colour * DirtTint.rgb * Lit * Dirt.x * L.Dirt * 0.01 * (0.3 + 0.7 * G) * DSkyF_DirtPattern(Q, ViewUV);
 		}
 	}
-	// (DreamSky.LensFlare.Debug 1: two bars at the top left, the measured sun (red) over the expected (green), each as far as
+	// (DreamSky.LensFlare.Debug 1: two bars at the bottom left (where the picture is darker, the ground's), the measured sun (red) over the expected (green), each as far as
 	// log10 of its brightness from -1 to 4.)
 	if (DebugMode > 0)
 	{
-		float2 Local = Pixel - View.ViewRectMin.xy;
+		float2 Local = float2(Pixel.x - View.ViewRectMin.x, View.ViewRectMin.y + View.ViewSizeAndInvSize.y - 1.0 - Pixel.y);
 		if (Local.x < 400.0 && Local.y < 24.0)
 		{
-			float Value = Local.y < 12.0 ? MeasuredLuma * step(0.0, M.a - 1.0e-3) : ExpectedLuma;
+			float Value = Local.y >= 12.0 ? MeasuredLuma * step(0.0, M.a - 1.0e-3) : ExpectedLuma;
 			float Length = saturate((log10(max(Value, 1.0e-6)) + 1.0) / 5.0) * 400.0;
-			Sum += Local.x < Length ? (Local.y < 12.0 ? float3(8, 0, 0) : float3(0, 8, 0)) : 0.0;
+			Sum += Local.x < Length ? (Local.y >= 12.0 ? float3(8, 0, 0) : float3(0, 8, 0)) : 0.0;
 		}
 	}
 	if (all(Sum <= 0.0))
