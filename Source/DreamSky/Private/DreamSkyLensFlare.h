@@ -38,7 +38,8 @@ namespace DreamSky::LensFlare
 		FVector4f SunStarShape = FVector4f(0.0f, 0.0f, 0.0f, 0.0f);
 		/** The leak: x intensity (0: none), y veil, z ghosts, w arc. */
 		FVector4f Leak = FVector4f(0.0f, 1.0f, 1.0f, 1.0f);
-		/** x the leak's field past the view's edge, y the handover inside it (rad), z the dirt's field (rad). */
+		/** x the leak's field past the view's edge, y the handover inside it (rad), z the dirt's field (rad), w how far the
+		 *  leak parts the picture's colours (FDreamSkyLensLeak::Fringe; 0 none). */
 		FVector4f LeakField = FVector4f(0.6f, 0.035f, 0.8f, 0.0f);
 		/** The sun as the dome draws it, before the clouds the renderer draws and the exposure: rgb (its disk's radiance
 		 *  times what reaches the lens past the scene and the flat clouds), w unused. */
@@ -78,8 +79,11 @@ namespace DreamSky::LensFlare
 	float LeakStrength(const UDreamSkyStyle& Style);
 	float DirtStrength(const UDreamSkyStyle& Style);
 
-	/** Measures the sun on screen in SceneColor and adds its flare, the leak and the lit dirt over it (DreamSkyLensFlare.usf). */
-	void AddPasses(FRDGBuilder& GraphBuilder, const FSceneView& View, const FScreenPassTexture& SceneColor, const FSettings& Settings);
+	/**
+	 * Measures the sun on screen in SceneColor and adds its flare, the leak and the lit dirt over it (DreamSkyLensFlare.usf);
+	 * while the leak shows and fringes, parts the colours into a new texture. Returns what the picture is now.
+	 */
+	FScreenPassTexture AddPasses(FRDGBuilder& GraphBuilder, const FSceneView& View, const FScreenPassTexture& SceneColor, const FSettings& Settings);
 
 	/**
 	 * Where the sun stands for the lens, as the shader works it out (DSkyF_Leak in DreamSkyLensFlare.usf; keep the two
