@@ -48,7 +48,7 @@ what the [quality levels](../quality.md) set; most `-1` values mean "the style's
 | `DreamSky.CloudClearing <scale>` | scales the clouds' clearing round the sun and the moon (0 none; -1 the style's) |
 | `DreamSky.SkyLightSource 0..3` | the sky light's source: 0 real-time capture, 1 captured when changed, 2 a fixed cubemap, 3 a tinted one |
 | `DreamSky.SkyDetail` | the sky's extras: 0 none, 1 aurora and halos, 2 all (set by the quality levels) |
-| `DreamSky.VolumetricFog` | the height fog's volumetric fog: 0 off, -1 as the sky sets it (set by the quality levels) |
+| `DreamSky.VolumetricFog` | the height fog's volumetric fog where the sky's ambient overrides do not set it: 0 off, 1 on, -1 the fog's own (set by the quality levels: on from high; taken again when it changes) |
 | `DreamSky.StarField` | 0 the stylized scatter, 1 the catalogue's stars; -1 the style's |
 | `DreamSky.Meteors <scale>` | scales the meteors' and satellites' rates (-1 the style's) |
 | `DreamSky.LightShafts` | multiplies the light shafts (0 leaves them out) |
