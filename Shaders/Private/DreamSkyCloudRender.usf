@@ -241,8 +241,7 @@ SamplerState CloudSampler;
 float2 CloudInvExtent;
 uint DebugMode;
 
-// The farthest the clouds are drawn (cm), and where the fine fraying near the view has faded out.
-static const float DSkyR_MaxDist = 9000000.0;
+// Where the fine fraying near the view has faded out (cm).
 static const float DSkyR_DetailEnd = 6000000.0;
 
 int2 DSkyR_RaySize()
@@ -284,6 +283,16 @@ float DSkyR_SceneDistance(int2 Pixel, float3 V)
 	float HitZ = CameraWorld.z + V.z * T;
 	return T > 2000000.0 && V.z < 0.0 && HitZ < 0.5 * max(P_CloudLayer.x, 10000.0) ? 1.0e10 : T;
 }
+
+// The farthest the clouds are drawn (cm): 90 km from the ground, where the last of them sink into the haze along the
+// horizon well short of it; from high over the layer out to 250 km, as far as a deck's top shows before the planet's
+// curve hides it (from 5 km up, some 160 km): cut off at 90 km, a band of bare ground lay between the deck and the
+// horizon, the towers' columns cut off in it.
+float DSkyR_MaxDistance()
+{
+	return lerp(9000000.0, 25000000.0, saturate((CameraWorld.z - P_CloudLayer.x) / 300000.0));
+}
+#define DSkyR_MaxDist DSkyR_MaxDistance()
 
 FDSkyCloudField DSkyR_Field()
 {
@@ -711,6 +720,26 @@ float4 DSkyR_Toon(float3 V, int2 Ray, float SceneT, out float SurfaceDepth)
 	bool bNear = !S.bHit && BestSigned > F.Iso - 0.025;
 	if (!S.bHit && !bNear)
 	{
+		// (Looking down over a deck from high up, the walk's grazing rays ran out of samples before they reached it, or
+		// stepped over its top, and the ground beyond showed between the near deck and the horizon. Where the ray ends
+		// inside the clouds, or gave out over a closed deck, the far deck stands there in the haze -- as the realistic
+		// look veils it, the sky behind it; over broken clouds a ray that gave out keeps its gap.)
+		if (V.z < 0.0 && T1 > 3000000.0)
+		{
+			FDSkyCloudSample End = DSkyR_Sample(V, T1 * 0.999, F, Anchor);
+			float Fill = End.Signed > F.Iso ? 1.0 : (S.M.T < 0.98 * T1 ? smoothstep(0.55, 0.85, P_Cloud0.x) : 0.0);
+			if (Fill > 0.0)
+			{
+				float3 FarHalo;
+				float3 FarTone;
+				float3 FarSky;
+				// (The sky at the horizon on this bearing: under it the haze of a far deck meets the sky over it without
+				// an edge.)
+				DSkyR_Sky(normalize(float3(V.xy, 0.0) + float3(0.0, 0.0, 1.0e-4)), FarHalo, FarTone, FarSky);
+				SurfaceDepth = T1;
+				return float4(FarSky, 1.0) * Fill * P_CloudShadow.a;
+			}
+		}
 		return float4(0, 0, 0, 0);
 	}
 
