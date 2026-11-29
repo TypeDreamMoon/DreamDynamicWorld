@@ -378,6 +378,39 @@ sun's disc and the sky's light mixing into them. The halos and the iridescence r
 (`DDW_Iridescence.y`, the share of colour they give up), the rainbow and the glory in the screen pass, the flare as its
 `Dispersion` times it.
 
+## Long lenses and narrow fields of view
+
+A scope or a long lens in a cutscene can look soft beside the same scene at a normal field of view. Looked into at 12
+and 90 degrees in the showcase (summer noon, the camera 1.5 m over the road, one thing switched off a shot), none of
+the sky's passes soften with the zoom:
+- The lens flare, the leak, the glare and the pillars are added over the picture, not resampled. The screen pass (drops,
+  frost, haze, mirage, bows) reads the picture exactly at its pixels unless something bends it. The lens's own blurs
+  (frost, mist) are sized on the lens, as they should be, not by the field of view.
+- The heat haze shifts the picture by a fixed number of pixels (`HeatHaze.Intensity`, some 2.5 at 1080p), but over a
+  band of fixed degrees round the horizon (`BandDegrees`, 2.5). A long lens fills its frame with that band and softens
+  it the way real hot air softens a long lens; the rest of the picture is untouched. Turning the haze and the mirage
+  off sharpened that band and nothing else.
+
+What softens a long lens's picture is the engine's and the content's:
+- **Render resolution.** With the engine's defaults (`r.ScreenPercentage 0`, the desktop mode picking it by display
+  resolution) a 1080p view renders below 1080 lines and Temporal Super Resolution brings it up. Holding it at 100% for a
+  zoomed view sharpened the ground by a sixth, and a light tonemapper sharpen on top (`r.Tonemapper.Sharpen 0.8`) by
+  two fifths again.
+- **Grazing angles.** From eye height a long lens looks at the ground at a fraction of a degree, where texture filtering
+  has run out of anisotropy and fields and roads blur along the view.
+- **World-space detail.** The clouds' detail noise and the ground's textures are sized in the world; magnified seven
+  times they show no more detail than they hold.
+
+Motion blur made no difference with the camera still, and depth of field was off in every shot.
+
+For scopes and long lenses, set while zoomed:
+- `r.ScreenPercentage 100`, or the project's own upscaler at native resolution;
+- `r.Tonemapper.Sharpen` 0.5 to 1;
+- `r.MaxAnisotropy 16`.
+
+A project that wants a crisp scope on a hot day can also lower the style's `HeatHaze.Intensity`, or set
+`DreamSky.HeatHaze` while zoomed.
+
 ## Painted sky (reserved)
 
 A hand-painted sky, for a look whose sky is a painting rather than the air's: the style's `PaintedSky` holds
