@@ -180,7 +180,7 @@ bent by its own refractive index on the way in and out (`DSF_LensExit`: in by th
 mirror image across the plane square to the sun, a piece about as round on its far side as its near one) to where it
 meets the scene below, and adds it there into the channels by its weight; a last pass turns the sums into how much
 sunlight lands on each texel against none bent, softened over its neighbours without blurring across the light's
-edges, the colours kept only round where the light is focused (more than 1.2 times the sunlight nearby) and falling
+edges further than a texel (so an edge drawn in the texels' steps, as a piece's outline is, comes out smooth), the colours kept only round where the light is focused (more than 1.2 times the sunlight nearby) and falling
 back into white where it is spread thin. So a glass ball throws one bright spot, its fringe coloured, in an even
 dimmer shade, and a block of ice a sharp-edged window of light, without the contour lines and ripples that 8-bit
 normals and one ray a texel left (an oil-film look). A decal along
@@ -192,6 +192,7 @@ hidden opaque proxy casts the piece's shadow (a translucent piece casts none of 
 its meshes stop taking decals. The showcase's ice block and a glass ball on a white plinth beside it are casters (the
 forced tour's *GlassCaustics* views at noon). `DreamSurface.Caustics.*` checks the light's path through a piece, which
 casters are drawn, and that worlds with casters made and destroyed leave no captures, pictures or decals behind. The
-light on a surface is taken as on one of some 0.3 albedo, and as the sun goes low it weakens with the sun's height
-(as the sunlight on level ground does): on a white plinth in the late afternoon it reads as a faint patch in the
-shade.
+light on a surface is taken as on one of *Caustic Surface Albedo* 0.3 (a decal cannot read the surface's own colour;
+0.3 is a middling ground, as it physically is), and as the sun goes low it weakens with the sun's height (as the
+sunlight on level ground does): on a white plinth in the late afternoon it reads as a faint patch in the shade. Set the
+albedo higher and the caustics on pale surfaces are brighter, in a low sun's light too.
