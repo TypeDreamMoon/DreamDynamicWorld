@@ -147,7 +147,7 @@ public:
 
 	/** The air temperature at the view (Celsius) where the crystals start to show, and where they are at their most. */
 	UPROPERTY(Config, EditAnywhere, Category = "Diamond Dust")
-	FVector2D DiamondDustTemperature = FVector2D(-10.0, -20.0);
+	FVector2D DiamondDustTemperature = FVector2D(-5.0, -15.0);
 
 	/** The cloud cover above which there are none (a little cloud thins them first). */
 	UPROPERTY(Config, EditAnywhere, Category = "Diamond Dust", meta = (ClampMin = "0", ClampMax = "1"))

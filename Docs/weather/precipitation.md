@@ -55,7 +55,7 @@ small plates drifting with the wind and sinking slowly, some lying nearly flat, 
 glints for a moment where its face lies halfway between the sun and the eye (a mirror flash) and those seen toward the
 sun twinkle, the light bent through them (diamond dust is seen best toward the sun); a point a pixel or so across,
 added to the scene and lit by the main light (`M_DreamDiamondDust`: warm in a low sun). How much the air holds (`UDreamWeatherFXSubsystem::DiamondDustAmount`) is the cold at the view —
-none warmer than `DiamondDustTemperature`'s first value (−10 °C), all of it by its second (−20 °C) — times a clear sky
+none warmer than `DiamondDustTemperature`'s first value (−5 °C), all of it by its second (−15 °C) — times a clear sky
 (none above `DiamondDustMaxCloud`, 0.4; a little cloud thins it), nothing falling (snowflakes are not diamond dust), the
 sun up and the open air: none in a room that keeps the weather out or under a roof. What is flying fades with it in a
 few seconds (a cloud over the sun, a step indoors). `DiamondDustPerSecond` (3000) crystals spawn at the most, each
