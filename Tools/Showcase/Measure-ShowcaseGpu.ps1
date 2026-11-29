@@ -22,7 +22,7 @@
       Measure-ShowcaseGpu.ps1 -Only LensFlare,Rain -Samples 1
 
     Features (-Only takes the keys): SurfaceMaps, SurfaceMaterial, Trails, Ripples, Glass, Rain, Snow, Dust, Debris,
-    Clouds, LightShafts, Aurora, StarMap, LensFlare, LensLeak, ScreenDroplets, Frost, HeatHaze, Rainbow, Fogbow, GloryFog, GloryClouds, Eclipse, BasePass (the
+    Clouds, LightShafts, Aurora, StarMap, LensFlare, LensLeak, ScreenDroplets, Frost, HeatHaze, Rainbow, Fogbow, GloryFog, GloryClouds, SunPillar, Eclipse, BasePass (the
     control), and the fogs by their own events, <View><Part><Q> for the views MorningMist, ValleyFog, WindFog, the parts
     Ground (M_DreamGroundFog's draws), Wind (M_DreamWindFog's pass), Volumetric (the height fog's) and the quality levels
     1 medium, 2 high, 3 epic (MorningMistGround2, WindFogWind3, ...).
@@ -73,6 +73,7 @@ $Views = @{
     Up      = @('move 200 -300 320', 'aim 10 18')
     Horizon = @('move 200 -300 320', 'aim 0 18')
     Sun     = @('move 200 -300 320', 'aim 60 180')
+    Sunrise = @('move 200 -300 320', 'aim sun 4', 'wait 3', 'aim sun 4')
     # (The sun 7 degrees past the view's right edge, the hour's low sun.)
     SunOut  = @('move 200 -300 320', 'aim sun -4 -52')
     NightUp = @('move 200 -300 320', 'aim 45 18')
@@ -129,6 +130,9 @@ $Features = @(
         -Reset @('DreamSky.Rainbow -1') -Event '^DreamSky\.Screen')
     (Feature GloryFog 'Glory on fog (from 30 m up)' 'by style, in fog' toggle 9 WP_Fog GloryFog -Off @('DreamSky.Glory 0') -On @('DreamSky.Glory 1') `
         -Reset @('DreamSky.Glory -1') -Event '^DreamSky\.Screen')
+    (Feature SunPillar 'Sun pillar (the dome''s draws)' 'by style, a low sun in ice' toggle 6.6 WP_Clear Sunrise `
+        -Setup @('DreamSky.Modifier.Add /DreamDynamicWorld/Showcase/DSM_ShowcaseHalo.DSM_ShowcaseHalo 0') -Off @('DreamSky.SunPillar 0') `
+        -On @('DreamSky.SunPillar 1') -Reset @('DreamSky.SunPillar -1', 'DreamSky.Modifier.Clear 0') -Event 'SM_SkySphere')
     (Feature GloryClouds 'Glory on the clouds below (4 km up, realistic clouds)' 'by style, over the clouds' toggle 10 WP_Overcast GloryClouds `
         -Setup @('DreamSky.CloudRender.Look 1') -Off @('DreamSky.Glory 0') -On @('DreamSky.Glory 1') -Reset @('DreamSky.Glory -1', 'DreamSky.CloudRender.Look -1') `
         -Event '^DreamSky\.Screen')

@@ -59,3 +59,22 @@ DreamSky.CloudRender.Look -1
 r.ExposureOffset 0
 ShowFlag.EyeAdaptation 0
 home
+# The sun pillar: the sun just over the hills at sunrise, a sheet of high ice cloud over it (the showcase's halo
+# modifier). (The first aim after a jump of the clock can miss: aimed twice.)
+DreamWeather.Set WP_Clear 0
+DreamSky.Modifier.Add /DreamDynamicWorld/Showcase/DSM_ShowcaseHalo.DSM_ShowcaseHalo 0
+move 200 -300 320
+time 6.6
+settle 20
+wait 60
+aim sun 4
+wait 3
+aim sun 4
+settle 8
+shot SHOW_Optics_SunPillar
+DreamSky.SunPillar 0
+wait 3
+shot SHOW_Optics_SunPillar_Off
+DreamSky.SunPillar -1
+DreamSky.Modifier.Clear 0
+home
