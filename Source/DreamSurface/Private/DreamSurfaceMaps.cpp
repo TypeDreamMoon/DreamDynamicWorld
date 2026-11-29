@@ -26,7 +26,8 @@ namespace DreamSurface::Maps
 {
 	static TAutoConsoleVariable<int32> CVarIntegrateEveryFrame(
 		TEXT("DreamSurface.IntegrateEveryFrame"), 0,
-		TEXT("1: integrate the surface maps' whole memory on every update (to measure what an integration costs)."),
+		TEXT("1: integrate the surface maps' whole memory on every update, all at once (to measure what an integration costs);")
+		TEXT(" 2: integrate again and again, a slice a frame as an integration goes (to measure a frame's share of it)."),
 		ECVF_Default);
 
 	static TAutoConsoleVariable<int32> CVarDispersionSamples(
@@ -409,7 +410,7 @@ void FDreamSurfaceMaps::Update(UDreamSurfaceSubsystem& Surface, UDreamWorldSubsy
 	DreamSurface::Maps::FZoneSet Zones = DreamSurface::Maps::GatherZones(World, FMath::Max(1, UDreamWeatherSettings::Get()->MaxMapZones),
 		Steps.Step - NumSteps, NumSteps, UDreamSurfaceSubsystem::StepSeconds());
 	const bool bZonesChanged = Zones.Records != LastZones || Zones.Tracks != LastZoneTracks || bIntegrateRequested
-		|| DreamSurface::Maps::CVarIntegrateEveryFrame.GetValueOnGameThread() != 0;
+		|| DreamSurface::Maps::CVarIntegrateEveryFrame.GetValueOnGameThread() == 1;
 	LastZones = MoveTemp(Zones.Records);
 	LastZoneTracks = MoveTemp(Zones.Tracks);
 	LastNumZones = Zones.Num;
@@ -433,7 +434,7 @@ void FDreamSurfaceMaps::Update(UDreamSurfaceSubsystem& Surface, UDreamWorldSubsy
 	// A step going by integrates both maps: the far one a frame after the near one, so no frame pays for both (unless
 	// every update integrates, to measure what that costs).
 	const bool bNearIntegrated = DrawState(0, Near, NearCenter, NearExtent, bZonesChanged, true, Surface, Weather, Now);
-	DrawState(1, Far, FarCenter, FarExtent, bZonesChanged, !bNearIntegrated || DreamSurface::Maps::CVarIntegrateEveryFrame.GetValueOnGameThread() != 0,
+	DrawState(1, Far, FarCenter, FarExtent, bZonesChanged, !bNearIntegrated || DreamSurface::Maps::CVarIntegrateEveryFrame.GetValueOnGameThread() == 1,
 		Surface, Weather, Now);
 	DrawCover(Clock, NearCenter, NearExtent, Now);
 
@@ -448,7 +449,56 @@ bool FDreamSurfaceMaps::DrawState(int32 Slot, FMap& Map, const FVector2D& Center
 	UDreamWeatherSubsystem& Weather, double Now)
 {
 	const FDreamSurfaceMapSteps& Steps = Surface.GetMapSteps();
+	const int32 Every = DreamSurface::Maps::CVarIntegrateEveryFrame.GetValueOnGameThread();
 	const bool bIntegrate = bForce || Map.bOwesIntegrate || !Map.bLive || Steps.Step != Map.Step || Center != Map.Center || Extent != Map.Extent;
+
+	// An integration goes over the whole memory at every texel (some two hundred steps): done in one frame, that frame
+	// stands out. So a live map integrates a slice of the steps a frame (IntegrateSlices), every texel going on from
+	// where the slice before left it in the step start, while the map goes on showing what it showed; the last slice
+	// writes the map, and the map moves (if it moved) with it. A step going by, the map moving on or the zones changing
+	// midway starts it over.
+	const int32 Slices = FMath::Clamp(UDreamSurfaceSettings::Get()->IntegrateSlices, 1, 16);
+	const int32 WholeSteps = Steps.Steps.Num() / FDreamSurfaceMapSteps::FloatsPerStep;
+	if (Slices > 1 && Map.bLive && Every != 1 && WholeSteps >= Slices && (bIntegrate || Map.SliceCount > 0))
+	{
+		const bool bStale = Map.SliceCount > 0 && (Map.SliceStep != Steps.Step || Map.SliceCenter != Center || Map.SliceExtent != Extent || bForce);
+		if (Map.SliceCount == 0 || bStale)
+		{
+			if (!bMayIntegrate)
+			{
+				// (Another map slices in this frame: start on the next.)
+				Map.bOwesIntegrate = true;
+				return false;
+			}
+			Map.SliceCount = Slices;
+			Map.SliceNext = 0;
+			Map.SliceStep = Steps.Step;
+			Map.SliceCenter = Center;
+			Map.SliceExtent = Extent;
+		}
+		if (!bMayIntegrate)
+		{
+			return false;
+		}
+		const int32 Begin = WholeSteps * Map.SliceNext / Map.SliceCount;
+		const int32 End = WholeSteps * (Map.SliceNext + 1) / Map.SliceCount;
+		if (!EnqueueState(Slot, Map, Map.SliceCenter, Map.SliceExtent, true, Begin, End, Surface))
+		{
+			return false;
+		}
+		if (++Map.SliceNext == Map.SliceCount)
+		{
+			// The last slice wrote the map: it shows the new integral (where the map now stands).
+			Map.SliceCount = 0;
+			Map.bOwesIntegrate = Every == 2;
+			Map.Center = Map.SliceCenter;
+			Map.Extent = Map.SliceExtent;
+			Map.Step = Map.SliceStep;
+			Map.LastDraw = Now;
+		}
+		return true;
+	}
+
 	if (!bIntegrate && Now - Map.LastDraw < UDreamSurfaceSettings::Get()->MapInterval)
 	{
 		return false;
@@ -460,6 +510,23 @@ bool FDreamSurfaceMaps::DrawState(int32 Slot, FMap& Map, const FVector2D& Center
 		Map.bOwesIntegrate = true;
 		return false;
 	}
+	if (!EnqueueState(Slot, Map, Center, Extent, bIntegrate, 0, 0, Surface))
+	{
+		return false;
+	}
+	Map.bOwesIntegrate = false;
+	Map.Center = Center;
+	Map.Extent = Extent;
+	Map.Step = Steps.Step;
+	Map.LastDraw = Now;
+	Map.bLive = true;
+	return bIntegrate;
+}
+
+bool FDreamSurfaceMaps::EnqueueState(int32 Slot, FMap& Map, const FVector2D& Center, float Extent, bool bIntegrate, int32 StepBegin, int32 StepEnd,
+	UDreamSurfaceSubsystem& Surface)
+{
+	const FDreamSurfaceMapSteps& Steps = Surface.GetMapSteps();
 	FDreamSurfaceMapRenderer::FStateArgs Args;
 	Args.Target = Map.Target->GameThread_GetRenderTargetResource();
 	Args.IceTarget = Map.IceTarget ? Map.IceTarget->GameThread_GetRenderTargetResource() : nullptr;
@@ -468,10 +535,12 @@ bool FDreamSurfaceMaps::DrawState(int32 Slot, FMap& Map, const FVector2D& Center
 	{
 		return false;
 	}
-	Map.bOwesIntegrate = false;
 	Args.Center = FVector2f(Center);
 	Args.Extent = Extent;
 	Args.bIntegrate = bIntegrate;
+	// (A slice of the whole steps: the map written only by the one that reaches the last.)
+	Args.StepBegin = StepBegin;
+	Args.StepEnd = StepEnd;
 	if (bIntegrate)
 	{
 		Args.Steps = Steps.Steps;
@@ -535,12 +604,7 @@ bool FDreamSurfaceMaps::DrawState(int32 Slot, FMap& Map, const FVector2D& Center
 		Args.ZoneTracks = LastZoneTracks;
 	}
 	Renderer->EnqueueState(Slot, MoveTemp(Args));
-	Map.Center = Center;
-	Map.Extent = Extent;
-	Map.Step = Steps.Step;
-	Map.LastDraw = Now;
-	Map.bLive = true;
-	return bIntegrate;
+	return true;
 }
 
 void FDreamSurfaceMaps::DrawCover(UDreamWorldSubsystem& Clock, const FVector2D& Center, float Extent, double Now)
