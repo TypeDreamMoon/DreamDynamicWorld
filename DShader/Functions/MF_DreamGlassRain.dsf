@@ -70,6 +70,15 @@ Function float DreamGlassRain_Snow(in float3 LocalPos, in float3 LocalNormal, in
 	return DSM_GlassSnow(Snow, Up, Swept, Vehicle > 0.5f ? Wipers.z : 0.0f);
 }
 
+Function float3 DreamGlassRain_Through(in float3 Emissive, in float Opacity, in float2 ViewportUV, in float3 Behind, in float3 Bend, in float Ior, in float Spread, in float Depth, in float3 Right, in float3 Up, in float2 Proj, in float Distance, in float Count, in float Bands, in float Step)
+{
+	// The drops seen through as lenses (a thin lens turns light by its slope times n - 1, each sample of the spectrum by
+	// its own n; DSM_ThroughSpectral), and the pane drawn whole over that view: its emissive (DSF_ThroughEmissive).
+	#include "/Plugin/DreamDynamicWorld/Private/DreamSurfaceMaterial.ush"
+	float3 Seen = DSM_ThroughSpectral(ViewportUV, Behind, float3(0.0f, 0.0f, 1.0f), float3(0.0f, 0.0f, 1.0f), Bend, 1.0f, Ior, Spread, Depth, Right, Up, Proj, Distance, Count, Bands, Step);
+	return DSF_ThroughEmissive(Emissive, Seen, Opacity);
+}
+
 ShaderFunction(Name="Surface/MaterialFunctions/MF_DreamGlassRain", Root="Plugin.DreamDynamicWorld")
 {
 	Settings = {
@@ -88,6 +97,7 @@ ShaderFunction(Name="Surface/MaterialFunctions/MF_DreamGlassRain", Root="Plugin.
 		UE.CollectionParam(Collection = Path(Plugin.DreamDynamicWorld, "MPC_DreamDynamicWorld"), Parameter = "DDW_SurfaceView") ViewState;
 		UE.CollectionParam(Collection = Path(Plugin.DreamDynamicWorld, "MPC_DreamDynamicWorld"), Parameter = "DDW_SurfaceParams") Params;
 		UE.CollectionParam(Collection = Path(Plugin.DreamDynamicWorld, "MPC_DreamDynamicWorld"), Parameter = "DDW_Weather0") Weather0;
+		UE.CollectionParam(Collection = Path(Plugin.DreamDynamicWorld, "MPC_DreamDynamicWorld"), Parameter = "DDW_SurfaceOptics") Optics;
 
 		Group("Vehicle Glass") {
 			VectorParameter GlassVelocity = float4(0.0, 0.0, 0.0, 0.0) [UseCustomPrimitiveData = true; PrimitiveDataIndex = 24; Description="The glass's velocity in its own frame, cm/s (custom primitive data 24..26, written by a DreamSurface Vehicle Glass component)."];
@@ -96,6 +106,13 @@ ShaderFunction(Name="Surface/MaterialFunctions/MF_DreamGlassRain", Root="Plugin.
 			VectorParameter WiperPivot2   = float4(0.0, 0.0, 0.0, 0.0) [Description="The second wiper's pivot and length (w 0: none)."];
 			VectorParameter WiperAngles   = float4(10.0, 165.0, 0.0, 0.0) [Description="How far the wipers swing: from x to y, degrees in the pane (0 across it, 90 up it)."];
 			VectorParameter GlassSnowColor = float4(0.9, 0.92, 0.95, 1.0) [Description="The snow lying on the glass."];
+		}
+		Group("Glass Dispersion") {
+			ScalarParameter DropIor        = 1.33  [Slider(1, 2); Description="The drops' refractive index (green's): 1.33 water. Read with the Glass Dispersion switch on."];
+			ScalarParameter DropDispersion = 0.01  [Slider(0, 0.1); Description="How far the drops split what is seen through them into colours: the spread between red's and blue's index (water some 0.005; 0 no colour)."];
+			ScalarParameter DropRefraction = 40.0  [Slider(0, 200); Description="How far behind the pane what the drops show lies, cm: further, the drops bend the view more."];
+			ScalarParameter GlassToonBands = 0.0   [Slider(0, 4); Description="The toon look: the colour fringe in hard steps, up to this many a side (0 smooth)."];
+			ScalarParameter GlassToonStep  = 0.04  [Slider(0.005, 0.5); Description="The toon look: the fringe one step stands for."];
 		}
 	}
 
@@ -133,5 +150,24 @@ ShaderFunction(Name="Surface/MaterialFunctions/MF_DreamGlassRain", Root="Plugin.
 		Result.Roughness = lerp(lerp(Attributes.Roughness, min(Attributes.Roughness, 0.03), Wet), 0.8, Snow);
 		Result.BaseColor = lerp(Attributes.BaseColor, GlassSnowColor.rgb, Snow);
 		Result.Opacity = lerp(lerp(Attributes.Opacity, 1.0, 0.25 * Wet), 0.95, Snow);
+		// Seen through the drops (the Glass Dispersion switch, off by default: it reads the scene colour, so it wants a
+		// translucent glass): each drop is a small lens, what lies behind bends through it and splits into colours at its
+		// rim. A flat dry pane shows nothing of it (its faces are parallel).
+		float3 ViewRight = UE.TransformVector(Input = float3(1.0, 0.0, 0.0), Source = "View", Destination = "World");
+		float3 ViewUp = UE.TransformVector(Input = float3(0.0, 1.0, 0.0), Source = "View", Destination = "World");
+		float2 Proj = UE.Expression(Class = "ViewProperty", Property = TanHalfFieldOfView, Output = "InvProperty");
+		float Distance = UE.PixelDepth();
+		float3 DropBend = BendWS * (1.0 - Snow);
+		// The scene straight behind (this node also binds the scene colour the drops' samples read).
+		float4 Behind = UE.Expression(Class = "SceneColor", InputMode = OffsetFraction, Input = float2(0.0, 0.0));
+		float3 Through = DreamGlassRain_Through(Attributes.EmissiveColor, Result.Opacity, UE.ScreenPosition().ViewportUV, Behind.rgb, DropBend, DropIor, DropDispersion, DropRefraction, ViewRight, ViewUp, Proj, Distance, Optics.x, GlassToonBands, GlassToonStep);
+		// The pane then drawn whole over that view (DSF_ThroughEmissive): its colour and specular scaled by its opacity, the
+		// view in its emissive. w: 1 with the switch on.
+		float4 Seen = UE.StaticSwitchParameter(Name = "Glass Dispersion", True = float4(Through, 1.0), False = float4(Attributes.EmissiveColor, 0.0), Default = false, Group = "DreamSurface");
+		float Alpha = Result.Opacity;
+		Result.BaseColor = Result.BaseColor * lerp(1.0, Alpha, Seen.w);
+		Result.Specular = Attributes.Specular * lerp(1.0, Alpha, Seen.w);
+		Result.EmissiveColor = Seen.xyz;
+		Result.Opacity = lerp(Alpha, 1.0, Seen.w);
 	}
 }
