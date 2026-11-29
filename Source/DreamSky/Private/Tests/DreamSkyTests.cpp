@@ -790,7 +790,7 @@ bool FDreamSkyCloudLookParametersTest::RunTest(const FString& Parameters)
 	TestNearlyEqual(TEXT("its tone"), P.LitToneAt, Tuned.LitToneAt, 1e-6f);
 	TestTrue(TEXT("its shade tint"), P.PaintShadeTint.Equals(Tuned.PaintShadeTint, 1e-6f));
 	TestNearlyEqual(TEXT("the shading's reach"), P.ShadowReach, Tuned.ShadowReach, 1.0f);
-	TestTrue(TEXT("the multiple scattering: the octaves"), P.MultipleScattering == EDreamSkyMultipleScattering::Octaves);
+	TestTrue(TEXT("the multiple scattering: the tails with the field's confidence"), P.MultipleScattering == EDreamSkyMultipleScattering::Combined);
 
 	UDreamSkyStyle* Style = NewObject<UDreamSkyStyle>(GetTransientPackage());
 	Style->RealisticClouds.Extinction = 0.12f;
@@ -863,6 +863,15 @@ bool FDreamSkyCloudLookParametersTest::RunTest(const FString& Parameters)
 	TestNearlyEqual(TEXT("painted in use: it takes the extinction"), P.PaintExtinction, 0.2f, 1e-5f);
 	TestNearlyEqual(TEXT("and the realistic keeps its own"), P.Extinction, RealisticExtinction, 1e-5f);
 	TestNearlyEqual(TEXT("the style itself is left as it was"), Style->PaintedClouds.Extinction, 0.45f, 1e-6f);
+#if WITH_EDITOR
+	// An artist dragging a slider on the style asset: the sky takes it at once -- through its private copy too, where
+	// the level overrides some of the style (as here) -- and the renderer reads it every frame.
+	Style->RealisticClouds.LongTail = 1.4f;
+	FPropertyChangedEvent Dragged(FDreamSkyRealisticClouds::StaticStruct()->FindPropertyByName(TEXT("LongTail")), EPropertyChangeType::Interactive);
+	FCoreUObjectDelegates::OnObjectPropertyChanged.Broadcast(Style, Dragged);
+	Sky.GetCloudLookParameters(P);
+	TestNearlyEqual(TEXT("a style edit reaches the renderer's settings at once"), P.LongTail, 1.4f, 1e-6f);
+#endif
 	return true;
 }
 
