@@ -60,7 +60,7 @@ for them), and through what stands round the lens -- five traces from the view t
 `UDreamSkySubsystem::GetLensSunReach` gives that share. `Intensity` (2) sets how bright the veil and the arc are, `Veil`, `Ghosts` and `Arc` scale each
 part; the ghosts are the lens flare's own (none with its preset *None*), drawn as bright as the flare draws them.
 `DreamSky.LensLeak <intensity>` draws it whatever the style says (-1 = the style's); `DreamSky.LensFlare.Debug 1`
-shows, top left, the sun as measured on screen (red) against what the leak expects (green). The showcase's lens tour
+shows, bottom left, the sun as measured on screen (red, the upper bar) against what the leak expects (green). The showcase's lens tour
 While it shows, the glass parts the picture's colours a little toward its rim, red out and blue in, more on
 the sun's side (`Fringe`, 0.2, faint: 1 is some 4 pixels at 1080p in the corner; `DreamSky.LensLeak.Fringe` over
 it), in a pass drawn only while the leak shows at the view's angle.
@@ -82,11 +82,11 @@ says (-1 = the style's).
 
 With the style's `LensGlare.bEnabled` (off by default) every bright point in the picture glares as a lens draws it:
 star spikes, as the aperture's blades diffract it -- as many spikes as `Blades` (6) when they are even, twice as many
-when odd -- turned `Rotation` (15) degrees from upright, `StarLength` (0.08 of the view's height) long; and a long
-horizontal streak in `StreakTint`, as an anamorphic lens draws it (`Streak`, 0.5; `StreakLength`, a quarter of the
+when odd -- turned `Rotation` (15) degrees from upright, `StarLength` (0.05 of the view's height) long; and a long
+horizontal streak in `StreakTint`, as an anamorphic lens draws it (`Streak`, 0.3; `StreakLength`, 0.15 of the
 view's width). Street lamps, headlights and lit windows at night take them, and the sun's glints by day. What glares
 is the picture's own brightness over `Threshold` (4, where 1 is white on screen), soft over its `Knee` and held to
-`MaxBrightness`, so nothing is placed by hand and nothing builds up over frames. It is drawn at a quarter of the
+`MaxBrightness` (20, so a near lamp does not flood the picture), so nothing is placed by hand and nothing builds up over frames. It is drawn at a quarter of the
 picture's resolution: the bright points are gathered there, and each spike or streak is drawn out from them in a
 few passes whose taps lie further apart each time (1, 4, 16, 64 texels), so a long one costs little more than a short
 one. The sun takes its own instead, drawn round its disk in the lens flare's pass at full resolution and as bright as
@@ -103,9 +103,11 @@ dust of a clear night far below freezing, as the sun pillar's ice is told (`SunP
 column of its own light straight up, and a shorter one down: the flat crystals drifting level in the air reflect it.
 Street lamps, lit windows and headlights take them, nothing placed by hand: they are drawn from the picture's bright
 points as the lens glare gathers them (over its `Threshold`) in the same pass, whether or not the lens glare itself is
-on, `Length` (0.3 of the view's height) up and `DownShare` (0.35) of that down, in the light's own colour times `Tint`.
+on, `Length` (0.18 of the view's height) up and `DownShare` (0.35) of that down, in the light's own colour times `Tint`.
 It is the air's own light, so the style's `LightPillars` is on by default; it shows only in the ice, as strongly as
-there is of it (`Intensity` in the thickest). The sun's and the moon's own pillar is the sky's (*Sun pillar*), and
+there is of it (`Intensity` in the thickest), and only in the dark: from the sun's setting (`DarkFrom`, 0 degrees) to
+full once it is `DarkBelow` (-6) -- by day the sky outshines a lamp's pillar. The showcase's street lamps along the
+set's near side stand in them on a freezing night (the lens tour's `LENS_Pillars_FreezingFog`). The sun's and the moon's own pillar is the sky's (*Sun pillar*), and
 their disks are left out of these. `DreamSky.LightPillars <intensity>` draws them whatever the style says (-1 = the
 style's); `DreamSky.LightPillars.Ice <0..1>` holds the ice whatever the weather says.
 
