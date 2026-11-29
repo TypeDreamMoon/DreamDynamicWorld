@@ -718,6 +718,32 @@ DSF_FN float4 DSF_FireTint(float3 Weights)
 	return float4(Weights.x / Peak, Weights.y / Peak, Weights.z / Peak, smoothstep(0.02f, 0.4f, Peak) * (1.0f - Low / Peak));
 }
 
+// Water's caustics in colour: sunlight bent at the surface reaches the bottom Depth under it a little further along the
+// light for red than for blue (red bends less). Where red's (xy) and blue's (zw) light lands against green's, cm across
+// the bottom. ToLight = toward the sun (unit), Ior = the water's index (green's, 1.33), Spread = blue's over red's. The
+// sun straight overhead bends no light sideways, yet the colours still focus at different depths: a floor of half the
+// spread times the depth stands in for it, along x.
+DSF_FN float4 DSF_CausticSplit(float3 ToLight, float Depth, float Ior, float Spread)
+{
+	float3 Down = float3(-ToLight.x, -ToLight.y, -ToLight.z);
+	float3 Up = float3(0.0f, 0.0f, 1.0f);
+	float3 Iors = DSF_DispersionIors(Ior, Spread);
+	float3 R = DSF_Refract(Down, Up, 1.0f / max(Iors.x, 1.0f));
+	float3 G = DSF_Refract(Down, Up, 1.0f / max(Iors.y, 1.0f));
+	float3 B = DSF_Refract(Down, Up, 1.0f / max(Iors.z, 1.0f));
+	float D = max(Depth, 0.0f);
+	float2 AtR = float2(R.x, R.y) * (D / max(-R.z, 0.05f));
+	float2 AtG = float2(G.x, G.y) * (D / max(-G.z, 0.05f));
+	float2 AtB = float2(B.x, B.y) * (D / max(-B.z, 0.05f));
+	float2 Along = float2(-ToLight.x, -ToLight.y);
+	float Flat = length(Along);
+	Along = Flat > 1.0e-3f ? Along / Flat : float2(1.0f, 0.0f);
+	float Floor = 0.25f * max(Spread, 0.0f) * D;
+	float2 OffR = (AtR - AtG) + Along * Floor;
+	float2 OffB = (AtB - AtG) - Along * Floor;
+	return float4(OffR.x, OffR.y, OffB.x, OffB.y);
+}
+
 // One channel's fringe in the toon look: set in hard steps of Step, up to Bands of them a side.
 DSF_FN float DSF_ToonStep(float F, float Bands, float Step)
 {

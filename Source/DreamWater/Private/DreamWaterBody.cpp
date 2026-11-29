@@ -141,7 +141,7 @@ void UDreamWaterBodyComponent::UpdateCaustics()
 	CausticsDecal->MarkRenderStateDirty();
 	CausticsDecal->SetVisibility(true);
 	CausticsMaterial->SetVectorParameterValue(TEXT("WaterSurface"), FLinearColor(Surface, State.Turbidity, CausticStrength, Bottom));
-	CausticsMaterial->SetVectorParameterValue(TEXT("CausticLook"), FLinearColor(CausticSize, CausticSpeed, CausticFadeDepth, 0.0f));
+	CausticsMaterial->SetVectorParameterValue(TEXT("CausticLook"), FLinearColor(CausticSize, CausticSpeed, CausticFadeDepth, CausticDispersion));
 }
 
 void UDreamWaterBodyComponent::OnUnregister()

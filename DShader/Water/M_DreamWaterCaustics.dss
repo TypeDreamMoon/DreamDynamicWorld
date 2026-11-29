@@ -7,13 +7,15 @@
 // illuminance (the plugin's shared parameter collection) times Strength, fading with depth (CausticLook.z), with how
 // muddy the water is, and toward the surface (nothing on the surface itself), and as the light goes low. The decal only
 // adds emissive light (only the emissive is written, added at full opacity): it does not change the materials it lands
-// on.
+// on. With CausticLook.w (the spread between red's and blue's refractive index) the lines split into colour: red's
+// light lands a little further along the light than blue's (DSF_CausticSplit), more the deeper; the other two channels
+// are worked out only near a line.
 #pragma material(Domain = DeferredDecal, BlendMode = AlphaComposite)
 
 /// @group Water   @sort 10   @desc The surface's height (world cm), the turbidity (0..1), Strength, the bottom's height (world cm)
 uniform float4 WaterSurface = float4(0.0, 0.0, 1.0, -200.0);
 
-/// @group Water   @sort 20   @desc The net's size (cm across a cell), how fast it moves, the depth it fades over (cm), -
+/// @group Water   @sort 20   @desc The net's size (cm across a cell), how fast it moves, the depth it fades over (cm), the colours' spread (0 none)
 uniform float4 CausticLook = float4(45.0, 0.6, 250.0, 0.0);
 
 /// @custom
@@ -47,8 +49,22 @@ float CausticCells(float2 P, float Seconds, float Seed)
 }
 
 /// @custom
+float2 CausticNet(float2 P, float T)
+{
+	// The net (x): the two layers' lines brighten where they cross and thin out where they part; y > 0: the pixel lies
+	// close enough to a line that light split a little sideways could reach it.
+	float A = CausticCells(P, T, 0.0);
+	float B = CausticCells(P * 1.37 + float2(5.2, 1.3), T * 1.21, 17.0);
+	float Near = step(A, 0.3) + step(B, 0.25);
+	float LineA = pow(saturate(1.0 - A / 0.2), 2.5);
+	float LineB = pow(saturate(1.0 - B / 0.16), 2.5);
+	return float2(0.6 * LineA + 0.35 * LineB + 0.9 * LineA * LineB, Near);
+}
+
+/// @custom
 float3 DreamWaterCaustics_Light(float3 World, float4 MainLight, float4 MainLightColor, float4 Surface, float4 Look, float Seconds)
 {
+	#include "/Plugin/DreamDynamicWorld/Shared/DreamSurfaceShared.h"
 	float Depth = Surface.x - World.z;
 	if (Depth <= 0.0 || World.z < Surface.w - 20.0)
 	{
@@ -57,20 +73,28 @@ float3 DreamWaterCaustics_Light(float3 World, float4 MainLight, float4 MainLight
 	float3 L = normalize(MainLight.xyz);
 	// Where the light that lands here crossed the surface: back up along it by the depth.
 	float2 At = World.xy + L.xy / max(L.z, 0.2) * Depth;
-	float2 P = At / max(Look.x, 1.0);
+	float Size = max(Look.x, 1.0);
 	float T = Seconds * Look.y;
-	// The surface's long, slow swell bends the net (wavy lines, not tiles); the two layers' lines brighten where they
-	// cross, and thin out where they part.
+	// The surface's long, slow swell bends the net (wavy lines, not tiles).
+	float2 P = At / Size;
 	P += 0.28 * float2(sin(P.y * 1.3 + T * 0.9), sin(P.x * 1.1 - T * 0.7));
-	float A = CausticCells(P, T, 0.0);
-	float B = CausticCells(P * 1.37 + float2(5.2, 1.3), T * 1.21, 17.0);
-	float LineA = pow(saturate(1.0 - A / 0.2), 2.5);
-	float LineB = pow(saturate(1.0 - B / 0.16), 2.5);
-	float Net = 0.6 * LineA + 0.35 * LineB + 0.9 * LineA * LineB;
+
+	float2 Green = CausticNet(P, T);
+	float3 Net = Green.xxx;
+	// In colour (Look.w, the spread between red's and blue's index): red's light lands a little further along the light
+	// than blue's, so each line splits into a warm and a cool edge; the deeper, the wider. Worked out only near a line.
+	[branch] if (Look.w > 0.0 && Green.y > 0.0)
+	{
+		float4 Split = DSF_CausticSplit(L, Depth, 1.33, Look.w) / Size;
+
+		Net.x = CausticNet(P - Split.xy, T).x;
+		Net.z = CausticNet(P - Split.zw, T).x;
+	}
 	float Fade = exp(-Depth / max(Look.z, 1.0)) * smoothstep(0.0, 8.0, Depth) * (1.0 - 0.85 * saturate(Surface.y)) * saturate(L.z * 4.0);
 	// Light added on a surface of some 0.3 albedo, as a share of the sunlight it already gets.
 	return MainLightColor.rgb * MainLight.w * (Surface.z * 0.3 / 3.14159) * Net * Fade;
 }
+
 
 export void M_DreamWaterCaustics(inout material m)
 {
