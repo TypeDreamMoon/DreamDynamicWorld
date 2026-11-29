@@ -394,7 +394,8 @@ void UDreamSkySubsystem::UpdateScreen(const UDreamWorldSubsystem& Clock, const U
 void UDreamSkySubsystem::UpdateLensSunReach(const UDreamWorldSubsystem& Clock, const UDreamSkyStyle& Style, float DeltaTime, bool bAtOnce)
 {
 	const FDreamSkyLensLeak& L = Style.LensLeak;
-	const FVector Sun = Clock.GetCelestial().SunDirection.GetSafeNormal();
+	// (Toward the disk as the view sees it: the air bends the sunlight that reaches the lens down from there.)
+	const FVector Sun = DreamSky::LensFlare::SeenSunDirection(Clock).GetSafeNormal();
 	UWorld* World = GetWorld();
 	const bool bDrawn = DreamSky::LensFlare::LeakStrength(Style) > 0.0f || DreamSky::LensFlare::DirtStrength(Style) > 0.0f;
 	if (!bDrawn || !World || !Clock.HasViewLocation() || L.ShadeDistance <= 0.0f)

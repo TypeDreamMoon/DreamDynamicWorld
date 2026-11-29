@@ -31,7 +31,8 @@ it or take it away, and it fades as the sun leaves the view (or, with the lens l
 sits at its own share of the way along that line and fades toward the rim of the picture, where the aperture cuts it;
 the glass parts its colours a little, red a touch further out and larger than blue, and the halo's the same way
 (`Dispersion`, 0.5; 0 none). `Ghosts` and `Halo` scale the preset's own, `HaloRadius` the halo's size. Nothing builds
-up over frames. A sky modifier's *Lens
+up over frames. Near the horizon the flare, the glare and the leak stand on the disk where the dome draws it, lifted
+and squashed by the air's refraction (`HorizonRefraction`), and the flare measures the sun over it as drawn. A sky modifier's *Lens
 Flare* scales it; `DreamSky.LensFlare` multiplies it (0 = none) and `DreamSky.LensFlare.Preset` forces a preset. It
 costs some 0.03 ms at 1080p, whatever draws the clouds.
 

@@ -21,8 +21,10 @@ namespace DreamSky::LensFlare
 	struct FSettings
 	{
 		bool bEnabled = false;
-		/** Toward the sun; w = the drawn disk's angular radius (rad). */
+		/** Toward the sun's disk as the dome draws it (lifted near the horizon); w = the drawn disk's angular radius (rad). */
 		FVector4f SunDirection = FVector4f(0.0f, 0.0f, 1.0f, 0.01f);
+		/** How tall the disk shows of its width (squashed near the horizon): the flare measures it over that. */
+		float SunSquash = 1.0f;
 		/** x intensity (0: the flare in view is not drawn), y threshold, z preset (EDreamSkyLensFlarePreset), w the preset the
 		 *  leak's ghosts are drawn in (0: none). */
 		FVector4f Flare = FVector4f(0.0f, 1.0f, 0.0f, 0.0f);
@@ -56,6 +58,17 @@ namespace DreamSky::LensFlare
 		/** DreamSky.LensFlare.Debug. */
 		int32 Debug = 0;
 	};
+
+	/** Dir drawn LiftDegrees higher, the way the dome lifts a disk near the horizon for the air's refraction
+	 *  (DSky_Refracted in DreamSkyStylized.ush; keep the two the same). */
+	FVector LiftDirection(const FVector& Dir, float LiftDegrees);
+
+	/**
+	 * Where the sun's disk is drawn: the sun's direction lifted as the dome draws it (the shared parameter
+	 * DDW_DiskRefraction the sky writes), so the flare, the glare and the leak stand on the disk the view sees, not
+	 * half a degree under it at sunset. OutSquash: how tall the disk shows of its width (1 when not squashed).
+	 */
+	FVector SeenSunDirection(const UDreamWorldSubsystem& Clock, float* OutSquash = nullptr);
 
 	/** The settings for this frame from the sky's style, look and lens state (game thread). */
 	void MakeSettings(FSettings& Out, const UDreamSkyStyle& Style, const UDreamSkySubsystem& Sky, const UDreamWorldSubsystem& Clock);

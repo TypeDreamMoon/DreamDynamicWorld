@@ -1,6 +1,7 @@
 // Copyright DreamMoon. All Rights Reserved.
 
 #include "DreamSkyLensGlare.h"
+#include "DreamSkyLensFlare.h"
 
 #include "DreamSkyStyle.h"
 #include "DreamSkySubsystem.h"
@@ -147,7 +148,7 @@ void DreamSky::LensGlare::MakeSettings(FSettings& Out, const UDreamSkyStyle& Sty
 	// (The sun draws its own spikes in the flare's pass while they are on: its disk stays out of these.)
 	if (Glare * FMath::Max(G.SunStar + G.SunRays, 0.0f) > 0.0f)
 	{
-		const FVector Sun = Clock.GetCelestial().SunDirection;
+		const FVector Sun = DreamSky::LensFlare::SeenSunDirection(Clock);
 		Out.SunMask = FVector4f(float(Sun.X), float(Sun.Y), float(Sun.Z), FMath::DegreesToRadians(FMath::Max(Style.SunDiskSize * Sky.GetLook().SunDiskScale, 0.05f)));
 	}
 }
