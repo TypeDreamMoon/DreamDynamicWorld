@@ -1,0 +1,112 @@
+// DreamWeather: diamond dust around the view (GPU).
+//
+// On a still, clear day of hard frost the air holds a few ice crystals, too few to see until one turns its face to the
+// sun and the eye and flashes. UDreamWeatherFXSubsystem keeps the system at the view and gives it how many crystals to
+// spawn (User.Rate: the cold, the clear sky and the sun at the view, none indoors), the way to the sun (User.SunDir)
+// and how strongly they show (User.Intensity). Each crystal is a small plate drifting with the wind and settling
+// slowly, tumbling a little: it glints when the plate's face lies halfway between the sun and the eye (a mirror
+// flash), and those seen toward the sun twinkle faintly (light bent through them). Points a pixel or so across, added
+// to the scene (M_DreamDiamondDust, lit by the main light).
+System(Name="Weather/Effects/NS_DreamDiamondDust", Root="Plugin.DreamDynamicWorld")
+{
+    Settings = {
+        ModulePaths = ["/DreamDynamicWorld/Wind/Modules"];
+        WarmupTime  = 0.0;
+        FixedBounds = box(-1500, -1500, -1000, 1500, 1500, 1000);
+    }
+
+    Properties = {
+        DI<DreamWind> Wind;
+        float  Rate       = 0.0               [ Group="Amount"; Description="Crystals spawned per second (the weather sets it)." ];
+        float  Intensity  = 0.0               [ Group="Amount"; Description="0..1, how strongly the crystals show (the weather sets it; what is flying fades with it)." ];
+        Vector SunDir     = (0, 0, 1)         [ Group="Light"; Description="Toward the sun, unit (the weather sets it)." ];
+        float  Radius     = 600.0             [ Group="Motion"; Description="How far round the view crystals are spawned, cm; they fade out toward it." ];
+        float  Settle     = 4.0               [ Group="Motion"; Description="How fast a crystal sinks, cm/s." ];
+        float  WindDrag   = 0.5               [ Group="Motion"; Description="How fast a crystal takes up the wind, 1/s." ];
+        float  Tumble     = 0.35              [ Group="Motion"; Description="How far a plate wobbles off its rest (a tangent): more, glints come and go faster." ];
+        float  Sharpness  = 900.0             [ Group="Look"; Description="How tight a plate's mirror flash is (a power of the cosine: 900 some 3 degrees)." ];
+        float  Twinkle    = 0.12              [ Group="Look"; Description="How bright the crystals seen toward the sun twinkle, of a full glint." ];
+        float  PixelSize  = 0.0015            [ Group="Look"; Description="A crystal's size per cm of distance (some 1.5 pixels at 1080p), so far ones stay points." ];
+        Color  Tint       = (1.0, 1.0, 1.0, 1.0) [ Group="Look" ];
+    }
+
+    Emitter Crystals
+    {
+        Settings = {
+            SimTarget          = GPU;
+            LocalSpace         = false;
+            Determinism        = false;
+            AllocationMode     = Fixed;
+            PreAllocationCount = 8192;
+            FixedBounds        = box(-1500, -1500, -1000, 1500, 1500, 1000);
+        }
+
+        EmitterUpdate = {
+            EmitterState(LifeCycleMode = Self, LoopBehavior = Infinite);
+            SpawnRate(SpawnRate = User.Rate);
+        }
+
+        ParticleSpawn = {
+            Spawn/Initialization/V2/InitializeParticle(
+                LifetimeMode         = Random,
+                LifetimeMin          = 4.0,
+                LifetimeMax          = 7.0,
+                ColorMode            = DirectSet,
+                Color                = User.Tint,
+                SpriteSizeMode       = Uniform,
+                UniformSpriteSize    = 0.3
+            );
+            // Anywhere in a flattened ball round the view (more of them low, where the eye looks).
+            Position Particles.Position = hlsl {
+                Engine.Owner.Position + float3(rand(2.0) - 1.0, rand(2.0) - 1.0, rand(1.2) - 0.7) * User.Radius
+            };
+            // A plate's rest: most lie nearly flat as they sink (a sun pillar's crystals), the rest at any angle.
+            Vector Particles.Plate = hlsl {
+                normalize(lerp(float3(rand(2.0) - 1.0, rand(2.0) - 1.0, rand(2.0) - 1.0), float3(0.0, 0.0, 1.0), step(0.4, rand(1.0)) * 0.85))
+            };
+            float Particles.Phase = hlsl { rand(6.2831853) };
+            Vector Particles.Velocity = hlsl { float3(0.0, 0.0, -User.Settle) };
+        }
+
+        ParticleUpdate = {
+            ParticleState();
+            DreamWindForce(Wind = User.Wind, Drag = User.WindDrag, Strength = 1.0, Lift = 0.0);
+            // Sinking, whatever the wind lifts.
+            Vector Particles.Velocity = hlsl { float3(Particles.Velocity.x, Particles.Velocity.y, -User.Settle) };
+            SolveForcesAndVelocity();
+            // The plate wobbling about its rest; it flashes when its face is halfway between the sun and the eye, and
+            // toward the sun it twinkles.
+            Vector Particles.PlateNow = hlsl {
+                normalize(Particles.Plate + float3(sin(Particles.Age * 2.3 + Particles.Phase), cos(Particles.Age * 1.7 + Particles.Phase * 1.3),
+                    sin(Particles.Age * 1.1 + Particles.Phase * 2.1)) * User.Tumble)
+            };
+            Vector Particles.ToEye = hlsl { Engine.Owner.Position - Particles.Position };
+            float Particles.Glint = hlsl {
+                pow(saturate(abs(dot(normalize(normalize(User.SunDir) + normalize(Particles.ToEye)), Particles.PlateNow))), User.Sharpness)
+            };
+            float Particles.Toward = hlsl {
+                pow(saturate(dot(-normalize(Particles.ToEye), normalize(User.SunDir))), 6.0) * (0.5 + 0.5 * sin(Particles.Age * 11.0 + Particles.Phase * 5.0))
+            };
+            float Particles.Shown = hlsl {
+                (Particles.Glint + Particles.Toward * User.Twinkle) * User.Intensity
+                    * smoothstep(0.0, 0.15, Particles.NormalizedAge) * (1.0 - smoothstep(0.8, 1.0, Particles.NormalizedAge))
+                    * (1.0 - smoothstep(User.Radius * 0.75, User.Radius, length(Particles.ToEye)))
+            };
+            Color Particles.Color = hlsl { float4(User.Tint.rgb * Particles.Shown, Particles.Shown) };
+            Vector2 Particles.SpriteSize = hlsl {
+                float2(1.0, 1.0) * max(0.25, length(Engine.Owner.Position - Particles.Position) * User.PixelSize)
+            };
+        }
+
+        SpriteRenderer Crystal
+        {
+            Material   = "Plugin.DreamDynamicWorld:Weather/M_DreamDiamondDust";
+            Alignment  = Unaligned;
+            FacingMode = FaceCamera;
+            SortMode   = None;
+
+            Bind SpriteSize -> Particles.SpriteSize;
+            Bind Color      -> Particles.Color;
+        }
+    }
+}
