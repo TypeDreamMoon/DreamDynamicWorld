@@ -10,37 +10,50 @@
 //                                        magnitude to the deepest snow and its centre to 0
 // The HLSL is Shaders/Private/DreamSurfaceMaterial.ush (the same look as MF_DreamSurfaceWeather's).
 
+Function float DreamSurfaceTerrain_Exposure(in float3 WorldPos, in float4 NearPlace, in float4 Params, in Texture2D CoverMap)
+{
+	// How open the point is to the sky, worked out once: the state, the cold, the hail and the rain take it.
+	#include "/Plugin/DreamDynamicWorld/Private/DreamSurfaceMaterial.ush"
+	return DSM_Exposure(WorldPos, NearPlace, Params, CoverMap, CoverMapSampler);
+}
+
+Function float4 DreamSurfaceTerrain_Mask(in float3 WorldPos, in float4 NearPlace, in Texture2D MaskMap)
+{
+	// The mask brushes' multipliers over the point, worked out once.
+	#include "/Plugin/DreamDynamicWorld/Private/DreamSurfaceMaterial.ush"
+	return DSM_Mask(WorldPos, NearPlace, MaskMap, MaskMapSampler);
+}
+
 Function float4 DreamSurfaceTerrain_Shown(
 	in float3 WorldPos,
 	in float4 NearPlace, in float4 FarPlace, in float4 ViewState, in float4 Params,
-	in Texture2D NearMap, in Texture2D FarMap, in Texture2D CoverMap, in Texture2D MaskMap)
+	in Texture2D NearMap, in Texture2D FarMap, in float4 Mask, in float Exposure)
 {
 	#include "/Plugin/DreamDynamicWorld/Private/DreamSurfaceMaterial.ush"
-	float4 Mask = DSM_Mask(WorldPos, NearPlace, MaskMap, MaskMapSampler);
 	float4 State = DSM_State(WorldPos, NearPlace, FarPlace, ViewState, NearMap, NearMapSampler, FarMap, FarMapSampler) * Mask;
 	// The snow fades over metres where it changes (DSM_SnowSoft).
 	State.z = DSM_SnowSoft(WorldPos, NearPlace, FarPlace, ViewState, NearMap, NearMapSampler, FarMap, FarMapSampler) * Mask.z;
-	return DSM_Covered(State, DSM_Exposure(WorldPos, NearPlace, Params, CoverMap, CoverMapSampler));
+	return DSM_Covered(State, Exposure);
 }
 
 Function float4 DreamSurfaceTerrain_Ice(
 	in float3 WorldPos,
 	in float4 NearPlace, in float4 FarPlace, in float4 ViewIce, in float4 Params,
-	in Texture2D NearIceMap, in Texture2D FarIceMap, in Texture2D CoverMap, in Texture2D MaskMap)
+	in Texture2D NearIceMap, in Texture2D FarIceMap, in float4 Mask, in float Exposure)
 {
 	#include "/Plugin/DreamDynamicWorld/Private/DreamSurfaceMaterial.ush"
 	float4 Ice = DSM_IceState(WorldPos, NearPlace, FarPlace, ViewIce, NearIceMap, NearIceMapSampler, FarIceMap, FarIceMapSampler);
-	return DSM_IceShown(Ice, DSM_Mask(WorldPos, NearPlace, MaskMap, MaskMapSampler), DSM_Exposure(WorldPos, NearPlace, Params, CoverMap, CoverMapSampler));
+	return DSM_IceShown(Ice, Mask, Exposure);
 }
 
 Function float DreamSurfaceTerrain_Hail(
 	in float3 WorldPos,
 	in float4 NearPlace, in float4 FarPlace, in float4 ViewHail, in float4 Params,
-	in Texture2D NearHailMap, in Texture2D FarHailMap, in Texture2D CoverMap, in Texture2D MaskMap)
+	in Texture2D NearHailMap, in Texture2D FarHailMap, in float4 Mask, in float Exposure)
 {
 	#include "/Plugin/DreamDynamicWorld/Private/DreamSurfaceMaterial.ush"
 	float Hail = DSM_HailState(WorldPos, NearPlace, FarPlace, ViewHail, NearHailMap, NearHailMapSampler, FarHailMap, FarHailMapSampler);
-	return DSM_HailShown(Hail, DSM_Mask(WorldPos, NearPlace, MaskMap, MaskMapSampler), DSM_Exposure(WorldPos, NearPlace, Params, CoverMap, CoverMapSampler));
+	return DSM_HailShown(Hail, Mask, Exposure);
 }
 
 Function float4 DreamSurfaceTerrain_SiltBase(in float3 Color, in float Rough, in float3 WorldPos, in float Up,
@@ -53,10 +66,10 @@ Function float4 DreamSurfaceTerrain_SiltBase(in float3 Color, in float Rough, in
 	return DSM_SiltBase(Color, Rough, Silt, Up, WorldPos, LookSilt, SiltRough);
 }
 
-Function float DreamSurfaceTerrain_RainHere(in float3 WorldPos, in float4 NearPlace, in float4 Params, in float4 Weather0, in Texture2D CoverMap)
+Function float DreamSurfaceTerrain_RainHere(in float4 Weather0, in float Exposure)
 {
 	#include "/Plugin/DreamDynamicWorld/Private/DreamSurfaceMaterial.ush"
-	return DSM_RainHere(Weather0, DSM_Exposure(WorldPos, NearPlace, Params, CoverMap, CoverMapSampler));
+	return DSM_RainHere(Weather0, Exposure);
 }
 
 Function float4 DreamSurfaceTerrain_Wave(in float3 WorldPos, in float4 TrailPlace, in Texture2D TrailMap)
@@ -185,8 +198,10 @@ ShaderFunction(Name="Surface/MaterialFunctions/MF_DreamSurfaceWeatherTerrain", R
 	Graph = {
 		float3 WP = UE.WorldPosition();
 		float Up = saturate(UE.VertexNormalWS().z);
-		float4 State = DreamSurfaceTerrain_Shown(WP, NearPlace, FarPlace, ViewState, Params, NearMap, FarMap, CoverMap, MaskMap);
-		float Rain = DreamSurfaceTerrain_RainHere(WP, NearPlace, Params, Weather0, CoverMap);
+		float Exposure = DreamSurfaceTerrain_Exposure(WP, NearPlace, Params, CoverMap);
+		float4 Mask = DreamSurfaceTerrain_Mask(WP, NearPlace, MaskMap);
+		float4 State = DreamSurfaceTerrain_Shown(WP, NearPlace, FarPlace, ViewState, Params, NearMap, FarMap, Mask, Exposure);
+		float Rain = DreamSurfaceTerrain_RainHere(Weather0, Exposure);
 		float Seconds = UE.Time();
 		float4 Trail = DreamSurfaceTerrain_Trail(WP, TrailPlace, TrailMap);
 		float4 Wave = DreamSurfaceTerrain_Wave(WP, TrailPlace, TrailMap);
@@ -196,7 +211,7 @@ ShaderFunction(Name="Surface/MaterialFunctions/MF_DreamSurfaceWeatherTerrain", R
 		float4 LookSnow = float4(SnowColor.rgb, SnowRoughness);
 		float4 LookDust = float4(DustColor.rgb, DustAmount);
 		float4 LookMore = float4(SnowCoverGain, DustRoughness, PrintDarken, 0.0);
-		float4 Ice = DreamSurfaceTerrain_Ice(WP, NearPlace, FarPlace, ViewIce, Params, NearIceMap, FarIceMap, CoverMap, MaskMap);
+		float4 Ice = DreamSurfaceTerrain_Ice(WP, NearPlace, FarPlace, ViewIce, Params, NearIceMap, FarIceMap, Mask, Exposure);
 		float4 LookIce = float4(IceTint.rgb, IceRoughness);
 		float4 LookIce2 = float4(FrozenPuddleColor.rgb, FrozenPuddleRoughness);
 		float4 LookFrost = float4(FrostColor.rgb, FrostRoughness);
@@ -204,7 +219,7 @@ ShaderFunction(Name="Surface/MaterialFunctions/MF_DreamSurfaceWeatherTerrain", R
 		float2 RimeWind = WindP0.xy * saturate(WindP0.w / 1200.0);
 		float4 LookCold2 = float4(FrostAmount, RimeAmount, RimeWind.x, RimeWind.y);
 		float3 NormalWS = UE.VertexNormalWS();
-		float Hail = DreamSurfaceTerrain_Hail(WP, NearPlace, FarPlace, ViewHail, Params, NearHailMap, FarHailMap, CoverMap, MaskMap);
+		float Hail = DreamSurfaceTerrain_Hail(WP, NearPlace, FarPlace, ViewHail, Params, NearHailMap, FarHailMap, Mask, Exposure);
 		float4 LookHail = float4(HailColor.rgb, HailRoughness);
 		float4 LookHail2 = float4(HailCoverGain, HailBumps, 0.0, 0.0);
 		float4 Mud = DreamSurfaceTerrain_SiltBase(Attributes.BaseColor, Attributes.Roughness, WP, Up, NearPlace, FarPlace, ViewHail, float4(SiltColor.rgb, SiltAmount), SiltRoughness, NearHailMap, FarHailMap);
