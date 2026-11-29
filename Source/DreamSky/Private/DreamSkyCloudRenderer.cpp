@@ -96,6 +96,16 @@ static TAutoConsoleVariable<int32> CVarDreamSkyCloudRenderAtmosphere(
 	TEXT("1: the clouds' light through the air from the atmosphere's tables (DreamAtmosphere) once built; 0: the analytic air."),
 	ECVF_RenderThreadSafe);
 
+static TAutoConsoleVariable<int32> CVarDreamSkyCloudRenderMultipleScattering(
+	TEXT("DreamSky.CloudRender.MultipleScattering"), -1,
+	TEXT("The realistic clouds' multiple scattering whatever the style says: 0 octaves, 1 two exponential tails, 2 a diffuse field, 3 the tails with the field's confidence; -1 = the style's."),
+	ECVF_RenderThreadSafe);
+
+static TAutoConsoleVariable<FString> CVarDreamSkyCloudRenderMultipleScatteringTune(
+	TEXT("DreamSky.CloudRender.MultipleScatteringTune"), TEXT(""),
+	TEXT("(Tuning) up to 12 numbers over the style's multiple scattering, in order: short tail, its falloff, long tail, its falloff, their occlusions (short, long), build-up, (model, ignored), field strength, its fade, boundary wrap, base recovery; '-' keeps one."),
+	ECVF_Default);
+
 static TAutoConsoleVariable<int32> CVarDreamSkyCloudRenderColours(
 	TEXT("DreamSky.CloudRender.Colours"), -1,
 	TEXT("The toon and painted clouds' colours whatever the style says: 0 from the physical sky's light, 1 the style's curves as they are; -1 = the style's bCloudColorsAbsolute."),
@@ -589,7 +599,7 @@ void FDreamSkyCloudViewExtension::FillAtmosphere(DreamSkyCloudRender::FCommonPar
 
 void FDreamSkyCloudViewExtension::PackLookParameters(const FDreamSkyCloudLookParameters& L, FVector4f Out[NumLookParameters])
 {
-	static_assert(NumLookParameters == 18 + FDreamSkyToonBaked::RampSize / 2 + 7 + 4 + 5 + 1, "the toon ramps, two samples a vector, after the 18 looks' vectors; the toon's finer settings; the painted look's; the colour scales");
+	static_assert(NumLookParameters == 18 + FDreamSkyToonBaked::RampSize / 2 + 7 + 4 + 5 + 1 + 3, "the toon ramps, two samples a vector, after the 18 looks' vectors; the toon's finer settings; the painted look's; the colour scales; the multiple scattering");
 	// DreamSkyCloudRender.usf's LP_* (extinctions per cm).
 	Out[0] = FVector4f(L.Extinction * 0.01f, L.Albedo, L.Glow, L.BaseGlow);
 	Out[1] = FVector4f(L.ScatterForward, L.ScatterBackward, L.ScatterBlend, L.MultiScatter);
@@ -635,6 +645,10 @@ void FDreamSkyCloudViewExtension::PackLookParameters(const FDreamSkyCloudLookPar
 	Out[160] = FVector4f(L.PaintedCloudShadeScale.R, L.PaintedCloudShadeScale.G, L.PaintedCloudShadeScale.B, 0.0f);
 	Out[161] = L.CloudToStyle;
 	Out[162] = FVector4f(L.MoonlightCloudSaturation, 0.0f, 0.0f, 0.0f);
+	// The realistic look's multiple scattering (DreamSkyCloudRender.usf's LP_Ms*).
+	Out[163] = FVector4f(L.ShortTail, L.ShortTailFalloff, L.LongTail, L.LongTailFalloff);
+	Out[164] = FVector4f(L.ShortTailOcclusion, L.LongTailOcclusion, L.BuildUp, float(uint8(L.MultipleScattering)));
+	Out[165] = FVector4f(L.FieldStrength, L.FieldFade, L.BoundaryWrap, FMath::Max(L.BaseRecovery, 0.01f));
 }
 
 FDreamSkyCloudViewExtension::FDreamSkyCloudViewExtension(const FAutoRegister& AutoRegister, UWorld* InWorld, UDreamSkySubsystem* InSubsystem)
@@ -718,6 +732,10 @@ void FDreamSkyCloudViewExtension::SetupViewFamily(FSceneViewFamily& InViewFamily
 		Settings.Look = int32(Actor->GetEffectiveCloudLook());
 		FDreamSkyCloudLookParameters Look;
 		Actor->GetCloudLookParameters(Look);
+		if (CVarDreamSkyCloudRenderMultipleScattering.GetValueOnGameThread() >= 0)
+		{
+			Look.MultipleScattering = EDreamSkyMultipleScattering(FMath::Min(CVarDreamSkyCloudRenderMultipleScattering.GetValueOnGameThread(), 3));
+		}
 		if (CVarDreamSkyCloudRenderColours.GetValueOnGameThread() >= 0)
 		{
 			Look.bCloudColorsAbsolute = CVarDreamSkyCloudRenderColours.GetValueOnGameThread() > 0;
@@ -728,6 +746,17 @@ void FDreamSkyCloudViewExtension::SetupViewFamily(FSceneViewFamily& InViewFamily
 			Look.Toon = Sky->GetLook().Toon;
 		}
 		PackLookParameters(Look, Settings.LookParameters);
+		{
+			TArray<FString> Tune;
+			CVarDreamSkyCloudRenderMultipleScatteringTune.GetValueOnGameThread().ParseIntoArrayWS(Tune);
+			for (int32 Index = 0; Index < FMath::Min(Tune.Num(), 12); ++Index)
+			{
+				if (Index != 7 && Tune[Index] != TEXT("-"))
+				{
+					Settings.LookParameters[163 + Index / 4][Index % 4] = FCString::Atof(*Tune[Index]);
+				}
+			}
+		}
 
 		Settings.Downsample = FMath::Clamp(CVarDreamSkyCloudRenderDownsample.GetValueOnGameThread(), 1, 4);
 		Settings.MaxSamples = FMath::Clamp(CVarDreamSkyCloudRenderSamples.GetValueOnGameThread(), 16, 512);
