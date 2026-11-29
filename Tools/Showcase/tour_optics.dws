@@ -100,3 +100,25 @@ shot SHOW_Optics_SunSquash_x3
 DreamSky.HorizonRefraction -1
 fov 0
 home
+# The green flash: the same view at 5:46, the drawn sun's last sliver over the horizon before it rises (the showcase's
+# horizon is hills, so it is forced; on a stopped clock the forced flash shows while the sliver is under a third of a
+# degree tall); with it and without.
+DreamWeather.Set WP_Clear 0
+move 200 -300 300000
+time 5.77
+settle 20
+wait 60
+fov 8
+aim sun 2.5
+wait 3
+aim sun 2.5
+settle 8
+DreamSky.GreenFlash 1
+wait 3
+shot SHOW_Optics_GreenFlash
+DreamSky.GreenFlash 0
+wait 3
+shot SHOW_Optics_GreenFlash_Off
+DreamSky.GreenFlash -1
+fov 0
+home
