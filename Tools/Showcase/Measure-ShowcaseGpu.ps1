@@ -88,6 +88,7 @@ $Views = @{
     IceFull = @('move 697 -428 30', 'aim 0 28')
     FrostGround = @('move 700 -150 45', 'aim -25 0')
     DustSun = @('move 200 -300 200', 'aim sun -12 -25')
+    RainSun = @('move 200 -300 200', 'aim sun -2 0')
     # The fogs: the terrain fog held full on a frosty morning over the set, the fog bank in the pond's dip on a foggy
     # morning, the wisps blown over the set in a freezing fog.
     MorningMist = @('move 200 -300 320', 'aim -10 18')
@@ -165,6 +166,7 @@ $Features = @(
     (Feature GlassDispersion7 'Window glass with its drops'' dispersion, 7 samples (its draws)' 'off (a switch)' events 12.3 '' Glass -Setup @('DreamSurface.Dispersion.Samples 7') -Event 'MI_DreamGlassDispersionDemo')
     (Feature DiamondDust 'Diamond dust (its particles, frame)' 'yes, in hard frost' toggle 10.5 WP_DiamondDust DustSun -Off @('ShowFlag.Particles 0') `
         -On @('ShowFlag.Particles 1') -Reset @('ShowFlag.Particles 1'))
+    (Feature RainAgainstSun 'Rain against a low sun (its drops'' draws, forward scatter)' 'yes, in rain' events 16.6 WP_Sunshower RainSun -Event 'M_DreamRainDrop')
     (Feature CrystalFire 'Frost crystals'' fire (surface materials'' draws)' 'yes, sunlit frost' toggle 6.9 WP_Frost FrostGround `
         -Setup @('DreamWorld.DayLength 0.5', 'DreamWorld.Pause 0', 'wait 445', 'DreamWorld.Pause 1', 'time 6.9', 'DreamWorld.DayLength 12') `
         -Off @('time 6.9') -On @('time 9.2') -Event 'DreamSurface(Terrain|Toon)?Demo|MI_DreamSurface' -Under 'BasePass')
