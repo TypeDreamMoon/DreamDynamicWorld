@@ -744,6 +744,25 @@ DSF_FN float4 DSF_CausticSplit(float3 ToLight, float Depth, float Ior, float Spr
 	return float4(OffR.x, OffR.y, OffB.x, OffB.y);
 }
 
+// Sunlight through a piece of glass or ice (a cup, an icicle, a crystal ball): where one colour leaves it, unit; zero
+// where all of it is reflected inside. ToLight = toward the sun (unit), N = the face it enters by (its normal, unit),
+// Ior = the colour's index. It leaves by the face the entry's mirror image across the plane square to the sun (a
+// piece about as round on its far side as on its near one: a lens), so a slab square to the sun lets the light
+// through as it came, a rounded piece bends it toward its axis and focuses it, each colour by its own index.
+DSF_FN float3 DSF_LensExit(float3 ToLight, float3 N, float Ior)
+{
+	float3 In = float3(-ToLight.x, -ToLight.y, -ToLight.z);
+	float3 Front = dot(In, N) > 0.0f ? float3(-N.x, -N.y, -N.z) : N;
+	float3 T = DSF_Refract(In, Front, 1.0f / max(Ior, 1.0f));
+	if (dot(T, T) <= 0.0f)
+	{
+		return float3(0.0f, 0.0f, 0.0f);
+	}
+	// The far face: the near one's mirror image across the plane square to the light, facing out the far side.
+	float3 Back = Front - ToLight * (2.0f * dot(Front, ToLight));
+	return DSF_Refract(T, float3(-Back.x, -Back.y, -Back.z), Ior);
+}
+
 // One channel's fringe in the toon look: set in hard steps of Step, up to Bands of them a side.
 DSF_FN float DSF_ToonStep(float F, float Bands, float Step)
 {

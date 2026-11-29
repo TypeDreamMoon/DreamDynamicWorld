@@ -3,6 +3,7 @@
 #include "DreamWaterBody.h"
 #include "DreamWorldShowcaseSetup.h"
 #include "DreamWeatherFog.h"
+#include "DreamSurfaceCaustics.h"
 #include "DreamSurfaceInteraction.h"
 #include "DreamSurfaceWalker.h"
 #include "DreamSurfaceSetup.h"
@@ -229,6 +230,13 @@ bool FDreamWorldShowcaseContentsTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("icicles of clear ice"), Icicles >= 5);
 	TestEqual(TEXT("a block of clear ice"), IceBlocks, 1);
 	TestEqual(TEXT("a block of toon ice"), ToonIce, 1);
+	// Caustics in colour: the ice block and a glass ball throw them in the sun.
+	int32 Casters = 0;
+	for (AStaticMeshActor* Actor : ActorsOf<AStaticMeshActor>(World))
+	{
+		Casters += Actor->FindComponentByClass<UDreamCausticCasterComponent>() != nullptr ? 1 : 0;
+	}
+	TestEqual(TEXT("two caustic casters (the ice block, a glass ball)"), Casters, 2);
 	TestTrue(TEXT("a grove of leaves"), CountTagged(World, FDreamWeatherFallPaths::LeavesTag) >= 3);
 
 	bool bSnowField = false;

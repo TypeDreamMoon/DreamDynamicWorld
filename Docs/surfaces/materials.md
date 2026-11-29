@@ -152,3 +152,27 @@ change colour as the eye moves; two facets that are mirror images, or a flat cry
 where the geometry lines up a crystal in shadow keeps its tint as well (as a faint colour, lit by the sky). The toon
 function colours its glint dots so, each channel set to one of `ToonFireBands` + 1 levels. The cold tour's *Fire* view
 looks at sunlit frost. Parameters: in *Tuning the look* above.
+
+## Caustics from glass and ice
+
+Sunlight through a glass, an icicle, a block of ice or a crystal ball lands under it bent and focused into bright
+lines and a small patch of rainbow. A **Dream Caustic Caster** (`UDreamCausticCasterComponent`) on the piece's actor
+makes its static meshes (those tagged `DreamCaustics`, or all of them) throw them; `UDreamSurfaceCausticsSubsystem`
+draws the few nearest the view the sun reaches (*Project Settings ▸ Dream Surface ▸ Glass Caustics*: *Caustic Max
+Casters* 4, *Caustic Max Distance* 30 m, the sun some degrees up). No ray tracing, no engine change. For each, two small
+pictures from the sun's way, square to it (*Caustic Resolution* 256 a side, over *Caustic Footprint* 3 times the
+piece's width): the piece's faces (a proxy of its meshes only the capture sees, `M_DreamCausticNormal`, its world
+normal in the base colour) and the scene under it without it (its depth along the sun's way). A compute pass
+(`DreamSurfaceCaustics.usf`) sends every texel's share of the light through the piece once a sample of the spectrum —
+3, 5 or 7 by the quality level, as the ice's dispersion — each bent by its own refractive index on the way in and out
+(`DSF_LensExit`: in by the face the picture shows, out by its mirror image across the plane square to the sun, a piece
+about as round on its far side as its near one) to where it meets the scene below, and adds it there into the channels
+by its weight; a second pass turns the sums into how much sunlight lands on each texel against none bent. A decal along
+the sun's way (`M_DreamGlassCaustics`, emissive only, like the water's) throws that on the scene, only where the point
+is the scene the map was made on (not on the piece itself, nor on what stands between). The pictures are taken again
+when the piece moves, the sun turns a quarter of a degree, or every *Caustic Refresh Seconds* (1). The caster's own
+settings: `Ior` 1.5, `Spread` 0.02 (blue's index over red's), `Transmission` 0.9, `Strength` 1, and `bCastShadow`: a
+hidden opaque proxy casts the piece's shadow (a translucent piece casts none of its own), so the light lands in shade;
+its meshes stop taking decals. The showcase's ice block and a glass ball on a white plinth beside it are casters (the
+forced tour's *GlassCaustics* views at noon). `DreamSurface.Caustics.*` checks the light's path through a piece and
+which casters are drawn.

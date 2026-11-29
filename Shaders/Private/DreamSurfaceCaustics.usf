@@ -1,0 +1,143 @@
+// Copyright DreamMoon. All Rights Reserved.
+//
+// The light a piece of glass or ice throws on what lies under it in the sun, in colour (UDreamSurfaceCausticsSubsystem).
+// Two small pictures taken from the sun's way, square to it, over the same square: the piece's faces (CasterNormals,
+// a capture of its normal proxy: the world normal in the base colour, 0.5 + 0.5 n; black where it is not) and how far
+// along the sun's way the scene under it lies (ReceiverDepth, cm from the picture's plane, the piece left out).
+//
+// SplatCS: every texel of the piece sends its share of the sunlight through it, once a sample of the spectrum
+// (DSF_SpectralT: 3, 5 or 7 by the quality level), each bent by its own index on the way in and out (DSF_LensExit), to
+// where that ray meets the scene below, and adds it there, into the channels by its weight (DSF_SpectralWeight).
+// ResolveCS: the sums as how much sunlight lands on each texel against what would without the piece (1 none bent),
+// softened over a texel's neighbours, red, green and blue: the caustic map a decal throws on the scene
+// (M_DreamGlassCaustics).
+
+#include "/Engine/Private/Common.ush"
+#include "/Plugin/DreamDynamicWorld/Shared/DreamSurfaceShared.h"
+
+// Fixed point for the sums: a texel's whole share of the light is this much.
+#define DSC_UNIT 1024.0f
+
+uint2 CausticResolution;
+float OrthoWidth;       // cm across the square
+float3 AxisRight;       // the pictures' right, world
+float3 AxisUp;          // their up, world
+float3 ToSun;           // toward the sun, unit
+float CasterDistance;   // how far along the sun's way the piece's middle lies from the pictures' plane, cm
+float MaxDepth;         // the furthest along the sun's way the light may land (beyond: the sky, nothing under it)
+float Ior;              // green's index
+float Spread;           // blue's over red's
+uint Samples;           // of the spectrum, 3, 5 or 7
+float Transmission;     // the share of the light the piece lets through (its faces reflect some)
+
+Texture2D<float4> CasterNormals;
+Texture2D<float4> ReceiverDepth;
+RWTexture2D<uint> SumR;
+RWTexture2D<uint> SumG;
+RWTexture2D<uint> SumB;
+Texture2D<uint> SumRIn;
+Texture2D<uint> SumGIn;
+Texture2D<uint> SumBIn;
+RWTexture2D<float4> OutCaustics;
+
+float DepthAt(float2 UV)
+{
+	uint2 P = min(uint2(saturate(UV) * float2(CausticResolution)), CausticResolution - 1);
+	return ReceiverDepth.Load(int3(P, 0)).r;
+}
+
+[numthreads(THREADGROUP_SIZE, THREADGROUP_SIZE, 1)]
+void SplatCS(uint3 Id : SV_DispatchThreadID)
+{
+	if (any(Id.xy >= CausticResolution))
+	{
+		return;
+	}
+	float3 Encoded = CasterNormals.Load(int3(Id.xy, 0)).rgb;
+	if (dot(Encoded, Encoded) < 0.01f)
+	{
+		return;
+	}
+	// The normal smoothed over the texel's neighbours on the piece (the picture holds it in 8 bits a channel: unsmoothed,
+	// its steps show as streaks in the focused light).
+	float3 Sum = 0.0f;
+	for (int Y = -1; Y <= 1; ++Y)
+	{
+		for (int X = -1; X <= 1; ++X)
+		{
+			int2 Q = clamp(int2(Id.xy) + int2(X, Y), int2(0, 0), int2(CausticResolution) - 1);
+			float3 E = CasterNormals.Load(int3(Q, 0)).rgb;
+			Sum += dot(E, E) < 0.01f ? 0.0f : (E * 2.0f - 1.0f);
+		}
+	}
+	float3 N = normalize(Sum);
+	float2 Texel = 1.0f / float2(CausticResolution);
+	const float3 Down = -ToSun;
+	uint Count = clamp(Samples, 3u, 7u);
+	for (uint I = 0; I < Count; ++I)
+	{
+		float3 Exit = DSF_LensExit(ToSun, N, DSF_SpectralIor(DSF_SpectralT(int(I), int(Count)), Ior, Spread));
+		// Across the picture (u right, v down) per cm along the sun's way.
+		float Along = dot(Exit, Down);
+		if (Along < 0.1f)
+		{
+			continue;
+		}
+		float2 Slope = float2(dot(Exit, AxisRight), -dot(Exit, AxisUp)) / (Along * OrthoWidth);
+		// Each sample from its own point in the texel (the sums would show the texels' grid where the light focuses).
+		float2 Jitter = float2(DSF_Hash(float(Id.x) + 0.37f * float(I), float(Id.y)), DSF_Hash(float(Id.y) + 0.61f * float(I), float(Id.x) + 7.0f));
+		float2 Start = (float2(Id.xy) + Jitter) * Texel;
+		// Where the ray meets the scene below: a few steps, each landing on the depth the last one read.
+		float2 At = Start;
+		for (int Step = 0; Step < 3; ++Step)
+		{
+			At = Start + Slope * max(DepthAt(At) - CasterDistance, 0.0f);
+		}
+		if (any(At < 0.0f) || any(At >= 1.0f) || DepthAt(At) > MaxDepth)
+		{
+			continue;
+		}
+		// Shared between the four texels round where it lands, by how near each is.
+		float2 F = At * float2(CausticResolution) - 0.5f;
+		int2 P0 = int2(floor(F));
+		float2 W1 = F - float2(P0);
+		float3 Weight = DSF_SpectralWeight(int(I), int(Count)) * (Transmission * DSC_UNIT);
+		for (int Corner = 0; Corner < 4; ++Corner)
+		{
+			int2 Offset = int2(Corner & 1, Corner >> 1);
+			int2 P = P0 + Offset;
+			if (any(P < 0) || any(P >= int2(CausticResolution)))
+			{
+				continue;
+			}
+			float Share = (Offset.x == 1 ? W1.x : 1.0f - W1.x) * (Offset.y == 1 ? W1.y : 1.0f - W1.y);
+			uint Dummy;
+			InterlockedAdd(SumR[P], uint(Weight.x * Share + 0.5f), Dummy);
+			InterlockedAdd(SumG[P], uint(Weight.y * Share + 0.5f), Dummy);
+			InterlockedAdd(SumB[P], uint(Weight.z * Share + 0.5f), Dummy);
+		}
+	}
+}
+
+[numthreads(THREADGROUP_SIZE, THREADGROUP_SIZE, 1)]
+void ResolveCS(uint3 Id : SV_DispatchThreadID)
+{
+	if (any(Id.xy >= CausticResolution))
+	{
+		return;
+	}
+	// A tent over the texel and its neighbours (the sums are speckled where a few rays land).
+	float3 Sum = 0.0f;
+	float Total = 0.0f;
+	for (int Y = -1; Y <= 1; ++Y)
+	{
+		for (int X = -1; X <= 1; ++X)
+		{
+			int2 P = clamp(int2(Id.xy) + int2(X, Y), int2(0, 0), int2(CausticResolution) - 1);
+			float W = (2.0f - abs(float(X))) * (2.0f - abs(float(Y)));
+			Sum += float3(SumRIn.Load(int3(P, 0)), SumGIn.Load(int3(P, 0)), SumBIn.Load(int3(P, 0))) * W;
+			Total += W;
+		}
+	}
+	OutCaustics[Id.xy] = float4(Sum / (Total * DSC_UNIT), 1.0f);
+}
