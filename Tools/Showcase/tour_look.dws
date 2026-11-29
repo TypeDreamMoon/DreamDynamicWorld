@@ -1,0 +1,174 @@
+# The art walkthrough's six scenes (look-v1 A1), each from a fixed view in the toon, realistic and painted looks:
+# LOOK_<scene>_<Toon|Realistic|Painted> (Invoke-ShowcaseTour.ps1 -Parts look). The summer noon goes first, on dry
+# ground; each weather settles before its shots.
+ShowFlag.EyeAdaptation 0
+DreamWorld.Pause 1
+
+# 1. A summer noon: low on the summer road toward the sea, the hot air's mirage and shimmer over it, fair cumulus.
+#    Two days of clear summer weather run through first (a day to half a minute), so the ground is dry: after a jump
+#    in time the surfaces remember the schedule's weather, its rain among it.
+DreamWorld.Date 2026-07-20
+DreamWeather.Set WP_Clear 0
+time 13
+DreamWorld.DayLength 0.5
+DreamWorld.Pause 0
+wait 1800
+DreamWorld.Pause 1
+DreamWorld.DayLength 12
+DreamWeather.Set WP_Cloudy 0
+settle 20
+wait 300
+move 3300 4150 150
+aim -1 90
+wait 3
+DreamSky.CloudRender.Look 0
+settle 8
+wait 45
+shot LOOK_SummerNoon_Toon
+DreamSky.CloudRender.Look 1
+settle 8
+wait 45
+shot LOOK_SummerNoon_Realistic
+DreamSky.CloudRender.Look 2
+settle 8
+wait 45
+shot LOOK_SummerNoon_Painted
+# (And the road mirage and the shimmer as strong as they get, to compare: the showcase's July noon is some 28 C, the
+# bottom of their range.)
+DreamSky.CloudRender.Look 1
+DreamSky.Mirage 1
+DreamSky.HeatHaze 1
+settle 8
+wait 45
+shot LOOK_SummerNoon_MirageForced
+DreamSky.Mirage -1
+DreamSky.HeatHaze -1
+DreamWorld.Date 2026-01-20
+
+# 2. The golden hour: broken cumulus lit from behind by the low western sun over the mountains, light shafts in the
+#    gaps, the natural lens flare.
+DreamWeather.Set WP_Cloudy 0
+DreamSky.LensFlare.Preset 1
+time 17.58
+settle 20
+wait 300
+move 1300 -2600 260
+aim sun 7 0
+wait 3
+DreamSky.CloudRender.Look 0
+settle 8
+wait 45
+shot LOOK_GoldenHour_Toon
+DreamSky.CloudRender.Look 1
+settle 8
+wait 45
+shot LOOK_GoldenHour_Realistic
+DreamSky.CloudRender.Look 2
+settle 8
+wait 45
+shot LOOK_GoldenHour_Painted
+DreamSky.LensFlare.Preset -1
+
+# 3. After the rain: a shower clears in the late sun and a rainbow stands over the sea, seen from the shore some 4 m
+#    up, the beach still wet.
+DreamWeather.Set WP_Rain 0
+time 16.8
+settle 20
+wait 240
+DreamWeather.Set WP_Clear 0
+wait 60
+move 3300 82000 300
+aim antisun 22 0
+wait 3
+DreamSky.CloudRender.Look 0
+settle 8
+wait 45
+shot LOOK_AfterRain_Toon
+DreamSky.CloudRender.Look 1
+settle 8
+wait 45
+shot LOOK_AfterRain_Realistic
+DreamSky.CloudRender.Look 2
+settle 8
+wait 45
+shot LOOK_AfterRain_Painted
+
+# 4. A winter morning: diamond dust over the frozen pond, the low sun behind the ice rack, its pillar and halo.
+DreamWeather.Set WP_DiamondDust 0
+time 6.65
+DreamWorld.Pause 0
+wait 60
+DreamWorld.Pause 1
+settle 20
+wait 240
+move 760 -1020 170
+aim sun -3 0
+wait 3
+DreamSky.CloudRender.Look 0
+settle 8
+wait 45
+shot LOOK_WinterMorning_Toon
+DreamSky.CloudRender.Look 1
+settle 8
+wait 45
+shot LOOK_WinterMorning_Realistic
+DreamSky.CloudRender.Look 2
+settle 8
+wait 45
+shot LOOK_WinterMorning_Painted
+
+# 5. The storm over the sea: a waterspout 1.5 km out from the shore under the storm, lightning in front of it, seen
+#    from the shore some 4 m up.
+DreamWeather.Set WP_Storm 0
+time 16.6
+settle 20
+wait 300
+DreamWorld.Vortex 0 3300 230000 0 18000 1.0 1 6000 0 4000
+move 3300 82000 300
+aim 8 90
+wait 30
+DreamSky.CloudRender.Look 0
+settle 8
+wait 45
+DreamWeather.Strike 2500 1
+wait 4
+shot LOOK_Storm_Toon
+DreamSky.CloudRender.Look 1
+settle 8
+wait 45
+DreamWeather.Strike 2500 1
+wait 4
+shot LOOK_Storm_Realistic
+DreamSky.CloudRender.Look 2
+settle 8
+wait 45
+DreamWeather.Strike 2500 1
+wait 4
+shot LOOK_Storm_Painted
+DreamWorld.Vortex 1 3300 230000 0 18000 0 1 6000 0 4000 0 1
+
+# 6. The town by night: the street lamps in a freezing fog, their star spikes and light pillars.
+DreamWeather.Set WP_FreezingFog 0
+DreamSky.LensGlare 1
+time 21.5
+settle 20
+wait 300
+move -600 -900 170
+aim -1 -14
+wait 3
+DreamSky.CloudRender.Look 0
+settle 8
+wait 45
+shot LOOK_CityNight_Toon
+DreamSky.CloudRender.Look 1
+settle 8
+wait 45
+shot LOOK_CityNight_Realistic
+DreamSky.CloudRender.Look 2
+settle 8
+wait 45
+shot LOOK_CityNight_Painted
+DreamSky.LensGlare -1
+
+DreamSky.CloudRender.Look -1
+DreamWeather.Clear

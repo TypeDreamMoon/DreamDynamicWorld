@@ -465,7 +465,7 @@ void ADreamSky::GetCloudLookParameters(FDreamSkyCloudLookParameters& Out) const
 		Out.BuildUp = R.BuildUp;
 		Out.FieldStrength = R.FieldStrength;
 		Out.FieldFade = R.FieldFade;
-		Out.BoundaryWrap = R.BoundaryWrap;
+		Out.LeeSlope = R.LeeSlope;
 		Out.BaseRecovery = R.BaseRecovery;
 		// (The painted settings as the sky modifiers have blended them, else the style's.)
 		const UDreamSkySubsystem* SkySubsystem = GetWorld() ? GetWorld()->GetSubsystem<UDreamSkySubsystem>() : nullptr;

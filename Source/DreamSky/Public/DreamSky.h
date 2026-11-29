@@ -128,7 +128,8 @@ public:
 	/**
 	 * How strongly the sun's and the moon's light scatters in the realistic and painted clouds. Their multiple
 	 * scattering is an approximation that loses light: at 1 sunlit cloud faces come out light grey where a real cumulus
-	 * is near white.
+	 * is near white. (Only for the style's RealisticClouds.MultipleScattering = Octaves: the other models carry the
+	 * brightness in their diffuse field.)
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Clouds", meta = (ClampMin = "0", UIMax = "5"))
 	float CloudSunScattering = 2.5f;

@@ -653,6 +653,20 @@ float DreamSky::CumulusGrowth(float Hours)
 	return Keys[0].Y;
 }
 
+float DreamSky::StormCellClock(double WorldSeconds, float LifeMinutes, float Stage)
+{
+	if (Stage >= 0.0f)
+	{
+		return 10.0f + FMath::Min(Stage, 1.0f);
+	}
+	if (LifeMinutes <= 0.0f)
+	{
+		return -1.0f;
+	}
+	// (Whole lives past 1024 dropped: the fraction keeps some 1e-4 of a life, a fraction of a game second.)
+	return float(FMath::Fmod(WorldSeconds / (60.0 * double(LifeMinutes)), 1024.0));
+}
+
 float DreamSky::CloudFormation(double WorldSeconds, float Speed)
 {
 	// (In double until it is wrapped: the clock runs for days of game seconds.)

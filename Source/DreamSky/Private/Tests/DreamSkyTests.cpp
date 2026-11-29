@@ -2,6 +2,9 @@
 
 #include "DreamSky.h"
 #include "DreamSkyCloudRenderer.h"
+#include "Interfaces/IPluginManager.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
 #include "DreamSkyModule.h"
 #include "DreamSkyStyle.h"
 #include "DreamSkySubsystem.h"
@@ -122,6 +125,24 @@ bool FDreamSkyCumulusGrowthTest::RunTest(const FString& Parameters)
 		Last = CumulusGrowth(H);
 	}
 	TestTrue(TEXT("no jumps through the day"), bSmooth);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyStormCellClockTest, "DreamSky.Clouds.StormCellsAge", DreamSky::Tests::Flags)
+bool FDreamSkyStormCellClockTest::RunTest(const FString& Parameters)
+{
+	using DreamSky::StormCellClock;
+	// Some game days in: a storm cell's life (an hour) still advances by the minute.
+	const double Start = 40.0 * 86400.0 + 16.0 * 3600.0;
+	auto Gap = [](float A, float B) { const float D = FMath::Abs(A - B); return FMath::Min(D, 1.0f - D); };
+	TestNearlyEqual(TEXT("a quarter of an hour's life in 15 minutes"), Gap(FMath::Frac(StormCellClock(Start, 60.0f)), FMath::Frac(StormCellClock(Start + 900.0, 60.0f))), 0.25f, 1e-3f);
+	TestNearlyEqual(TEXT("a game minute moves it a sixtieth"), Gap(FMath::Frac(StormCellClock(Start, 60.0f)), FMath::Frac(StormCellClock(Start + 60.0, 60.0f))), 1.0f / 60.0f, 1e-3f);
+	TestTrue(TEXT("no life: always grown"), StormCellClock(Start, 0.0f) < 0.0f);
+	TestNearlyEqual(TEXT("a stage held"), StormCellClock(Start, 60.0f, 0.3f), 10.3f, 1e-5f);
+	TestTrue(TEXT("within a float's reach"), StormCellClock(Start, 1.0f) < 1024.0f);
+	// The sky writes it beside the formation phase.
+	UDreamSkyStyle* Style = GetMutableDefault<UDreamSkyStyle>();
+	TestTrue(TEXT("cells live an hour by default"), FMath::IsNearlyEqual(Style->StormCellLife, 60.0f));
 	return true;
 }
 
@@ -720,6 +741,32 @@ bool FDreamSkyParametersTest::RunTest(const FString& Parameters)
 
 #endif // WITH_DEV_AUTOMATION_TESTS
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyCloudShaderArraysTest, "DreamSky.Clouds.ShaderArrays", DreamSky::Tests::Flags)
+bool FDreamSkyCloudShaderArraysTest::RunTest(const FString& Parameters)
+{
+	// The cloud renderer's shader declares its parameter arrays by size: one shorter than the C++ fills reads what lies
+	// past its end as 0, with no error anywhere (the realistic look's multiple scattering went unused so).
+	const TSharedPtr<IPlugin> Plugin = IPluginManager::Get().FindPlugin(TEXT("DreamDynamicWorld"));
+	if (!TestTrue(TEXT("the plugin"), Plugin.IsValid()))
+	{
+		return false;
+	}
+	FString Source;
+	if (!TestTrue(TEXT("the shader's source"), FFileHelper::LoadFileToString(Source, *FPaths::Combine(Plugin->GetBaseDir(), TEXT("Shaders/Private/DreamSkyCloudRender.usf")))))
+	{
+		return false;
+	}
+	const auto Declared = [&Source](const TCHAR* Name) -> int32
+	{
+		const FString Key = FString::Printf(TEXT("float4 %s["), Name);
+		const int32 At = Source.Find(Key, ESearchCase::CaseSensitive);
+		return At == INDEX_NONE ? -1 : FCString::Atoi(*Source.Mid(At + Key.Len(), 6));
+	};
+	TestEqual(TEXT("LookParameters as packed"), Declared(TEXT("LookParameters")), FDreamSkyCloudViewExtension::NumLookParameters);
+	TestEqual(TEXT("Parameters as the collection's"), Declared(TEXT("Parameters")), FDreamSkyCloudViewExtension::NumParameters);
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyCloudLookParametersTest, "DreamSky.Clouds.LookParameters", DreamSky::Tests::Flags)
 bool FDreamSkyCloudLookParametersTest::RunTest(const FString& Parameters)
 {
@@ -743,6 +790,7 @@ bool FDreamSkyCloudLookParametersTest::RunTest(const FString& Parameters)
 	TestNearlyEqual(TEXT("its tone"), P.LitToneAt, Tuned.LitToneAt, 1e-6f);
 	TestTrue(TEXT("its shade tint"), P.PaintShadeTint.Equals(Tuned.PaintShadeTint, 1e-6f));
 	TestNearlyEqual(TEXT("the shading's reach"), P.ShadowReach, Tuned.ShadowReach, 1.0f);
+	TestTrue(TEXT("the multiple scattering: the tails with the field's confidence"), P.MultipleScattering == EDreamSkyMultipleScattering::Combined);
 
 	UDreamSkyStyle* Style = NewObject<UDreamSkyStyle>(GetTransientPackage());
 	Style->RealisticClouds.Extinction = 0.12f;
@@ -753,7 +801,7 @@ bool FDreamSkyCloudLookParametersTest::RunTest(const FString& Parameters)
 	Style->PaintedClouds.DeckTopRelief = 0.4f;
 	Style->RealisticClouds.MultipleScattering = EDreamSkyMultipleScattering::DualExponential;
 	Style->RealisticClouds.LongTail = 0.9f;
-	Style->RealisticClouds.BoundaryWrap = 0.7f;
+	Style->RealisticClouds.LeeSlope = 0.7f;
 	Style->CloudShadowReach = 3000000.0f;
 	Sky.Style = Style;
 	Sky.RefreshOverrides();
@@ -774,7 +822,7 @@ bool FDreamSkyCloudLookParametersTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("the style's multiple scattering"), P.MultipleScattering == EDreamSkyMultipleScattering::DualExponential);
 		TestNearlyEqual(TEXT("its model packed"), Packed[164].W, 1.0f, 1e-6f);
 		TestNearlyEqual(TEXT("its long tail packed"), Packed[163].Z, 0.9f, 1e-6f);
-		TestNearlyEqual(TEXT("its boundary wrap packed"), Packed[165].Z, 0.7f, 1e-6f);
+		TestNearlyEqual(TEXT("its lee slope packed"), Packed[165].Z, 0.7f, 1e-6f);
 	}
 	TestNearlyEqual(TEXT("the style's shading reach"), P.ShadowReach, 3000000.0f, 1.0f);
 	TestNearlyEqual(TEXT("the sun's scattering, the sky's own"), P.SunScattering, Sky.CloudSunScattering, 1e-5f);
@@ -815,6 +863,15 @@ bool FDreamSkyCloudLookParametersTest::RunTest(const FString& Parameters)
 	TestNearlyEqual(TEXT("painted in use: it takes the extinction"), P.PaintExtinction, 0.2f, 1e-5f);
 	TestNearlyEqual(TEXT("and the realistic keeps its own"), P.Extinction, RealisticExtinction, 1e-5f);
 	TestNearlyEqual(TEXT("the style itself is left as it was"), Style->PaintedClouds.Extinction, 0.45f, 1e-6f);
+#if WITH_EDITOR
+	// An artist dragging a slider on the style asset: the sky takes it at once -- through its private copy too, where
+	// the level overrides some of the style (as here) -- and the renderer reads it every frame.
+	Style->RealisticClouds.LongTail = 1.4f;
+	FPropertyChangedEvent Dragged(FDreamSkyRealisticClouds::StaticStruct()->FindPropertyByName(TEXT("LongTail")), EPropertyChangeType::Interactive);
+	FCoreUObjectDelegates::OnObjectPropertyChanged.Broadcast(Style, Dragged);
+	Sky.GetCloudLookParameters(P);
+	TestNearlyEqual(TEXT("a style edit reaches the renderer's settings at once"), P.LongTail, 1.4f, 1e-6f);
+#endif
 	return true;
 }
 
