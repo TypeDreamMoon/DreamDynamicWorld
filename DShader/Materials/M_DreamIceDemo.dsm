@@ -1,0 +1,51 @@
+// DreamSurface demo: clear ice (an icicle, a block) - what lies behind it seen bent and split into colours
+// (MF_DreamDispersion), lit per pixel so its highlights show. The toon instance sets the fringes in hard steps.
+
+VirtualFunction(Name="MF_DreamDispersion")
+{
+	Options = {
+		Asset = Path(Plugins.DreamDynamicWorld, "Surface/MaterialFunctions/MF_DreamDispersion");
+		Description = "DreamSurface: dispersion through ice, glass and crystal.";
+	}
+	Inputs = {
+		MaterialAttributes Attributes;
+	}
+	Outputs = {
+		MaterialAttributes Result;
+	}
+}
+
+Shader(Name="Surface/Materials/M_DreamIceDemo", Root="Plugin.DreamDynamicWorld")
+{
+	Properties = {
+		vec3  IceColor = vec3(0.55, 0.68, 0.76) [Group="Ice"; Desc="The ice's own colour (a pale blue-green: what it reflects diffusely)."];
+		float Clarity  = 0.8                   [Group="Ice"; Desc="How clear the ice is (1 - opacity)."];
+		float IceRoughness = 0.06              [Group="Ice"];
+	}
+
+	Settings = {
+		Backend = "Graph";
+		Domain = "Surface";
+		BlendMode = "Translucent";
+		ShadingModel = "DefaultLit";
+		TranslucencyLightingMode = "TLM_SurfacePerPixelLighting";
+		TwoSided = true;
+		bUsedWithStaticLighting = false;
+	}
+
+	Outputs = {
+		MaterialAttributes Attrs;
+		Base.MaterialAttributes = Attrs;
+	}
+
+	Graph = {
+		MaterialAttributes Ice;
+		Ice.BaseColor = IceColor;
+		Ice.Roughness = IceRoughness;
+		Ice.Metallic = 0.0;
+		Ice.Specular = 0.5;
+		Ice.Opacity = 1.0 - Clarity;
+		Ice.Normal = float3(0.0, 0.0, 1.0);
+		MF_DreamDispersion(Ice, Attrs);
+	}
+}

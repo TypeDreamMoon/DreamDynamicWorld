@@ -15,7 +15,8 @@ enum class EDreamWorldQualityGroup : uint8
 	Sky,
 	/** The surface maps (wetness, snow, ice). Follows sg.TextureQuality (r.DreamSurface.Quality). */
 	Surface,
-	/** The weather's particles (rain, snow, dust, debris): how many. Follows sg.EffectsQuality. */
+	/** The weather's particles (rain, snow, dust, debris): how many; and the samples of the spectrum ice and glass with
+	 *  dispersion read (DreamSurface.Dispersion.Samples). Follows sg.EffectsQuality. */
 	Particles,
 	/** The weather's volumetric fog. Follows sg.ShadowQuality (as the engine's volumetric fog does). */
 	Fog,

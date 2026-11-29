@@ -38,6 +38,7 @@ namespace DreamWorld::Quality
 	};
 	static const FDreamWorldQualitySetting Particles[] = {
 		{ TEXT("DreamWeather.ParticleDensity"),         { TEXT("0.35"), TEXT("0.6"), TEXT("0.85"), TEXT("1"), TEXT("1") } },
+		{ TEXT("DreamSurface.Dispersion.Samples"),      { TEXT("3"), TEXT("3"), TEXT("5"), TEXT("7"), TEXT("7") } },
 	};
 	static const FDreamWorldQualitySetting Fog[] = {
 		{ TEXT("DreamSky.VolumetricFog"),               { TEXT("0"), TEXT("0"), TEXT("-1"), TEXT("-1"), TEXT("-1") } },
