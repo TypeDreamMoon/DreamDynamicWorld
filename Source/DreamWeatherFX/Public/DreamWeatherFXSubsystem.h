@@ -66,6 +66,19 @@ public:
 	UNiagaraComponent* GetDebrisEffect() const { return DebrisEffect; }
 	float GetDebrisRate() const { return DebrisRate; }
 
+	/**
+	 * How much diamond dust the air holds, 0..1: the cold (Temperature, Celsius, between DiamondDustTemperature's two),
+	 * the clear sky (CloudCoverage under DiamondDustMaxCloud), nothing falling (Precipitation), the sun up (SunZ, the z of
+	 * the way to it) and the open air (Outside: 1 in the open .. 0 indoors or under a roof).
+	 */
+	static float DiamondDustAmount(float Temperature, float CloudCoverage, float Precipitation, float SunZ, float Outside);
+
+	/** The diamond dust effect, when one is alive, how much dust the air holds at the view now (DiamondDustAmount) and
+	 *  how strongly what is flying shows (it follows the amount within a few seconds). */
+	UNiagaraComponent* GetDiamondDustEffect() const { return DiamondDustEffect; }
+	float GetDiamondDust() const { return DiamondDust; }
+	float GetDiamondDustShown() const { return DiamondDustShown; }
+
 	/** How much debris the season brings now (spring .. winter blended), and its colour. */
 	static float SeasonDebris(const FDateTime& Date, bool bSouthernHemisphere, FLinearColor& OutColor);
 
@@ -123,6 +136,7 @@ private:
 	void UpdateLayer(int32 Index, const FDreamPrecipitationLayer& Layer, float Strength, UDreamWeatherSubsystem& Weather,
 		const FVector& ViewLocation, const FVector& Forward, const FVector& Wind, float DeltaTime, float DropShare = 1.0f);
 	void UpdateDebris(UDreamWorldSubsystem& Clock, float Strength, const FVector& ViewLocation);
+	void UpdateDiamondDust(UDreamWorldSubsystem& Clock, const FDreamWeatherSample& View, const FVector& ViewLocation, float DeltaTime);
 	UNiagaraComponent* EnsureEffect(int32 Index, const FDreamPrecipitationLayer& Layer, const FVector& ViewLocation);
 
 	FLayerState States[NumLayers];
@@ -135,6 +149,12 @@ private:
 	TObjectPtr<UNiagaraComponent> DebrisEffect;
 	float DebrisRate = 0.0f;
 	uint32 DebrisUploaded = 0;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UNiagaraComponent> DiamondDustEffect;
+	float DiamondDust = 0.0f;
+	float DiamondDustShown = 0.0f;
+	float DiamondDustIdle = 0.0f;
 
 	TWeakObjectPtr<UDreamWeatherSubsystem> WeatherSubsystem;
 	FDelegateHandle FrameHandle;

@@ -85,6 +85,7 @@ UDreamWeatherFXSettings::UDreamWeatherFXSettings()
 	Sleet.WindDrift = 0.45f;
 	Sleet.MaxSlant = 1.0f;
 	Sleet.WindResponse = 0.5f;
+	DiamondDust = FSoftObjectPath(TEXT("/DreamDynamicWorld/Weather/Effects/NS_DreamDiamondDust.NS_DreamDiamondDust"));
 }
 
 UDreamWeatherFXSubsystem* UDreamWeatherFXSubsystem::Get(const UObject* WorldContextObject)
@@ -136,6 +137,11 @@ void UDreamWeatherFXSubsystem::Deinitialize()
 	{
 		DebrisEffect->DestroyComponent();
 		DebrisEffect = nullptr;
+	}
+	if (DiamondDustEffect)
+	{
+		DiamondDustEffect->DestroyComponent();
+		DiamondDustEffect = nullptr;
 	}
 	for (TObjectPtr<UNiagaraComponent>& Effect : Effects)
 	{
@@ -248,6 +254,11 @@ void UDreamWeatherFXSubsystem::StopPrecipitation()
 	{
 		DebrisEffect->SetVariableFloat(TEXT("User.DebrisRate"), 0.0f);
 	}
+	DiamondDust = 0.0f;
+	if (DiamondDustEffect)
+	{
+		DiamondDustEffect->SetVariableFloat(TEXT("User.Rate"), 0.0f);
+	}
 	for (int32 i = 0; i < NumLayers; ++i)
 	{
 		States[i].DropRate = 0.0f;
@@ -323,6 +334,7 @@ void UDreamWeatherFXSubsystem::HandleWeatherFrame(UDreamWorldSubsystem& Clock, U
 	const float Blown = FMath::Max(Dust, FMath::Min(Debris, 1.0f));
 	UpdateLayer(DustLayer, S->Dust, Blown, Weather, ViewLocation, Forward, Wind, DeltaTime, Blown > 0.0f ? Dust / Blown : 0.0f);
 	UpdateDebris(Clock, Debris, ViewLocation);
+	UpdateDiamondDust(Clock, View, ViewLocation, DeltaTime);
 }
 
 UNiagaraComponent* UDreamWeatherFXSubsystem::EnsureEffect(int32 Index, const FDreamPrecipitationLayer& Layer, const FVector& ViewLocation)
@@ -601,5 +613,84 @@ void UDreamWeatherFXSubsystem::UpdateDebris(UDreamWorldSubsystem& Clock, float S
 	if (DebrisRate > 0.0f && !DebrisEffect->IsActive())
 	{
 		DebrisEffect->Activate(true);
+	}
+}
+
+float UDreamWeatherFXSubsystem::DiamondDustAmount(float Temperature, float CloudCoverage, float Precipitation, float SunZ, float Outside)
+{
+	const UDreamWeatherFXSettings* S = UDreamWeatherFXSettings::Get();
+	// Colder than the first temperature they start, by the second they are at their most.
+	const float Warm = float(S->DiamondDustTemperature.X);
+	const float Cold = float(FMath::Min(S->DiamondDustTemperature.Y, S->DiamondDustTemperature.X - 0.1));
+	const float Frost = FMath::Clamp((Warm - Temperature) / (Warm - Cold), 0.0f, 1.0f);
+	// A clear sky (a little cloud thins them), nothing falling, the sun up some degrees, the open air.
+	const float MaxCloud = FMath::Max(S->DiamondDustMaxCloud, 0.01f);
+	const float Clear = 1.0f - FMath::SmoothStep(MaxCloud * 0.5f, MaxCloud, CloudCoverage);
+	const float Dry = 1.0f - FMath::SmoothStep(0.02f, 0.1f, Precipitation);
+	const float Sun = FMath::SmoothStep(0.0f, 0.06f, SunZ);
+	return FMath::SmoothStep(0.0f, 1.0f, Frost) * Clear * Dry * Sun * FMath::Clamp(Outside, 0.0f, 1.0f);
+}
+
+void UDreamWeatherFXSubsystem::UpdateDiamondDust(UDreamWorldSubsystem& Clock, const FDreamWeatherSample& View, const FVector& ViewLocation, float DeltaTime)
+{
+	const UDreamWeatherFXSettings* S = UDreamWeatherFXSettings::Get();
+	const FDreamCelestialState& Sky = Clock.GetCelestial();
+	// Indoors or under a roof none: the rooms that keep the weather out, and how open the view is to the sky.
+	const float Outside = FMath::Min(1.0f - Clock.GetInteriorAt(ViewLocation, true), FMath::SmoothStep(0.3f, 0.8f, View.Exposure));
+	DiamondDust = DiamondDustAmount(View.Temperature, View.CloudCoverage, View.Precipitation, float(Sky.SunDirection.Z), Outside);
+	// What is flying fades with the air: within some three seconds (a step indoors, a cloud over the sun).
+	DiamondDustShown = FMath::FInterpConstantTo(DiamondDustShown, DiamondDust, FMath::Max(DeltaTime, 0.0f), 0.35f);
+	const float Rate = S->DiamondDustPerSecond * DiamondDust * FMath::Max(DreamWeatherFX::CVarParticleDensity.GetValueOnGameThread(), 0.0f);
+	if (DiamondDustShown <= 0.0f && !DiamondDustEffect)
+	{
+		return;
+	}
+	UWorld* World = GetWorld();
+	if (!DiamondDustEffect && World)
+	{
+		UNiagaraSystem* System = Cast<UNiagaraSystem>(S->DiamondDust.TryLoad());
+		if (!System)
+		{
+			return;
+		}
+		// Owned like the precipitation's effects, never saved with the level.
+		UObject* Outer = World->GetWorldSettings() ? static_cast<UObject*>(World->GetWorldSettings()) : static_cast<UObject*>(World);
+		DiamondDustEffect = NewObject<UNiagaraComponent>(Outer, NAME_None, RF_Transient | RF_TextExportTransient | RF_DuplicateTransient);
+		DiamondDustEffect->SetAsset(System);
+		DiamondDustEffect->SetAutoActivate(false);
+		DiamondDustEffect->SetAutoDestroy(false);
+		DiamondDustEffect->SetUsingAbsoluteLocation(true);
+		DiamondDustEffect->SetUsingAbsoluteRotation(true);
+		DiamondDustEffect->SetWorldLocation(ViewLocation);
+		DiamondDustEffect->RegisterComponentWithWorld(World);
+		DiamondDustIdle = 0.0f;
+	}
+	if (!DiamondDustEffect)
+	{
+		return;
+	}
+	if (!DiamondDustEffect->GetComponentLocation().Equals(ViewLocation, 1.0))
+	{
+		DiamondDustEffect->SetWorldLocation(ViewLocation);
+	}
+	DiamondDustEffect->SetVariableFloat(TEXT("User.Rate"), Rate);
+	DiamondDustEffect->SetVariableFloat(TEXT("User.Intensity"), DiamondDustShown);
+	DiamondDustEffect->SetVariableVec3(TEXT("User.SunDir"), Sky.SunDirection.GetSafeNormal());
+	if (Rate > 0.0f)
+	{
+		DiamondDustIdle = 0.0f;
+		if (!DiamondDustEffect->IsActive())
+		{
+			DiamondDustEffect->Activate(true);
+		}
+	}
+	else if (DiamondDustEffect->IsActive())
+	{
+		// Faded out: what is still flying goes at once rather than be simulated for the rest of its life.
+		DiamondDustIdle += FMath::Max(DeltaTime, 0.0f);
+		if (DiamondDustShown <= 0.0f || DiamondDustIdle > DreamWeatherFX::IdleSecondsBeforeDeactivate)
+		{
+			DiamondDustEffect->DeactivateImmediate();
+		}
 	}
 }
