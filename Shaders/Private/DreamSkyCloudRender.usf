@@ -529,7 +529,11 @@ void DSkyR_Sky(float3 V, out float3 Halo, out float3 Tone, out float3 SkyBehind)
 	float Spread = max(max(abs(ToneChroma.r), abs(ToneChroma.g)), abs(ToneChroma.b));
 	Tone = ToneLuma + ToneChroma * min(1.0, 0.35 * ToneLuma / max(Spread, 1.0e-4));
 	float3 HazeHalo = Halo;
-	float3 Haze = V.z >= 0.0 ? Base : DSky_SkyBackdrop(DSky_HazeDirection(V), Sun, Moon, P_Zenith, P_Horizon, P_Ground, P_SunHalo,
+	// (From over the clouds what lies under the eye's level out to the round planet's horizon is the sky's own haze at
+	// the horizon -- the composite fills that stretch with it -- and the far deck and towers sink into the same colour;
+	// veiled toward the haze under the horizon instead, the towers far off stood out against it, a row of grey stems.)
+	float3 HazeV = CameraWorld.z > P_CloudLayer.x - 20000.0 ? normalize(float3(V.xy, 1.0e-4)) : DSky_HazeDirection(V);
+	float3 Haze = V.z >= 0.0 ? Base : DSky_SkyBackdrop(HazeV, Sun, Moon, P_Zenith, P_Horizon, P_Ground, P_SunHalo,
 		P_SkyGrade0, P_SkyGrade1, P_SkyGrade2, P_SkyGrade3, P_AtmosphereSun, P_AtmosphereMoon, SkyTable, SkyTableSampler, HazeHalo, Share);
 	SkyBehind = Haze + HazeHalo;
 }
@@ -1004,6 +1008,10 @@ float4 DSkyR_Realistic(float3 V, int2 Ray, float SceneT, out float SurfaceDepth)
 			float SigmaT = (DSkyR_Extinction(C) + 2.0 * Core * LP_Extinction * (1.0 + C.Dark)) * lerp(1.0, LP_ViewThinning, Body);
 			SigmaT = max(SigmaT, FunnelSigma);
 #endif
+			// (A deck far out, toward its own horizon, is seen through kilometres of its top at a grazing angle in a step or
+			// two: it came out half clear, and the lower columns of the towers beyond it showed through as a row of grey
+			// stems along the horizon. There it is as opaque as it is thick.)
+			SigmaT *= 1.0 + 3.0 * C.Deck * smoothstep(5000000.0, 15000000.0, T);
 			// Toward the sun: the first 900 m in three taps (the billows round the sample; the map's texels, 500 m by some
 			// 400 m, are too coarse there: read at the sample, a sunlit face took the dark inside's depth and the tower came
 			// out flat, and its texels' planes drew contour lines across an underside), the map from there on. Far off, where
