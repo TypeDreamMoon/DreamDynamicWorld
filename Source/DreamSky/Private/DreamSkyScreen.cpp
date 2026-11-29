@@ -29,6 +29,13 @@ class FDreamSkyScreenPS : public FGlobalShader
 		SHADER_PARAMETER(FVector4f, RainbowLight)
 		SHADER_PARAMETER(FVector4f, RainbowRange)
 		SHADER_PARAMETER(FVector4f, Fogbow)
+		SHADER_PARAMETER(FVector4f, Glory)
+		SHADER_PARAMETER(FVector4f, GloryAxis)
+		SHADER_PARAMETER(FVector4f, GloryLight)
+		SHADER_PARAMETER(FVector4f, GloryRange)
+		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, CloudColor)
+		SHADER_PARAMETER_RDG_TEXTURE(Texture2D<float>, CloudDepth)
+		SHADER_PARAMETER(int32, CloudDownsample)
 		SHADER_PARAMETER_STRUCT_REF(FViewUniformShaderParameters, View)
 		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, SceneDepth)
 		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, InputTexture)
@@ -50,7 +57,8 @@ class FDreamSkyScreenPS : public FGlobalShader
 
 IMPLEMENT_GLOBAL_SHADER(FDreamSkyScreenPS, "/Plugin/DreamDynamicWorld/Private/DreamSkyScreen.usf", "ScreenPS", SF_Pixel);
 
-FScreenPassTexture DreamSky::Screen::AddPasses(FRDGBuilder& GraphBuilder, const FSceneView& View, const FPostProcessMaterialInputs& Inputs, const FSettings& Settings)
+FScreenPassTexture DreamSky::Screen::AddPasses(FRDGBuilder& GraphBuilder, const FSceneView& View, const FPostProcessMaterialInputs& Inputs, const FSettings& Settings,
+	const FCloudsBelow& Clouds)
 {
 	FScreenPassTexture SceneColor = FScreenPassTexture::CopyFromSlice(GraphBuilder, Inputs.GetInput(EPostProcessMaterialInput::SceneColor));
 	if (!Settings.bEnabled || !SceneColor.IsValid())
@@ -76,6 +84,16 @@ FScreenPassTexture DreamSky::Screen::AddPasses(FRDGBuilder& GraphBuilder, const 
 	Params->RainbowLight = Settings.RainbowLight;
 	Params->RainbowRange = Settings.RainbowRange;
 	Params->Fogbow = Settings.Fogbow;
+	Params->Glory = Settings.Glory;
+	Params->GloryAxis = Settings.GloryAxis;
+	Params->GloryLight = Settings.GloryLight;
+	Params->GloryRange = Settings.GloryRange;
+	// (The glory on the clouds only where the cloud renderer drew them below the view.)
+	const bool bClouds = Clouds.Color && Clouds.Depth;
+	Params->CloudColor = bClouds ? Clouds.Color : GSystemTextures.GetBlackDummy(GraphBuilder);
+	Params->CloudDepth = bClouds ? Clouds.Depth : GSystemTextures.GetBlackDummy(GraphBuilder);
+	Params->CloudDownsample = FMath::Max(Clouds.Downsample, 1);
+	Params->Glory.Y = bClouds ? Params->Glory.Y : 0.0f;
 	Params->View = View.ViewUniformBuffer;
 	// (The depth at the render's own resolution: the shimmer reads it through the view's rect.)
 	FRDGTextureRef Depth = Inputs.SceneTextures.SceneTextures ? Inputs.SceneTextures.SceneTextures->GetParameters()->SceneDepthTexture : nullptr;
@@ -84,6 +102,7 @@ FScreenPassTexture DreamSky::Screen::AddPasses(FRDGBuilder& GraphBuilder, const 
 		Depth = GSystemTextures.GetDepthDummy(GraphBuilder);
 		Params->Haze.X = 0.0f;
 		Params->Rainbow.X = 0.0f;
+		Params->Glory = FVector4f(0.0f, 0.0f, Params->Glory.Z, Params->Glory.W);
 	}
 	Params->SceneDepth = Depth;
 	Params->InputTexture = SceneColor.Texture;
