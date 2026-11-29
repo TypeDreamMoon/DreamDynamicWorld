@@ -24,6 +24,7 @@ class FDreamSkyScreenPS : public FGlobalShader
 		SHADER_PARAMETER(FVector4f, FrostTint)
 		SHADER_PARAMETER(FVector4f, Haze)
 		SHADER_PARAMETER(FVector4f, HazeMotion)
+		SHADER_PARAMETER(FVector4f, Mirage)
 		SHADER_PARAMETER(FVector4f, Rainbow)
 		SHADER_PARAMETER(FVector4f, RainbowAxis)
 		SHADER_PARAMETER(FVector4f, RainbowLight)
@@ -79,6 +80,7 @@ FScreenPassTexture DreamSky::Screen::AddPasses(FRDGBuilder& GraphBuilder, const 
 	Params->FrostTint = Settings.FrostTint;
 	Params->Haze = Settings.Haze;
 	Params->HazeMotion = Settings.HazeMotion;
+	Params->Mirage = Settings.Mirage;
 	Params->Rainbow = Settings.Rainbow;
 	Params->RainbowAxis = Settings.RainbowAxis;
 	Params->RainbowLight = Settings.RainbowLight;
@@ -101,6 +103,7 @@ FScreenPassTexture DreamSky::Screen::AddPasses(FRDGBuilder& GraphBuilder, const 
 	{
 		Depth = GSystemTextures.GetDepthDummy(GraphBuilder);
 		Params->Haze.X = 0.0f;
+		Params->Mirage.X = 0.0f;
 		Params->Rainbow.X = 0.0f;
 		Params->Glory = FVector4f(0.0f, 0.0f, Params->Glory.Z, Params->Glory.W);
 	}

@@ -621,6 +621,24 @@ struct DREAMSKY_API FDreamSkyHeatHaze
 	/** How fast it shimmers. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Heat Haze", meta = (ClampMin = "0", UIMax = "4"))
 	float Speed = 1.0f;
+
+	/**
+	 * The road mirage: over hot ground seen at a grazing angle, far off, the air bends the sky's light back up -- the
+	 * ground there shows what stands above the horizon, upside down and shimmering, like a sheet of water. How much of it
+	 * shows at its strongest (0 none).
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Heat Haze|Mirage", meta = (ClampMin = "0", ClampMax = "1"))
+	float Mirage = 0.8f;
+
+	/** How far (degrees) under the horizon the ground shows it: only at a grazing angle. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Heat Haze|Mirage", meta = (ClampMin = "0.05", UIMax = "3"))
+	float MirageDegrees = 0.6f;
+
+	/** How far off (m) the ground shows it, from MirageNearDistance to fully at MirageFullDistance. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Heat Haze|Mirage", meta = (ClampMin = "0", UIMax = "5000"))
+	float MirageNearDistance = 80.0f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Heat Haze|Mirage", meta = (ClampMin = "1", UIMax = "10000"))
+	float MirageFullDistance = 300.0f;
 };
 
 /**

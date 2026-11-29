@@ -375,4 +375,56 @@ bool FDreamSkyGreenFlashTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyMirageTest, "DreamSky.Optics.Mirage", DreamSky::OpticsTests::Flags)
+bool FDreamSkyMirageTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::OpticsTests;
+
+	const FDreamSkyHeatHaze Rules;
+	TestTrue(TEXT("the air's own: on by default"), Rules.bEnabled && Rules.Mirage > 0.0f);
+	TestTrue(TEXT("only at a grazing angle"), Rules.MirageDegrees < 2.0f);
+	TestTrue(TEXT("only far off"), Rules.MirageNearDistance > 20.0f && Rules.MirageFullDistance > Rules.MirageNearDistance);
+
+	auto Air = [](FOpticsWorld& W, float Temperature, float Coverage, float Rain, float Wind)
+	{
+		FDreamWorldEnvironment Env;
+		Env.bActive = true;
+		Env.Temperature = Temperature;
+		Env.CloudCoverage = Coverage;
+		Env.Precipitation = Rain;
+		Env.Wind = Wind;
+		W.Clock->SetEnvironment(Env);
+		W.Clock->Tick(0.016f);
+		return W.SkySubsystem->GetMirage();
+	};
+	{
+		FOpticsWorld W(FDateTime(2026, 7, 20, 13, 0, 0), 35.68, 139.69, 9.0f);
+		if (!TestTrue(TEXT("summer noon world"), W.IsValid()))
+		{
+			return false;
+		}
+		const float Hot = Air(W, 38.0f, 0.0f, 0.0f, 0.0f);
+		if (W.Clock->GetEnvironment().Temperature != 38.0f)
+		{
+			AddWarning(TEXT("the world's weather was set over the test's: the mirage is not checked"));
+			return true;
+		}
+		TestTrue(FString::Printf(TEXT("a hot clear noon shows it (%.3f)"), Hot), Hot > 0.9f);
+		TestEqual(TEXT("a mild day does not"), Air(W, 18.0f, 0.0f, 0.0f, 0.0f), 0.0f);
+		TestTrue(TEXT("nor an overcast"), Air(W, 38.0f, 1.0f, 0.0f, 0.0f) < 0.01f);
+		TestTrue(TEXT("nor the rain"), Air(W, 38.0f, 0.3f, 1.0f, 0.0f) < 0.01f);
+		const float Windy = Air(W, 38.0f, 0.0f, 0.0f, 1.0f);
+		TestNearlyEqual(TEXT("the wind stirs the shimmer, not the hot ground's mirage"), Windy, Hot, 1e-3f);
+		TestTrue(TEXT("while the shimmer drops"), W.SkySubsystem->GetHeatHaze() < 0.6f * Hot);
+	}
+	{
+		FOpticsWorld W(FDateTime(2026, 7, 20, 23, 0, 0), 35.68, 139.69, 9.0f);
+		if (TestTrue(TEXT("summer night world"), W.IsValid()))
+		{
+			TestEqual(TEXT("no sun, no mirage"), Air(W, 38.0f, 0.0f, 0.0f, 0.0f), 0.0f);
+		}
+	}
+	return true;
+}
+
 #endif
