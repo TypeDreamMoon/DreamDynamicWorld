@@ -944,6 +944,32 @@ struct DREAMSKY_API FDreamSkyHalos
 };
 
 /**
+ * Iridescent clouds: thin cloud near the sun -- its edges and veils, where the droplets are small and alike -- shines in
+ * soft pastel bands of pink and green, the droplets' diffraction. On every cloud the sky draws (the cloud renderer's,
+ * the high cloud, the flat clouds), the same under every look.
+ */
+USTRUCT(BlueprintType)
+struct DREAMSKY_API FDreamSkyIridescence
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Iridescence")
+	bool bEnabled = true;
+
+	/** How strongly the colours show, of the cloud's own light. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Iridescence", meta = (ClampMin = "0", UIMax = "2"))
+	float Intensity = 0.5f;
+
+	/** How far (degrees) from the sun the cloud shows them. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Iridescence", meta = (ClampMin = "1", UIMax = "30"))
+	float Radius = 10.0f;
+
+	/** How many bands of colour a degree away from the sun (before the droplets' unevenness breaks them up). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Iridescence", meta = (ClampMin = "0.05", UIMax = "2"))
+	float Bands = 0.35f;
+};
+
+/**
  * The sun pillar: with ice crystals in the cold air -- plates drifting flat, catching the light on their faces -- a low sun
  * (or moon) draws a column of its own light straight up from its disk, and a shorter one down. Drawn on the dome, in the
  * light the high cloud is lit by, as the halos; the same under every look.
@@ -1631,6 +1657,9 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sun Pillar", meta = (ShowOnlyInnerProperties))
 	FDreamSkySunPillar SunPillar;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Iridescence", meta = (ShowOnlyInnerProperties))
+	FDreamSkyIridescence Iridescence;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Horizon Refraction", meta = (ShowOnlyInnerProperties))
 	FDreamSkyHorizonRefraction HorizonRefraction;

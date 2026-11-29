@@ -171,3 +171,25 @@ DreamSky.SkyDetail 2
 fov 0
 DreamSky.Modifier.Clear 0
 home
+# Iridescent clouds: the cloudy morning (10:00), looking toward the sun over the broken cumulus, a little narrow; the
+# style's, none, and three times as strong.
+DreamWeather.Set WP_Cloudy 0
+move 200 -300 320
+time 10
+settle 20
+wait 120
+fov 50
+aim sun
+wait 3
+aim sun
+settle 8
+shot SHOW_Optics_Iridescence
+DreamSky.Iridescence 0
+wait 3
+shot SHOW_Optics_Iridescence_Off
+DreamSky.Iridescence 1.5
+wait 3
+shot SHOW_Optics_Iridescence_x3
+DreamSky.Iridescence -1
+fov 0
+home
