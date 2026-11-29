@@ -1,5 +1,6 @@
 // Copyright DreamMoon. All Rights Reserved.
 
+#include "DreamSky.h"
 #include "DreamWeather.h"
 #include "DreamWeatherFXSettings.h"
 #include "DreamWeatherFXSubsystem.h"
@@ -9,6 +10,7 @@
 #include "DreamWeatherSubsystem.h"
 #include "DreamWorldSubsystem.h"
 
+#include "Components/ExponentialHeightFogComponent.h"
 #include "Engine/World.h"
 #include "Materials/MaterialInterface.h"
 #include "Misc/AutomationTest.h"
@@ -111,6 +113,130 @@ bool FDreamWeatherFXPrecipitationTest::RunTest(const FString& Parameters)
 	const int64 Dry = FX->GetPaths(UDreamWeatherFXSubsystem::RainLayer).GetTracesCast();
 	Clock->Tick(0.5f);
 	TestEqual(TEXT("and no traces"), FX->GetPaths(UDreamWeatherFXSubsystem::RainLayer).GetTracesCast(), Dry);
+	return true;
+}
+
+// Rain and snow fall under the clouds: a view over their base (5 km up, over a storm) has none round it, a view on the
+// ground all of it. And however long the fall, the drops in the air stay within what the effect has room for.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamWeatherFXUnderTheCloudsTest, "DreamWeather.FX.UnderTheClouds", DreamWeatherFX::Tests::Flags)
+bool FDreamWeatherFXUnderTheCloudsTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamWeatherFX::Tests;
+	using namespace DreamWeather::Tags;
+	// The fade and the budget themselves.
+	TestEqual(TEXT("well under the base: all of it"), UDreamWeatherFXSubsystem::BelowClouds(170.0f, 60000.0f), 1.0f);
+	TestEqual(TEXT("at the base: none"), UDreamWeatherFXSubsystem::BelowClouds(60000.0f, 60000.0f), 0.0f);
+	TestEqual(TEXT("over the clouds: none"), UDreamWeatherFXSubsystem::BelowClouds(500000.0f, 60000.0f), 0.0f);
+	TestEqual(TEXT("a short fall: the rate as asked"), UDreamWeatherFXSubsystem::BudgetedRate(3000.0f, 5.0f, 20.0f, 60000), 3000.0f);
+	TestNearlyEqual(TEXT("a long fall: no more in the air than the room"), UDreamWeatherFXSubsystem::BudgetedRate(5000.0f, 60.0f, 20.0f, 60000) * 20.0f, 60000.0f, 1.0f);
+
+	UWorld* World = UWorld::CreateWorld(EWorldType::Game, false);
+	if (!TestNotNull(TEXT("world"), World))
+	{
+		return false;
+	}
+	ON_SCOPE_EXIT { World->DestroyWorld(false); };
+	UDreamWorldSubsystem* Clock = World->GetSubsystem<UDreamWorldSubsystem>();
+	UDreamWeatherFXSubsystem* FX = UDreamWeatherFXSubsystem::Get(World);
+	if (!TestNotNull(TEXT("clock"), Clock) || !TestNotNull(TEXT("weather effects"), FX))
+	{
+		return false;
+	}
+	UDreamWeatherSelector_Fixed* Fixed = NewObject<UDreamWeatherSelector_Fixed>();
+	Fixed->Preset = MakePreset(TEXT("Snowstorm"), { { Channel_CloudCoverage, 1.0f }, { Channel_Precipitation, 1.0f }, { Channel_Temperature, -8.0f } });
+	FActorSpawnParameters Spawn;
+	Spawn.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	ADreamWeather* Weather = World->SpawnActor<ADreamWeather>(Spawn);
+	Fixed->Rename(nullptr, Weather);
+	Weather->Selector = Fixed;
+	FDreamWorldClockConfig Config;
+	Config.StartTime = FDateTime(2026, 1, 15, 12, 0, 0);
+	Clock->ApplyClockConfig(Config, true);
+	const UDreamWeatherFXSettings* S = UDreamWeatherFXSettings::Get();
+	const float Base = FX->GetCloudBase();
+
+	// On the ground: it snows (an empty world: the paths fall their whole length, the longest falls there are).
+	Clock->ReportView(FVector(0, 0, 170), FRotator(0, 90, 0), true);
+	Clock->Tick(0.016f);
+	Clock->Tick(0.016f);
+	const float Ground = FX->GetDropRate(UDreamWeatherFXSubsystem::SnowLayer) + FX->GetDropRate(UDreamWeatherFXSubsystem::RainLayer);
+	TestTrue(FString::Printf(TEXT("on the ground it snows (%.0f/s)"), Ground), Ground > 0.0f);
+	for (int32 Layer : { UDreamWeatherFXSubsystem::RainLayer, UDreamWeatherFXSubsystem::SnowLayer })
+	{
+		const FDreamPrecipitationLayer& Settings = Layer == UDreamWeatherFXSubsystem::SnowLayer ? S->Snow : S->Rain;
+		double Fall = 0.0;
+		for (const FVector4& End : FX->GetPaths(Layer).GetEnds())
+		{
+			Fall += End.W;
+		}
+		const int32 Count = FX->GetPaths(Layer).GetEnds().Num();
+		const float Lives = Count > 0 ? FMath::Min(float(Fall / double(Count)), Settings.Lifetime) : 0.0f;
+		const float InTheAir = FX->GetDropRate(Layer) * Lives;
+		TestTrue(FString::Printf(TEXT("layer %d: %.0f in the air, room for %d"), Layer, InTheAir, Settings.MaxParticles), InTheAir <= float(Settings.MaxParticles) + 1.0f);
+		TestTrue(FString::Printf(TEXT("layer %d: its fill within the room (%.0f)"), Layer, FX->GetFillCount(Layer)), FX->GetFillCount(Layer) <= float(Settings.MaxParticles));
+	}
+
+	// Over the clouds, 5 km up: none round the view.
+	Clock->ReportView(FVector(200, -300, 500000), FRotator(0, 90, 0), true);
+	TestTrue(FString::Printf(TEXT("the view is over the clouds' base (%.0f cm)"), Base), Base < 500000.0f);
+	Clock->Tick(0.016f);
+	Clock->Tick(0.016f);
+	for (int32 Layer = 0; Layer < UDreamWeatherFXSubsystem::NumLayers; ++Layer)
+	{
+		TestEqual(*FString::Printf(TEXT("over the clouds: layer %d spawns nothing"), Layer), FX->GetDropRate(Layer), 0.0f);
+	}
+	// And back down: it snows again.
+	Clock->ReportView(FVector(0, 0, 170), FRotator(0, 90, 0), true);
+	Clock->Tick(0.016f);
+	Clock->Tick(0.016f);
+	TestTrue(TEXT("back under the clouds: it snows again"), FX->GetDropRate(UDreamWeatherFXSubsystem::SnowLayer) + FX->GetDropRate(UDreamWeatherFXSubsystem::RainLayer) > 0.0f);
+	return true;
+}
+
+// A fog's droplets scatter light forward: the sky's height fog's volumetric scattering distribution goes from the clear
+// air's to FogForwardScattering as the weather's fog thickens (a lamp in a fog wears a halo, not a dome of lit fog).
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamWeatherFXFogScatteringTest, "DreamWeather.FX.FogForwardScattering", DreamWeatherFX::Tests::Flags)
+bool FDreamWeatherFXFogScatteringTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamWeatherFX::Tests;
+	using namespace DreamWeather::Tags;
+	const UDreamWeatherFXSettings* S = UDreamWeatherFXSettings::Get();
+	TestEqual(TEXT("clear air: the clear air's"), UDreamWeatherFXSubsystem::FogScattering(0.0f, 0.2f, 0.75f), 0.2f);
+	TestEqual(TEXT("rain's haze: hardly any more"), UDreamWeatherFXSubsystem::FogScattering(0.1f, 0.2f, 0.75f), 0.2f);
+	TestEqual(TEXT("a fog bank: forward"), UDreamWeatherFXSubsystem::FogScattering(0.95f, 0.2f, 0.75f), 0.75f);
+	TestTrue(TEXT("a fog's droplets scatter forward by default"), S->FogForwardScattering >= 0.6f);
+
+	UWorld* World = UWorld::CreateWorld(EWorldType::Game, false);
+	if (!TestNotNull(TEXT("world"), World))
+	{
+		return false;
+	}
+	ON_SCOPE_EXIT { World->DestroyWorld(false); };
+	UDreamWorldSubsystem* Clock = World->GetSubsystem<UDreamWorldSubsystem>();
+	FActorSpawnParameters Spawn;
+	Spawn.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	ADreamSky* Sky = World->SpawnActor<ADreamSky>(Spawn);
+	ADreamWeather* Weather = World->SpawnActor<ADreamWeather>(Spawn);
+	if (!TestNotNull(TEXT("clock"), Clock) || !TestNotNull(TEXT("sky"), Sky) || !TestNotNull(TEXT("its height fog"), Sky->HeightFog.Get()) || !TestNotNull(TEXT("weather"), Weather))
+	{
+		return false;
+	}
+	UDreamWeatherSelector_Fixed* Fixed = NewObject<UDreamWeatherSelector_Fixed>(Weather);
+	Fixed->Preset = MakePreset(TEXT("FogBank"), { { Channel_CloudCoverage, 0.7f }, { Channel_Fog, 1.0f } });
+	Weather->Selector = Fixed;
+	FDreamWorldClockConfig Config;
+	Config.StartTime = FDateTime(2026, 1, 20, 21, 30, 0);
+	Clock->ApplyClockConfig(Config, true);
+	Clock->ReportView(FVector(0, 0, 170), FRotator(0, 90, 0), true);
+	Clock->Tick(0.016f);
+	Clock->Tick(0.016f);
+	TestNearlyEqual(TEXT("in a fog bank the sky's fog scatters forward"), Sky->HeightFog->VolumetricFogScatteringDistribution, S->FogForwardScattering, 0.01f);
+	Fixed->Preset = MakePreset(TEXT("Clear"), { { Channel_CloudCoverage, 0.1f } });
+	Clock->SetTimeOfDay(21.5f);
+	Clock->Tick(0.016f);
+	Clock->Tick(0.016f);
+	TestNearlyEqual(TEXT("in clear air, the fog's own again"), Sky->HeightFog->VolumetricFogScatteringDistribution,
+		GetDefault<ADreamSky>()->HeightFog->VolumetricFogScatteringDistribution, 0.01f);
 	return true;
 }
 

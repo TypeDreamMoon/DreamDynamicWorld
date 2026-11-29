@@ -24,6 +24,20 @@ deviation its particles take. On the surfaces the sleet lands half as rain, half
 own layer ([surfaces: hail](../surfaces/index.md#hail)); the split of what falls is one function both use, `DWX_SplitPrecipitation` in
 `Shaders/Shared/DreamWeatherShared.h`.
 
+**Under the clouds only.** The particles round the view fall under the clouds' base (the sky's style's *Cloud Layer
+Height*, or its overrides' *Base Altitude*): from 50 m under the base they fade out, and a view at or over it -- flying
+over a storm -- has no rain or snow round it (`UDreamWeatherFXSubsystem::BelowClouds`). The rain and snow a view on
+the ground sees far off (the storms' shafts under the clouds) are the sky's and are not touched.
+
+**Within the emitters' room.** Each layer keeps the drops in the air within `MaxParticles` (rain 36000, snow 60000,
+hail 30000, sleet 36000, dust 30000: a little short of what its emitter has room for): the spawn rate is lowered so
+the rate times how long a drop lives -- its fall, at most the effect's `Lifetime` (rain and hail 3 s, sleet 6 s, snow
+and dust 20 s) -- stays within it (`BudgetedRate`). A long fall (a high view, a slow snow, paths that find no ground)
+thins the fall instead of running past the emitter; so does the quality's particle density
+(`DreamWeather.ParticleDensity`), which scales the rate before it. When the view jumps (a teleport, a cut) what was
+falling round the old place goes at once, and the air round the new one fills within the same room.
+`DreamWeather.FX.UnderTheClouds` checks both.
+
 ## Rain and snow against the light
 
 A drop or a flake sends most of the sun's (or the moon's) light on forward, so rain seen against a low sun glows in

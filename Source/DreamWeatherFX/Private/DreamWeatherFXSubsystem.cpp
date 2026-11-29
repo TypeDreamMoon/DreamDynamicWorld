@@ -3,6 +3,10 @@
 #include "DreamWeatherFXSubsystem.h"
 #include "DreamWeatherFog.h"
 #include "DreamWeatherFXSettings.h"
+#include "DreamSky.h"
+#include "DreamSkyStyle.h"
+#include "DreamSkySubsystem.h"
+#include "Components/ExponentialHeightFogComponent.h"
 #include "DreamWeatherSubsystem.h"
 #include "DreamWeatherTypes.h"
 #include "DreamWindSubsystem.h"
@@ -57,7 +61,11 @@ namespace DreamWeatherFX
 UDreamWeatherFXSettings::UDreamWeatherFXSettings()
 {
 	Rain.System = FSoftObjectPath(TEXT("/DreamDynamicWorld/Weather/Effects/NS_DreamRain.NS_DreamRain"));
+	Rain.MaxParticles = 36000;
+	Rain.Lifetime = 3.0f;
 	Snow.System = FSoftObjectPath(TEXT("/DreamDynamicWorld/Weather/Effects/NS_DreamSnow.NS_DreamSnow"));
+	Snow.MaxParticles = 60000;
+	Snow.Lifetime = 20.0f;
 	Snow.DropsPerSecond = 3000.0f;
 	Snow.SplashesPerSecond = 0.0f;
 	Snow.FallSpeed = 130.0f;
@@ -66,6 +74,8 @@ UDreamWeatherFXSettings::UDreamWeatherFXSettings()
 	LightningBolt = FSoftObjectPath(TEXT("/DreamDynamicWorld/Weather/Effects/NS_DreamLightningBolt.NS_DreamLightningBolt"));
 	Dust.System = FSoftObjectPath(TEXT("/DreamDynamicWorld/Weather/Effects/NS_DreamDust.NS_DreamDust"));
 	Dust.DropsPerSecond = 2500.0f;
+	Dust.MaxParticles = 30000;
+	Dust.Lifetime = 20.0f;
 	Dust.SplashesPerSecond = 0.0f;
 	Dust.FallSpeed = 120.0f;
 	Dust.WindDrift = 1.0f;
@@ -73,6 +83,8 @@ UDreamWeatherFXSettings::UDreamWeatherFXSettings()
 	WindDebris = FSoftObjectPath(TEXT("/DreamDynamicWorld/Wind/Effects/NS_DreamWindLeaves.NS_DreamWindLeaves"));
 	Hail.System = FSoftObjectPath(TEXT("/DreamDynamicWorld/Weather/Effects/NS_DreamHail.NS_DreamHail"));
 	Hail.DropsPerSecond = 9000.0f;
+	Hail.MaxParticles = 30000;
+	Hail.Lifetime = 3.0f;
 	Hail.SplashesPerSecond = 3000.0f;
 	Hail.FallSpeed = 1800.0f;
 	Hail.WindDrift = 0.05f;
@@ -80,12 +92,34 @@ UDreamWeatherFXSettings::UDreamWeatherFXSettings()
 	Hail.WindResponse = 0.05f;
 	Sleet.System = FSoftObjectPath(TEXT("/DreamDynamicWorld/Weather/Effects/NS_DreamSleet.NS_DreamSleet"));
 	Sleet.DropsPerSecond = 5000.0f;
+	Sleet.MaxParticles = 36000;
+	Sleet.Lifetime = 6.0f;
 	Sleet.SplashesPerSecond = 500.0f;
 	Sleet.FallSpeed = 450.0f;
 	Sleet.WindDrift = 0.45f;
 	Sleet.MaxSlant = 1.0f;
 	Sleet.WindResponse = 0.5f;
 	DiamondDust = FSoftObjectPath(TEXT("/DreamDynamicWorld/Weather/Effects/NS_DreamDiamondDust.NS_DreamDiamondDust"));
+}
+
+float UDreamWeatherFXSubsystem::BelowClouds(float ViewZ, float CloudBase)
+{
+	return 1.0f - FMath::SmoothStep(CloudBase - 5000.0f, CloudBase, ViewZ);
+}
+
+float UDreamWeatherFXSubsystem::BudgetedRate(float Rate, float FallSeconds, float Lifetime, int32 MaxParticles)
+{
+	const float Lives = FMath::Max(FMath::Min(FallSeconds, Lifetime), 0.05f);
+	return FMath::Clamp(Rate, 0.0f, float(FMath::Max(MaxParticles, 0)) / Lives);
+}
+
+float UDreamWeatherFXSubsystem::GetCloudBase() const
+{
+	const UWorld* World = GetWorld();
+	const UDreamSkySubsystem* Sky = World ? World->GetSubsystem<UDreamSkySubsystem>() : nullptr;
+	const ADreamSky* Actor = Sky ? Sky->GetSky() : nullptr;
+	const UDreamSkyStyle* Style = Actor ? Actor->GetEffectiveStyle() : UDreamSkySubsystem::GetDefaultStyle();
+	return Style ? Style->CloudLayerHeight : 60000.0f;
 }
 
 UDreamWeatherFXSubsystem* UDreamWeatherFXSubsystem::Get(const UObject* WorldContextObject)
@@ -320,10 +354,12 @@ void UDreamWeatherFXSubsystem::HandleWeatherFrame(UDreamWorldSubsystem& Clock, U
 		Wind = WindSubsystem->SampleWindVelocity(ViewLocation);
 		Wind.Z = 0.0;
 	}
-	UpdateLayer(RainLayer, S->Rain, FMath::Clamp(View.Rain, 0.0f, 1.0f), Weather, ViewLocation, Forward, Wind, DeltaTime);
-	UpdateLayer(SnowLayer, S->Snow, FMath::Clamp(View.Snow, 0.0f, 1.0f), Weather, ViewLocation, Forward, Wind, DeltaTime);
-	UpdateLayer(HailLayer, S->Hail, FMath::Clamp(View.Hail, 0.0f, 1.0f), Weather, ViewLocation, Forward, Wind, DeltaTime);
-	UpdateLayer(SleetLayer, S->Sleet, FMath::Clamp(View.Sleet, 0.0f, 1.0f), Weather, ViewLocation, Forward, Wind, DeltaTime);
+	// Only under the clouds: a view over their base has none of it round it.
+	const float Under = BelowClouds(float(ViewLocation.Z), GetCloudBase());
+	UpdateLayer(RainLayer, S->Rain, FMath::Clamp(View.Rain, 0.0f, 1.0f) * Under, Weather, ViewLocation, Forward, Wind, DeltaTime);
+	UpdateLayer(SnowLayer, S->Snow, FMath::Clamp(View.Snow, 0.0f, 1.0f) * Under, Weather, ViewLocation, Forward, Wind, DeltaTime);
+	UpdateLayer(HailLayer, S->Hail, FMath::Clamp(View.Hail, 0.0f, 1.0f) * Under, Weather, ViewLocation, Forward, Wind, DeltaTime);
+	UpdateLayer(SleetLayer, S->Sleet, FMath::Clamp(View.Sleet, 0.0f, 1.0f) * Under, Weather, ViewLocation, Forward, Wind, DeltaTime);
 
 	// Blown dust, and the debris of a strong wind: both on the dust layer's nearly flat paths, which run while either blows.
 	FLinearColor DebrisColor;
@@ -331,10 +367,36 @@ void UDreamWeatherFXSubsystem::HandleWeatherFrame(UDreamWorldSubsystem& Clock, U
 	const float Debris = FMath::SmoothStep(float(S->DebrisWindSpeed.X), float(FMath::Max(S->DebrisWindSpeed.Y, S->DebrisWindSpeed.X + 1.0)), float(Wind.Size2D()))
 		* SeasonDebris(Clock.GetDateTime(), bSouth, DebrisColor);
 	const float Dust = FMath::Clamp(View.Dust, 0.0f, 1.0f);
-	const float Blown = FMath::Max(Dust, FMath::Min(Debris, 1.0f));
+	const float Blown = FMath::Max(Dust, FMath::Min(Debris, 1.0f)) * Under;
 	UpdateLayer(DustLayer, S->Dust, Blown, Weather, ViewLocation, Forward, Wind, DeltaTime, Blown > 0.0f ? Dust / Blown : 0.0f);
 	UpdateDebris(Clock, Debris, ViewLocation);
 	UpdateDiamondDust(Clock, View, ViewLocation, DeltaTime);
+	UpdateFogScattering(FMath::Clamp(View.Fog, 0.0f, 1.0f));
+}
+
+float UDreamWeatherFXSubsystem::FogScattering(float Fog, float Clear, float Full)
+{
+	// (A little fog -- rain's haze -- hardly; a fog bank all of it.)
+	return FMath::Lerp(Clear, FMath::Max(Full, Clear), FMath::SmoothStep(0.15f, 0.7f, Fog));
+}
+
+void UDreamWeatherFXSubsystem::UpdateFogScattering(float Fog)
+{
+	const UDreamWeatherFXSettings* S = UDreamWeatherFXSettings::Get();
+	const UWorld* World = GetWorld();
+	const UDreamSkySubsystem* SkySubsystem = World ? World->GetSubsystem<UDreamSkySubsystem>() : nullptr;
+	ADreamSky* Sky = SkySubsystem ? SkySubsystem->GetSky() : nullptr;
+	UExponentialHeightFogComponent* HeightFog = Sky ? Sky->HeightFog.Get() : nullptr;
+	const UExponentialHeightFogComponent* DefaultFog = GetDefault<ADreamSky>()->HeightFog.Get();
+	if (!HeightFog || !DefaultFog || S->FogForwardScattering <= 0.0f)
+	{
+		return;
+	}
+	const float Wanted = FogScattering(Fog, DefaultFog->VolumetricFogScatteringDistribution, S->FogForwardScattering);
+	if (!FMath::IsNearlyEqual(HeightFog->VolumetricFogScatteringDistribution, Wanted, 0.005f))
+	{
+		HeightFog->SetVolumetricFogScatteringDistribution(Wanted);
+	}
 }
 
 UNiagaraComponent* UDreamWeatherFXSubsystem::EnsureEffect(int32 Index, const FDreamPrecipitationLayer& Layer, const FVector& ViewLocation)
@@ -454,6 +516,12 @@ void UDreamWeatherFXSubsystem::UpdateLayer(int32 Index, const FDreamPrecipitatio
 	{
 		State.Paths.Fill(World, ViewLocation, Forward, FallVelocityAt, Params, Covered);
 		State.PathOrigin = ViewLocation;
+		// A jump: what is falling round where the view was goes at once (the fill below puts the air round the new place
+		// full; with the old drops still alive the emitter would run past its room).
+		if (Effect && State.bActivated)
+		{
+			Effect->ResetSystem();
+		}
 		State.SinceUpload = S->UploadInterval;
 		State.bFillPending = true;
 	}
@@ -467,7 +535,14 @@ void UDreamWeatherFXSubsystem::UpdateLayer(int32 Index, const FDreamPrecipitatio
 	const float Landed = Count > 0 ? float(State.Paths.CountLanded()) / float(Count) : 0.0f;
 	// (As many as the quality's particle density allows.)
 	const float Density = FMath::Max(DreamWeatherFX::CVarParticleDensity.GetValueOnGameThread(), 0.0f);
-	State.DropRate = Layer.DropsPerSecond * Strength * FMath::Clamp(DropShare, 0.0f, 1.0f) * Density;
+	// (And no more than the emitter has room for: a long fall -- a high view, a slow snow -- thins the fall instead.)
+	double FallSeconds = 0.0;
+	for (const FVector4& End : State.Paths.GetEnds())
+	{
+		FallSeconds += End.W;
+	}
+	const float MeanFall = Count > 0 ? float(FallSeconds / double(Count)) : 0.0f;
+	State.DropRate = BudgetedRate(Layer.DropsPerSecond * Strength * FMath::Clamp(DropShare, 0.0f, 1.0f) * Density, MeanFall, Layer.Lifetime, Layer.MaxParticles);
 	State.SplashRate = Layer.SplashesPerSecond * Strength * Landed * Density;
 
 	Effect = EnsureEffect(Index, Layer, ViewLocation);
@@ -509,17 +584,14 @@ void UDreamWeatherFXSubsystem::UpdateLayer(int32 Index, const FDreamPrecipitatio
 	if (State.bFillPending && Effect->IsActive() && DeltaTime > 0.0f && Count > 0)
 	{
 		State.bFillPending = false;
-		double FallSeconds = 0.0;
-		for (const FVector4& End : State.Paths.GetEnds())
-		{
-			FallSeconds += End.W;
-		}
-		const float InTheAir = State.DropRate * float(FallSeconds / double(Count));
+		// (Those that live through their fall; within the room the steady rate leaves.)
+		const float InTheAir = FMath::Min(State.DropRate * FMath::Min(MeanFall, Layer.Lifetime),
+			FMath::Max(float(Layer.MaxParticles) - State.DropRate * DeltaTime, 0.0f));
 		SpawnRate += InTheAir / DeltaTime;
 		SpawnAnywhere = InTheAir / FMath::Max(InTheAir + State.DropRate * DeltaTime, 1.0f);
 		State.FillCount = InTheAir;
 		UE_LOG(LogDreamWeatherFX, Display, TEXT("%s fills the air: %.0f drops (%.1f s average fall)"),
-			DreamWeatherFX::LayerName(Index), InTheAir, float(FallSeconds / double(Count)));
+			DreamWeatherFX::LayerName(Index), InTheAir, MeanFall);
 	}
 	Effect->SetVariableFloat(DropRate, SpawnRate);
 	Effect->SetVariableFloat(SplashRate, State.SplashRate);
