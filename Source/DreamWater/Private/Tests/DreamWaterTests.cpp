@@ -10,6 +10,7 @@
 #include "DreamWorldSubsystem.h"
 
 #include "Components/DecalComponent.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
 #include "Misc/AutomationTest.h"
@@ -174,6 +175,9 @@ bool FDreamWaterBodyTest::RunTest(const FString& Parameters)
 		TestNearlyEqual(TEXT("the decal midway between the surface and the bottom"), Middle, 0.5f * (Body->GetSurfaceHeight() + Body->GetBottomHeight()), 1.0f);
 		TestTrue(TEXT("down past the bottom, up past the surface"), Decal->DecalSize.X >= 0.5 * (Body->GetSurfaceHeight() - Body->GetBottomHeight()));
 		TestTrue(TEXT("over the water's area"), FMath::IsNearlyEqual(Decal->DecalSize.Y, Body->Extent.Y) && FMath::IsNearlyEqual(Decal->DecalSize.Z, Body->Extent.X));
+		FLinearColor Look;
+		TestTrue(TEXT("its material is told how far the caustics split into colour"), Body->GetCausticsMaterial()
+			&& Body->GetCausticsMaterial()->GetVectorParameterValue(FHashedMaterialParameterInfo(TEXT("CausticLook")), Look) && FMath::IsNearlyEqual(Look.A, Body->CausticDispersion));
 	}
 
 	// The world's snapshot keeps it.
