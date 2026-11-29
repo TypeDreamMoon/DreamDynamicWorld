@@ -1,0 +1,81 @@
+// DreamSurface - dispersion through ice, glass and crystal: one node at the end of a translucent material's attributes.
+//
+// MF_DreamDispersion(Attributes) -> Attributes
+//
+//   MF_DreamDispersion(Attrs, Attrs);     // the last thing before Base.MaterialAttributes, on a translucent material
+//
+// What lies behind a piece of ice (an icicle, a block), glass or crystal is seen bent through it, and bent by colour:
+// blue more than red, so at its edges and bevels what shows through splits into colour fringes. Each sample of the
+// spectrum is bent by its own refractive index (DispersionIor green's, DispersionSpread how far blue's lies above red's)
+// to what lies DispersionDepth behind the surface, and the scene is read where it lands: three samples (red, green,
+// blue) at the low and medium quality levels, five at high, seven from epic, summed into the channels by their weights
+// so the fringes run through a rainbow (DDW_SurfaceOptics.x, DreamSurface.Dispersion.Samples). Only where it is needed:
+// a pixel whose view is not bent shows the scene straight behind it and reads nothing more, one whose colours part by
+// less than half a pixel reads once. The piece is then drawn whole (opacity 1) over that view: its colour and specular
+// scaled by its Opacity, the view in its emissive at 1 - Opacity, which shows what the piece at its Opacity over the
+// view would (no negative emissive, which a lit material may not have). The material is translucent (the scene colour
+// is read; an opaque one does not compile) and should not also use the engine's Refraction input. The toon look sets
+// the fringes in hard steps (DispersionToonBands). The HLSL is Shaders/Private/DreamSurfaceMaterial.ush
+// (DSM_ThroughSpectral), the optics Shaders/Shared/DreamSurfaceShared.h (DSF_ThroughOffset, DSF_Spectral*), the same
+// for the CPU tests.
+
+Function float3 DreamDispersion_Seen(in float2 ViewportUV, in float3 Behind, in float3 Ray, in float3 Normal, in float Ior, in float Spread, in float Depth, in float3 Right, in float3 Up, in float2 Proj, in float Distance, in float Count, in float Bands, in float Step)
+{
+	// What shows through the piece, bent and split (DSM_ThroughSpectral).
+	#include "/Plugin/DreamDynamicWorld/Private/DreamSurfaceMaterial.ush"
+	float3 N = normalize(Normal);
+	N = dot(N, Ray) > 0.0f ? -N : N;
+	return DSM_ThroughSpectral(ViewportUV, Behind, Ray, N, float3(0.0f, 0.0f, 0.0f), 0.0f, Ior, Spread, Depth, Right, Up, Proj, Distance, Count, Bands, Step);
+}
+
+Function float3 DreamDispersion_Emissive(in float3 Emissive, in float3 Seen, in float Opacity)
+{
+	#include "/Plugin/DreamDynamicWorld/Private/DreamSurfaceMaterial.ush"
+	return DSF_ThroughEmissive(Emissive, Seen, Opacity);
+}
+
+ShaderFunction(Name="Surface/MaterialFunctions/MF_DreamDispersion", Root="Plugin.DreamDynamicWorld")
+{
+	Settings = {
+		Description       = "DreamSurface: what lies behind a piece of ice, glass or crystal seen bent through it and split into colours (dispersion). Attributes in, attributes out: put it last, on a translucent material.";
+		ExposeToLibrary   = true;
+		LibraryCategories = "DreamSurface";
+	}
+
+	Properties = {
+		UE.CollectionParam(Collection = Path(Plugin.DreamDynamicWorld, "MPC_DreamDynamicWorld"), Parameter = "DDW_SurfaceOptics") Optics;
+
+		Group("Dispersion") {
+			ScalarParameter DispersionIor       = 1.31 [Slider(1, 2.5); Description="The piece's refractive index (green's): 1.31 ice, 1.5 glass, 2.42 diamond."];
+			ScalarParameter DispersionSpread    = 0.01 [Slider(0, 0.1); Description="How far it splits what is seen through it into colours: the spread between red's and blue's index (ice some 0.005, glass 0.008, diamond 0.044; 0 no colour)."];
+			ScalarParameter DispersionDepth     = 100.0 [Slider(0, 500); Description="How far behind its surface what is seen through the piece lies, cm: further, it is bent and split further."];
+			ScalarParameter DispersionToonBands = 0.0  [Slider(0, 4); Description="The toon look: the colour fringes in hard steps, up to this many a side (0 smooth)."];
+			ScalarParameter DispersionToonStep  = 0.04 [Slider(0.005, 0.5); Description="The toon look: the fringe one step stands for."];
+		}
+	}
+
+	Inputs = {
+		MaterialAttributes Attributes;
+	}
+
+	Outputs = {
+		MaterialAttributes Result;
+	}
+
+	Graph = {
+		float3 Ray = -UE.CameraVectorWS();
+		float3 NormalWS = UE.TransformVector(Input = Attributes.Normal, Source = "Tangent", Destination = "World");
+		float3 ViewRight = UE.TransformVector(Input = float3(1.0, 0.0, 0.0), Source = "View", Destination = "World");
+		float3 ViewUp = UE.TransformVector(Input = float3(0.0, 1.0, 0.0), Source = "View", Destination = "World");
+		float2 Proj = UE.Expression(Class = "ViewProperty", Property = TanHalfFieldOfView, Output = "InvProperty");
+		// The scene straight behind (this node also binds the scene colour the samples read).
+		float4 Behind = UE.Expression(Class = "SceneColor", InputMode = OffsetFraction, Input = float2(0.0, 0.0));
+		float3 Seen = DreamDispersion_Seen(UE.ScreenPosition().ViewportUV, Behind.rgb, Ray, NormalWS, DispersionIor, DispersionSpread, DispersionDepth, ViewRight, ViewUp, Proj, UE.PixelDepth(), Optics.x, DispersionToonBands, DispersionToonStep);
+		float Alpha = saturate(Attributes.Opacity);
+		Result = Attributes;
+		Result.BaseColor = Attributes.BaseColor * Alpha;
+		Result.Specular = Attributes.Specular * Alpha;
+		Result.EmissiveColor = DreamDispersion_Emissive(Attributes.EmissiveColor, Seen, Alpha);
+		Result.Opacity = 1.0;
+	}
+}

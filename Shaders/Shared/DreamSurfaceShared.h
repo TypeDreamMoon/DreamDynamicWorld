@@ -622,4 +622,188 @@ DSF_FN float4 DSF_GlassRainFlow(float2 Glass, float Time, float Rain, float Wet,
 	return float4(World.x, World.y, saturate(max(Run.z, max(Big.z, Small.z))), saturate(Run.z));
 }
 
+// ---- Dispersion ---------------------------------------------------------------------------------------------------
+// Ice, glass, water and crystal bend blue light more than red, so an edge seen through them, or a crystal's sparkle,
+// splits into colours. It is drawn with three refractive indices, one a channel: Ior is green's, Spread how far blue's
+// lies above red's (n blue - n red: some 0.005 for ice and water, 0.008 for window glass, 0.044 for diamond). With a
+// Spread of 0 the three bend alike and there is no colour.
+
+// The three channels' refractive indices (red, green, blue).
+DSF_FN float3 DSF_DispersionIors(float Ior, float Spread)
+{
+	float S = max(Spread, 0.0f);
+	return float3(Ior - 0.5f * S, Ior, Ior + 0.5f * S);
+}
+
+// Snell's law. I = the way the light travels (unit), N = the surface's normal on the side the light comes from (unit,
+// dot(I, N) <= 0), Eta = the index it leaves over the index it enters. Zero where all of it is reflected.
+DSF_FN float3 DSF_Refract(float3 I, float3 N, float Eta)
+{
+	float C = -dot(I, N);
+	float K = 1.0f - Eta * Eta * (1.0f - C * C);
+	if (K < 0.0f)
+	{
+		return float3(0.0f, 0.0f, 0.0f);
+	}
+	return I * Eta + N * (Eta * C - sqrt(K));
+}
+
+// How far each channel bends against green through a thin piece (a drop, a bevel): a thin prism turns light by its
+// angle times n - 1.
+DSF_FN float3 DSF_PrismScale(float3 Iors)
+{
+	float G = max(Iors.y - 1.0f, 1.0e-4f);
+	return float3((Iors.x - 1.0f) / G, 1.0f, (Iors.z - 1.0f) / G);
+}
+
+// Seen into a piece of ice or glass, where one channel's view ray, bent at the surface, lands Depth further on against
+// where it would have gone straight (a world offset, cm): what is seen through the piece Depth behind its surface.
+// Ray = from the eye to the point (unit), N = the surface's normal toward the eye (unit), Ior = the channel's index.
+// (One surface only: a screen-space picture of the bend, not a ray traced through the piece.)
+DSF_FN float3 DSF_ThroughOffset(float3 Ray, float3 N, float Ior, float Depth)
+{
+	float3 T = DSF_Refract(Ray, N, 1.0f / max(Ior, 1.0f));
+	return (T - Ray) * Depth;
+}
+
+// Where one channel of the sunlight leaves a crystal (unit; zero where it does not): it enters by one facet, is
+// reflected off the face the crystal sits on and leaves by another. In = the way the light travels; Entry, Exit = the
+// two facets' outward normals; Base = the face's normal; Ior = the channel's index. Two facets that are mirror images
+// across the face give back the face's own reflection, every colour alike; any other pair is a prism and splits it.
+DSF_FN float3 DSF_CrystalExit(float3 In, float3 Entry, float3 Exit, float3 Base, float Ior)
+{
+	float3 Zero = float3(0.0f, 0.0f, 0.0f);
+	if (dot(In, Entry) >= 0.0f)
+	{
+		return Zero;
+	}
+	float3 T = DSF_Refract(In, Entry, 1.0f / max(Ior, 1.0f));
+	if (dot(T, T) <= 0.0f)
+	{
+		return Zero;
+	}
+	T = T - Base * (2.0f * dot(T, Base));
+	if (dot(T, Exit) <= 0.0f)
+	{
+		return Zero;
+	}
+	return DSF_Refract(T, -Exit, Ior);
+}
+
+// A crystal's fire (frost, rime and the like, which hide what lies behind them, so it is drawn from their own geometry):
+// the weights (red, green, blue) of the sunlight the crystal sends toward the eye, each exp((cos - 1) * Sharp) of the
+// angle between where that channel leaves (DSF_CrystalExit) and the eye (Sharp 600: some 3 degrees). ToLight, ToEye =
+// unit directions from the point.
+DSF_FN float3 DSF_CrystalFire(float3 ToLight, float3 ToEye, float3 Entry, float3 Exit, float3 Base, float3 Iors, float Sharp)
+{
+	float3 In = -ToLight;
+	float3 R = DSF_CrystalExit(In, Entry, Exit, Base, Iors.x);
+	float3 G = DSF_CrystalExit(In, Entry, Exit, Base, Iors.y);
+	float3 B = DSF_CrystalExit(In, Entry, Exit, Base, Iors.z);
+	return float3(dot(R, R) > 0.0f ? exp((dot(R, ToEye) - 1.0f) * Sharp) : 0.0f,
+		dot(G, G) > 0.0f ? exp((dot(G, ToEye) - 1.0f) * Sharp) : 0.0f,
+		dot(B, B) > 0.0f ? exp((dot(B, ToEye) - 1.0f) * Sharp) : 0.0f);
+}
+
+// The fire's weights as a tint, 0..1 a channel (the brightest 1), and how much of it shows (w, 0..1): none where no
+// channel reaches the eye, or all three alike.
+DSF_FN float4 DSF_FireTint(float3 Weights)
+{
+	float Peak = max(Weights.x, max(Weights.y, Weights.z));
+	if (Peak <= 1.0e-4f)
+	{
+		return float4(1.0f, 1.0f, 1.0f, 0.0f);
+	}
+	float Low = min(Weights.x, min(Weights.y, Weights.z));
+	return float4(Weights.x / Peak, Weights.y / Peak, Weights.z / Peak, smoothstep(0.02f, 0.4f, Peak) * (1.0f - Low / Peak));
+}
+
+// One channel's fringe in the toon look: set in hard steps of Step, up to Bands of them a side.
+DSF_FN float DSF_ToonStep(float F, float Bands, float Step)
+{
+	float S = max(Step, 1.0e-4f);
+	return sign(F) * min(floor(abs(F) / S + 0.5f), floor(Bands + 0.5f)) * S;
+}
+
+// The toon look's colour fringe: Fringe = what dispersion adds to a colour (the other channels' samples against
+// green's), in hard steps (DSF_ToonStep); Bands 0 leaves it as it is.
+DSF_FN float3 DSF_ToonFringe(float3 Fringe, float Bands, float Step)
+{
+	if (Bands < 0.5f)
+	{
+		return Fringe;
+	}
+	return float3(DSF_ToonStep(Fringe.x, Bands, Step), DSF_ToonStep(Fringe.y, Bands, Step), DSF_ToonStep(Fringe.z, Bands, Step));
+}
+
+// The spectrum in Count samples (3, 5 or 7, by the quality level: DreamSurface.Dispersion.Samples). Sample I of Count
+// lies at T = I / (Count - 1) along it, 0 the red end .. 1 the blue end, its refractive index Ior + Spread x (T - 0.5)
+// (so red's, green's and blue's are DSF_DispersionIors'). Three samples are the three channels, each read whole into
+// its own; five or seven are wavelengths between them, each read into the channels by its weight (DSF_SpectralWeight),
+// so a fringe runs through the colours of a rainbow rather than three separate edges.
+DSF_FN float DSF_SpectralT(int I, int Count)
+{
+	return Count > 1 ? float(I) / float(Count - 1) : 0.5f;
+}
+
+DSF_FN float DSF_SpectralIor(float T, float Ior, float Spread)
+{
+	return Ior + max(Spread, 0.0f) * (T - 0.5f);
+}
+
+// How much of a sample at T goes into red, green and blue (not normalised: DSF_SpectralWeight divides by the sum over
+// the samples). Three samples: each its own channel; more: a soft bell for each channel, red's at the red end, green's
+// in the middle, blue's at the blue end.
+DSF_FN float3 DSF_SpectralBell(float T, int Count)
+{
+	if (Count <= 3)
+	{
+		return float3(T < 0.25f ? 1.0f : 0.0f, (T >= 0.25f && T <= 0.75f) ? 1.0f : 0.0f, T > 0.75f ? 1.0f : 0.0f);
+	}
+	float R = T, G = T - 0.5f, B = T - 1.0f;
+	return float3(exp(-R * R * 8.0f), exp(-G * G * 8.0f), exp(-B * B * 8.0f));
+}
+
+// A sample's weights into red, green and blue, so that each channel's weights over the Count samples sum to 1 (what
+// lies behind with no dispersion shows as it is).
+DSF_FN float3 DSF_SpectralWeight(int I, int Count)
+{
+	float3 Sum = float3(0.0f, 0.0f, 0.0f);
+	for (int K = 0; K < Count; ++K)
+	{
+		Sum = Sum + DSF_SpectralBell(DSF_SpectralT(K, Count), Count);
+	}
+	float3 W = DSF_SpectralBell(DSF_SpectralT(I, Count), Count);
+	return float3(W.x / max(Sum.x, 1.0e-4f), W.y / max(Sum.y, 1.0e-4f), W.z / max(Sum.z, 1.0e-4f));
+}
+
+// What shows through a piece of ice or glass in the toon look: Split = the samples summed by their weights, Middle = the
+// middle sample (green's) read whole; the fringe (what the split adds to the middle) in hard steps (DSF_ToonFringe;
+// Bands 0 as it is).
+DSF_FN float3 DSF_ThroughView(float3 Split, float3 Middle, float Bands, float Step)
+{
+	return Middle + DSF_ToonFringe(Split - Middle, Bands, Step);
+}
+
+// A translucent surface of Opacity drawn whole (opacity 1) over what shows through it (Seen, DSM_ThroughSpectral): its
+// colour and specular scaled by Opacity (a lit surface scales with them), and this emissive, its own scaled as well and
+// the view behind it at 1 - Opacity. Blended so, it shows what the surface at Opacity over Seen would: no negative
+// emissive (which a lit material may not have).
+DSF_FN float3 DSF_ThroughEmissive(float3 Emissive, float3 Seen, float Opacity)
+{
+	float A = saturate(Opacity);
+	return Emissive * A + Seen * (1.0f - A);
+}
+
+// A tint in the toon look: each channel set to one of Bands + 1 levels between none and full (Bands 0: as it is).
+DSF_FN float3 DSF_ToonTint(float3 Tint, float Bands)
+{
+	if (Bands < 0.5f)
+	{
+		return Tint;
+	}
+	float N = floor(Bands + 0.5f);
+	return float3(floor(saturate(Tint.x) * N + 0.5f) / N, floor(saturate(Tint.y) * N + 0.5f) / N, floor(saturate(Tint.z) * N + 0.5f) / N);
+}
+
 #endif // DREAMSURFACE_SHARED_H

@@ -211,6 +211,24 @@ bool FDreamWorldShowcaseContentsTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("going round the square"), FVector2D::Distance(Walker->Center, FVector2D(1300.0, 400.0)) < 200.0 && Walker->Radii.GetMin() > 200.0);
 	}
 	TestTrue(TEXT("a pond and a window in the open"), CountLabelled(World, TEXT("Pond")) == 1 && CountLabelled(World, TEXT("Window_Pane")) == 1);
+	// Dispersion: the window's drops split what is seen through them, clear ice (icicles, a block) and a toon block.
+	int32 Icicles = 0, IceBlocks = 0, ToonIce = 0;
+	for (AStaticMeshActor* Actor : ActorsOf<AStaticMeshActor>(World))
+	{
+		const FString Label = Actor->GetActorLabel();
+		const UMaterialInterface* Material = Actor->GetStaticMeshComponent()->GetMaterial(0);
+		const FString MaterialName = Material ? Material->GetName() : FString();
+		Icicles += Label.StartsWith(TEXT("Ice_Icicle")) && MaterialName == TEXT("M_DreamIceDemo") ? 1 : 0;
+		IceBlocks += Label.StartsWith(TEXT("Ice_Block")) && MaterialName == TEXT("M_DreamIceDemo") ? 1 : 0;
+		ToonIce += Label.StartsWith(TEXT("ToonIce")) && MaterialName == TEXT("MI_DreamIceToonDemo") ? 1 : 0;
+		if (Label.StartsWith(TEXT("Window_Pane")))
+		{
+			TestEqual(TEXT("the window in the open shows its drops' dispersion"), MaterialName, FString(TEXT("MI_DreamGlassDispersionDemo")));
+		}
+	}
+	TestTrue(TEXT("icicles of clear ice"), Icicles >= 5);
+	TestEqual(TEXT("a block of clear ice"), IceBlocks, 1);
+	TestEqual(TEXT("a block of toon ice"), ToonIce, 1);
 	TestTrue(TEXT("a grove of leaves"), CountTagged(World, FDreamWeatherFallPaths::LeavesTag) >= 3);
 
 	bool bSnowField = false;

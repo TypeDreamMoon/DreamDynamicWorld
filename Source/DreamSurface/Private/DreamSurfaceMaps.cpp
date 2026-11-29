@@ -29,6 +29,11 @@ namespace DreamSurface::Maps
 		TEXT("1: integrate the surface maps' whole memory on every update (to measure what an integration costs)."),
 		ECVF_Default);
 
+	static TAutoConsoleVariable<int32> CVarDispersionSamples(
+		TEXT("DreamSurface.Dispersion.Samples"), 7,
+		TEXT("How many samples of the spectrum ice and glass with dispersion read where the view through them is split (MF_DreamDispersion, MF_DreamGlassRain's Glass Dispersion): 3 (red, green, blue), 5 or 7 (a rainbow). Set by the quality level (r.DreamWorld.Quality: 3, 3, 5, 7, 7)."),
+		ECVF_Scalability);
+
 	static TAutoConsoleVariable<int32> CVarZoneCache(
 		TEXT("DreamSurface.ZoneCache"), 1,
 		TEXT("1: the integral works the shape of a zone that stands still out once per texel; 0: at every step (the same result, to measure)."),
@@ -372,6 +377,10 @@ void FDreamSurfaceMaps::Update(UDreamSurfaceSubsystem& Surface, UDreamWorldSubsy
 	RegionHail.W = 1.0f;
 	Clock.SetVectorParameter(MPC_SurfaceViewHail, FLinearColor(RegionHail));
 	Clock.SetVectorParameter(MPC_SurfaceParams, FLinearColor(S->MaxSnowDepth, UDreamWeatherSettings::Get()->RoofClearance, S->CoverSoftness, S->PuddleScale));
+	// The samples of the spectrum dispersion reads (3, 5 or 7).
+	const int32 Wanted = DreamSurface::Maps::CVarDispersionSamples.GetValueOnGameThread();
+	const int32 Samples = Wanted >= 7 ? 7 : (Wanted >= 5 ? 5 : 3);
+	Clock.SetVectorParameter(MPC_SurfaceOptics, FLinearColor(float(Samples), 0.0f, 0.0f, 0.0f));
 
 	UWorld* World = Surface.GetWorld();
 	const bool bCanRender = S->bSurfaceMaps && FApp::CanEverRender() && World && World->Scene != nullptr && !IsRunningDedicatedServer();

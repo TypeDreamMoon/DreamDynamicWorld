@@ -427,6 +427,9 @@ namespace DreamWorld::ShowcaseSetup
 		UStaticMesh* FarLand = nullptr;
 		UStaticMesh* Plane = nullptr;
 		UMaterialInterface* VehicleGlass = nullptr;
+		UMaterialInterface* GlassDispersion = nullptr;   // the window glass whose drops show the scene behind bent and split
+		UMaterialInterface* Ice = nullptr;
+		UMaterialInterface* IceToon = nullptr;
 
 		bool Load()
 		{
@@ -441,6 +444,9 @@ namespace DreamWorld::ShowcaseSetup
 			Terrain = LoadObject<UMaterialInterface>(nullptr, TEXT("/DreamDynamicWorld/Surface/Materials/M_DreamSurfaceTerrainDemo.M_DreamSurfaceTerrainDemo"));
 			Water = LoadObject<UMaterialInterface>(nullptr, TEXT("/DreamDynamicWorld/Surface/Materials/M_DreamSurfaceWaterDemo.M_DreamSurfaceWaterDemo"));
 			Glass = LoadObject<UMaterialInterface>(nullptr, TEXT("/DreamDynamicWorld/Surface/Materials/M_DreamGlassDemo.M_DreamGlassDemo"));
+			GlassDispersion = EnsureGlassDispersion();
+			Ice = LoadObject<UMaterialInterface>(nullptr, TEXT("/DreamDynamicWorld/Surface/Materials/M_DreamIceDemo.M_DreamIceDemo"));
+			IceToon = EnsureIceToon();
 			// The surface test level's instances (the same names and values: made afresh, they come out the same).
 			Stone = SurfaceSetup::EnsureInstance(TEXT("MI_DreamSurfaceStone"), Demo, FLinearColor(0.42f, 0.4f, 0.37f), 0.8f, 0.0f);
 			Paving = SurfaceSetup::EnsureInstance(TEXT("MI_DreamSurfacePaving"), Demo, FLinearColor(0.5f, 0.47f, 0.43f), 0.7f, 0.0f);
@@ -456,7 +462,7 @@ namespace DreamWorld::ShowcaseSetup
 			Plane = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Plane.Plane"));
 			VehicleGlass = EnsureVehicleGlass();
 			return Cube && Cylinder && Sphere && Cone && Ground && Figure && Terrain && Water && Glass && Stone && Paving && Metal && Wood
-				&& ToonRed && ToonBlue && ToonYellow && Leaves && Pond && FarLand && Plane && VehicleGlass;
+				&& ToonRed && ToonBlue && ToonYellow && Leaves && Pond && FarLand && Plane && VehicleGlass && GlassDispersion && Ice && IceToon;
 		}
 
 		/**
@@ -482,6 +488,39 @@ namespace DreamWorld::ShowcaseSetup
 			Instance->PostEditChange();
 			FAssetRegistryModule::AssetCreated(Instance);
 			return SurfaceSetup::SaveAsset(Instance) ? Instance : nullptr;
+		}
+
+		/** An instance of a demo material made afresh, its parameters set by Set (made the same, it comes out the same). */
+		template <typename SetFn>
+		static UMaterialInterface* EnsureDemoInstance(const TCHAR* Name, const TCHAR* ParentPath, SetFn&& Set)
+		{
+			UMaterialInterface* Parent = LoadObject<UMaterialInterface>(nullptr, ParentPath);
+			if (!Parent)
+			{
+				UE_LOG(LogDreamWorld, Error, TEXT("%s is missing (compile the DreamSurface demo materials first)."), ParentPath);
+				return nullptr;
+			}
+			UPackage* Package = SurfaceSetup::FreshPackage(*(FString(TEXT("/DreamDynamicWorld/Surface/Materials/")) + Name));
+			UMaterialInstanceConstant* Instance = NewObject<UMaterialInstanceConstant>(Package, Name, RF_Public | RF_Standalone);
+			Instance->SetParentEditorOnly(Parent);
+			Set(*Instance);
+			Instance->PostEditChange();
+			FAssetRegistryModule::AssetCreated(Instance);
+			return SurfaceSetup::SaveAsset(Instance) ? Instance : nullptr;
+		}
+
+		/** The window glass with its drops' dispersion on (MF_DreamGlassRain's Glass Dispersion switch), at its defaults. */
+		static UMaterialInterface* EnsureGlassDispersion()
+		{
+			return EnsureDemoInstance(TEXT("MI_DreamGlassDispersionDemo"), TEXT("/DreamDynamicWorld/Surface/Materials/M_DreamGlassDemo.M_DreamGlassDemo"),
+				[](UMaterialInstanceConstant& Instance) { Instance.SetStaticSwitchParameterValueEditorOnly(FMaterialParameterInfo(TEXT("Glass Dispersion")), true); });
+		}
+
+		/** Clear ice in the toon look: its colour fringes in two hard steps a side. */
+		static UMaterialInterface* EnsureIceToon()
+		{
+			return EnsureDemoInstance(TEXT("MI_DreamIceToonDemo"), TEXT("/DreamDynamicWorld/Surface/Materials/M_DreamIceDemo.M_DreamIceDemo"),
+				[](UMaterialInstanceConstant& Instance) { Instance.SetScalarParameterValueEditorOnly(FMaterialParameterInfo(TEXT("DispersionToonBands")), 2.0f); });
 		}
 	};
 
@@ -624,12 +663,35 @@ namespace DreamWorld::ShowcaseSetup
 	/** A window standing in the open, the rain on its glass. */
 	void AddWindow(UWorld& World, const FShowcaseKit& Kit, const FVector& Window)
 	{
-		SurfaceSetup::AddMesh(World, Kit.Cube, Kit.Glass, Window, FVector(0.01, 2.0, 1.5), FRotator::ZeroRotator, TEXT("Window_Pane"));
+		SurfaceSetup::AddMesh(World, Kit.Cube, Kit.GlassDispersion, Window, FVector(0.01, 2.0, 1.5), FRotator::ZeroRotator, TEXT("Window_Pane"));
 		AddBox(World, Kit, Kit.Wood, Window + FVector(0.0, 0.0, 80.0), FVector(10.0, 220.0, 10.0), TEXT("Window_Head"));
 		AddBox(World, Kit, Kit.Wood, Window - FVector(0.0, 0.0, 80.0), FVector(14.0, 220.0, 10.0), TEXT("Window_Sill"));
 		AddBox(World, Kit, Kit.Wood, Window + FVector(0.0, 105.0, 0.0), FVector(10.0, 10.0, 170.0), TEXT("Window_Jamb"));
 		AddBox(World, Kit, Kit.Wood, Window - FVector(0.0, 105.0, 0.0), FVector(10.0, 10.0, 170.0), TEXT("Window_Jamb"));
 		AddBox(World, Kit, Kit.Wood, Window - FVector(0.0, 0.0, Window.Z * 0.5 + 42.5), FVector(10.0, 40.0, Window.Z - 85.0), TEXT("Window_Stand"));
+	}
+
+	/**
+	 * Clear ice (M_DreamIceDemo: what lies behind it bent and split into colours): a row of icicles hanging from a bar
+	 * on two posts, and a block of ice at its foot. The cold morning's views look at it against the square.
+	 */
+	void AddIceDisplay(UWorld& World, const FShowcaseKit& Kit, const FVector& Center)
+	{
+		constexpr double Bar = 190.0;
+		PassThrough(AddBox(World, Kit, Kit.Wood, Center + FVector(0.0, 0.0, Bar + 6.0), FVector(12.0, 170.0, 12.0), TEXT("Ice_Bar")));
+		PassThrough(AddBox(World, Kit, Kit.Wood, Center + FVector(0.0, -80.0, Bar * 0.5), FVector(12.0, 12.0, Bar), TEXT("Ice_Post")));
+		PassThrough(AddBox(World, Kit, Kit.Wood, Center + FVector(0.0, 80.0, Bar * 0.5), FVector(12.0, 12.0, Bar), TEXT("Ice_Post")));
+		// The basic cone is a metre tall about its middle: turned over, its tip hangs down.
+		const double Lengths[] = { 38.0, 62.0, 30.0, 75.0, 46.0, 55.0, 34.0 };
+		for (int32 i = 0; i < UE_ARRAY_COUNT(Lengths); ++i)
+		{
+			const double Length = Lengths[i];
+			const double Thick = 0.06 + 0.012 * double(i % 3);
+			PassThrough(SurfaceSetup::AddMesh(World, Kit.Cone, Kit.Ice, Center + FVector(0.0, -60.0 + 20.0 * i, Bar - Length * 0.5),
+				FVector(Thick, Thick, Length / 100.0), FRotator(180.0, 15.0 * i, 0.0), *FString::Printf(TEXT("Ice_Icicle%d"), i)));
+		}
+		PassThrough(SurfaceSetup::AddMesh(World, Kit.Cube, Kit.Ice, Center + FVector(-30.0, 10.0, 30.0), FVector(0.45, 0.45, 0.6),
+			FRotator(0.0, 28.0, 0.0), TEXT("Ice_Block")));
 	}
 
 	/** A few trees on the rolling ground whose crowns are leaves to the rain (the rain sounds on them, drips under them). */
@@ -1000,11 +1062,15 @@ namespace DreamWorld::ShowcaseSetup
 		PassThrough(SurfaceSetup::AddMesh(*World, Kit.Sphere, Kit.ToonYellow, FVector(1380.0, 600.0, 50.0), FVector(0.9), FRotator::ZeroRotator, TEXT("ToonBall")));
 		PassThrough(SurfaceSetup::AddMesh(*World, Kit.Cone, Kit.ToonRed, FVector(1720.0, 520.0, 50.0), FVector(0.8), FRotator::ZeroRotator, TEXT("ToonCone")));
 		PassThrough(SurfaceSetup::AddMesh(*World, Kit.Figure, Kit.ToonBlue, FVector(1300.0, 380.0, 5.0), FVector(1.0), FRotator(0.0, 200.0, 0.0), TEXT("ToonFigure")));
+		// A block of toon ice in the toon group (its fringes in hard steps).
+		PassThrough(SurfaceSetup::AddMesh(*World, Kit.Cube, Kit.IceToon, FVector(1460.0, 780.0, 30.0), FVector(0.4, 0.4, 0.6), FRotator(0.0, 20.0, 0.0), TEXT("ToonIce")));
 
 		// The hut beyond the square, its porch before the door; a window in the open; the pond in the dip.
 		AddHut(*World, Kit, FVector(2450.0, 700.0, -3.0));
 		AddPorch(*World, Kit, FVector(1960.0, 700.0, -3.0));
 		AddWindow(*World, Kit, FVector(850.0, 820.0, 120.0));
+		// Clear ice on the near side of the square: icicles on a bar, a block at its foot.
+		AddIceDisplay(*World, Kit, FVector(760.0, -420.0, SurfaceSetup::GroundHeight(760.0, -420.0)));
 		// The pond fills with the rain and drains after (its water body: the mesh rides on its level, the shore moving out
 		// over the hollow's sides as it rises), turning muddy; and a clear basin in the sun shows the caustics.
 		if (AStaticMeshActor* Pond = SurfaceSetup::AddMesh(*World, Kit.Pond, Kit.Water, FVector(Setup::ShowcasePondCenter, Setup::ShowcasePondLevel), FVector(1.0), FRotator::ZeroRotator, TEXT("Pond")))
