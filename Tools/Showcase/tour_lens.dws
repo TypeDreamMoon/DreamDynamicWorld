@@ -157,6 +157,23 @@ DreamSky.Splash snow 0.5 0.5 1.2 8
 wait 2
 shot LENS_Splash_Snow
 DreamSky.Splash.Clear 0
+DreamWeather.Set WP_Clear 0
+DreamSky.LensFlare.Preset 1
+DreamSky.LensLeak 2
+time 16.5
+settle 20
+move 200 -300 320
+aim sun -4 -52
+wait 3
+settle 8
+shot LENS_Fringe_Default
+DreamSky.LensLeak.Fringe 3
+wait 3
+shot LENS_Fringe_Strong
+DreamSky.LensLeak.Fringe 0
+wait 3
+shot LENS_Fringe_Off
+DreamSky.LensLeak.Fringe -1
 DreamSky.LensFlare.Preset -1
 DreamSky.LensLeak -1
 DreamSky.LensDirt -1
