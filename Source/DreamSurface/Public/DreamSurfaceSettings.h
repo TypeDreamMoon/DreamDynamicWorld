@@ -169,9 +169,23 @@ public:
 	UPROPERTY(Config, EditAnywhere, Category = "Glass Caustics", meta = (ClampMin = "100", Units = "cm"))
 	float CausticMaxDistance = 3000.0f;
 
-	/** How wide the square under a piece the light may land on is, in the piece's widths. */
+	/**
+	 * How wide the square under a piece the light may land on is, in the piece's widths, at the least: it widens with how
+	 * far along the sun's way the scene under it lies (a low sun's light, bent, lands far off), by CausticReach.
+	 */
 	UPROPERTY(Config, EditAnywhere, Category = "Glass Caustics", meta = (ClampMin = "1", UIMax = "8"))
 	float CausticFootprint = 3.0f;
+
+	/**
+	 * How much wider the square grows per cm the scene under the piece lies from it along the sun's way (on each side
+	 * half of it: 0.6 takes light bent up to some 17 degrees off the sun's way).
+	 */
+	UPROPERTY(Config, EditAnywhere, Category = "Glass Caustics", meta = (ClampMin = "0", UIMax = "2"))
+	float CausticReach = 0.6f;
+
+	/** The widest the square grows to, cm (its 256 texels spread over it: wider, coarser). */
+	UPROPERTY(Config, EditAnywhere, Category = "Glass Caustics", meta = (ClampMin = "50", Units = "cm"))
+	float CausticMaxWidth = 1200.0f;
 
 	/** How far along the sun's way under a piece its light may land, cm (a low sun throws it far). */
 	UPROPERTY(Config, EditAnywhere, Category = "Glass Caustics", meta = (ClampMin = "100", Units = "cm"))
