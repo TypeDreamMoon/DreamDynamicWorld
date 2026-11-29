@@ -618,6 +618,15 @@ float DSky_FunnelRadius(float4 A, float Dk, float Hn)
 // radii at the base), and how far up over the base the base round it is darkened (of the root's height under it).
 static const float DSky_FunnelReach = 13.0;
 static const float DSky_FunnelTop = 2.0;
+// Below the base only the funnel and its dust reach down to the root, within some three radii of the axis (the funnel's
+// flare, lobes and waver, the dust's tumbling ring); round them, within some five, the wall cloud: the base lowered at
+// most a quarter of the root's height under it, its torn edge included; out to the reach only the base itself, lowered a
+// twentieth (the storm's). So the reach goes down to the root within DSky_FunnelCore radii, to DSky_FunnelInnerLow of
+// the way from the root to the base within DSky_FunnelInner, and to DSky_FunnelOuterLow beyond.
+static const float DSky_FunnelCore = 3.0;
+static const float DSky_FunnelInner = 6.0;
+static const float DSky_FunnelInnerLow = 0.7;
+static const float DSky_FunnelOuterLow = 0.92;
 
 // How far the cloud base sinks round a funnel at a point (of the root's height under the base): the wall cloud round
 // its top, some three funnel radii across, a quarter of the way to the ground; the storm's rain-free base round that,
@@ -779,9 +788,15 @@ void DSky_Funnels(float3 World, float Altitude, float Base, float Lower, Texture
 		float H = saturate(Hn);
 		float2 D = World.xy - DSky_FunnelAxis(A, B, Dk, Hn);
 		float Dist = length(D);
-		// (How near a cloud may be: the widest reach, wherever along its lean.)
-		C.StormDistance = min(C.StormDistance, max(Dist - R0 * DSky_FunnelReach - length(B.zw), 0.0)
-			+ max(Altitude - (Base + (DSky_FunnelTop - 1.0) * Span), 0.0) + max(B.y - Altitude, 0.0));
+		// (How near a cloud may be, wherever along its lean: down to the root near the axis, to the wall cloud's lowest round
+		// it, only to just under the base out to the widest reach (DSky_FunnelCore). With the widest down to the root, a view
+		// within a couple of kilometres of a funnel walked every ray fine from the ground up.)
+		float AboveTop = max(Altitude - (Base + (DSky_FunnelTop - 1.0) * Span), 0.0);
+		float Off = Dist - length(B.zw);
+		C.StormDistance = min(C.StormDistance, min(min(
+			max(Off - R0 * DSky_FunnelCore, 0.0) + AboveTop + max(B.y - Altitude, 0.0),
+			max(Off - R0 * DSky_FunnelInner, 0.0) + AboveTop + max(B.y + DSky_FunnelInnerLow * Span - Altitude, 0.0)),
+			max(Off - R0 * DSky_FunnelReach, 0.0) + AboveTop + max(B.y + DSky_FunnelOuterLow * Span - Altitude, 0.0)));
 		float2 DW = World.xy - DSky_FunnelAxis(A, B, Dk, 1.0);
 		if (Hn < -0.02 || Hn > DSky_FunnelTop || dot(DW, DW) > R0 * R0 * DSky_FunnelReach * DSky_FunnelReach)
 		{
