@@ -788,6 +788,39 @@ namespace DreamWorld::ShowcaseSetup
 		}
 	}
 
+	/**
+	 * A row of street lamps along the set, From toward To: a post, a bright bulb (M_DreamLampDemo) and a warm light under it
+	 * each. By night their bulbs are what the lens's glare and, in a freezing fog, the light pillars are drawn from.
+	 */
+	void AddLampRow(UWorld& World, const FShowcaseKit& Kit, const FVector& From, const FVector& To, int32 Count)
+	{
+		UMaterialInterface* Bulb = LoadObject<UMaterialInterface>(nullptr, TEXT("/DreamDynamicWorld/Showcase/Materials/M_DreamLampDemo.M_DreamLampDemo"));
+		if (!Bulb)
+		{
+			UE_LOG(LogDreamWorld, Warning, TEXT("Showcase: M_DreamLampDemo is missing (compile the DreamShader sources): the street lamps are left out."));
+			return;
+		}
+		const double Height = 420.0;
+		for (int32 i = 0; i < Count; ++i)
+		{
+			const FVector At = FMath::Lerp(From, To, Count > 1 ? double(i) / double(Count - 1) : 0.0);
+			PassThrough(SurfaceSetup::AddMesh(World, Kit.Cylinder, Kit.Metal, At + FVector(0.0, 0.0, Height * 0.5), FVector(0.12, 0.12, Height / 100.0),
+				FRotator::ZeroRotator, TEXT("StreetLamp_Post")));
+			PassThrough(SurfaceSetup::AddMesh(World, Kit.Sphere, Bulb, At + FVector(0.0, 0.0, Height + 12.0), FVector(0.3), FRotator::ZeroRotator, TEXT("StreetLamp_Bulb")));
+			APointLight* Lamp = World.SpawnActor<APointLight>(At + FVector(0.0, 0.0, Height - 20.0), FRotator::ZeroRotator);
+			UPointLightComponent* Light = CastChecked<UPointLightComponent>(Lamp->GetLightComponent());
+			Light->SetMobility(EComponentMobility::Movable);
+			Light->IntensityUnits = ELightUnits::Candelas;
+			Light->SetIntensity(40.0f);
+			Light->bUseTemperature = true;
+			Light->SetTemperature(3000.0f);
+			Light->SetAttenuationRadius(1200.0f);
+			Light->SetSourceRadius(12.0f);
+			Light->SetCastShadows(false);
+			Lamp->SetActorLabel(TEXT("StreetLamp_Light"));
+		}
+	}
+
 	/** Wooden crates of 15-25 kg the wind slides and tips. */
 	/**
 	 * A small car (boxes, wheels, a windscreen and a rear window of vehicle glass) with a DreamSurface Vehicle Glass
@@ -1105,6 +1138,8 @@ namespace DreamWorld::ShowcaseSetup
 		// The grove on the rolling ground to the left, the campfire and the crates to the right, the snow field far ahead.
 		AddGrove(*World, Kit, FVector2D(500.0, 2100.0));
 		AddCampfire(*World, Kit, FVector(2050.0, -450.0, -3.0));
+		// Street lamps along the set's near side, for the night's glare and the cold's light pillars.
+		AddLampRow(*World, Kit, FVector(900.0, -1250.0, 0.0), FVector(2700.0, -1250.0, 0.0), 4);
 		AddCrates(*World, Kit, FVector2D(1600.0, -800.0));
 		// A bank of ground fog in the dip round the pond, as thick as the weather's fog; and wisps blown low over the set
 		// in a foggy wind.
