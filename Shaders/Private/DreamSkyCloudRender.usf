@@ -271,7 +271,18 @@ bool DSkyR_IsSky(int2 Pixel)
 float DSkyR_SceneDistance(int2 Pixel, float3 V)
 {
 	float DeviceZ = SceneDepth.Load(int3(Pixel, 0)).r;
-	return DeviceZ <= 0.0 ? 1.0e10 : ConvertFromDeviceZ(DeviceZ) / max(dot(V, View.ViewForward), 1.0e-3);
+	if (DeviceZ <= 0.0)
+	{
+		return 1.0e10;
+	}
+	float T = ConvertFromDeviceZ(DeviceZ) / max(dot(V, View.ViewForward), 1.0e-3);
+	// The level's ground and sea are flat; the clouds sink with the planet's curve. Looking down from high up, a ray
+	// some tens of kilometres out met the flat ground before the sunk deck, and the clouds there counted as behind it:
+	// between the deck and the horizon a band of the far ground showed, the towers' columns cut off in it. Ground that
+	// far and that low stands under the horizon on a round planet: the clouds go over it. (Not a mountain or a tower:
+	// only what stands below half the clouds' base.)
+	float HitZ = CameraWorld.z + V.z * T;
+	return T > 2000000.0 && V.z < 0.0 && HitZ < 0.5 * max(P_CloudLayer.x, 10000.0) ? 1.0e10 : T;
 }
 
 FDSkyCloudField DSkyR_Field()
