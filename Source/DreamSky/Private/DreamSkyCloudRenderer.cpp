@@ -28,6 +28,12 @@
 #include "Engine/TextureRenderTarget2D.h"
 #include "TextureResource.h"
 
+// (GPU stats, averaged over the frames by stat GPU and the CSV profiler: a single frame's timing of the march swings by
+// half again and more.)
+DECLARE_GPU_STAT_NAMED(DreamSkyClouds, TEXT("DreamSky Clouds"));
+DECLARE_GPU_STAT_NAMED(DreamSkyCloudsBelow, TEXT("DreamSky Clouds Below"));
+DECLARE_GPU_STAT_NAMED(DreamSkyLightShafts, TEXT("DreamSky Light Shafts"));
+
 static TAutoConsoleVariable<int32> CVarDreamSkyCloudRenderDebug(
 	TEXT("DreamSky.CloudRender.Debug"), 0,
 	TEXT("1 = multiply the sky pixels by a grid of view directions where the sky cloud renderer composites its clouds")
@@ -916,7 +922,7 @@ void FDreamSkyCloudViewExtension::PostRenderBasePassDeferred_RenderThread(FRDGBu
 	{
 		return;
 	}
-	RDG_EVENT_SCOPE(GraphBuilder, "DreamSky.Clouds");
+	RDG_EVENT_SCOPE_STAT(GraphBuilder, DreamSkyClouds, "DreamSky.Clouds");
 	RenderClouds(GraphBuilder, InView, RenderTargets);
 	// Views that stopped drawing (closed viewports, finished captures) let go of their history -- after some minutes: an
 	// editor viewport that is not realtime may stand still that long and is drawn again with it.
@@ -1454,7 +1460,7 @@ FScreenPassTexture FDreamSkyCloudViewExtension::DrawLightShafts(FRDGBuilder& Gra
 		}
 		Shadow = RegisterExternalTexture(GraphBuilder, ShadowRHI, TEXT("DreamSky.CloudShadow"));
 	}
-	RDG_EVENT_SCOPE(GraphBuilder, "DreamSky.LightShafts");
+	RDG_EVENT_SCOPE_STAT(GraphBuilder, DreamSkyLightShafts, "DreamSky.LightShafts");
 	FGlobalShaderMap* ShaderMap = GetGlobalShaderMap(InView.GetFeatureLevel());
 	auto FillCommon = [&](DreamSkyCloudRender::FCommonParameters& Common)
 	{
@@ -1515,7 +1521,7 @@ FScreenPassTexture FDreamSkyCloudViewExtension::CompositeBelow(FRDGBuilder& Grap
 	{
 		return SceneColor;
 	}
-	RDG_EVENT_SCOPE(GraphBuilder, "DreamSky.CloudsBelow");
+	RDG_EVENT_SCOPE_STAT(GraphBuilder, DreamSkyCloudsBelow, "DreamSky.CloudsBelow");
 	FDreamSkyCloudCompositeBelowPS::FParameters* Params = GraphBuilder.AllocParameters<FDreamSkyCloudCompositeBelowPS::FParameters>();
 	Params->Common.View = InView.ViewUniformBuffer;
 	for (int32 Index = 0; Index < NumParameters; ++Index)
