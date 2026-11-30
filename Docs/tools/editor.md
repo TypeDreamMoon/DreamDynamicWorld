@@ -35,11 +35,6 @@ painted. Tick *Convective* before a stroke to paint towering cumulus instead: th
 cover round them, as a weather zone's shower is, so a narrow band of cloud in a clear sky stands as a row of towers
 (`UDreamCloudPainting::Convective`; `PaintAt`'s `bConvective` from code).
 
-The weather reads the painting smoothed over some 2–3 km, the size of the cells the clouds form in: a detail painted
-smaller than that is evened out (the clouds could draw nothing finer, and a patch painted sharper than a cell curled at
-its edge). A gameplay query reads it the same way (`UDreamCloudPaintComponent::SampleSmoothed`), so what is painted is
-what `SampleWeather` reports.
-
 ## Configs
 
 A **`UDreamWorldConfig`** asset is a whole set of the plugin's settings put back in one go: every

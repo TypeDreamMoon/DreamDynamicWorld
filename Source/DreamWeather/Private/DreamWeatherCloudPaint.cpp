@@ -1,7 +1,6 @@
 // Copyright DreamMoon. All Rights Reserved.
 
 #include "DreamWeatherCloudPaint.h"
-#include "DreamWeatherHlslShim.h"
 #include "DreamWeatherSubsystem.h"
 
 #include "Components/BoxComponent.h"
@@ -296,39 +295,14 @@ bool UDreamCloudPaintComponent::IsUsable() const
 	return bEnabled && Strength > 0.0f && Paint && Paint->IsValidPainting();
 }
 
-FVector3f UDreamCloudPaintComponent::SampleSmoothed(const FVector& Position) const
-{
-	using namespace DreamWind::Hlsl;
-	if (!IsUsable())
-	{
-		return FVector3f::ZeroVector;
-	}
-	float3 Sum(0.0f, 0.0f, 0.0f);
-	float Total = 0.0f;
-	for (int32 t = 0; t < DWX_PAINT_TAPS; ++t)
-	{
-		const float3 Tap = DWX_PaintTap(t);
-		Total += Tap.z;
-		const FVector2D UV = WorldToUV(Position + FVector(Tap.x, Tap.y, 0.0));
-		if (UV.X >= 0.0 && UV.Y >= 0.0 && UV.X <= 1.0 && UV.Y <= 1.0)
-		{
-			const FVector2f CA = Paint->Sample(UV);
-			const float K = Paint->SampleConvective(UV);
-			Sum = Sum + float3(CA.X * CA.Y, CA.Y, K * CA.Y) * Tap.z;
-		}
-	}
-	const float3 R = DWX_PaintResolve(Sum, Total);
-	return FVector3f(R.x, R.y, R.z);
-}
-
 void UDreamCloudPaintComponent::ApplyTo(const FVector& Position, float& InOutCover) const
 {
 	if (!IsUsable())
 	{
 		return;
 	}
-	const FVector3f Painted = SampleSmoothed(Position);
-	InOutCover = FMath::Lerp(InOutCover, Painted.X, FMath::Clamp(Painted.Y * Strength, 0.0f, 1.0f));
+	const FVector2f CA = Paint->Sample(WorldToUV(Position));
+	InOutCover = FMath::Lerp(InOutCover, CA.X, FMath::Clamp(CA.Y * Strength, 0.0f, 1.0f));
 }
 
 float UDreamCloudPaintComponent::HoldsOwnCover(const FVector& Position) const
@@ -337,8 +311,8 @@ float UDreamCloudPaintComponent::HoldsOwnCover(const FVector& Position) const
 	{
 		return 0.0f;
 	}
-	const FVector3f Painted = SampleSmoothed(Position);
-	return FMath::Clamp(Painted.Y * Strength, 0.0f, 1.0f) * (1.0f - Painted.Z);
+	const FVector2D UV = WorldToUV(Position);
+	return FMath::Clamp(Paint->Sample(UV).Y * Strength, 0.0f, 1.0f) * (1.0f - Paint->SampleConvective(UV));
 }
 
 void UDreamCloudPaintComponent::OnRegister()

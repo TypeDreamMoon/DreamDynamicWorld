@@ -183,40 +183,6 @@ DWX_FN float3 DWX_ApplyZone(float3 V, float2 P, float4 Z0, float4 Z1, float4 Z2,
 	return float3(DWX_ApplyChannel(V.x, Z2.x, Clouds), DWX_ApplyChannel(V.y, Z2.y, Clouds), DWX_ApplyChannel(V.z, Z2.z, Own));
 }
 
-// The cloud painting read smoothed over the clouds' cells (some 2.5 km round a point; a painted detail smaller than that
-// is evened out -- the clouds could draw nothing finer, and a patch painted sharper than a cell curled at its edge):
-// DWX_PAINT_TAPS taps, the point, a ring of 6 at 1.25 km and one of 12 at 2.5 km, weighed as a Gaussian of 1.25 km.
-// The weather map and UDreamCloudPaintComponent read the same taps, so what is painted is what a query reports.
-#define DWX_PAINT_TAPS 19
-#define DWX_PAINT_SIGMA 125000.0f
-
-// Tap Index's offset from the point (cm) and weight (x, y, weight).
-DWX_FN float3 DWX_PaintTap(int Index)
-{
-	if (Index == 0)
-	{
-		return float3(0.0f, 0.0f, 1.0f);
-	}
-	bool bInner = Index <= 6;
-	float Count = bInner ? 6.0f : 12.0f;
-	float k = bInner ? float(Index - 1) : float(Index - 7) + 0.5f;
-	float Radius = bInner ? DWX_PAINT_SIGMA : 2.0f * DWX_PAINT_SIGMA;
-	float A = 6.2831853f * k / Count;
-	// (exp(-r^2 / 2 sigma^2): 0.607 at one sigma, 0.135 at two)
-	return float3(cos(A) * Radius, sin(A) * Radius, bInner ? 0.60653066f : 0.13533528f);
-}
-
-// The taps' sums -- Sum += weight * (cover * amount, amount, convective * amount) for each (amount 0 off the painting),
-// Total += weight -- as the painting's (cover, amount, convective): the cover and kind of what is painted round the
-// point, and how much of it is painted.
-DWX_FN float3 DWX_PaintResolve(float3 Sum, float Total)
-{
-	float Amount = Sum.y / max(Total, 1.0e-6f);
-	float Cover = Sum.y > 1.0e-6f ? Sum.x / Sum.y : 0.0f;
-	float Convective = Sum.y > 1.0e-6f ? Sum.z / Sum.y : 0.0f;
-	return float3(Cover, Amount, Convective);
-}
-
 // How much of a channel the clouds let through: nothing below Lo, all of it from Hi (Hi <= Lo: no limit). Rain needs
 // a closed cloud cover and lightning a dark one, whatever the channels say on their own: a change of weather that
 // blends every channel at once would otherwise rain from a sky already breaking up, or flash from a clearing one.

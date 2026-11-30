@@ -650,11 +650,10 @@ bool FDreamWeatherRegionalCoverTest::RunTest(const FString& Parameters)
 		W.Clock->Tick(0.0f);
 		UDreamCloudPainting* Paint = NewObject<UDreamCloudPainting>();
 		Paint->Initialize(256);
-		// A band some 5.6 km wide across a footprint of 40 km, through the middle (wide enough that the weather's smoothing over
-		// the clouds' cells keeps its cover).
+		// A band some 2.5 km wide across a footprint of 40 km, through the middle.
 		for (int32 i = 0; i <= 40; ++i)
 		{
-			Paint->PaintAt(FVector2D(0.5, i / 40.0), 0.07f, 1.0f, 1.0f, false, bConvective);
+			Paint->PaintAt(FVector2D(0.5, i / 40.0), 0.03f, 1.0f, 1.0f, false, bConvective);
 		}
 		FActorSpawnParameters Params;
 		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
@@ -667,7 +666,7 @@ bool FDreamWeatherRegionalCoverTest::RunTest(const FString& Parameters)
 		Actor->CloudPaint->Size = 4000000.0;
 		const float Local = W.Weather->SampleWeather(FVector::ZeroVector).CloudCoverage;
 		const float Regional = W.Weather->SampleRegionalCover(FVector::ZeroVector);
-		TestTrue(FString::Printf(TEXT("the band painted overcast (%.3f)"), Local), Local > 0.85f);
+		TestTrue(TEXT("the band painted overcast"), Local > 0.95f);
 		if (bConvective)
 		{
 			TestTrue(FString::Printf(TEXT("painted convective: the region round it clear (%.2f)"), Regional), Regional < 0.5f);
@@ -675,8 +674,8 @@ bool FDreamWeatherRegionalCoverTest::RunTest(const FString& Parameters)
 		}
 		else
 		{
-			TestTrue(FString::Printf(TEXT("painted as a bank: the region near its own (%.2f, %.2f)"), Regional, Local), Regional > Local - 0.12f);
-			TestNearlyEqual(TEXT("and it closes by its own cover, as painted"), DWX_DeckCover(Local, Regional), Local, 1e-4f);
+			TestNearlyEqual(TEXT("painted as a bank: the region its own"), Regional, Local, 0.03f);
+			TestTrue(TEXT("and it closes as painted"), DWX_DeckCover(Local, Regional) > 0.95f);
 		}
 		TestNearlyEqual(TEXT("the painting's kind kept"), Paint->SampleConvective(FVector2D(0.5, 0.5)), bConvective ? 1.0f : 0.0f, 0.02f);
 	}
@@ -1378,11 +1377,11 @@ bool FDreamWeatherCloudPaintTest::RunTest(const FString& Parameters)
 	}
 	TestNull(TEXT("no painting yet: none in use"), W.Weather->GetActiveCloudPaint());
 	Actor->CloudPaint->Paint = Paint;
-	Actor->CloudPaint->Size = 4000000.0;
+	Actor->CloudPaint->Size = 100000.0;
 	TestTrue(TEXT("in use"), W.Weather->GetActiveCloudPaint() == Actor->CloudPaint);
 	TestNearlyEqual(TEXT("overcast where it is painted"), W.Weather->SampleWeather(FVector(10000.0, 0.0, 0.0)).CloudCoverage, 1.0f, 1e-3f);
-	TestNearlyEqual(TEXT("the weather's own outside its footprint"), W.Weather->SampleWeather(FVector(2400000.0, 0.0, 0.0)).CloudCoverage, Own, 1e-4f);
-	TestTrue(TEXT("its footprint's record"), Actor->CloudPaint->GetFootprintRecord().Equals(FVector4f(-1990000.0f, -2000000.0f, 2.5e-7f, 2.5e-7f), 1e-3f));
+	TestNearlyEqual(TEXT("the weather's own outside its footprint"), W.Weather->SampleWeather(FVector(200000.0, 0.0, 0.0)).CloudCoverage, Own, 1e-4f);
+	TestTrue(TEXT("its footprint's record"), Actor->CloudPaint->GetFootprintRecord().Equals(FVector4f(-40000.0f, -50000.0f, 1.0e-5f, 1.0e-5f), 1e-3f));
 	Actor->CloudPaint->Strength = 0.5f;
 	TestNearlyEqual(TEXT("half strength: half way"), W.Weather->SampleWeather(FVector(10000.0, 0.0, 0.0)).CloudCoverage, FMath::Lerp(Own, 1.0f, 0.5f), 1e-3f);
 	Paint->Fill(0.0f, 1.0f);
@@ -1398,45 +1397,6 @@ bool FDreamWeatherCloudPaintTest::RunTest(const FString& Parameters)
 		Switch->Set(0, ECVF_SetByCode);
 		TestNull(TEXT("switched off: none in use"), W.Weather->GetActiveCloudPaint());
 		Switch->Set(1, ECVF_SetByCode);
-	}
-
-	// Read smoothed over the clouds' cells (DWX_PaintTap): a patch painted some 1 km across is evened out over them, one some
-	// 12 km across keeps its cover; at the patch's edge the cover ramps over a few kilometres, not one texel.
-	{
-		UDreamCloudPainting* Patches = NewObject<UDreamCloudPainting>();
-		Patches->Initialize(256);
-		Patches->PaintAt(FVector2D(0.25, 0.5), 0.0125f, 1.0f, 1.0f);
-		// (Three strokes: one brush's soft rim pulls only part way.)
-		for (int32 k = 0; k < 3; ++k)
-		{
-			Patches->PaintAt(FVector2D(0.7, 0.5), 0.15f, 1.0f, 1.0f);
-		}
-		Actor->CloudPaint->Paint = Patches;
-		const FVector Small = Actor->CloudPaint->UVToWorld(FVector2D(0.25, 0.5));
-		const FVector Large = Actor->CloudPaint->UVToWorld(FVector2D(0.7, 0.5));
-		const FVector3f AtSmall = Actor->CloudPaint->SampleSmoothed(Small);
-		const FVector3f AtLarge = Actor->CloudPaint->SampleSmoothed(Large);
-		TestTrue(FString::Printf(TEXT("a patch some 1 km across evened out (%.2f)"), AtSmall.Y), AtSmall.Y < 0.35f);
-		TestNearlyEqual(TEXT("its cover what was painted"), AtSmall.X, 1.0f, 0.02f);
-		TestTrue(FString::Printf(TEXT("one some 12 km across keeps it (%.3f)"), AtLarge.Y), AtLarge.Y > 0.97f);
-		const float Inner = Actor->CloudPaint->SampleSmoothed(Large + FVector(250000.0, 0.0, 0.0)).Y;
-		const float Outer = Actor->CloudPaint->SampleSmoothed(Large + FVector(650000.0, 0.0, 0.0)).Y;
-		TestTrue(FString::Printf(TEXT("its edge ramps over kilometres (%.2f .. %.2f)"), Inner, Outer), Inner > 0.6f && Outer < 0.4f && Outer > 0.02f);
-		// The query is the weather map's taps run on the CPU: their sum by hand.
-		using namespace DreamWind::Hlsl;
-		float3 Sum(0.0f, 0.0f, 0.0f);
-		float Total = 0.0f;
-		for (int32 t = 0; t < DWX_PAINT_TAPS; ++t)
-		{
-			const float3 Tap = DWX_PaintTap(t);
-			Total += Tap.z;
-			const FVector2f CA = Patches->Sample(Actor->CloudPaint->WorldToUV(Small + FVector(Tap.x, Tap.y, 0.0)));
-			Sum += float3(CA.X * CA.Y, CA.Y, 0.0f) * Tap.z;
-		}
-		TestNearlyEqual(TEXT("the taps' weights: a Gaussian of 1.25 km"), Total, 1.0f + 6.0f * FMath::Exp(-0.5f) + 12.0f * FMath::Exp(-2.0f), 1e-4f);
-		TestNearlyEqual(TEXT("the query sums the map's taps"), AtSmall.Y, DWX_PaintResolve(Sum, Total).y, 1e-5f);
-		TestNearlyEqual(TEXT("and the weather reads it so"), W.Weather->SampleWeather(Small).CloudCoverage, FMath::Lerp(Own, AtSmall.X, AtSmall.Y), 1e-3f);
-		Actor->CloudPaint->Paint = Paint;
 	}
 	Actor->CloudPaint->bEnabled = false;
 	TestNull(TEXT("turned off: none in use"), W.Weather->GetActiveCloudPaint());
