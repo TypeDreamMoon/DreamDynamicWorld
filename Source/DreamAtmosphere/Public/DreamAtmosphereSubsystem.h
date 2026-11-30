@@ -49,7 +49,10 @@ public:
 
 	const FDreamAtmosphereWeather& GetWeather() const { return Weather; }
 
-	/** The sky baked ahead for where the tables cannot be built (a sky style's); used only while it is for the air. */
+	/**
+	 * The sky baked ahead for where the tables cannot be built (a sky style's); used only while it is for the air and in
+	 * the layout it is read with now (one in another is warned about, once).
+	 */
 	void SetBakedSky(const FDreamAtmosphereBakedSky& InBaked);
 
 	/** Whether this GPU builds the tables (Shader Model 5, a renderer; r.DreamAtmosphere.ForceBakedSky 0). */
@@ -100,6 +103,10 @@ private:
 
 	FDreamAtmosphereParameters Parameters;
 	FDreamAtmosphereBakedSky Baked;
+
+	/** The baked skies of another layout already warned about (SetBakedSky is called every frame). */
+	TSet<FSoftObjectPath> WarnedLayouts;
+
 	FDreamAtmosphereWeather Weather;
 	bool bOverridden = false;
 	int32 BuildCount = 0;

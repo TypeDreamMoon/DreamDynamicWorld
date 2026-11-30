@@ -116,14 +116,15 @@ bool FDreamSkyAuroraTest::RunTest(const FString& Parameters)
 		const FLinearColor A = W.Parameter(MPC_Aurora);
 		TestTrue(FString::Printf(TEXT("strong in the arctic night (%.4f)"), A.R), FMath::Abs(A.R) > 0.5f * W.Sky->GetEffectiveStyle()->Aurora.Brightness);
 		TestTrue(TEXT("its own soft light under the toon clouds too, by default (positive)"), A.R > 0.0f);
+		// (A sky without a style has the class defaults, which every other test's does too: each test here that changes
+		// them puts them back as they were, however it ends.)
 		UDreamSkyStyle* TestStyle = W.Sky->GetEffectiveStyle();
-		TestStyle->Aurora.bStylizedTones = true;
+		const TGuardValue<bool> Stylized(TestStyle->Aurora.bStylizedTones, true);
 		W.Clock->Tick(0.016f);
 		TestTrue(TEXT("in the toon clouds' banded tones when the style asks (negative)"), W.Parameter(MPC_Aurora).R < 0.0f);
 		W.Sky->CloudLook = EDreamSkyCloudLook::Realistic;
 		W.Clock->Tick(0.016f);
 		TestTrue(TEXT("under realistic clouds, smooth whatever the style asks (positive)"), W.Parameter(MPC_Aurora).R > 0.0f);
-		TestStyle->Aurora.bStylizedTones = false;
 		TestTrue(TEXT("toward the north"), A.B > 0.99f && FMath::Abs(A.A) < 0.01f);
 		TestNearlyEqual(TEXT("the arc's distance"), W.Parameter(MPC_AuroraLow).A, W.Sky->GetEffectiveStyle()->Aurora.ArcDistance, 1e-3f);
 	}
@@ -814,7 +815,7 @@ bool FDreamSkyHalosTest::RunTest(const FString& Parameters)
 	TestNearlyEqual(TEXT("the earth's shadow drawn as strongly as the style says"), W.Parameter(MPC_EarthBelt).A, Live->EarthShadow.Strength, 1e-5f);
 	TestNearlyEqual(TEXT("as high"), W.Parameter(MPC_EarthShadow).A, Live->EarthShadow.Height, 1e-5f);
 	TestTrue(TEXT("its shadow blue-grey, its belt pink"), W.Parameter(MPC_EarthShadow).B > W.Parameter(MPC_EarthShadow).R && W.Parameter(MPC_EarthBelt).R > W.Parameter(MPC_EarthBelt).G);
-	Live->EarthShadow.bEnabled = false;
+	const TGuardValue<bool> NoShadow(Live->EarthShadow.bEnabled, false);
 	W.Clock->Tick(0.016f);
 	TestEqual(TEXT("off: not drawn"), W.Parameter(MPC_EarthBelt).A, 0.0f);
 	return true;
@@ -863,7 +864,7 @@ bool FDreamSkyNoctilucentTest::RunTest(const FString& Parameters)
 		const float Brightness = W.Sky->GetEffectiveStyle()->Noctilucent.Brightness;
 		TestTrue(FString::Printf(TEXT("drawn at midsummer midnight (%.4f of %.4f)"), N.R, Brightness), N.R > 0.5f * Brightness);
 		TestNearlyEqual(TEXT("as high as the style says"), N.G, W.Sky->GetEffectiveStyle()->Noctilucent.Altitude, 1e-3f);
-		W.Sky->GetEffectiveStyle()->Noctilucent.bEnabled = false;
+		const TGuardValue<bool> Off(W.Sky->GetEffectiveStyle()->Noctilucent.bEnabled, false);
 		W.Clock->Tick(0.016f);
 		TestEqual(TEXT("turned off: not drawn"), W.Parameter(MPC_Noctilucent).R, 0.0f);
 	}
@@ -917,7 +918,7 @@ bool FDreamSkyMeteorsTest::RunTest(const FString& Parameters)
 	W.Clock->ApplyClockConfig(Config, true);
 	W.Clock->Tick(0.016f);
 	TestEqual(TEXT("by day: no meteors"), W.SkySubsystem->GetMeteorRate(), 0.0f);
-	W.Sky->GetEffectiveStyle()->Meteors.bEnabled = false;
+	const TGuardValue<bool> Off(W.Sky->GetEffectiveStyle()->Meteors.bEnabled, false);
 	Config.StartTime = FDateTime(2026, 8, 12, 23, 30, 0);
 	W.Clock->ApplyClockConfig(Config, true);
 	W.Clock->Tick(0.016f);

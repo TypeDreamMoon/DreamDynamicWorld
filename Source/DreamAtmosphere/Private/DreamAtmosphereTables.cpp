@@ -322,6 +322,7 @@ bool UDreamAtmosphereTables::MakeBakedSummary(FDreamAtmosphereBakedSky& Out) con
 		Out.Horizon[k].A = 1.0f;
 	}
 	Out.BakedFor = Built;
+	Out.Layout = FDreamAtmosphereBakedSky::CurrentLayout();
 	return true;
 }
 

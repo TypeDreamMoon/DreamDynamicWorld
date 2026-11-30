@@ -4,6 +4,7 @@
 #include "DreamAtmosphereSettings.h"
 #include "DreamAtmosphereTypes.h"
 
+#include "Async/ParallelFor.h"
 #include "Misc/AutomationTest.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -120,6 +121,164 @@ bool FDreamAtmosphereSkyTableMappingTest::RunTest(const FString& Parameters)
 	// Dense at the horizon: the first tenth of the view's elevation above it takes some 30% of the table's half.
 	TestTrue(TEXT("the table is dense at the horizon"), DSA_SkyUvw(0.1f, 1.0f, 0.5f).x - 0.5f > 0.15f);
 	TestTrue(TEXT("a light deeper under the horizon is held at the table's edge"), FMath::IsNearlyEqual(DSA_SkyUvw(0.0f, 1.0f, -0.9f).z, 0.0f, 1.0e-6f));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamAtmosphereSkyTableLayoutTest, "DreamAtmosphere.Model.SkyTableLayout", DreamAtmosphere::ModelTests::Flags)
+bool FDreamAtmosphereSkyTableLayoutTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamWind::Hlsl;
+	// What layout 1 stands for, by value: a change of the coordinates that keeps its number would have skies baked before
+	// it read wrong without a word. If this fails, raise DSA_SKY_LAYOUT, bake the styles again and put the new values here.
+	TestEqual(TEXT("the layout these values are of"), DSA_SKY_LAYOUT, 1);
+	auto Holds = [this](const TCHAR* What, const float3& Uvw, float U, float V, float W)
+	{
+		TestTrue(FString::Printf(TEXT("%s: (%.5f, %.5f, %.5f), expected (%.5f, %.5f, %.5f)"), What, Uvw.x, Uvw.y, Uvw.z, U, V, W),
+			FMath::IsNearlyEqual(Uvw.x, U, 1.0e-4f) && FMath::IsNearlyEqual(Uvw.y, V, 1.0e-4f) && FMath::IsNearlyEqual(Uvw.z, W, 1.0e-4f));
+	};
+	// (u: half the signed root of the view's z, from 0.5; v: sin 10, sin 45 and sin 90 degrees; w: the signed root of the
+	// light's z between those of -0.342 and 1.)
+	Holds(TEXT("20 degrees round, on the horizon, the light on it"), DSA_SkyUvw(0.0f, 0.9396926f, 0.0f), 0.5f, 0.1736482f, 0.3690086f);
+	Holds(TEXT("90 degrees round, 0.25 up, the light 0.25 up"), DSA_SkyUvw(0.25f, 0.0f, 0.25f), 0.75f, 0.7071068f, 0.6845043f);
+	Holds(TEXT("away from the light, 0.25 down, the light at the zenith"), DSA_SkyUvw(-0.25f, -1.0f, 1.0f), 0.25f, 1.0f, 1.0f);
+
+	// A bake stands only for its air and only in the layout the sky is read with now.
+	FDreamAtmosphereBakedSky Baked;
+	TestEqual(TEXT("a style saved before bakes had a layout loads as layout 0"), Baked.Layout, 0);
+	const FDreamAtmosphereParameters Air;
+	Baked.Zenith.Init(FLinearColor::White, 2);
+	Baked.Horizon.Init(FLinearColor::White, 2);
+	TestTrue(TEXT("such a bake is there, but not used"), Baked.IsBaked() && !Baked.IsFor(Air));
+	Baked.Layout = FDreamAtmosphereBakedSky::CurrentLayout();
+	TestTrue(TEXT("one in the layout now is"), Baked.IsFor(Air));
+	Baked.Layout = FDreamAtmosphereBakedSky::CurrentLayout() + 1;
+	TestFalse(TEXT("nor is one of a later layout used"), Baked.IsFor(Air));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamAtmosphereSkyTableBetweenTest, "DreamAtmosphere.Model.SkyTableBetweenTexels", DreamAtmosphere::ModelTests::Flags)
+bool FDreamAtmosphereSkyTableBetweenTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamWind::Hlsl;
+	using namespace DreamAtmosphere::ModelTests;
+	// The sky between the table's texels round from the light, at the table's own size (TablesMatchCpu holds the texels
+	// themselves to the model): read as the table is, it stands within that test's tolerance of the model, and it bends at
+	// no texel more sharply than the table's other axis, the view's elevation, does in the same sky. (The axis spaced by
+	// the angle's cosine had its first two texels 20.7 degrees apart: a third of the sky's light out between them by a
+	// low sun, and a straight vertical edge either side of it.) Only this axis is read from texels here: the elevations
+	// are the model's own.
+	constexpr double Between = 0.04, BetweenTwilight = 0.08;
+	const FDSA_Atmosphere A = Earth();
+	const UDreamAtmosphereSettings* Settings = UDreamAtmosphereSettings::Get();
+	const int32 Steps = FMath::Clamp(Settings->SkySteps, 8, 128);
+	const int32 NumU = FMath::Max(Settings->SkySize.X, 2), NumV = FMath::Max(Settings->SkySize.Y, 2);
+	const double Suns[] = { -4.0, 2.0, 9.5, 30.0, 60.0 };
+	const double Views[] = { 1.0, 5.0, 10.0, 20.0, 45.0 };
+	const double Sides[] = { 0.0, 10.0, 20.0, 40.0, 60.0 };
+	auto Sin = [](double Degrees) { return float(FMath::Sin(FMath::DegreesToRadians(Degrees))); };
+	auto Cos = [](double Degrees) { return float(FMath::Cos(FMath::DegreesToRadians(Degrees))); };
+	// A direction's place along each axis, in texels, and where a texel lies, in degrees.
+	auto VAt = [&](double Azimuth) { return double(DSA_SkyUvw(0.1f, Cos(Azimuth), 0.1f).y) * (NumV - 1); };
+	auto UAt = [&](double Elevation) { return double(DSA_SkyUvw(Sin(Elevation), 1.0f, 0.1f).x) * (NumU - 1); };
+	TArray<double> Azimuths, Elevations;
+	for (int32 k = 0; k < NumV; ++k)
+	{
+		Azimuths.Add(FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(double(DSA_SkyDirections(float3(0.5f, DSA_TableParam(float(k), float(NumV)), 0.5f)).y), -1.0, 1.0))));
+	}
+	for (int32 k = 0; k < NumU; ++k)
+	{
+		Elevations.Add(FMath::RadiansToDegrees(FMath::Asin(FMath::Clamp(double(DSA_SkyDirections(float3(DSA_TableParam(float(k), float(NumU)), 0.0f, 0.5f)).x), -1.0, 1.0))));
+	}
+	TArray<double> Probes;
+	for (double Azimuth = 0.0; Azimuth <= 180.0; Azimuth += Azimuth < 30.0 ? 1.0 : (Azimuth < 60.0 ? 2.5 : 10.0))
+	{
+		Probes.Add(Azimuth);
+	}
+
+	// Every value of the model wanted, worked out once and over the cores (one takes some hundredths of a second).
+	struct FWanted { double Elevation, Azimuth, Sun; };
+	TArray<FWanted> Wanted;
+	auto Want = [&Wanted](double Elevation, double Azimuth, double Sun) { return Wanted.Add({ Elevation, Azimuth, Sun }); };
+	TArray<int32> First;   // per sun and view: its probes, then its texels; per sun and side: its elevations' texels
+	for (const double Sun : Suns)
+	{
+		for (const double View : Views)
+		{
+			First.Add(Wanted.Num());
+			for (const double Azimuth : Probes) { Want(View, Azimuth, Sun); }
+			for (const double Azimuth : Azimuths) { Want(View, Azimuth, Sun); }
+		}
+		for (const double Side : Sides)
+		{
+			First.Add(Wanted.Num());
+			for (const double Elevation : Elevations) { Want(FMath::Clamp(Elevation, 0.0, 60.0), Side, Sun); }
+		}
+	}
+	TArray<double> Model;
+	Model.SetNumZeroed(Wanted.Num());
+	ParallelFor(Wanted.Num(), [&](int32 i)
+	{
+		const FWanted& W = Wanted[i];
+		Model[i] = Luma(DSA_SkyLuminance(A, 0.0f, Toward(float(W.Elevation), float(W.Azimuth)), Toward(float(W.Sun), 0.0f), Steps));
+	});
+
+	// How much the slope of the brightness' logarithm changes at once at texel k (per degree): At gives a direction's place
+	// along the axis in texels, whose own slope there is smooth.
+	auto BendAt = [&](const double* L, int32 k, double Degrees, TFunctionRef<double(double)> At)
+	{
+		constexpr double H = 0.25;
+		return FMath::Abs((L[k + 1] - L[k]) - (L[k] - L[k - 1])) * FMath::Abs(At(Degrees + H) - At(Degrees - H)) / (2.0 * H) / FMath::Max(L[k], 1.0e-12);
+	};
+	int32 Row = 0;
+	for (const double Sun : Suns)
+	{
+		double Worst = 0.0, WorstView = 0.0, WorstAt = 0.0, Bend = 0.0, BendView = 0.0, BendWhere = 0.0, OtherBend = 0.0;
+		for (const double View : Views)
+		{
+			const double* Truth = &Model[First[Row++]];
+			const double* Texels = Truth + Probes.Num();
+			for (int32 i = 0; i < Probes.Num(); ++i)
+			{
+				const double V = VAt(Probes[i]);
+				const int32 K = FMath::Clamp(int32(V), 0, NumV - 2);
+				const double Off = FMath::Abs(FMath::Lerp(Texels[K], Texels[K + 1], V - K) - Truth[i]) / FMath::Max(Truth[i], 1.0e-12);
+				if (Off > Worst)
+				{
+					Worst = Off;
+					WorstView = View;
+					WorstAt = Probes[i];
+				}
+			}
+			for (int32 k = 1; k < NumV - 1 && Azimuths[k] < 60.0; ++k)
+			{
+				const double Here = BendAt(Texels, k, Azimuths[k], VAt);
+				if (Here > Bend)
+				{
+					Bend = Here;
+					BendView = View;
+					BendWhere = Azimuths[k];
+				}
+			}
+		}
+		for (int32 Side = 0; Side < UE_ARRAY_COUNT(Sides); ++Side)
+		{
+			const double* Texels = &Model[First[Row++]];
+			for (int32 k = 1; k < NumU - 1; ++k)
+			{
+				if (Elevations[k - 1] >= 1.0 && Elevations[k + 1] <= 45.0)
+				{
+					OtherBend = FMath::Max(OtherBend, BendAt(Texels, k, Elevations[k], UAt));
+				}
+			}
+		}
+		const double Tolerance = Sun < 0.0 ? BetweenTwilight : Between;
+		TestTrue(FString::Printf(TEXT("the light %.1f degrees up: between the texels round from it the sky is the model's within %.0f%% (%.2f%% out at worst, %.1f degrees round, %.0f up)"),
+			Sun, Tolerance * 100.0, Worst * 100.0, WorstAt, WorstView), Worst <= Tolerance);
+		TestTrue(FString::Printf(TEXT("the light %.1f degrees up: no bend round from it sharper than the elevations' own (%.5f at %.1f degrees round, %.0f up, against %.5f)"),
+			Sun, Bend, BendWhere, BendView, OtherBend), Bend <= OtherBend);
+		AddInfo(FString::Printf(TEXT("the light %.1f up: %.2f%% out at worst (%.1f round, %.0f up); bend %.5f (%.1f round, %.0f up), the elevations' %.5f"), Sun, Worst * 100.0,
+			WorstAt, WorstView, Bend, BendWhere, BendView, OtherBend));
+	}
 	return true;
 }
 
