@@ -57,6 +57,7 @@ what the [quality levels](../quality.md) set; most `-1` values mean "the style's
 | `DreamSky.LensFlare`, `DreamSky.LensFlare.Preset` | multiplies the lens flare (0 none); forces a preset: 0 none, 1 natural, 2 anamorphic, 3 stylized (-1 the style's) |
 | `DreamSky.ScreenDroplets`, `DreamSky.ScreenFrost` | rain drops / frost on the lens at this intensity whatever the style says (-1 the style's) |
 | `DreamSky.HeatHaze`, `DreamSky.Rainbow`, `DreamSky.Glory`, `DreamSky.SunPillar` | the heat haze / the rainbow (and the fogbow) / the glory / the sun pillar at this intensity whatever the style says (-1 the style's) |
+| `DreamSky.SunGlow` | the round glow beside the sun at this strength whatever the style says, its height curve, radius and falloff the style's (0 none, -1 the style's) |
 | `DreamSky.HorizonRefraction` | the sun's and the moon's disks lifted and squashed near the horizon this many times the air's own (0 round, -1 the style's) |
 | `DreamSky.GreenFlash` | the green flash at this strength whatever the style's switch, the horizon, the air and the clock say -- on a stopped clock too, while the sun's upper edge is under a third of a degree over the horizon (0 none, -1 as the sky and style say) |
 | `DreamSky.Mirage` | the road mirage at this strength (0..1) whatever the style and the weather say (0 none, -1 the style's, as hot as it is) |

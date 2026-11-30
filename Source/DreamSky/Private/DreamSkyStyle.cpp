@@ -182,6 +182,16 @@ float UDreamSkyStyle::EvaluateAuroraPresence(const FDreamCelestialSettings& Sett
 	return To > From ? FMath::SmoothStep(From, To, Latitude) : (Latitude >= To ? 1.0f : 0.0f);
 }
 
+FDreamSkySunGlow::FDreamSkySunGlow()
+{
+	DreamSky::Style::SetKeys(OverSunElevation, { { -6.0f, 0.0f }, { -2.0f, 0.6f }, { 2.0f, 1.0f }, { 12.0f, 1.0f }, { 30.0f, 0.3f }, { 45.0f, 0.0f } });
+}
+
+float FDreamSkySunGlow::AtElevation(float SunElevation) const
+{
+	return FMath::Max(DreamSky::Style::Eval(OverSunElevation, SunElevation, 1.0f), 0.0f);
+}
+
 FDreamSkyMeteors::FDreamSkyMeteors()
 {
 	// The seven strongest yearly showers (the International Meteor Organization's working list).

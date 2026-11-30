@@ -57,6 +57,7 @@ description: 按前缀列出插件的每个控制台命令和变量。
 | `DreamSky.LensFlare`, `DreamSky.LensFlare.Preset` | 将镜头光晕乘以该值（0 为无）；强制使用预设：0 无，1 自然，2 变形宽银幕，3 风格化（-1 为风格的） |
 | `DreamSky.ScreenDroplets`, `DreamSky.ScreenFrost` | 无论风格如何设置，镜头上都以该强度显示雨滴/霜（-1 为风格的） |
 | `DreamSky.HeatHaze`, `DreamSky.Rainbow` | 无论风格如何设置，热浪/彩虹都以该强度显示（-1 为风格的） |
+| `DreamSky.SunGlow` | 无论风格如何设置，太阳旁的光晕都以该强度显示；高度曲线、半径和衰减仍用风格的（0 为没有，-1 为风格的） |
 | `DreamSky.LogLighting <seconds>` | 每隔这么多秒记录天空应用的光照（0 为关闭） |
 | `DreamSky.Modifier.Add <asset \| name> [seconds]` | 淡入一个天空修饰器；现成名称：`Gloom`、`Crimson`、`Clear`、`Aurora`、`City`、`Eclipse`、`BloodMoon`、`ToonSteps`、`ToonSoft`、`PaintedCrisp` |
 | `DreamSky.Modifier.Remove`, `.Alpha <asset> <alpha> [seconds]`, `.Clear`, `.List` | 淡出一个、将某个保持在某一强度、淡出所有由脚本控制的修饰器、列出堆栈（[天空修饰器](../sky/modifiers.md)） |
