@@ -132,6 +132,13 @@ void UDreamAtmosphereSubsystem::SetBakedSky(const FDreamAtmosphereBakedSky& InBa
 {
 	Baked = InBaked;
 	BakedTexture = Baked.Table.IsNull() ? nullptr : Baked.Table.LoadSynchronous();
+	if (Baked.IsBaked() && Baked.Layout != FDreamAtmosphereBakedSky::CurrentLayout() && !WarnedLayouts.Contains(Baked.Table.ToSoftObjectPath()))
+	{
+		WarnedLayouts.Add(Baked.Table.ToSoftObjectPath());
+		UE_LOG(LogDreamAtmosphere, Warning, TEXT("The baked sky %s is in the table's layout %d and the sky is read in layout %d now, so it is not used: ")
+			TEXT("where the sky has to come from it (no Shader Model 5) the sky is the style's gradient. Bake the style again: DreamSky.BakeSky <style> in the editor."),
+			*Baked.Table.ToString(), Baked.Layout, FDreamAtmosphereBakedSky::CurrentLayout());
+	}
 }
 
 FLinearColor UDreamAtmosphereSubsystem::GetSunLight() const

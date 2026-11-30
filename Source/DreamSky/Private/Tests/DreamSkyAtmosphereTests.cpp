@@ -167,12 +167,17 @@ bool FDreamSkyAtmosphereBakedTest::RunTest(const FString& Parameters)
 		return true;
 	}
 	FKeptSetting ForceBaked(TEXT("r.DreamAtmosphere.ForceBakedSky"));
+	FKeptSetting Physical(TEXT("r.DreamSky.PhysicalSky"));
 	FKeptSetting GradientBlend(TEXT("r.DreamSky.GradientBlendOverride"));
-	if (!TestNotNull(TEXT("the baked sky's switch"), ForceBaked.Variable) || !TestNotNull(TEXT("the gradient's switch"), GradientBlend.Variable))
+	if (!TestNotNull(TEXT("the baked sky's switch"), ForceBaked.Variable) || !TestNotNull(TEXT("the physical sky's switch"), Physical.Variable)
+		|| !TestNotNull(TEXT("the gradient's switch"), GradientBlend.Variable))
 	{
 		return false;
 	}
 	ForceBaked.Set(TEXT("0"));
+	Physical.Set(TEXT("1"));
+	// (The bake of another layout below: one warning, however many frames it is there.)
+	AddExpectedMessagePlain(TEXT("so it is not used"), ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Contains, 1);
 	UWorld* World = UWorld::CreateWorld(EWorldType::Game, false);
 	if (!TestNotNull(TEXT("world"), World))
 	{
@@ -238,6 +243,30 @@ bool FDreamSkyAtmosphereBakedTest::RunTest(const FString& Parameters)
 	TestTrue(FString::Printf(TEXT("the same sky: zenith %s against %s"), *MobileLook.Zenith.ToString(), *GpuLook.Zenith.ToString()),
 		MobileLook.Zenith.Equals(GpuLook.Zenith, 0.02f * FMath::Max(Luma(GpuLook.Zenith), 1.0e-3f)) && MobileLook.Horizon.Equals(GpuLook.Horizon, 0.02f * FMath::Max(Luma(GpuLook.Horizon), 1.0e-3f)));
 	TestTrue(TEXT("the same ambient"), Mobile.AmbientSky.Equals(Gpu.AmbientSky, 0.02f * FMath::Max(Luma(Gpu.AmbientSky), 1.0e-3f)));
+
+	// A bake in another layout (here one from before bakes had a number) is not read as one in this: the sky is exactly the
+	// style's own gradient, as with the physical sky off, for as long as it is there -- and one warning says so.
+	TestEqual(TEXT("baked in the layout the sky is read with"), Baked.Layout, FDreamAtmosphereBakedSky::CurrentLayout());
+	Style->BakedSky.Layout = 0;
+	Settle();
+	Settle();
+	TestFalse(TEXT("a bake in another layout is not taken"), Atmosphere->IsSkyReady() || Atmosphere->IsSkyBaked());
+	TestTrue(TEXT("the dome has no table and draws the gradient"), Atmosphere->GetSkyTexture() == nullptr && Atmosphere->GetSkyDecode() == 0.0f);
+	const FDreamSkyLighting Fallback = SkySubsystem->GetLighting();
+	const FDreamSkyLook FallbackLook = SkySubsystem->GetLook();
+	Physical.Set(TEXT("0"));
+	Settle();
+	const FDreamSkyLighting Curves = SkySubsystem->GetLighting();
+	const FDreamSkyLook CurvesLook = SkySubsystem->GetLook();
+	Physical.Set(TEXT("1"));
+	TestTrue(FString::Printf(TEXT("the sky is the style's: zenith %s against %s"), *FallbackLook.Zenith.ToString(), *CurvesLook.Zenith.ToString()),
+		FallbackLook.Zenith == CurvesLook.Zenith && FallbackLook.Horizon == CurvesLook.Horizon && FallbackLook.Ground == CurvesLook.Ground);
+	TestTrue(TEXT("and so is its light"), Fallback.SunIlluminance == Curves.SunIlluminance && Fallback.SunColor == Curves.SunColor
+		&& Fallback.AmbientSky == Curves.AmbientSky && Fallback.AmbientEquator == Curves.AmbientEquator && Fallback.FogColor == Curves.FogColor);
+	TestFalse(TEXT("which is not the physical sky's"), FallbackLook.Zenith.Equals(MobileLook.Zenith, 1.0e-4f));
+	Style->BakedSky.Layout = FDreamAtmosphereBakedSky::CurrentLayout();
+	Settle();
+	TestTrue(TEXT("back in this layout the bake is taken again"), Atmosphere->IsSkyReady() && Atmosphere->IsSkyBaked() && Atmosphere->GetSkyTexture() == Texture);
 
 	// A bake for other air does not stand for this one: the gradient there.
 	Style->BakedSky.BakedFor.MieScattering *= 3.0f;

@@ -240,9 +240,16 @@ DSA_FN float2 DSA_MultiScatteringRMu(FDSA_Atmosphere A, float2 Uv)
 
 // ---- the sky table's coordinates ------------------------------------------------------------------------------------
 // The sky as an observer near the ground sees it, for any light: u the view's elevation (dense at the horizon, where the
-// colours change fastest), v the angle round from the light (0 toward it, 1 away; the sky is symmetric about the
-// light's vertical plane), w the light's elevation (dense about the horizon, from 20 degrees under it: below that the sky
-// is dark but for the stars).
+// colours change fastest), v the sine of half the angle round from the light (0 toward it, 1 away: even steps of the
+// angle near the light, where its glow is; by the angle's cosine the first two texels were 20.7 degrees apart and drew a
+// straight edge either side of a low sun; the sky is symmetric about the light's vertical plane), w the light's elevation
+// (dense about the horizon, from 20 degrees under it: below that the sky is dark but for the stars).
+
+// Which directions a texel stands for, by number: raise it whenever DSA_SkyUvw and DSA_SkyDirections change. A sky baked
+// with another one (FDreamAtmosphereBakedSky::Layout) is not used: its texels would be read as other directions' sky.
+//   0  bakes from before there was a number: v from the cosine of the angle round from the light
+//   1  v the sine of half that angle
+#define DSA_SKY_LAYOUT 1
 
 #define DSA_SKY_LOWEST_LIGHT (-0.342f)
 
@@ -251,7 +258,7 @@ DSA_FN float2 DSA_MultiScatteringRMu(FDSA_Atmosphere A, float2 Uv)
 DSA_FN float3 DSA_SkyUvw(float ViewZ, float CosAround, float LightZ)
 {
 	float U = 0.5f + 0.5f * DSA_SignedSqrt(clamp(ViewZ, -1.0f, 1.0f));
-	float V = 0.5f - 0.5f * clamp(CosAround, -1.0f, 1.0f);
+	float V = sqrt(saturate(0.5f - 0.5f * CosAround));
 	float Lowest = DSA_SignedSqrt(DSA_SKY_LOWEST_LIGHT);
 	float W = (DSA_SignedSqrt(clamp(LightZ, DSA_SKY_LOWEST_LIGHT, 1.0f)) - Lowest) / (1.0f - Lowest);
 	return float3(U, V, saturate(W));
@@ -261,7 +268,7 @@ DSA_FN float3 DSA_SkyUvw(float ViewZ, float CosAround, float LightZ)
 DSA_FN float3 DSA_SkyDirections(float3 Uvw)
 {
 	float ViewZ = DSA_SignedSquare(Uvw.x * 2.0f - 1.0f);
-	float CosAround = 1.0f - 2.0f * Uvw.y;
+	float CosAround = 1.0f - 2.0f * Uvw.y * Uvw.y;
 	float Lowest = DSA_SignedSqrt(DSA_SKY_LOWEST_LIGHT);
 	float LightZ = DSA_SignedSquare(Lowest + Uvw.z * (1.0f - Lowest));
 	return float3(ViewZ, CosAround, LightZ);

@@ -43,7 +43,7 @@ CPU 的积分精确而缓慢（一个天空值约需几毫秒）：它们用于�
 
 ## 没有 Shader Model 5 时（移动端）
 
-在 GPU 无法构建这些表的地方，天空来自为风格的大气预先烘焙的天空表（风格的 *Atmosphere ▸ Baked Sky*：一张半浮点格式的体纹理 `<style>_SkyTable`，其值乘以 10^4，以便暮光保留其有效位数；对于 CPU，则是每个光照仰角对应的天顶和整圈地平线）。Setup 在带渲染器运行时烘焙默认风格的天空表（`-run=DreamDynamicWorldSetup -AllowCommandletRendering`，不带 `-nullrhi`）；编辑器中的 `DreamSky.BakeSky [style path]` 可烘焙任意风格的。一次烘焙只对制作它时所用的大气有效：更改 *Atmosphere* 后需重新烘焙（在此之前，那里的天空使用渐变）。那里会关闭空气透视（它需要 GPU 的表）。`r.DreamAtmosphere.ForceBakedSky 1` 在桌面 GPU 上采用烘焙的天空，以便比较；`DreamSky.Atmosphere.BakedSky` 检查它是否像 GPU 的表那样照亮天空。
+在 GPU 无法构建这些表的地方，天空来自为风格的大气预先烘焙的天空表（风格的 *Atmosphere ▸ Baked Sky*：一张半浮点格式的体纹理 `<style>_SkyTable`，其值乘以 10^4，以便暮光保留其有效位数；对于 CPU，则是每个光照仰角对应的天顶和整圈地平线）。Setup 在带渲染器运行时烘焙默认风格的天空表（`-run=DreamDynamicWorldSetup -AllowCommandletRendering`，不带 `-nullrhi`）；编辑器中的 `DreamSky.BakeSky [style path]` 可烘焙任意风格的。一次烘焙只对制作它时所用的大气有效：更改 *Atmosphere* 后需重新烘焙（在此之前，那里的天空使用渐变）。烘焙数据还记录烘焙时天空表的存法编号（*Baked Sky ▸ Layout*，即每个纹素代表哪个方向，对应 `DreamAtmosphereShared.h` 里的 `DSA_SKY_LAYOUT`）：编号与当前读取天空所用的不同时，该烘焙不会被使用，没有编号的旧烘焙（算作 0）也一样。此时天空使用渐变，日志会警告一次并指出是哪份烘焙，重新烘焙该风格即可。改动天空表的坐标换算时必须增大这个编号（否则 `DreamAtmosphere.Model.SkyTableLayout` 不通过）。那里会关闭空气透视（它需要 GPU 的表）。`r.DreamAtmosphere.ForceBakedSky 1` 在桌面 GPU 上采用烘焙的天空，以便比较；`DreamSky.Atmosphere.BakedSky` 检查它是否像 GPU 的表那样照亮天空。
 
 <a id="comparing-with-the-old-sky"></a>
 
