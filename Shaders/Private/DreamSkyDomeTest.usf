@@ -1,0 +1,47 @@
+// Copyright DreamMoon. All Rights Reserved.
+//
+// The sky dome's whole shading (DSky_Shade, what M_DreamSky draws) along given directions, read back by the tests
+// (DreamSkySunGlowTests.cpp); nothing else uses it. A compute shader has no neighbouring pixels: what the dome takes from
+// them, how wide a pixel is, is a fixed width here. DSKY_NO_SUN_GLOW 1: the dome without the code of the glow beside the
+// sun, to hold the glow turned off against.
+
+#include "/Engine/Private/Common.ush"
+
+float DSkyTest_Width(float X) { return 0.001; }
+float2 DSkyTest_Width(float2 X) { return 0.001; }
+float3 DSkyTest_Width(float3 X) { return 0.001; }
+#define fwidth DSkyTest_Width
+
+#include "/Plugin/DreamDynamicWorld/Private/DreamSkyStylized.ush"
+
+// DSky_Shade's vectors, in its order (the test's DomeVectors).
+float4 Dome[64];
+float3 Camera;
+float Seconds;
+float Capture;
+uint NumViews;
+Texture2D WeatherMap;
+Texture2D FlatTexture;   // the panorama, the star map, the Milky Way and the moon's face
+Texture3D Noise;
+Texture3D SkyTable;
+SamplerState WrapSampler;
+SamplerState ClampSampler;
+StructuredBuffer<float4> Views;
+RWStructuredBuffer<float4> OutColors;
+
+[numthreads(64, 1, 1)]
+void ShadeCS(uint3 Id : SV_DispatchThreadID)
+{
+	if (Id.x >= NumViews)
+	{
+		return;
+	}
+	OutColors[Id.x] = float4(DSky_Shade(Views[Id.x].xyz, Dome[0], Dome[1], Dome[2], Dome[3], Dome[4], Dome[5], Dome[6], Dome[7], Dome[8],
+		Dome[9], Dome[10], Dome[11], Dome[12], Dome[13], Dome[14], Dome[15], Dome[16], Dome[17], Dome[18], Dome[19], Dome[20],
+		Dome[21], Dome[22], Dome[23], Dome[24], Dome[25], Dome[26], Dome[27], Dome[28], Dome[29], Dome[30], Dome[31], Dome[32],
+		Dome[33], Dome[34], Dome[35], Dome[36], Dome[37], Dome[38], Dome[39], Dome[40], Dome[41], Dome[42], Dome[43], Dome[44],
+		Dome[45], Dome[46], Dome[47], WeatherMap, ClampSampler, Noise, WrapSampler, FlatTexture, WrapSampler, Dome[48], Dome[49],
+		Dome[50], Dome[51], Dome[52], Dome[53], Dome[54], Dome[55], FlatTexture, Dome[56], Dome[57], FlatTexture, WrapSampler,
+		FlatTexture, WrapSampler, Camera, float2(0.5, 0.5), Seconds, Capture, Dome[58], Dome[59], Dome[60], Dome[61], Dome[62],
+		Dome[63], SkyTable, ClampSampler), 1.0);
+}

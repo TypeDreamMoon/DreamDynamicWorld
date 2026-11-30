@@ -1,0 +1,730 @@
+// Copyright DreamMoon. All Rights Reserved.
+
+#include "DreamAtmosphereSubsystem.h"
+#include "DreamSky.h"
+#include "DreamSkyEclipse.h"
+#include "DreamSkyModifier.h"
+#include "DreamSkyModule.h"
+#include "DreamSkyStyle.h"
+#include "DreamSkySubsystem.h"
+#include "DreamSkyTestHelpers.h"
+#include "DreamWorldSettings.h"
+#include "DreamWorldSubsystem.h"
+
+#include "DataDrivenShaderPlatformInfo.h"
+#include "Engine/Texture2D.h"
+#include "Engine/VolumeTexture.h"
+#include "Engine/World.h"
+#include "GlobalShader.h"
+#include "Materials/MaterialParameterCollection.h"
+#include "Materials/MaterialParameterCollectionInstance.h"
+#include "Misc/App.h"
+#include "Misc/AutomationTest.h"
+#include "Misc/Crc.h"
+#include "RenderGraphBuilder.h"
+#include "RenderGraphUtils.h"
+#include "RenderingThread.h"
+#include "RenderUtils.h"
+#include "RHIGPUReadback.h"
+#include "RHIStaticStates.h"
+#include "ShaderParameterStruct.h"
+#include "TextureResource.h"
+#include "UObject/UnrealType.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+
+namespace DreamSky::SunGlowTests
+{
+	constexpr EAutomationTestFlags Flags = EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter;
+
+	/** DSky_Shade's vectors in its order, as the shared parameter collection names them (DreamSkyDomeTest.usf's Dome). */
+	const TCHAR* const DomeVectors[] =
+	{
+		TEXT("DDW_SunDir"), TEXT("DDW_MoonDir"), TEXT("DDW_Time"), TEXT("DDW_SkyZenith"), TEXT("DDW_SkyHorizon"), TEXT("DDW_SkyGround"),
+		TEXT("DDW_SunHalo"), TEXT("DDW_SunDisk"), TEXT("DDW_MoonDisk"), TEXT("DDW_MoonHalo"), TEXT("DDW_Stars"), TEXT("DDW_Cloud0"),
+		TEXT("DDW_Cloud1"), TEXT("DDW_Cloud2"), TEXT("DDW_Cloud3"), TEXT("DDW_CloudLit"), TEXT("DDW_CloudShadow"), TEXT("DDW_MainLight"),
+		TEXT("DDW_MainLightColor"), TEXT("DDW_CloudLayer"), TEXT("DDW_WeatherMap"), TEXT("DDW_Flash"), TEXT("DDW_SkyExtra"),
+		TEXT("DDW_SkyHaze"), TEXT("DDW_Aurora"), TEXT("DDW_AuroraLow"), TEXT("DDW_AuroraHigh"), TEXT("DDW_NightGlow"),
+		TEXT("DDW_LightPollution"), TEXT("DDW_Eclipse"), TEXT("DDW_LunarEclipse"), TEXT("DDW_Halo"), TEXT("DDW_Halo2"), TEXT("DDW_Halo3"),
+		TEXT("DDW_EarthShadow"), TEXT("DDW_EarthBelt"), TEXT("DDW_Noctilucent"), TEXT("DDW_NoctilucentColor"), TEXT("DDW_Meteors"),
+		TEXT("DDW_MeteorRadiant"), TEXT("DDW_MeteorLook"), TEXT("DDW_FlatClouds"), TEXT("DDW_CloudClearing"), TEXT("DDW_SunPillar"),
+		TEXT("DDW_DiskRefraction"), TEXT("DDW_GreenFlash"), TEXT("DDW_GreenFlashBase"), TEXT("DDW_Iridescence"), TEXT("DDW_AuroraTones"),
+		TEXT("DDW_AuroraShape"), TEXT("DDW_AuroraShape2"), TEXT("DDW_AuroraShape3"), TEXT("DDW_MoonLook"), TEXT("DDW_StarLook"),
+		TEXT("DDW_StarPole"), TEXT("DDW_StarEquinox"), TEXT("DDW_MilkyWay"), TEXT("DDW_MilkyWayDust"), TEXT("DDW_SkyGrade0"),
+		TEXT("DDW_SkyGrade1"), TEXT("DDW_SkyGrade2"), TEXT("DDW_SkyGrade3"), TEXT("DDW_AtmosphereSun"), TEXT("DDW_AtmosphereMoon"),
+	};
+	constexpr int32 NumVectors = UE_ARRAY_COUNT(DomeVectors);
+	static_assert(NumVectors == 64);
+
+	/** The glow's vectors: its strength, radius (degrees) and falloff in the spare component of each. */
+	const FName GlowStrength(TEXT("DDW_SkyZenith"));   // .a
+	const FName GlowRadius(TEXT("DDW_SkyGround"));     // .a
+	const FName GlowFalloff(TEXT("DDW_SkyGrade3"));    // .a
+
+	/** How the default style's glow goes with the sun's height (FDreamSkySunGlow::OverSunElevation's keys). */
+	float OverElevation(float Elevation)
+	{
+		const FVector2f Keys[] = { {-6.0f, 0.0f}, {-2.0f, 0.6f}, {2.0f, 1.0f}, {12.0f, 1.0f}, {30.0f, 0.3f}, {45.0f, 0.0f} };
+		if (Elevation <= Keys[0].X || Elevation >= Keys[5].X)
+		{
+			return 0.0f;
+		}
+		int32 i = 0;
+		while (Elevation > Keys[i + 1].X)
+		{
+			++i;
+		}
+		return FMath::Lerp(Keys[i].Y, Keys[i + 1].Y, (Elevation - Keys[i].X) / (Keys[i + 1].X - Keys[i].X));
+	}
+
+	/** A world with a sky (of its own style, or the class defaults), its clock at Date over Tokyo, stopped. */
+	struct FGlowWorld
+	{
+		UWorld* World = nullptr;
+		UDreamWorldSubsystem* Clock = nullptr;
+		UDreamSkySubsystem* SkySubsystem = nullptr;
+		UDreamAtmosphereSubsystem* Atmosphere = nullptr;
+		ADreamSky* Sky = nullptr;
+		const UMaterialParameterCollection* Collection = nullptr;
+
+		explicit FGlowWorld(const FDateTime& Date, UDreamSkyStyle* Style = nullptr)
+		{
+			World = UWorld::CreateWorld(EWorldType::Game, false);
+			if (!World)
+			{
+				return;
+			}
+			Collection = Cast<UMaterialParameterCollection>(UDreamWorldSettings::Get()->ParameterCollection.TryLoad());
+			Clock = World->GetSubsystem<UDreamWorldSubsystem>();
+			SkySubsystem = World->GetSubsystem<UDreamSkySubsystem>();
+			Atmosphere = UDreamAtmosphereSubsystem::Get(World);
+			FActorSpawnParameters Params;
+			Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+			Sky = World->SpawnActor<ADreamSky>(Params);
+			if (Sky)
+			{
+				Sky->Style = Style;
+			}
+			FDreamWorldClockConfig Config;
+			Config.StartTime = Date;
+			Config.bAnimate = false;
+			Config.Celestial.Mode = EDreamCelestialMode::Realistic;
+			Config.Celestial.Latitude = 35.68;
+			Config.Celestial.Longitude = 139.69;
+			Config.Celestial.UtcOffsetHours = 9.0f;
+			Clock->ApplyClockConfig(Config, true);
+			Clock->Tick(0.0f);
+		}
+		~FGlowWorld()
+		{
+			if (World)
+			{
+				World->DestroyWorld(false);
+			}
+		}
+		bool IsValid() const { return World && Clock && SkySubsystem && Atmosphere && Sky && Collection; }
+
+		FLinearColor Parameter(FName Name) const
+		{
+			FLinearColor Value = FLinearColor::Transparent;
+			if (const UMaterialParameterCollectionInstance* Instance = World->GetParameterCollectionInstance(Collection))
+			{
+				Instance->GetVectorParameterValue(Name, Value);
+			}
+			return Value;
+		}
+
+		/** The glow as the shaders get it: strength, radius, falloff. */
+		FVector3f Glow() const
+		{
+			return FVector3f(Parameter(GlowStrength).A, Parameter(GlowRadius).A, Parameter(GlowFalloff).A);
+		}
+
+		void GoTo(const FDateTime& Date) const
+		{
+			Clock->SetDateTime(Date);
+			Clock->Tick(0.0f);
+		}
+
+		/** The weather from now on; false if it was set over. */
+		bool SetWeather(float Coverage, float Rain, float Fog, float Dust) const
+		{
+			FDreamWorldEnvironment Env;
+			Env.bActive = true;
+			Env.CloudCoverage = Coverage;
+			Env.Precipitation = Rain;
+			Env.Fog = Fog;
+			Env.Dust = Dust;
+			Clock->SetEnvironment(Env);
+			Clock->Tick(0.0f);
+			const FDreamWorldEnvironment& Now = Clock->GetEnvironment();
+			return Now.bActive && Now.CloudCoverage == Coverage && Now.Precipitation == Rain && Now.Fog == Fog && Now.Dust == Dust;
+		}
+
+		/** The atmosphere's tables built, the sky following them. */
+		void Settle() const
+		{
+			for (int32 i = 0; i < 3; ++i)
+			{
+				Atmosphere->Tick(0.0f);
+				Clock->Tick(0.0f);
+			}
+			FlushRenderingCommands();
+		}
+	};
+
+	/** A style's glow set by its properties' names; false where it has none. */
+	bool SetGlow(UDreamSkyStyle& Style, const TCHAR* Values)
+	{
+		const FProperty* Property = FindFProperty<FProperty>(UDreamSkyStyle::StaticClass(), TEXT("SunGlow"));
+		return Property && Property->ImportText_InContainer(Values, &Style, &Style, PPF_None) != nullptr;
+	}
+
+	/** The dome's whole shading along given directions (DreamSkyDomeTest.usf). */
+	class FShadeCS : public FGlobalShader
+	{
+		DECLARE_GLOBAL_SHADER(FShadeCS);
+		SHADER_USE_PARAMETER_STRUCT(FShadeCS, FGlobalShader);
+
+		class FNoGlow : SHADER_PERMUTATION_BOOL("DSKY_NO_SUN_GLOW");
+		using FPermutationDomain = TShaderPermutationDomain<FNoGlow>;
+
+		BEGIN_SHADER_PARAMETER_STRUCT(FParameters, )
+			SHADER_PARAMETER_ARRAY(FVector4f, Dome, [NumVectors])
+			SHADER_PARAMETER(FVector3f, Camera)
+			SHADER_PARAMETER(float, Seconds)
+			SHADER_PARAMETER(float, Capture)
+			SHADER_PARAMETER(uint32, NumViews)
+			SHADER_PARAMETER_TEXTURE(Texture2D, WeatherMap)
+			SHADER_PARAMETER_TEXTURE(Texture2D, FlatTexture)
+			SHADER_PARAMETER_TEXTURE(Texture3D, Noise)
+			SHADER_PARAMETER_TEXTURE(Texture3D, SkyTable)
+			SHADER_PARAMETER_SAMPLER(SamplerState, WrapSampler)
+			SHADER_PARAMETER_SAMPLER(SamplerState, ClampSampler)
+			SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float4>, Views)
+			SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<float4>, OutColors)
+		END_SHADER_PARAMETER_STRUCT()
+
+		// (The editor's alone: no game is cooked with it.)
+		static bool ShouldCompilePermutation(const FGlobalShaderPermutationParameters& Parameters)
+		{
+			return IsFeatureLevelSupported(Parameters.Platform, ERHIFeatureLevel::SM5) && EnumHasAllFlags(Parameters.Flags, EShaderPermutationFlags::HasEditorOnlyData);
+		}
+	};
+	IMPLEMENT_GLOBAL_SHADER(FShadeCS, "/Plugin/DreamDynamicWorld/Private/DreamSkyDomeTest.usf", "ShadeCS", SF_Compute);
+
+	/** What the dome is drawn from. */
+	struct FDome
+	{
+		FVector4f Values[NumVectors];
+		float Capture = 0.0f;
+		bool bWeather = false;                       // the weather map full (else empty)
+		const FTextureResource* Noise = nullptr;     // (none: black)
+		const FTextureResource* SkyTable = nullptr;  // (none: black)
+
+		FVector4f& operator[](const TCHAR* Name)
+		{
+			for (int32 i = 0; i < NumVectors; ++i)
+			{
+				if (FCString::Strcmp(DomeVectors[i], Name) == 0)
+				{
+					return Values[i];
+				}
+			}
+			checkf(false, TEXT("no vector %s"), Name);
+			return Values[0];
+		}
+
+		/** As World writes it now. */
+		static FDome From(const FGlowWorld& World)
+		{
+			FDome Dome;
+			for (int32 i = 0; i < NumVectors; ++i)
+			{
+				Dome.Values[i] = FVector4f(World.Parameter(DomeVectors[i]));
+			}
+			return Dome;
+		}
+	};
+
+	bool CanRender()
+	{
+		return FApp::CanEverRender() && !GUsingNullRHI;
+	}
+
+	TArray<FVector4f> Shade(const FDome& Dome, const TArray<FVector4f>& Views, bool bNoGlow)
+	{
+		TArray<FVector4f> Colors;
+		ENQUEUE_RENDER_COMMAND(DreamSkyDomeTest)([&Dome, &Views, &Colors, bNoGlow](FRHICommandListImmediate& RHICmdList)
+		{
+			FRHIGPUBufferReadback Readback(TEXT("DreamSky.DomeTest"));
+			const uint32 Bytes = uint32(Views.Num()) * sizeof(FVector4f);
+			{
+				FRDGBuilder GraphBuilder(RHICmdList, RDG_EVENT_NAME("DreamSky.DomeTest"));
+				FRDGBufferRef Out = GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(sizeof(FVector4f), Views.Num()), TEXT("DreamSky.DomeTestColors"));
+				auto* P = GraphBuilder.AllocParameters<FShadeCS::FParameters>();
+				for (int32 i = 0; i < NumVectors; ++i)
+				{
+					P->Dome[i] = Dome.Values[i];
+				}
+				P->Camera = FVector3f(1000.0f, -2000.0f, 200.0f);
+				P->Seconds = 12.0f;
+				P->Capture = Dome.Capture;
+				P->NumViews = uint32(Views.Num());
+				P->WeatherMap = Dome.bWeather ? GWhiteTexture->TextureRHI : GBlackTexture->TextureRHI;
+				P->FlatTexture = GWhiteTexture->TextureRHI;
+				P->Noise = Dome.Noise && Dome.Noise->TextureRHI ? Dome.Noise->TextureRHI : GBlackVolumeTexture->TextureRHI;
+				P->SkyTable = Dome.SkyTable && Dome.SkyTable->TextureRHI ? Dome.SkyTable->TextureRHI : GBlackVolumeTexture->TextureRHI;
+				P->WrapSampler = TStaticSamplerState<SF_Trilinear, AM_Wrap, AM_Wrap, AM_Wrap>::GetRHI();
+				P->ClampSampler = TStaticSamplerState<SF_Trilinear, AM_Clamp, AM_Clamp, AM_Clamp>::GetRHI();
+				P->Views = GraphBuilder.CreateSRV(CreateStructuredBuffer(GraphBuilder, TEXT("DreamSky.DomeTestViews"), Views));
+				P->OutColors = GraphBuilder.CreateUAV(Out);
+				FShadeCS::FPermutationDomain Permutation;
+				Permutation.Set<FShadeCS::FNoGlow>(bNoGlow);
+				FComputeShaderUtils::AddPass(GraphBuilder, RDG_EVENT_NAME("DomeTest %d", Views.Num()),
+					TShaderMapRef<FShadeCS>(GetGlobalShaderMap(GMaxRHIFeatureLevel), Permutation), P,
+					FIntVector(FMath::DivideAndRoundUp(Views.Num(), 64), 1, 1));
+				AddEnqueueCopyPass(GraphBuilder, &Readback, Out, Bytes);
+				GraphBuilder.Execute();
+			}
+			RHICmdList.SubmitAndBlockUntilGPUIdle();
+			if (const FVector4f* Data = static_cast<const FVector4f*>(Readback.Lock(Bytes)))
+			{
+				Colors.Append(Data, Views.Num());
+				Readback.Unlock();
+			}
+		});
+		FlushRenderingCommands();
+		return Colors;
+	}
+
+	FVector Direction(double Azimuth, double Elevation)
+	{
+		const double A = FMath::DegreesToRadians(Azimuth), E = FMath::DegreesToRadians(Elevation);
+		return FVector(FMath::Cos(E) * FMath::Cos(A), FMath::Cos(E) * FMath::Sin(A), FMath::Sin(E));
+	}
+
+	/** The direction Angle degrees from From, round it by Around degrees. */
+	FVector Beside(const FVector& From, double Angle, double Around)
+	{
+		const FVector Right = FVector::CrossProduct(FVector::UpVector, From).GetSafeNormal();
+		const FVector Up = FVector::CrossProduct(From, Right);
+		const double R = FMath::DegreesToRadians(Around), A = FMath::DegreesToRadians(Angle);
+		return From * FMath::Cos(A) + (Right * FMath::Cos(R) + Up * FMath::Sin(R)) * FMath::Sin(A);
+	}
+
+	FVector4f View(const FVector& V)
+	{
+		return FVector4f(FVector3f(V), 0.0f);
+	}
+}
+
+// The glow's three values as the shaders get them: by the sun's height, with the weather and an eclipse (each dims it
+// once), the switch, the style's own.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkySunGlowValuesTest, "DreamSky.SunGlow.Values", DreamSky::SunGlowTests::Flags)
+bool FDreamSkySunGlowValuesTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::SunGlowTests;
+	using namespace DreamSky::Names;
+	DreamSkyTests::FKeptSetting Glow(TEXT("DreamSky.SunGlow"));
+	if (!TestNotNull(TEXT("the glow's switch"), Glow.Variable))
+	{
+		return false;
+	}
+	UDreamSkyStyle* Style = NewObject<UDreamSkyStyle>(GetTransientPackage());
+	// (A midsummer day: the sun from under the horizon to 78 degrees up by noon.)
+	FGlowWorld W(FDateTime(2026, 6, 21, 3, 0, 0), Style);
+	if (!TestTrue(TEXT("world"), W.IsValid()))
+	{
+		return false;
+	}
+
+	// By the sun's height, turned on at 0.4 (the style's own is off): none from 6 degrees under, none from 45 up; its
+	// radius and falloff with it, all three 0 where there is none.
+	Glow.Set(TEXT("0.4"));
+	int32 Seen[7] = {};
+	for (int32 Minutes = 3 * 60; Minutes <= 12 * 60; Minutes += 10)
+	{
+		W.GoTo(FDateTime(2026, 6, 21, Minutes / 60, Minutes % 60, 0));
+		const float Elevation = W.Clock->GetCelestial().SunElevation;
+		const float Expected = 0.4f * OverElevation(Elevation);
+		const FVector3f Now = W.Glow();
+		TestNearlyEqual(FString::Printf(TEXT("strength, the sun at %.2f"), Elevation), Now.X, Expected, 1.0e-4f);
+		TestNearlyEqual(FString::Printf(TEXT("radius, the sun at %.2f"), Elevation), Now.Y, Expected > 0.0f ? 14.0f : 0.0f, 1.0e-5f);
+		TestNearlyEqual(FString::Printf(TEXT("falloff, the sun at %.2f"), Elevation), Now.Z, Expected > 0.0f ? 1.5f : 0.0f, 1.0e-5f);
+		++Seen[Elevation < -6.0f ? 0 : Elevation < -2.0f ? 1 : Elevation < 2.0f ? 2 : Elevation < 12.0f ? 3 : Elevation < 30.0f ? 4 : Elevation < 45.0f ? 5 : 6];
+	}
+	for (int32 i = 0; i < 7; ++i)
+	{
+		TestTrue(FString::Printf(TEXT("every part of the sun's way was looked at (%d: %d)"), i, Seen[i]), Seen[i] > 0);
+	}
+
+	// The weather, a low sun (the halo's colour is what the glow takes).
+	W.GoTo(FDateTime(2026, 6, 21, 5, 20, 0));
+	TestTrue(TEXT("clear weather held"), W.SetWeather(0.0f, 0.0f, 0.0f, 0.0f));
+	const FVector3f Clear = W.Glow();
+	const FLinearColor ClearHalo = W.Parameter(MPC_SunHalo);
+	TestTrue(FString::Printf(TEXT("on, its halo lit (%.3f, %.3f)"), Clear.X, ClearHalo.R), Clear.X > 0.1f && ClearHalo.R > 0.05f);
+	// (The cover closing dims the halo's colour: not the strength as well.)
+	TestTrue(TEXT("half closed weather held"), W.SetWeather(0.7f, 0.0f, 0.0f, 0.0f));
+	const float Closing = FMath::SmoothStep(0.45f, 0.95f, W.SkySubsystem->GetLook().CloudCoverage);
+	TestTrue(FString::Printf(TEXT("the cover is closing (%.3f)"), Closing), Closing > 0.2f && Closing < 0.8f);
+	TestNearlyEqual(TEXT("closing cover: the halo's colour dimmed by it"), W.Parameter(MPC_SunHalo).R / ClearHalo.R, 1.0f - Closing, 1.0e-3f);
+	TestNearlyEqual(TEXT("and the strength as it was"), W.Glow().X, Clear.X, 1.0e-5f);
+	TestTrue(TEXT("overcast held"), W.SetWeather(1.0f, 0.0f, 0.0f, 0.0f));
+	TestTrue(TEXT("an overcast hides it"), W.Parameter(MPC_SunHalo).R * W.Glow().X < 1.0e-4f);
+	// (Dust dims the sun's light and its disk by DustSunDimming, and leaves the halo's colour: the strength takes it, once.)
+	for (const float Dust : { 0.5f, 1.0f })
+	{
+		TestTrue(TEXT("dust held"), W.SetWeather(0.0f, 0.0f, 0.0f, Dust));
+		TestNearlyEqual(FString::Printf(TEXT("dust %.1f: the strength dimmed as the sun's disk is"), Dust), W.Glow().X, Clear.X * (1.0f - Style->DustSunDimming * Dust), 1.0e-5f);
+		TestNearlyEqual(FString::Printf(TEXT("dust %.1f: the halo's colour is not"), Dust), W.Parameter(MPC_SunHalo).R, ClearHalo.R, 1.0e-4f);
+	}
+	TestTrue(TEXT("clear weather again"), W.SetWeather(0.0f, 0.0f, 0.0f, 0.0f));
+
+	// An eclipse: the sky and the halo's colour keep until most of the sun is covered, then darken to totality (the eye
+	// makes up for the rest): the glow with the halo's colour, its strength as it was, so it is never dimmed twice.
+	UDreamSkyModifier* Eclipse = NewObject<UDreamSkyModifier>(GetTransientPackage());
+	Eclipse->Settings.bOverride_SolarEclipse = true;
+	Eclipse->Settings.SolarEclipse = 1.0f;
+	for (const float Cover : { 0.5f, 0.9f, 1.0f })
+	{
+		W.SkySubsystem->SetModifierAlpha(Eclipse, Cover);
+		W.Clock->Tick(0.0f);
+		TestNearlyEqual(TEXT("so much of the sun covered"), W.Parameter(MPC_Eclipse).R, Cover, 1.0e-4f);
+		const float Dark = FMath::SmoothStep(FMath::Min(Style->Eclipse.DarkensFrom, 0.99f), 1.0f, Cover);
+		TestNearlyEqual(FString::Printf(TEXT("%.1f covered: the halo's colour darkened with the sky"), Cover), W.Parameter(MPC_SunHalo).R / ClearHalo.R, 1.0f - Dark, 1.0e-3f);
+		TestNearlyEqual(FString::Printf(TEXT("%.1f covered: the strength as it was"), Cover), W.Glow().X, Clear.X, 1.0e-5f);
+	}
+	W.SkySubsystem->SetModifierAlpha(Eclipse, 0.0f);
+	W.Clock->Tick(0.0f);
+
+	// Turned off over a style that has it: none of it. The style's own without the switch.
+	if (TestTrue(TEXT("a style's own glow"), SetGlow(*Style, TEXT("(Strength=0.5,Radius=20.0,Falloff=2.0)"))))
+	{
+		Glow.Set(TEXT("0"));
+		W.Clock->Tick(0.0f);
+		TestEqual(TEXT("off by the switch: all three 0"), W.Glow(), FVector3f::ZeroVector);
+		Glow.Set(TEXT("-1"));
+		W.Clock->Tick(0.0f);
+		TestTrue(FString::Printf(TEXT("the style's (%s)"), *W.Glow().ToString()), W.Glow().Equals(FVector3f(0.5f * Clear.X / 0.4f, 20.0f, 2.0f), 1.0e-4f));
+		TestTrue(TEXT("a style's with no radius or falloff"), SetGlow(*Style, TEXT("(Strength=0.5,Radius=0.0,Falloff=0.0)")));
+		W.Clock->Tick(0.0f);
+		TestTrue(FString::Printf(TEXT("keeps both above 0 (%s)"), *W.Glow().ToString()), W.Glow().Y >= 2.0f && W.Glow().Z >= 1.0f);
+	}
+
+	// Moonlight alone turns nothing on: a night with the moon the main light.
+	Glow.Set(TEXT("1"));
+	W.GoTo(FDateTime(2026, 12, 24, 23, 0, 0));
+	TestEqual(TEXT("the moon is the main light"), W.Parameter(MPC_MainLightColor).A, 1.0f);
+	TestTrue(TEXT("and up"), W.Clock->GetCelestial().MoonDirection.Z > 0.5);
+	TestEqual(TEXT("moonlight: all three 0"), W.Glow(), FVector3f::ZeroVector);
+	return true;
+}
+
+// Off unless a style turns it on: the three values are exactly 0 -- as they were before there was a glow --, from the
+// class defaults, the default style's asset and the parameter collection's own defaults.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkySunGlowDefaultOffTest, "DreamSky.SunGlow.DefaultOff", DreamSky::SunGlowTests::Flags)
+bool FDreamSkySunGlowDefaultOffTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::SunGlowTests;
+	DreamSkyTests::FKeptSetting Glow(TEXT("DreamSky.SunGlow"));
+	Glow.Set(TEXT("-1"));
+	UDreamSkyStyle* Asset = LoadObject<UDreamSkyStyle>(nullptr, TEXT("/DreamDynamicWorld/Sky/DS_DreamSkyStylized.DS_DreamSkyStylized"));
+	if (!TestNotNull(TEXT("the default style's asset"), Asset))
+	{
+		return false;
+	}
+	for (UDreamSkyStyle* Style : { static_cast<UDreamSkyStyle*>(nullptr), Asset })
+	{
+		FGlowWorld W(FDateTime(2026, 6, 21, 3, 0, 0), Style);
+		if (!TestTrue(TEXT("world"), W.IsValid()))
+		{
+			return false;
+		}
+		TestTrue(TEXT("the style meant"), W.Sky->GetEffectiveStyle() == (Style ? Style : UDreamSkySubsystem::GetDefaultStyle()));
+		for (int32 Minutes = 3 * 60; Minutes <= 12 * 60; Minutes += 30)
+		{
+			W.GoTo(FDateTime(2026, 6, 21, Minutes / 60, Minutes % 60, 0));
+			TestTrue(FString::Printf(TEXT("off, the sun at %.1f"), W.Clock->GetCelestial().SunElevation), W.Glow() == FVector3f::ZeroVector);
+		}
+		TestTrue(TEXT("dust held"), W.SetWeather(0.5f, 0.2f, 0.2f, 0.5f));
+		TestTrue(TEXT("off in the weather"), W.Glow() == FVector3f::ZeroVector);
+		for (const FName Name : { GlowStrength, GlowRadius, GlowFalloff })
+		{
+			const FCollectionVectorParameter* Stored = W.Collection->GetVectorParameterByName(Name);
+			TestTrue(FString::Printf(TEXT("%s stored with nothing in it"), *Name.ToString()), Stored && Stored->DefaultValue.A == 0.0f);
+		}
+	}
+	return true;
+}
+
+// The glow as the dome draws it: what it adds is its formula's light at every angle from the sun, the same all round it
+// (no band, no edge up the sky), less of it the further off; by the sun alone; only with the physical sky.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkySunGlowRoundTest, "DreamSky.Gpu.SunGlow.Round", DreamSky::SunGlowTests::Flags)
+bool FDreamSkySunGlowRoundTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::SunGlowTests;
+	if (!CanRender())
+	{
+		AddInfo(TEXT("No renderer (-nullrhi): the dome is not drawn. Run with a renderer (-RenderOffscreen)."));
+		return true;
+	}
+	// What a difference may be off by: a thousandth of itself, or where it is less than a thousandth of the glow's peak, a
+	// millionth of the peak.
+	constexpr double Relative = 1.0e-3, Faint = 1.0e-3, Absolute = 1.0e-6;
+	auto Near = [](double A, double B, double Peak)
+	{
+		const double Larger = FMath::Max(FMath::Abs(A), FMath::Abs(B));
+		return FMath::Abs(A - B) <= (Larger < Faint * Peak ? Absolute * Peak : Relative * Larger);
+	};
+
+	FDome Dark;
+	{
+		FGlowWorld W(FDateTime(2026, 6, 21, 12, 0, 0));
+		if (!TestTrue(TEXT("world"), W.IsValid()))
+		{
+			return false;
+		}
+		Dark = FDome::From(W);
+	}
+	// Nothing else lit: a black physical sky (an empty table), the style's halo the glow's colour.
+	for (const TCHAR* Name : { TEXT("DDW_SkyZenith"), TEXT("DDW_SkyHorizon"), TEXT("DDW_SkyGround"), TEXT("DDW_SunDisk"), TEXT("DDW_MoonDisk"),
+		TEXT("DDW_MoonHalo"), TEXT("DDW_Stars"), TEXT("DDW_Flash"), TEXT("DDW_SkyHaze"), TEXT("DDW_Aurora"), TEXT("DDW_NightGlow"),
+		TEXT("DDW_LightPollution"), TEXT("DDW_Eclipse"), TEXT("DDW_LunarEclipse"), TEXT("DDW_Halo"), TEXT("DDW_Halo3"), TEXT("DDW_EarthBelt"),
+		TEXT("DDW_Noctilucent"), TEXT("DDW_Meteors"), TEXT("DDW_FlatClouds"), TEXT("DDW_SunPillar"), TEXT("DDW_GreenFlash"),
+		TEXT("DDW_Iridescence"), TEXT("DDW_MilkyWay"), TEXT("DDW_AtmosphereMoon"), TEXT("DDW_Cloud0") })
+	{
+		Dark[Name] = FVector4f(0.0f, 0.0f, 0.0f, 0.0f);
+	}
+	Dark[TEXT("DDW_Cloud0")].Z = 1.0f;
+	Dark[TEXT("DDW_Cloud3")].Z = 0.0f;
+	Dark[TEXT("DDW_CloudLayer")].W = 0.0f;   // (no panorama of clouds before the sky in the sky light)
+	Dark[TEXT("DDW_SkyHorizon")].W = 1.0f;
+	Dark[TEXT("DDW_SkyGrade0")] = FVector4f(1.0f, 1.0f, 0.0f, 1.0f);
+	Dark[TEXT("DDW_SkyGrade1")] = FVector4f(1.0f, 1.0f, 1.0f, 0.5f);
+	Dark[TEXT("DDW_SkyGrade2")] = FVector4f(1.0f, 1.0f, 1.0f, 0.0f);
+	Dark[TEXT("DDW_SkyGrade3")] = FVector4f(1.0f, 1.0f, 1.0f, 0.0f);
+	Dark[TEXT("DDW_AtmosphereSun")] = FVector4f(0.0f, 0.0f, 0.0f, 1.0f);
+	const FVector3f HaloColor(1.0f, 0.7f, 0.4f);
+	Dark[TEXT("DDW_SunHalo")] = FVector4f(HaloColor, 8.0f);
+	const float SkyLightShare = 0.1f;
+	Dark[TEXT("DDW_SkyExtra")].Z = SkyLightShare;
+
+	auto Added = [](FDome Dome, const TArray<FVector4f>& Views, float Strength, float Radius, float Falloff)
+	{
+		const TArray<FVector4f> Off = Shade(Dome, Views, false);
+		Dome[TEXT("DDW_SkyZenith")].W = Strength;
+		Dome[TEXT("DDW_SkyGround")].W = Radius;
+		Dome[TEXT("DDW_SkyGrade3")].W = Falloff;
+		TArray<FVector4f> On = Shade(Dome, Views, false);
+		for (int32 i = 0; i < On.Num() && i < Off.Num(); ++i)
+		{
+			On[i] -= Off[i];
+		}
+		return On;
+	};
+
+	const double Angles[] = { 0.5, 1.0, 2.0, 5.0, 8.0, 14.0, 20.0, 30.0, 45.0, 60.0, 90.0, 150.0 };
+	constexpr int32 NumAngles = UE_ARRAY_COUNT(Angles), NumRound = 32;
+	constexpr float Strength = 0.25f;
+	struct FShape { double Elevation; float Radius; float Falloff; };
+	const FShape Shapes[] = { { 2.0, 14.0f, 1.5f }, { 9.5, 14.0f, 1.5f }, { 40.0, 14.0f, 1.5f }, { -3.0, 14.0f, 1.5f }, { 9.5, 4.0f, 1.0f },
+		{ 9.5, 40.0f, 1.0f }, { 9.5, 14.0f, 4.0f }, { 9.5, 40.0f, 4.0f }, { 88.0, 14.0f, 1.5f } };
+	for (const FShape& Shape : Shapes)
+	{
+		const FString Name = FString::Printf(TEXT("the sun at %.1f, radius %.0f, falloff %.1f"), Shape.Elevation, Shape.Radius, Shape.Falloff);
+		const FVector Sun = Direction(37.0, Shape.Elevation);
+		FDome Dome = Dark;
+		Dome[TEXT("DDW_SunDir")] = View(Sun);
+		// (The moon near it, and the main light: neither has a glow.)
+		const FVector Moon = Beside(Sun, 25.0, 200.0);
+		Dome[TEXT("DDW_MoonDir")] = FVector4f(FVector3f(Moon), 0.5f);
+		Dome[TEXT("DDW_MainLight")] = FVector4f(FVector3f(Moon), 1.0f);
+		TArray<FVector4f> Views;
+		for (const double Angle : Angles)
+		{
+			for (int32 r = 0; r < NumRound; ++r)
+			{
+				Views.Add(View(Beside(Sun, Angle, 360.0 * r / NumRound)));
+			}
+		}
+		const TArray<FVector4f> Glow = Added(Dome, Views, Strength, Shape.Radius, Shape.Falloff);
+		if (!TestEqual(Name + TEXT(": drawn"), Glow.Num(), Views.Num()))
+		{
+			continue;
+		}
+		int32 Uneven = 0, OffFormula = 0, Rising = 0;
+		double Worst = 0.0;
+		for (int32 c = 0; c < 3; ++c)
+		{
+			const double Peak = double(HaloColor[c]) * Strength;
+			double Before = TNumericLimits<double>::Max();
+			for (int32 a = 0; a < NumAngles; ++a)
+			{
+				const double Expected = Peak * FMath::Exp(-FMath::Pow(Angles[a] / Shape.Radius, double(Shape.Falloff)));
+				double Least = TNumericLimits<double>::Max(), Most = -TNumericLimits<double>::Max();
+				for (int32 r = 0; r < NumRound; ++r)
+				{
+					const double Value = Glow[a * NumRound + r][c];
+					OffFormula += Near(Value, Expected, Peak) ? 0 : 1;
+					Worst = FMath::Max(Worst, Expected > Faint * Peak ? FMath::Abs(Value - Expected) / Expected : 0.0);
+					Least = FMath::Min(Least, Value);
+					Most = FMath::Max(Most, Value);
+				}
+				Uneven += Near(Least, Most, Peak) ? 0 : 1;
+				Rising += Most < Before || Expected < Absolute * Peak ? 0 : 1;
+				Before = Least;
+			}
+		}
+		TestEqual(Name + TEXT(": as bright all round, angles that are not"), Uneven, 0);
+		TestEqual(FString::Printf(TEXT("%s: its formula's light, values that are not (the worst %.1e of itself)"), *Name, Worst), OffFormula, 0);
+		TestEqual(Name + TEXT(": less of it further off, angles that are not"), Rising, 0);
+	}
+
+	// With the physical sky alone: half of it by half the gradient, none by all of it or without the table (there the
+	// gradient has the style's own halo). The sky light takes the share of it that it takes of the sun's disk.
+	{
+		const FVector Sun = Direction(37.0, 9.5);
+		FDome Dome = Dark;
+		Dome[TEXT("DDW_SunDir")] = View(Sun);
+		Dome[TEXT("DDW_MoonDir")] = FVector4f(FVector3f(-Sun), 0.5f);
+		Dome[TEXT("DDW_MainLight")] = FVector4f(FVector3f(Sun), 1.0f);
+		const TArray<FVector4f> Views = { View(Beside(Sun, 2.0, 30.0)), View(Beside(Sun, 5.0, 130.0)), View(Beside(Sun, 14.0, 290.0)) };
+		const TArray<FVector4f> Whole = Added(Dome, Views, Strength, 14.0f, 1.5f);
+		FDome Half = Dome, Gradient = Dome, NoTable = Dome, SkyLight = Dome;
+		Half[TEXT("DDW_SkyGrade2")].W = 0.5f;
+		Gradient[TEXT("DDW_SkyGrade2")].W = 1.0f;
+		NoTable[TEXT("DDW_AtmosphereSun")].W = 0.0f;
+		SkyLight.Capture = 1.0f;
+		const TArray<FVector4f> HalfGlow = Added(Half, Views, Strength, 14.0f, 1.5f), GradientGlow = Added(Gradient, Views, Strength, 14.0f, 1.5f),
+			NoTableGlow = Added(NoTable, Views, Strength, 14.0f, 1.5f), SkyLightGlow = Added(SkyLight, Views, Strength, 14.0f, 1.5f);
+		if (TestTrue(TEXT("drawn by each share"), Whole.Num() == 3 && HalfGlow.Num() == 3 && GradientGlow.Num() == 3 && NoTableGlow.Num() == 3 && SkyLightGlow.Num() == 3))
+		{
+			for (int32 i = 0; i < 3; ++i)
+			{
+				const double Peak = double(HaloColor.X) * Strength;
+				TestTrue(FString::Printf(TEXT("view %d: there is a glow (%.5f)"), i, Whole[i].X), Whole[i].X > 0.2 * Peak);
+				// (The gradient's halo, up to 1 here, is in both what these take the difference of: to 2e-7 of it.)
+				TestTrue(FString::Printf(TEXT("view %d: half by half the gradient (%.6f of %.6f)"), i, HalfGlow[i].X, Whole[i].X), Near(HalfGlow[i].X, 0.5 * Whole[i].X, Peak));
+				TestEqual(FString::Printf(TEXT("view %d: none by the gradient"), i), GradientGlow[i].X, 0.0f);
+				TestEqual(FString::Printf(TEXT("view %d: none without the table"), i), NoTableGlow[i].X, 0.0f);
+				TestTrue(FString::Printf(TEXT("view %d: the sky light's share of it (%.6f of %.6f)"), i, SkyLightGlow[i].X, Whole[i].X), Near(SkyLightGlow[i].X, SkyLightShare * Whole[i].X, Peak));
+			}
+		}
+	}
+	return true;
+}
+
+// Off, the dome is to the last bit what it is without the glow's code: skies, weather and shares of the gradient as the sky
+// writes them, whatever the radius and the falloff hold. (In a compute shader: it says nothing of what the material
+// compiles to.)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkySunGlowOffTest, "DreamSky.Gpu.SunGlow.Off", DreamSky::SunGlowTests::Flags)
+bool FDreamSkySunGlowOffTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::SunGlowTests;
+	if (!CanRender())
+	{
+		AddInfo(TEXT("No renderer (-nullrhi): the dome is not drawn. Run with a renderer (-RenderOffscreen)."));
+		return true;
+	}
+	DreamSkyTests::FKeptSetting Glow(TEXT("DreamSky.SunGlow"));
+	Glow.Set(TEXT("-1"));
+	UVolumeTexture* Noise = LoadObject<UVolumeTexture>(nullptr, TEXT("/DreamDynamicWorld/Sky/T_DreamCloudNoise.T_DreamCloudNoise"));
+	if (!TestNotNull(TEXT("the cloud noise"), Noise))
+	{
+		return false;
+	}
+	Noise->SetForceMipLevelsToBeResident(60.0f);
+	Noise->WaitForStreaming();
+
+	struct FSky { const TCHAR* Name; FDateTime Date; float Coverage, Rain, Fog, Dust; };
+	const FSky Skies[] =
+	{
+		{ TEXT("sunrise"), FDateTime(2026, 6, 21, 4, 30, 0), 0.3f, 0.0f, 0.0f, 0.0f },
+		{ TEXT("morning"), FDateTime(2026, 12, 21, 8, 0, 0), 0.4f, 0.0f, 0.0f, 0.0f },
+		{ TEXT("noon"), FDateTime(2026, 6, 21, 12, 0, 0), 0.3f, 0.0f, 0.0f, 0.0f },
+		{ TEXT("dusk"), FDateTime(2026, 6, 21, 19, 20, 0), 0.2f, 0.0f, 0.0f, 0.0f },
+		{ TEXT("night"), FDateTime(2026, 12, 24, 23, 0, 0), 0.2f, 0.0f, 0.0f, 0.0f },
+		{ TEXT("rain"), FDateTime(2026, 6, 21, 17, 30, 0), 0.8f, 0.7f, 0.2f, 0.0f },
+		{ TEXT("dust"), FDateTime(2026, 6, 21, 17, 30, 0), 0.2f, 0.0f, 0.0f, 0.6f },
+	};
+	uint32 Inputs = 0, Outputs = 0;
+	int32 Compared = 0, Lit = 0;
+	FGlowWorld W(FDateTime(2026, 6, 21, 12, 0, 0));
+	if (!TestTrue(TEXT("world"), W.IsValid()))
+	{
+		return false;
+	}
+	for (const FSky& Sky : Skies)
+	{
+		W.GoTo(Sky.Date);
+		TestTrue(TEXT("the weather held"), W.SetWeather(Sky.Coverage, Sky.Rain, Sky.Fog, Sky.Dust));
+		W.Settle();
+		if (!TestTrue(TEXT("the atmosphere's sky is ready"), W.Atmosphere->IsSkyReady() && W.Atmosphere->GetSkyTexture() != nullptr))
+		{
+			return false;
+		}
+		FDome Dome = FDome::From(W);
+		Dome.Noise = Noise->GetResource();
+		Dome.SkyTable = W.Atmosphere->GetSkyTexture()->GetResource();
+		TestTrue(TEXT("the physical sky"), Dome[TEXT("DDW_AtmosphereSun")].W > 0.0f);
+		TestTrue(TEXT("the glow is off"), W.Glow() == FVector3f::ZeroVector);
+		// (Every layer that has the sky behind it drawn: high cloud, flat clouds, rain shafts with the weather map full. No
+		// star map: the stylized stars.)
+		Dome[TEXT("DDW_Cloud3")].Z = 0.6f;
+		Dome[TEXT("DDW_CloudLayer")].W = 0.0f;
+		Dome[TEXT("DDW_FlatClouds")] = FVector4f(0.8f, 0.5f, 1.0f, 1.0f);
+		Dome[TEXT("DDW_StarPole")].W = 0.0f;
+		const FVector Sun = W.Clock->GetCelestial().SunDirection.GetSafeNormal();
+		TArray<FVector4f> Views;
+		for (int32 i = 0; i < 1536; ++i)
+		{
+			const double Z = 1.0 - 2.0 * (i + 0.5) / 1536.0;
+			Views.Add(View(Direction(FMath::RadiansToDegrees(i * 2.399963229728653), FMath::RadiansToDegrees(FMath::Asin(Z)))));
+		}
+		for (int32 i = 0; i < 512; ++i)
+		{
+			Views.Add(View(Beside(Sun, 40.0 * (i + 0.5) / 512.0, i * 137.50776405)));
+		}
+		for (const float Share : { 0.0f, 0.5f, 1.0f })
+		{
+			for (int32 k = 0; k < 4; ++k)
+			{
+				Dome[TEXT("DDW_SkyGrade2")].W = Share;
+				Dome.Capture = (k & 1) ? 1.0f : 0.0f;
+				Dome.bWeather = (k & 2) != 0;
+				FDome Held = Dome;
+				Held[TEXT("DDW_SkyGround")].W = 14.0f;
+				Held[TEXT("DDW_SkyGrade3")].W = 1.5f;
+				const TArray<FVector4f> Without = Shade(Dome, Views, true), Off = Shade(Dome, Views, false), OffHeld = Shade(Held, Views, false);
+				const FString Name = FString::Printf(TEXT("%s, %.1f of the gradient%s%s"), Sky.Name, Share, Dome.Capture > 0.0f ? TEXT(", in the sky light") : TEXT(""),
+					Dome.bWeather ? TEXT(", the weather map full") : TEXT(""));
+				if (!TestTrue(Name + TEXT(": drawn"), Without.Num() == Views.Num() && Off.Num() == Views.Num() && OffHeld.Num() == Views.Num()))
+				{
+					return false;
+				}
+				int32 Different = 0, DifferentHeld = 0, Bad = 0;
+				for (int32 i = 0; i < Views.Num(); ++i)
+				{
+					Different += FMemory::Memcmp(&Without[i], &Off[i], sizeof(FVector4f)) != 0 ? 1 : 0;
+					DifferentHeld += FMemory::Memcmp(&Without[i], &OffHeld[i], sizeof(FVector4f)) != 0 ? 1 : 0;
+					Bad += Without[i].ContainsNaN() ? 1 : 0;
+					Lit += Without[i].X > 1.0e-4f ? 1 : 0;
+					++Compared;
+				}
+				TestEqual(Name + TEXT(": colours that differ from the dome without the glow's code"), Different, 0);
+				TestEqual(Name + TEXT(": with a radius and a falloff, but no strength, colours that differ"), DifferentHeld, 0);
+				TestEqual(Name + TEXT(": colours that are no number"), Bad, 0);
+				Inputs = FCrc::MemCrc32(Dome.Values, sizeof(Dome.Values), Inputs);
+				Outputs = FCrc::MemCrc32(Off.GetData(), Off.Num() * Off.GetTypeSize(), Outputs);
+			}
+		}
+	}
+	TestTrue(FString::Printf(TEXT("most of what was compared is lit (%d of %d)"), Lit, Compared), Compared > 0 && Lit > Compared / 2);
+	// (To hold one build's dome against another's: the same of the first, the same of the second.)
+	AddInfo(FString::Printf(TEXT("%d colours; what the dome was drawn from %08x, what it drew with the glow off %08x"), Compared, Inputs, Outputs));
+	return true;
+}
+
+#endif // WITH_DEV_AUTOMATION_TESTS
