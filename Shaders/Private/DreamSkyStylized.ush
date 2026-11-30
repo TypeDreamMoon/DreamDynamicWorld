@@ -18,6 +18,11 @@
 #include "/Plugin/DreamDynamicWorld/Shared/DreamAtmosphereShared.h"
 #include "/Plugin/DreamDynamicWorld/Shared/DreamSkyGradeShared.h"
 
+// 1 leaves the glow beside the sun out (DreamSkyDomeTest.usf holds the dome with it turned off against that).
+#ifndef DSKY_NO_SUN_GLOW
+#define DSKY_NO_SUN_GLOW 0
+#endif
+
 // The cloud panorama (the sky cloud renderer's PanoramaCS writes it, the dome reads it in the sky light capture): longitude
 // across, latitude down from the zenith to a little below the horizon -- the clouds are seen from below, so the lower
 // hemisphere is left out and its texels go to the upper one (0.7 degrees a texel at 512 x 128).
@@ -109,6 +114,27 @@ float3 DSky_Backdrop(float3 V, float3 Sun, float4 Zenith, float4 Horizon, float4
 	float3 HorizonHere = lerp(Horizon.rgb, 0.5 * (Horizon.rgb + Zenith.rgb), 0.75 * LowSun * (1.0 - SunSide) * (1.0 - SunSide));
 	Halo = DSky_SunHalo(V, Sun, SunHalo.rgb, SunHalo.a);
 	return DSky_Gradient(V, Zenith.rgb, HorizonHere, Horizon.a, Ground.rgb);
+}
+
+// The round glow beside the sun, over the physical sky (the gradient has the style's halo: GradientShare of it, and none of
+// this): the halo's colour, less of it the further V is from the sun, the same every way -- by the angle between the two
+// alone, no azimuth and no cut-off, so it has no edge of its own anywhere. V is the true view direction. Its numbers are in
+// spare components: Zenith.a its strength (0 = none), Ground.a the angle where 37% is left (degrees), SkyGrade3.a how it
+// falls off. (The strength first: without one the other two are 0.) Added to the sky itself, not to Halo, nor to the
+// backdrop's colour: clouds take both into their own colour.
+float3 DSky_SunGlow(float3 V, float3 Sun, float4 Zenith, float4 Ground, float4 SunHalo, float4 SkyGrade3, float GradientShare)
+{
+#if !DSKY_NO_SUN_GLOW
+	[branch]
+	if (Zenith.a > 0.0)
+	{
+		// (By half the chord between them: an acos has no precision left near the sun.)
+		float Angle = degrees(2.0 * asin(saturate(0.5 * length(V - Sun))));
+		float Fade = exp(-pow(max(Angle / max(Ground.a, 0.1), 1.0e-5), max(SkyGrade3.a, 0.1)));
+		return SunHalo.rgb * (Zenith.a * Fade * (1.0 - GradientShare));
+	}
+#endif
+	return float3(0.0, 0.0, 0.0);
 }
 
 // A disk of angular radius RadiusDeg, anti-aliased over one pixel.
@@ -2020,6 +2046,7 @@ float3 DSky_SkyBackdrop(float3 V, float3 Sun, float3 Moon, float4 Zenith, float4
 	return Base;
 }
 
+// Zenith.a, Ground.a, SkyGrade3.a: the glow beside the sun, see DSky_SunGlow.
 // Extra = (cloud sky tint, cloud sun glow, share of the sun disk the sky light capture sees, flash gain).
 // Haze = (height fog colour, how much of the dome weather fog hides).
 // Aurora, AuroraLow, AuroraHigh: see DSky_Aurora. NightGlow, LightPollution: see DSky_NightGlow. Eclipse: see
@@ -2067,6 +2094,17 @@ float3 DSky_Shade(float3 V, float4 SunDir, float4 MoonDir, float4 Time, float4 Z
 	float Closing = smoothstep(0.7, 0.95, Cloud0.x) * GradientShare;
 	float SkyGrey = dot(Sky, float3(0.2126, 0.7152, 0.0722));
 	Sky = max(SkyGrey + (Sky - SkyGrey) * (1.0 + 1.5 * Closing), 0.0);
+	// The sky light sees only a share of the sun's disk, and of the glow beside it (a full disk makes a hot spot in the
+	// captured light that every rough surface would reflect).
+	float SunShare = lerp(1.0, Extra.z, Capture);
+	// The round glow beside the sun: on the sky, and on what the high cloud, the rain and the flat clouds show of the sky
+	// behind them (Behind); not in the halo they are lit by.
+	float3 Behind = Base + Halo;
+#if !DSKY_NO_SUN_GLOW
+	float3 SunGlow = DSky_SunGlow(V, Sun, Zenith, Ground, SunHalo, SkyGrade3, GradientShare) * SunShare;
+	Sky += SunGlow;
+	Behind += SunGlow;
+#endif
 
 	// The cumulus: the sky cloud renderer draws them into the view after the base pass, which the sky light capture never
 	// sees; there the dome shows the panorama of them it draws round the view (CloudLayer.w = 1 while it draws them; with
@@ -2078,18 +2116,18 @@ float3 DSky_Shade(float3 V, float4 SunDir, float4 MoonDir, float4 Time, float4 Z
 	{
 		VC = Panorama.SampleLevel(PanoramaSampler, DSky_PanoramaUV(V), 0) * DSky_PanoramaShare(V);
 	}
-	float4 High = DSky_HighClouds(V, Cloud0, Cloud1, Cloud3, Camera, Base + Halo, CloudLit, Halo, Noise, NoiseSampler);
+	float4 High = DSky_HighClouds(V, Cloud0, Cloud1, Cloud3, Camera, Behind, CloudLit, Halo, Noise, NoiseSampler);
 	// (The clouds clearing round the sun and the moon: the high cloud fainter there.)
 	float Thin = DSky_Clearing(V, Sun, Moon, CloudClearing);
 	High *= 1.0 - 0.85 * Thin;
 	float4 Shafts = DSky_RainShafts(V, Camera, Cloud0, CloudLayer, Cloud3, MapParams, WeatherMap, WeatherMapSampler, Noise,
-		NoiseSampler, Base + Halo, CloudShadow.rgb);
+		NoiseSampler, Behind, CloudShadow.rgb);
 	// The flat clouds, where the renderer does not draw (CloudLayer.w = 0).
 	float4 Flat = float4(0, 0, 0, 0);
 	if (CloudLayer.w < 0.5 && FlatClouds.x > 0.0)
 	{
 		Flat = DSky_FlatClouds(V, Camera, LightDir, Cloud0, Cloud1, Cloud3, CloudLayer, MapParams, FlatClouds, CloudLit, CloudShadow,
-			Base + Halo, Halo, Thin, WeatherMap, WeatherMapSampler, Noise, NoiseSampler);
+			Behind, Halo, Thin, WeatherMap, WeatherMapSampler, Noise, NoiseSampler);
 	}
 	// (Thin cloud near the sun iridescent: the high cloud's veils, the flat clouds' edges. Not in the sky light.)
 	if (Iridescence.x > 0.0 && Capture < 0.5)
@@ -2106,8 +2144,7 @@ float3 DSky_Shade(float3 V, float4 SunDir, float4 MoonDir, float4 Time, float4 Z
 	float3 MoonColor = DSky_Moon(VMoon, MoonSeen, Sun, MoonDir.w, MoonDisk.a, MoonDisk.rgb, LunarEclipse, MoonLook, MoonFace, MoonFaceSampler,
 		StarPole.xyz);
 	float MoonCover = saturate(dot(MoonColor, float3(1, 1, 1)) * 4.0);
-	// The sky light sees no stars, and only a share of the sun disk (a full disk makes a hot spot in the
-	// captured light that every rough surface would reflect).
+	// The sky light sees no stars.
 	if (Capture < 0.5 && Stars.x > 0.0)
 	{
 		float3 StarLight = StarPole.w > 0.5 ? DSky_CatalogueStars(V, StarPole, StarEquinox, StarMap, Stars.z, Seconds, Stars.w, StarLook)
@@ -2124,7 +2161,6 @@ float3 DSky_Shade(float3 V, float4 SunDir, float4 MoonDir, float4 Time, float4 Z
 		Sky += DSky_Meteors(V, Sun, Camera, Meteors, MeteorRadiant, MeteorLook, Seconds, max(length(fwidth(V)), 1.0e-5)) * Clear;
 	}
 	Sky = lerp(Sky, MoonColor, MoonCover * Clear);
-	float SunShare = lerp(1.0, Extra.z, Capture);
 	// (In an eclipse the moon's disk masks the sun's; the corona shows round it at totality.)
 	float3 Corona;
 	float SunShows = DSky_Eclipse(VSun, SunSeen, SunDisk.a, Eclipse, SunDisk.rgb, Corona);

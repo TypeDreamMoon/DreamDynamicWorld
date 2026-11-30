@@ -7,11 +7,11 @@
 #include "DreamSky.h"
 #include "DreamSkyStyle.h"
 #include "DreamSkySubsystem.h"
+#include "DreamSkyTestHelpers.h"
 #include "Engine/VolumeTexture.h"
 #include "DreamWorldSubsystem.h"
 
 #include "Engine/World.h"
-#include "HAL/IConsoleManager.h"
 #include "Misc/App.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/ScopeExit.h"
@@ -28,38 +28,7 @@ namespace DreamSkyAtmosphereTests
 		return 0.2126f * C.R + 0.7152f * C.G + 0.0722f * C.B;
 	}
 
-	/**
-	 * A console variable the test sets, put back however the test is left: the value it had, at the priority it had it by.
-	 * The test sets it at that priority too, so nothing of a higher one stays behind to shut out who sets it after.
-	 */
-	struct FKeptSetting
-	{
-		IConsoleVariable* Variable = nullptr;
-		FString Was;
-		EConsoleVariableFlags By = ECVF_SetByConstructor;
-		explicit FKeptSetting(const TCHAR* Name)
-			: Variable(IConsoleManager::Get().FindConsoleVariable(Name))
-		{
-			if (Variable)
-			{
-				Was = Variable->GetString();
-				By = EConsoleVariableFlags(Variable->GetFlags() & ECVF_SetByMask);
-			}
-		}
-		~FKeptSetting()
-		{
-			Set(*Was);
-		}
-		FKeptSetting(const FKeptSetting&) = delete;
-		FKeptSetting& operator=(const FKeptSetting&) = delete;
-		void Set(const TCHAR* Value)
-		{
-			if (Variable)
-			{
-				Variable->Set(Value, By);
-			}
-		}
-	};
+	using DreamSkyTests::FKeptSetting;
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyAtmosphereBridgeTest, "DreamSky.Atmosphere.PhysicalSky", DreamSkyAtmosphereTests::Flags)

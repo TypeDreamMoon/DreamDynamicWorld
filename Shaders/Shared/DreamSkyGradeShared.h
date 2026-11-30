@@ -7,8 +7,8 @@
 // The grade, four float4s (FDreamSkyGradeValues::Pack), for this moment's sun and weather:
 //   G0 = (exposure scale, saturation, hue shift in radians, contrast)
 //   G1 = (tint rgb, how the zenith tint gives way to the horizon's: the exponent on the view's elevation sine)
-//   G2 = (zenith tint rgb, -)
-//   G3 = (horizon tint rgb, -)
+//   G2 = (zenith tint rgb, - here: the dome's share of the gradient)
+//   G3 = (horizon tint rgb, - here: the falloff of the glow beside the sun, DSky_SunGlow)
 // In order: exposure and the tints, the hue turned about the grey axis, the saturation about the luminance, the contrast
 // about a middle grey. The identity grade is (1, 1, 0, 1), (1, 1, 1, *), (1, 1, 1), (1, 1, 1).
 

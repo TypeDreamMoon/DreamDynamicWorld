@@ -40,6 +40,11 @@ static TAutoConsoleVariable<float> CVarDreamSkySunPillar(
 	TEXT("The sun pillar at this intensity whatever the style says (0 = none); -1 = the style's SunPillar."),
 	ECVF_Default);
 
+static TAutoConsoleVariable<float> CVarDreamSkySunGlow(
+	TEXT("DreamSky.SunGlow"), -1.0f,
+	TEXT("The round glow beside the sun at this strength whatever the style says (0 = none; its height curve, radius and falloff the style's); -1 = the style's SunGlow."),
+	ECVF_Default);
+
 static TAutoConsoleVariable<int32> CVarDreamSkyOpticsDays(
 	TEXT("DreamSky.OpticsDays"), -1,
 	TEXT("The rarer optics (halos, arcs, the sun pillar, iridescence, the glory) by the day: 1 = drawn for the day, 0 = each in full whenever the air allows it, -1 = the style's OpticsDays."),
@@ -267,6 +272,14 @@ void UDreamSkySubsystem::Update(UDreamWorldSubsystem& Clock, float DeltaTime)
 	// (While the sky cloud renderer draws the clouds their shadow falls on the ground through the sun's light function:
 	// the overcast does not dim the sun light as well.)
 	Style->ApplyWeather(Clock.GetEnvironment(), Target, Look, (Sky->DrawsClouds() || Sky->DrawsFlatClouds()) && Sky->SunLight);
+	// The round glow beside the sun, by its height. The cover and an eclipse dim it through the halo's colour, which it
+	// takes; the dust leaves that as it is, so it dims the glow here, as it does the sun's disk.
+	{
+		const FDreamWorldEnvironment& Env = Clock.GetEnvironment();
+		const float Forced = CVarDreamSkySunGlow.GetValueOnGameThread();
+		const float DustLeft = Env.bActive ? FMath::Max(1.0f - Style->DustSunDimming * FMath::Clamp(Env.Dust, 0.0f, 1.0f), 0.0f) : 1.0f;
+		Look.SunGlow = FMath::Max(Forced >= 0.0f ? Forced : Style->SunGlow.Strength, 0.0f) * Style->SunGlow.AtElevation(Celestial.SunElevation) * DustLeft;
+	}
 	// The physical sky (DreamAtmosphere) over the style's curves, as far as its grade says.
 	DreamSky::AtmosphereBridge::Apply(Clock, *Sky, *Style, Target, Look);
 	// Indoors goes in before the easing, so walking through a door fades the exposure rather than cutting it.
@@ -872,9 +885,11 @@ void UDreamSkySubsystem::WriteParameters(UDreamWorldSubsystem& Clock, const UDre
 	const float NightThrough = NightSkyThroughShare;
 	const float MoonThrough = FMath::Lerp(FMath::Clamp(Style.MoonThroughHaze, 0.0f, 1.0f), 1.0f, NightThrough);
 
-	Clock.SetVectorParameter(MPC_Zenith, With(Look.Zenith, 0.0f));
+	// (The glow beside the sun has the two spare components -- its strength, its radius --, and the bridge writes its
+	// falloff into the grade's: all three 0 while there is none, and the radius never 0 while there is one.)
+	Clock.SetVectorParameter(MPC_Zenith, With(Look.Zenith, Look.SunGlow));
 	Clock.SetVectorParameter(MPC_Horizon, With(Look.Horizon, Look.HorizonExponent));
-	Clock.SetVectorParameter(MPC_Ground, With(Look.Ground, 0.0f));
+	Clock.SetVectorParameter(MPC_Ground, With(Look.Ground, Look.SunGlow > 0.0f ? FMath::Clamp(Style.SunGlow.Radius, 2.0f, 90.0f) : 0.0f));
 	// (The disks as large as the look draws them -- larger near the horizon -- and their glows with them: a glow's
 	// exponent, its tightness, over the scale squared.)
 	const float SunScale = FMath::Max(Look.SunDiskScale, 0.05f);

@@ -264,6 +264,31 @@ it shows at any height of the light, the moon's too. How strongly it can show is
 (-1 = the style's). On the clouds below it costs 0.03 ms (the pass on its own, measured at 1080p); in fog, beside the
 fogbow, 0.01 ms.
 
+## The glow beside the sun
+
+A round glow in the sky beside the sun, over the physical sky: as bright at the same angle from the sun every way. It is
+off by default (the style's `SunGlow.Strength`, 0); then nothing of the sky changes.
+
+- `Strength`: how bright it is at its middle, of `SunHaloColor` (1 is strong; 0.25 a light touch).
+- `Radius`: how far from the sun it has faded to 37% (degrees, 14).
+- `Falloff`: how it fades (1 a sharp middle and a long tail, 1.5 by default, 2 a soft bell, 4 an even middle and a quick
+  edge).
+- `OverSunElevation`: times the strength, over the sun's height -- by default all of it from 2 to 12 degrees, less above
+  that, none from 45 up and none from 6 degrees under the horizon.
+
+Its colour is `SunHaloColor`, so **a change to that curve also changes the gradient sky's halo and how bright the lens
+flare is**. The cover, an eclipse and the sky modifiers dim and tint it as they do that colour; dust dims it as it does
+the sun's disk (`DustSunDimming`); the weather's haze covers it with the rest of the dome. The gradient sky has the style's
+own halo instead: the glow shows as far as the physical sky does (none without a sky table). It is the sun's alone.
+
+It lights nothing. Clouds do not take it into their own colour: the high cloud, the rain shafts and the flat clouds
+show it behind them. (**For now the sky cloud renderer's far clouds fade into a sky without it**, so beside the sun they can
+read dark against it.) The sky light sees as much of it as of the disk (`SunDiskInSkyLight`); one that captures only when
+the sky changes does not capture again for a change to the glow alone.
+
+`DreamSky.SunGlow <strength>` draws it at that strength whatever the style says, its height curve, radius and falloff the
+style's (0 = none, -1 = the style's).
+
 ## The sun and the moon larger near the horizon
 
 The disks are drawn larger as they near the horizon -- the moon
