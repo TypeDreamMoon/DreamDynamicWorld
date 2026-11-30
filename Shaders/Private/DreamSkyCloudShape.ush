@@ -776,6 +776,15 @@ FDCloudShape DCS_Field(float2 P, float2 World2, float3 Rel, float Z, float3 Weat
 	return S;
 }
 
+// How far off (cm) the weather is read at a point of the drifting field P (cm), Z its altitude above the layer's base:
+// a couple of kilometres, wandering, differently with height, so a zone's edge (a circle, a box, blended over a short
+// distance) comes out ragged in the clouds, its side heaped, instead of a wall along the shape the level drew.
+float2 DCS_WeatherWander(float2 P, float Z, float4 Cloud0, Texture3D Noise, SamplerState NoiseSampler)
+{
+	float Scale = max(Cloud0.z, 0.05);
+	return (Noise.SampleLevel(NoiseSampler, float3(P / (1600000.0 * Scale), 0.13 + Z / 1500000.0), 0).rb - 0.5) * (2.0 * DCS_WEATHER_WANDER);
+}
+
 // The clouds at a point. Rel = the point from the view (cm; the detail near the view uses it), World = the point in the
 // world (cm), Z = its altitude above the layer's base (cm).
 // Cloud0 = (cover at the view, -, scale, -), Cloud1 = (how far the wind has carried the clouds, in units of 2.2 km
@@ -791,10 +800,7 @@ FDCloudShape DCS_Shape(float3 Rel, float3 World, float Z, float4 Cloud0, float4 
 	// The field drifts with the wind.
 	float Scale = max(Cloud0.z, 0.05);
 	float2 P = World.xy + Cloud1.xy * 220000.0 * Scale;
-	// The weather is read a couple of kilometres off, wandering, differently with height: a zone's edge (a circle, a box,
-	// blended over a short distance) comes out ragged in the clouds, its side heaped, instead of a wall along the shape
-	// the level drew.
-	float2 Wander = (Noise.SampleLevel(NoiseSampler, float3(P / (1600000.0 * Scale), 0.13 + Z / 1500000.0), 0).rb - 0.5) * (2.0 * DCS_WEATHER_WANDER);
+	float2 Wander = DCS_WeatherWander(P, Z, Cloud0, Noise, NoiseSampler);
 	float3 ViewHere = DCS_ViewWeather(Cloud0, CloudLayer);
 	float4 Here = DCS_MapAt4(World.xy + Wander, float4(ViewHere, ViewHere.x), MapParams, Map, MapSampler);
 	return DCS_Field(P, World.xy, Rel, Z, float3(Here.xy, Here.w), true, float4(0, 0, 0, 0), float4(0, 0, 0, 0), Wander, Scale, Cloud0, Cloud1, Cloud2, CloudLayer,
