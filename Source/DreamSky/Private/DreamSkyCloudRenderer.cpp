@@ -586,6 +586,16 @@ void IDreamSkyCloudTrace::Set(const TSharedPtr<IDreamSkyCloudTrace, ESPMode::Thr
 
 namespace DreamSkyCloudRender
 {
+	/**
+	 * Where a view's clouds are drawn from: where its rays start. A view that watches the world has the same in its
+	 * ViewLocation, but not the others: a cube capture's leaves it unset, a reflection capture's has the world's origin
+	 * there, and a planar reflection's its parent's, where its own rays start from the mirrored place.
+	 */
+	static FVector RaysFrom(const FSceneView& View)
+	{
+		return View.ViewMatrices.GetViewOrigin();
+	}
+
 	static void TraceView(const FSceneView& View, const FVector3f& From, bool bOverCloudBase)
 	{
 #if WITH_DEV_AUTOMATION_TESTS
@@ -1024,7 +1034,7 @@ void FDreamSkyCloudViewExtension::RenderClouds(FRDGBuilder& GraphBuilder, FScene
 		{
 			Common.LookParameters[Index] = Settings.LookParameters[Index];
 		}
-		Common.CameraWorld = FVector3f(InView.ViewLocation);
+		Common.CameraWorld = FVector3f(DreamSkyCloudRender::RaysFrom(InView));
 		Common.SkyDepth = Settings.SkyDepth;
 		Common.Downsample = Downsample;
 		FillAtmosphere(Common, Settings);
@@ -1218,7 +1228,7 @@ void FDreamSkyCloudViewExtension::UpdateSunMaps(FRDGBuilder& GraphBuilder, const
 		SunMapFrame = Frame;
 		bSharedByCapture = !bWatches;
 	}
-	const FVector Round = RenderSettings.bWatched ? RenderSettings.Watched : InView.ViewMatrices.GetViewOrigin();
+	const FVector Round = RenderSettings.bWatched ? RenderSettings.Watched : DreamSkyCloudRender::RaysFrom(InView);
 	auto FillShared = [&FillCommon, &Round](DreamSkyCloudRender::FCommonParameters& Common)
 	{
 		FillCommon(Common);
@@ -1452,7 +1462,7 @@ bool FDreamSkyCloudViewExtension::IsOverCloudBase(const FSceneView& InView) cons
 {
 	// (DDW_CloudLayer.x: the layer's base over the ground, cm; a little short of it already, as a rising view enters the
 	// layer.)
-	return RenderSettings.bClouds && InView.ViewLocation.Z > RenderSettings.Parameters[13].X - 20000.0f;
+	return RenderSettings.bClouds && DreamSkyCloudRender::RaysFrom(InView).Z > RenderSettings.Parameters[13].X - 20000.0f;
 }
 
 void FDreamSkyCloudViewExtension::SubscribeToPostProcessingPass(EPostProcessingPass Pass, const FSceneView& InView, FPostProcessingPassDelegateArray& InOutPassCallbacks, bool bIsPassEnabled)
@@ -1566,7 +1576,7 @@ FScreenPassTexture FDreamSkyCloudViewExtension::DrawLightShafts(FRDGBuilder& Gra
 			Common.LookParameters[Index] = Entry->LookParameters[Index];
 		}
 		FillAtmosphere(Common, RenderSettings);
-		Common.CameraWorld = FVector3f(InView.ViewLocation);
+		Common.CameraWorld = FVector3f(DreamSkyCloudRender::RaysFrom(InView));
 		Common.SkyDepth = Settings.SkyDepth;
 		Common.Downsample = Entry->Downsample;
 	};
@@ -1625,7 +1635,7 @@ FScreenPassTexture FDreamSkyCloudViewExtension::CompositeBelow(FRDGBuilder& Grap
 		Params->Common.LookParameters[Index] = Entry->LookParameters[Index];
 	}
 	FillAtmosphere(Params->Common, RenderSettings);
-	Params->Common.CameraWorld = FVector3f(InView.ViewLocation);
+	Params->Common.CameraWorld = FVector3f(DreamSkyCloudRender::RaysFrom(InView));
 	Params->Common.SkyDepth = RenderSettings.SkyDepth;
 	Params->Common.Downsample = Entry->Downsample;
 	Params->SceneDepth = Entry->SceneDepth;

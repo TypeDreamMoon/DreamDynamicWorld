@@ -1919,4 +1919,194 @@ bool FDreamQACapturesAloneTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+// Where each kind of view's clouds are drawn from: where its rays start, which no name says for sure. After the plugin has
+// taken what it takes of the views, each is told a ViewLocation nothing stands at (a cube capture's is whatever was in
+// its memory, a reflection capture's is the origin, a planar reflection's its parent's): the clouds must not be drawn
+// from it. A planar reflection's are drawn from the mirrored place: seen from there, each thing stands where the light
+// from it, turned back by the plane as a mirror turns it, meets the eye.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamQACapturesCloudViewsTest, "DreamQA.Captures.CloudViews", DreamQA::Flags)
+bool FDreamQACapturesCloudViewsTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamQA;
+	if (!FApp::CanEverRender() || !GEditor)
+	{
+		AddWarning(TEXT("Needs the editor with a renderer (not -nullrhi)."));
+		return true;
+	}
+	TSharedRef<FRestore> Restore = MakeShared<FRestore>();
+	GetMutableDefault<UEditorPerformanceSettings>()->bThrottleCPUWhenNotForeground = false;
+	FAutomationEditorCommonUtils::LoadMap(SkyTestMap);
+
+	/** Last of the extensions: gives every view of a world a location it does not stand at. */
+	class FWrongLocation : public FSceneViewExtensionBase
+	{
+	public:
+		FWrongLocation(const FAutoRegister& AutoRegister, const FSceneInterface* InScene) : FSceneViewExtensionBase(AutoRegister), Scene(InScene) {}
+		virtual int32 GetPriority() const override { return -1000; }
+		virtual void SetupViewFamily(FSceneViewFamily& InViewFamily) override {}
+		virtual void BeginRenderViewFamily(FSceneViewFamily& InViewFamily) override {}
+		virtual void SetupView(FSceneViewFamily& InViewFamily, FSceneView& InView) override
+		{
+			if (InViewFamily.Scene == Scene)
+			{
+				// (High over any cloud, too.)
+				InView.ViewLocation = FVector(7654321.0, -2345678.0, 6543210.0);
+			}
+		}
+
+	private:
+		const FSceneInterface* Scene;
+	};
+
+	struct FState
+	{
+		FCloudTraceRun Run;
+		TSharedPtr<FWrongLocation, ESPMode::ThreadSafe> Wrong;
+		TWeakObjectPtr<AActor> Capture;
+		FCaptureTargets Targets;
+	};
+	TSharedRef<FState> State = MakeShared<FState>();
+	static const FVector EditorAt(3000.0, -900.0, 400.0);
+	auto EditorWorld = []() -> UWorld* { return GEditor->GetEditorWorldContext().World(); };
+	auto PlayWorld = []() -> UWorld* { return GEditor->PlayWorld; };
+	auto PlayEye = [PlayWorld]()
+	{
+		const UWorld* World = PlayWorld();
+		const APlayerController* Player = World ? World->GetFirstPlayerController() : nullptr;
+		return Player && Player->PlayerCameraManager ? Player->PlayerCameraManager->GetCameraLocation() : FVector::ZeroVector;
+	};
+
+	auto AddStages = [this, State](const FString& In, TFunction<UWorld*()> GetWorld, TFunction<FVector()> GetEye)
+	{
+		// What a view that watches has as its location, it has as its origin, to the last bit: what its clouds are drawn
+		// from is what it was.
+		Then([State, GetWorld]() { State->Run.Start(GetWorld()); });
+		WaitFrames(20);
+		Then([this, State, In]()
+		{
+			State->Run.Stop();
+			int32 Seen = 0;
+			int32 Apart = 0;
+			for (const FCloudTrace::FView& V : State->Run.Trace->Views)
+			{
+				Seen += V.Kind == TEXT("watching") ? 1 : 0;
+				Apart += V.Kind == TEXT("watching") && !V.bLocationIsOrigin ? 1 : 0;
+			}
+			TestTrue(FString::Printf(TEXT("%s: the view that watches draws clouds"), *In), Seen > 0);
+			TestEqual(FString::Printf(TEXT("%s: views that watch whose location is not their origin (of %d)"), *In, Seen), Apart, 0);
+		});
+		Then([State, GetWorld]() { State->Wrong = FSceneViewExtensions::NewExtension<FWrongLocation>(GetWorld()->Scene); });
+
+		struct FStage { const TCHAR* Kind; FVector Offset; };
+		static const FStage Stages[] = {
+			{ nullptr, FVector::ZeroVector },
+			{ TEXT("2D"), FVector(4000.0, -3000.0, 2000.0) },
+			{ TEXT("cube"), FVector(-5000.0, 2000.0, 3000.0) },
+			{ TEXT("planar reflection"), FVector(0.0, 0.0, -150.0) },
+			{ TEXT("sky or reflection"), FVector(2000.0, 6000.0, 1000.0) },
+		};
+		for (const FStage& Stage : Stages)
+		{
+			const FString Name = In + TEXT(", ") + (Stage.Kind ? Stage.Kind : TEXT("the view that watches"));
+			Then([State, Stage, GetWorld, GetEye]()
+			{
+				if (State->Capture.IsValid())
+				{
+					State->Capture->Destroy();
+				}
+				State->Capture = Stage.Kind ? SpawnCapture(GetWorld(), Stage.Kind, GetEye() + Stage.Offset, State->Targets) : nullptr;
+			});
+			auto CaptureSky = [State]() { RecaptureSky(State->Capture.Get()); };
+			EachFrame(60, CaptureSky);
+			Then([State, GetWorld]() { State->Run.Start(GetWorld()); });
+			EachFrame(10, CaptureSky);
+			Then([this, State, Stage, Name, GetEye]()
+			{
+				State->Run.Stop();
+				const FVector Eye = GetEye();
+				const FVector At = Eye + Stage.Offset;
+				const FString Kind = Stage.Kind ? Stage.Kind : TEXT("watching");
+				// (The plane lies flat at At.)
+				const FVector Expected = Kind == TEXT("planar reflection") ? FVector(Eye.X, Eye.Y, 2.0 * At.Z - Eye.Z) : At;
+				int32 Seen = 0;
+				int32 Elsewhere = 0;
+				int32 Over = 0;
+				int32 RaysElsewhere = 0;
+				FVector From = FVector::ZeroVector;
+				FVector Rays = FVector::ZeroVector;
+				for (const FCloudTrace::FView& V : State->Run.Trace->Views)
+				{
+					if (V.Kind != Kind)
+					{
+						continue;
+					}
+					++Seen;
+					From = V.From;
+					Rays = V.RaysMeetAt;
+					Elsewhere += V.From.Equals(V.RaysMeetAt, 1.0) ? 0 : 1;
+					RaysElsewhere += V.RaysMeetAt.Equals(Expected, 1.0) ? 0 : 1;
+					Over += V.bOverCloudBase ? 1 : 0;
+				}
+				AddInfo(FString::Printf(TEXT("%s: %d views, drawn from %s, their rays meet at %s, expected %s"), *Name, Seen, *From.ToString(), *Rays.ToString(), *Expected.ToString()));
+				TestTrue(FString::Printf(TEXT("%s: it draws clouds"), *Name), Seen > 0);
+				TestEqual(FString::Printf(TEXT("%s: clouds not drawn from where the rays start (%s, %s)"), *Name, *From.ToString(), *Rays.ToString()), Elsewhere, 0);
+				TestEqual(FString::Printf(TEXT("%s: rays not starting where the view stands (%s, %s)"), *Name, *Rays.ToString(), *Expected.ToString()), RaysElsewhere, 0);
+				TestEqual(FString::Printf(TEXT("%s: views counted as over the clouds"), *Name), Over, 0);
+				if (Kind == TEXT("planar reflection") && Seen > 0)
+				{
+					// A mirror's law: what is seen of a point up in the air along the ray from the place the clouds are drawn
+					// from comes off the plane at the angle the eye looks at it.
+					for (const FVector& Point : { Eye + FVector(30000.0, 20000.0, 150000.0), Eye + FVector(-80000.0, 10000.0, 120000.0) })
+					{
+						const double Rise = Point.Z - From.Z;
+						const FVector Mirror = From + (Point - From) * ((At.Z - From.Z) / (FMath::Abs(Rise) > 1.0 ? Rise : 1.0));
+						const FVector In = (Mirror - Eye).GetSafeNormal();
+						const FVector Out = (Point - Mirror).GetSafeNormal();
+						TestTrue(FString::Printf(TEXT("%s: the light of %s leaves the plane as it meets it (in %s, out %s)"), *Name, *Point.ToString(), *In.ToString(), *Out.ToString()),
+							Out.Equals(FVector(In.X, In.Y, -In.Z), 1.0e-4));
+					}
+				}
+			});
+		}
+		Then([State]()
+		{
+			State->Wrong.Reset();
+			if (State->Capture.IsValid())
+			{
+				State->Capture->Destroy();
+			}
+		});
+	};
+
+	Then([this, Restore, State, EditorWorld]()
+	{
+		State->Targets.Make();
+		FLevelEditorViewportClient* Client = nullptr;
+		for (FLevelEditorViewportClient* C : GEditor->GetLevelViewportClients())
+		{
+			Client = !Client && C && C->IsPerspective() && C->Viewport ? C : Client;
+		}
+		if (TestNotNull(TEXT("a perspective level editor viewport"), Client))
+		{
+			Client->SetRealtime(true);
+			Client->SetViewLocation(EditorAt);
+			Client->SetViewRotation(FRotator(-10.0, -38.0, 0.0));
+			Client->Invalidate();
+		}
+		SetWorld(*Restore, EditorWorld());
+		GShaderCompilingManager->FinishAllCompilation();
+	});
+	WaitFrames(60);
+	AddStages(TEXT("editor"), EditorWorld, []() { return EditorAt; });
+	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([]() { return GEditor->PlayWorld != nullptr; }));
+	WaitFrames(30);
+	Then([Restore, PlayWorld]() { SetWorld(*Restore, PlayWorld()); GShaderCompilingManager->FinishAllCompilation(); });
+	WaitFrames(60);
+	AddStages(TEXT("play"), PlayWorld, PlayEye);
+	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
+	Finish(Restore);
+	return true;
+}
+
 #endif // WITH_DEV_AUTOMATION_TESTS
