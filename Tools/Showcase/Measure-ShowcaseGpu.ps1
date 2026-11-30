@@ -10,8 +10,10 @@
       toggle  times the frame (or a named GPU event) with the feature off and on, -Samples ProfileGPU dumps each, and
               reports on - off; or
       events  sums the feature's own GPU events in -Samples dumps (a pass that does not run every frame - the surface
-              maps update every 0.1 s - is reported per frame it ran, with the share of frames it ran in).
-    Each figure is a median. The table goes to <host>/Saved/ClaudeRuns/gpu-features-<stamp>.md and the console.
+              maps update every 0.1 s - is reported per frame it ran, with the share of frames it ran in);
+      stat    averages the feature's GPU stat (r.GPUCsvStatsEnabled, the CSV profiler) over -StatFrames frames: for a
+              pass whose single frame's timing swings by half again and more, as the cloud renderer's march does.
+    Each figure of a toggle or events feature is a median of its dumps; a stat feature's is the mean over its frames. The table goes to <host>/Saved/ClaudeRuns/gpu-features-<stamp>.md and the console.
 
     The GPU must be quiet: before starting it waits (up to -WaitMinutes) until nvidia-smi reads under -MaxBusy percent;
     if it never does it exits, naming the processes using the GPU (it stops nothing). While the game runs it samples
@@ -53,6 +55,8 @@ param(
     [int]$ResY = 1080,
     # Frames run before the first feature, for the level's shaders to finish compiling.
     [int]$WarmUp = 1800,
+    # Frames a stat feature's GPU stat is averaged over.
+    [int]$StatFrames = 300,
     # Take a picture of each feature's view after its setup (GPU_<key>.png), to check what was timed.
     [switch]$Shots,
     # Read an earlier run's log (and its GPU samples next to it) instead of running.
@@ -99,10 +103,10 @@ $Views = @{
     WindFog     = @('move 200 -300 320', 'aim -10 18')
 }
 # Weather '' = the schedule's (its history fills the puddles and the snow); a preset is forced at once.
-function Feature($Key, $Name, $Default, $Kind, $Hour, $Weather, $View, $Setup = @(), $Off = @(), $On = @(), $Reset = @(), $Event = '', $Under = '')
+function Feature($Key, $Name, $Default, $Kind, $Hour, $Weather, $View, $Setup = @(), $Off = @(), $On = @(), $Reset = @(), $Event = '', $Under = '', $Stat = '')
 {
     [pscustomobject]@{ Key = $Key; Name = $Name; Default = $Default; Kind = $Kind; Hour = $Hour; Weather = $Weather; View = $View
-        Setup = @($Setup); Off = @($Off); On = @($On); Reset = @($Reset); Event = $Event; Under = $Under }
+        Setup = @($Setup); Off = @($Off); On = @($On); Reset = @($Reset); Event = $Event; Under = $Under; Stat = $Stat }
 }
 $Features = @(
     (Feature SurfaceMaps 'Surface maps (one full update)' 'yes' events 12.3 '' Wide -Setup @('DreamSurface.IntegrateEveryFrame 1') `
@@ -117,7 +121,8 @@ $Features = @(
     (Feature Dust 'Dust particles' 'yes, by weather' toggle 12 WP_Dust Wide -Off @('ShowFlag.Particles 0') -On @('ShowFlag.Particles 1'))
     (Feature Debris 'Wind debris (leaves, autumn)' 'yes, by season and wind' toggle 12 WP_Overcast Grove -Setup @('DreamWorld.Date 2026-10-20') `
         -Off @('ShowFlag.Particles 0') -On @('ShowFlag.Particles 1') -Reset @('DreamWorld.Date 2026-01-20'))
-    (Feature Clouds 'Cloud renderer' 'yes' events 10 WP_Cloudy Up -Event '^DreamSky\.Clouds')
+    # (Its GPU stat over many frames: one frame's march swings from 0.6 to 2.7 ms at this view.)
+    (Feature Clouds 'Cloud renderer' 'yes' stat 10 WP_Cloudy Up -Stat 'DreamSkyClouds')
     (Feature LightShafts 'Light shafts' 'yes' toggle 12 WP_Cloudy Sun -Off @('DreamSky.LightShafts 0') -On @('DreamSky.LightShafts 1') -Event '^DreamSky\.LightShafts')
     (Feature Aurora 'Aurora' 'by sky modifier' toggle 19.5 WP_Clear NightUp -Off @('DreamSky.Modifier.Clear 0') -On @('DreamSky.Modifier.Add Aurora 0') `
         -Reset @('DreamSky.Modifier.Clear 0'))
@@ -319,7 +324,7 @@ if (-not $Log)
 
     # --- The script ---------------------------------------------------------------------------------------------------
     $Lines = @('# Measure-ShowcaseGpu.ps1', 'r.ProfileGPU.ShowUI 0', 'r.ProfileGPU.TableFormatting 0', 'r.ProfileGPU.ShowHeader 1',
-        'r.ShowMaterialDrawEvents 1', 'ShowFlag.EyeAdaptation 0', 'DreamWorld.Pause 1', 'settle', "wait $WarmUp")
+        'r.ShowMaterialDrawEvents 1', 'r.GPUCsvStatsEnabled 1', 'ShowFlag.EyeAdaptation 0', 'DreamWorld.Pause 1', 'settle', "wait $WarmUp")
     # (the wind's rows at its epic quality level -- the tuned settings --, whatever the machine's scalability)
     if ($Scene -eq 'WindField') { $Lines += 'r.DreamWind.Quality 3' }
     $Profile = @(); for ($I = 0; $I -lt $Samples; ++$I) { $Profile += 'ProfileGPU', 'wait 12' }
@@ -330,7 +335,11 @@ if (-not $Log)
         $Lines += "time $($F.Hour.ToString($Invariant))"
         $Lines += $Views[$F.View] + $F.Setup + @('settle', "wait $Hold")
         if ($Shots) { $Lines += "shot GPU_$($F.Key)" }
-        if ($F.Kind -eq 'toggle')
+        if ($F.Kind -eq 'stat')
+        {
+            $Lines += @("mark $($F.Key)|on", 'csvprofile start', "wait $StatFrames", 'csvprofile stop', 'wait 20')
+        }
+        elseif ($F.Kind -eq 'toggle')
         {
             $Lines += $F.Off + @('settle 20', 'wait 30', "mark $($F.Key)|off") + $Profile
             $Lines += $F.On + @('settle 20', 'wait 30', "mark $($F.Key)|on") + $Profile
@@ -348,6 +357,8 @@ if (-not $Log)
     $Name = 'gpu-features'
     $HostRoot = if ($Project) { Split-Path ([System.IO.Path]::GetFullPath($Project)) -Parent } else { Split-Path (Split-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) -Parent) -Parent }
     $Samples_ = Join-Path $HostRoot "Saved/ClaudeRuns/$Name-$Stamp.gpu.txt"
+    $CsvDir = Join-Path $HostRoot 'Saved/Profiling/CSV'
+    $CsvBefore = @(Get-ChildItem $CsvDir -Filter *.csv -ErrorAction SilentlyContinue | ForEach-Object FullName)
     New-Item -ItemType Directory -Force (Split-Path $Samples_) | Out-Null
     $Sampler = Start-Job -ArgumentList $Samples_ -ScriptBlock {
         param($Out)
@@ -378,6 +389,13 @@ if (-not $Log)
         exit 1
     }
     Set-Content -Path ([System.IO.Path]::ChangeExtension($Log, '.busy.txt')) -Value $BusyBefore
+    # The stat features' CSV profiles, in the order they ran, kept next to the log (<log>.<key>.csv).
+    $Csvs = @(Get-ChildItem $CsvDir -Filter *.csv -ErrorAction SilentlyContinue | Where-Object { $CsvBefore -notcontains $_.FullName } | Sort-Object LastWriteTime)
+    $StatKeys = @($Features | Where-Object { $_.Kind -eq 'stat' } | ForEach-Object Key)
+    for ($I = 0; $I -lt [Math]::Min($Csvs.Count, $StatKeys.Count); ++$I)
+    {
+        Copy-Item $Csvs[$I].FullName ([System.IO.Path]::ChangeExtension($Log, ".$($StatKeys[$I]).csv")) -Force
+    }
     Move-Item $Samples_ ([System.IO.Path]::ChangeExtension($Log, '.gpu.txt')) -Force -ErrorAction SilentlyContinue
 }
 
@@ -484,7 +502,24 @@ $Rows = foreach ($F in $Features)
     $On = @($Dumps | Where-Object { $_.Label -eq "$($F.Key)|on" -and $_.Frame -gt 0 })
     $Off = @($Dumps | Where-Object { $_.Label -eq "$($F.Key)|off" -and $_.Frame -gt 0 })
     $Note = ''
-    if ($On.Count -eq 0)
+    if ($F.Kind -eq 'stat')
+    {
+        # The GPU stat's column of the feature's CSV profile: its mean over the frames.
+        $Csv = [System.IO.Path]::ChangeExtension($Log, ".$($F.Key).csv")
+        $Column = "GPU/$($F.Stat)"
+        $Values = if (Test-Path $Csv) { @(Import-Csv $Csv | Where-Object { $_.$Column -match '^\d' } | ForEach-Object { [double]::Parse($_.$Column, $Invariant) }) } else { @() }
+        $On = $Values
+        if ($Values.Count -eq 0)
+        {
+            $Cost = 'n/a'; $Note = "no $Column in a CSV profile"
+        }
+        else
+        {
+            $Cost = ($Values | Measure-Object -Average).Average.ToString('0.000', $Invariant)
+            $Note = "GPU stat $($F.Stat), mean of $($Values.Count) frames (median $((Median $Values).ToString('0.000', $Invariant)))"
+        }
+    }
+    elseif ($On.Count -eq 0)
     {
         $Cost = 'n/a'; $Note = 'no dumps'
     }
@@ -509,7 +544,7 @@ $Rows = foreach ($F in $Features)
 $Md = New-Object System.Collections.Generic.List[string]
 $Md.Add("# Showcase GPU costs ($ResX x $ResY)")
 $Md.Add('')
-$Md.Add("Log: ``$(Split-Path $Log -Leaf)``. GPU busy before the run: $BusyBefore%. Each cost is a median of $Samples ProfileGPU dumps (ms).")
+$Md.Add("Log: ``$(Split-Path $Log -Leaf)``. GPU busy before the run: $BusyBefore%. Each cost is a median of $Samples ProfileGPU dumps (ms), a GPU stat's the mean over its frames (Dumps: the frames).")
 $Md.Add("'Other GPU use' is the median summed SM use (%) of every process but the game while the feature was timed.")
 $Failed = @(Select-String -Path $Log -Pattern 'Failed to compile Material (?<m>\S+)' | ForEach-Object { $_.Matches[0].Groups['m'].Value } | Sort-Object -Unique)
 if ($Failed) { $Md.Add(''); $Md.Add("**WARNING**: these materials failed to compile and drew the engine's default instead: $($Failed -join ', ').") }
