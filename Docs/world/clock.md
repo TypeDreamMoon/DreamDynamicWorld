@@ -48,7 +48,9 @@ Captures never count -- 2D and cube scene captures, planar reflections, reflecti
 
 A project that shows the world **only** through captures (no player's or editor's view draws it) has no view this way
 and says where it is watched from itself, whenever that place moves: `UDreamWorldSubsystem::ReportView(Location,
-Rotation, true)`, in C++, on the game thread.
+Rotation, true)`, in C++, on the game thread. The wind's volume follows the player's camera, and where there is none (as
+in the editor) the view; such a project with no player's camera tells it the same:
+`UDreamWindSubsystem::ReportViewOrigin(Location, true)`.
 
 ## Shared render targets
 

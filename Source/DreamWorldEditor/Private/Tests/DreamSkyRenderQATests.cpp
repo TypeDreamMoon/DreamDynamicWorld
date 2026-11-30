@@ -22,6 +22,7 @@
 #include "DreamWeatherPreset.h"
 #include "DreamWeatherSettings.h"
 #include "DreamWeatherSubsystem.h"
+#include "DreamWindSubsystem.h"
 #include "DreamWorldSubsystem.h"
 
 #include "Camera/PlayerCameraManager.h"
@@ -1527,6 +1528,42 @@ bool FDreamQACapturesWorldViewTest::RunTest(const FString& Parameters)
 		}
 	};
 	AddCaptureStagesInBothWorlds(this, Restore, Follower, true);
+	return true;
+}
+
+// Where the wind has the view, and the window of its volume (which follows the player's camera where there is one, and
+// the reported view where there is none: the editor).
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamQACapturesWindViewTest, "DreamQA.Captures.WindView", DreamQA::Flags)
+bool FDreamQACapturesWindViewTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamQA;
+	if (!FApp::CanEverRender() || !GEditor)
+	{
+		AddWarning(TEXT("Needs the editor with a renderer (not -nullrhi)."));
+		return true;
+	}
+	TSharedRef<FRestore> Restore = MakeShared<FRestore>();
+	GetMutableDefault<UEditorPerformanceSettings>()->bThrottleCPUWhenNotForeground = false;
+	FAutomationEditorCommonUtils::LoadMap(SkyTestMap);
+	FViewFollower Follower;
+	Follower.Where = [](UWorld* World)
+	{
+		const UDreamWindSubsystem* Wind = World->GetSubsystem<UDreamWindSubsystem>();
+		return Wind ? Wind->GetViewOrigin() : FVector::ZeroVector;
+	};
+	Follower.Tell = [](UWorld* World, const FVector& Location, bool bGameView)
+	{
+		if (UDreamWindSubsystem* Wind = World->GetSubsystem<UDreamWindSubsystem>())
+		{
+			Wind->ReportViewOrigin(Location, bGameView);
+		}
+	};
+	Follower.Window = [](UWorld* World)
+	{
+		const UDreamWindSubsystem* Wind = World->GetSubsystem<UDreamWindSubsystem>();
+		return Wind ? Wind->GetVolumeCenter() : FVector::ZeroVector;
+	};
+	AddCaptureStagesInBothWorlds(this, Restore, Follower, false);
 	return true;
 }
 

@@ -3,6 +3,7 @@
 #include "DreamWindViewExtension.h"
 #include "DreamWindFluid.h"
 #include "DreamWindSubsystem.h"
+#include "DreamWorldViews.h"
 #include "RenderingThread.h"
 #include "SceneView.h"
 
@@ -14,8 +15,8 @@ FDreamWindViewExtension::FDreamWindViewExtension(const FAutoRegister& AutoRegist
 
 void FDreamWindViewExtension::SetupView(FSceneViewFamily& InViewFamily, FSceneView& InView)
 {
-	// Game thread. Orthographic editor views would drag the volume window off to infinity, skip them.
-	if (!InView.IsPerspectiveProjection())
+	// Game thread. (A capture's view would drag the volume window off with it, an orthographic editor one to infinity.)
+	if (!DreamWorld::IsWatchingView(InView))
 	{
 		return;
 	}
@@ -45,8 +46,8 @@ void FDreamWindViewExtension::SetFluid(const TSharedPtr<FDreamWindFluid, ESPMode
 
 void FDreamWindViewExtension::PrePostProcessPass_RenderThread(FRDGBuilder& GraphBuilder, const FSceneView& InView, const FPostProcessingInputs& Inputs)
 {
-	// (A scene capture's view is perspective too, but has its own distance field relevance: the main views only.)
-	if (!InView.IsPerspectiveProjection() || InView.bIsSceneCapture || InView.bIsReflectionCapture)
+	// (A scene capture's view is perspective too, but has its own distance field relevance: the watching views only.)
+	if (!DreamWorld::IsWatchingView(InView))
 	{
 		return;
 	}
