@@ -81,6 +81,8 @@ private:
 
 	bool Resolve(FLevel& Level, const FSoftObjectPath& DerivedPath, const FSoftObjectPath& HeightPath, int32 Size, float Extent);
 	void Follow(FLevel& Level, const FVector& ViewLocation);
+	/** Marks cells that came into the level's window as not captured yet (DW_HEIGHT_NOT_CAPTURED). */
+	void Forget(FLevel& Level, const FIntRect& Rect);
 	/** Captures the level's next rectangle that came into view (or, with bRefresh, its next refresh strip); false if none. */
 	bool CaptureNext(UWorld& World, FLevel& Level, double ViewZ, bool bRefresh);
 	void Capture(UWorld& World, FLevel& Level, const FIntRect& Rect, double ViewZ);

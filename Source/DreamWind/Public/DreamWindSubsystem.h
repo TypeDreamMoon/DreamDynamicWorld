@@ -81,9 +81,10 @@ struct DREAMWIND_API FDreamWindTerrainGridData
 	TArray<float> Heights;
 	DreamWind::Hlsl::FDreamWindL1Params Params;
 
-	/** Swept, nothing below; and not swept yet (the grid does not cover the cell: the baked map, if any, stands in). */
-	static constexpr float Unknown = -1.0e7f;
-	static constexpr float NotSwept = -2.0e7f;
+	/** Swept, nothing below; and not swept yet (the grid does not cover the cell: the baked map, if any, stands in). The
+	 *  GPU's height maps hold the same (DreamWindShared.h). */
+	static constexpr float Unknown = DW_HEIGHT_UNKNOWN;
+	static constexpr float NotSwept = DW_HEIGHT_NOT_CAPTURED;
 
 	bool IsValid() const { return Size > 0 && Derived.Num() == Size * Size && Heights.Num() == Size * Size; }
 
