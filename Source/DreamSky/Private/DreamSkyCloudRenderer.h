@@ -61,8 +61,9 @@ private:
 		float HistoryWeight = 0.9f;
 		/** The world's clock (UDreamWorldSubsystem::GetWorldSeconds): how far it ran since a view's history. */
 		double WorldSeconds = 0.0;
-		/** Where the world is watched from (UDreamWorldSubsystem::GetViewLocation), once it is known: what every view's
-		 *  clouds read is drawn round it. */
+		/** Where the world is watched from, once it is known: what every view's clouds read is drawn round it. The place
+		 *  of the view that watches it (SetupView), or UDreamWorldSubsystem::GetViewLocation where none has for some
+		 *  frames. */
 		FVector Watched = FVector::ZeroVector;
 		bool bWatched = false;
 		FVector4f Parameters[NumParameters];
@@ -163,7 +164,17 @@ private:
 	void UpdateSunMaps(FRDGBuilder& GraphBuilder, const FSceneView& InView, FGlobalShaderMap* ShaderMap, FRDGTextureRef WeatherMap,
 		FRDGTextureRef CloudNoise, TFunctionRef<void(DreamSkyCloudRender::FCommonParameters&)> FillCommon);
 
+	/** How many frames without a view that watches the world it takes for none to watch it. */
+	static constexpr uint64 UnwatchedFrames = 3;
+
 	TWeakObjectPtr<UDreamSkySubsystem> Subsystem;
+	/** Game thread: where the last view that watches the world was set up, and in which frame. */
+	struct FViewed
+	{
+		FVector From;
+		uint64 Frame;
+	};
+	TOptional<FViewed> LastViewed;
 	FFrameSettings RenderSettings;
 	TMap<uint32, TSharedPtr<FHistory>> Histories;
 	FSunMap SunMaps[2];

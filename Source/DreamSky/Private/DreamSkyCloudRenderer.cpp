@@ -723,9 +723,13 @@ void FDreamSkyCloudViewExtension::SetupViewFamily(FSceneViewFamily& InViewFamily
 
 	const UDreamWorldSubsystem* Clock = Sky ? Sky->ClockSubsystem.Get() : nullptr;
 	// (A capture's family is set up after the view that watches has told where it is this frame; that view's own family
-	// before it: SetupView.)
-	Settings.bWatched = Clock && Clock->HasViewLocation();
-	Settings.Watched = Settings.bWatched ? Clock->GetViewLocation() : FVector::ZeroVector;
+	// before it: SetupView. The clock may have another place -- it keeps a game's view over an editor's --, so as long as
+	// such a view is set up, the captures go by it as well: what is drawn round it does not depend on them. Where none has
+	// been for some frames, as many as those after which a capture draws it (UpdateSunMaps), it is the clock's: a project
+	// shown only through captures says there where it is watched from.)
+	const bool bViewed = LastViewed.IsSet() && GFrameCounter - LastViewed->Frame <= UnwatchedFrames;
+	Settings.bWatched = bViewed || (Clock && Clock->HasViewLocation());
+	Settings.Watched = bViewed ? LastViewed->From : (Settings.bWatched ? Clock->GetViewLocation() : FVector::ZeroVector);
 	UWorld* ViewWorld = GetWorld();
 	UMaterialParameterCollection* Collection = Clock ? Clock->GetParameterCollection() : nullptr;
 	if (Actor && Collection && ViewWorld && Actor->DrawsClouds())
@@ -970,10 +974,11 @@ void FDreamSkyCloudViewExtension::SetupViewFamily(FSceneViewFamily& InViewFamily
 void FDreamSkyCloudViewExtension::SetupView(FSceneViewFamily& InViewFamily, FSceneView& InView)
 {
 	// Game thread, after SetupViewFamily: where the world is watched from this frame, ahead of all that draws in it (the
-	// captures come first). It is what the clock takes from the same view, whose extension may come before this one or
-	// after.
+	// captures come first). It is what the clock is told of the same view, by an extension that may come before this one
+	// or after; but the clock does not take an editor's view where a game's has been.
 	if (DreamWorld::IsWatchingView(InView))
 	{
+		LastViewed = FViewed{InView.ViewLocation, GFrameCounter};
 		TSharedRef<FDreamSkyCloudViewExtension, ESPMode::ThreadSafe> Self = StaticCastSharedRef<FDreamSkyCloudViewExtension>(AsShared());
 		ENQUEUE_RENDER_COMMAND(DreamSkyCloudWatched)([Self, Watched = InView.ViewLocation](FRHICommandListImmediate&)
 			{
@@ -1205,7 +1210,8 @@ void FDreamSkyCloudViewExtension::UpdateSunMaps(FRDGBuilder& GraphBuilder, const
 	// so one far off took the sun maps out from over the player's clouds, and the sky light's panorama with them; nor has
 	// each of them a frame index for the panorama's jitter). But where no view that watches has drawn clouds for some
 	// frames -- whether one is set up says nothing, a game's is with its world's rendering off -- the first capture in
-	// the frame brings it up to date, round the same place, the last one the clock was told (its own, if never any).
+	// the frame brings it up to date, round the same place, or the one the clock has if no such view is set up either
+	// (SetupViewFamily; its own, if it has none).
 	// (What isn't there yet is drawn by whichever comes first.)
 	const uint64 Frame = GFrameCounterRenderThread;
 	DreamSkyCloudRender::FGraphClouds& Graph = GraphBuilder.Blackboard.GetOrCreate<DreamSkyCloudRender::FGraphClouds>();
@@ -1215,7 +1221,7 @@ void FDreamSkyCloudViewExtension::UpdateSunMaps(FRDGBuilder& GraphBuilder, const
 	}
 	Graph.bSunMaps = true;
 	const bool bWatches = DreamWorld::IsWatchingView(InView);
-	const bool bUnwatched = !WatchedFrame.IsSet() || Frame - WatchedFrame.GetValue() > 3;
+	const bool bUnwatched = !WatchedFrame.IsSet() || Frame - WatchedFrame.GetValue() > UnwatchedFrames;
 	const bool bFirstThisFrame = bWatches ? !WatchedFrame.IsSet() || WatchedFrame.GetValue() != Frame : bUnwatched && SunMapFrame != Frame;
 	// (A capture's may lie elsewhere: if the maps do not fit, both cascades are redrawn at once, not by turns.)
 	const bool bTakesOver = bFirstThisFrame && bWatches && bSharedByCapture;

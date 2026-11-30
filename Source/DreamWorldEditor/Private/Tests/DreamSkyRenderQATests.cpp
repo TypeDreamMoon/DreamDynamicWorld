@@ -1919,6 +1919,166 @@ bool FDreamQACapturesAloneTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+// A clock that keeps a game's view far off (one ejected from, say), while an editor viewport watches the world: what the
+// clouds read is drawn round that viewport, and beside captures round the very same place. Then only a capture shows the
+// world, which says anew where it is watched from (ReportView): it is drawn round that place.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamQACapturesCloudsPlaceTest, "DreamQA.Captures.CloudsPlace", DreamQA::Flags)
+bool FDreamQACapturesCloudsPlaceTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamQA;
+	if (!FApp::CanEverRender() || !GEditor)
+	{
+		AddWarning(TEXT("Needs the editor with a renderer (not -nullrhi)."));
+		return true;
+	}
+	TSharedRef<FRestore> Restore = MakeShared<FRestore>();
+	GetMutableDefault<UEditorPerformanceSettings>()->bThrottleCPUWhenNotForeground = false;
+	FAutomationEditorCommonUtils::LoadMap(SkyTestMap);
+	static const FVector EditorAt(3000.0, -900.0, 400.0);
+	static const FVector GameAt = EditorAt + FVector(3.0e6, -2.0e6, 700.0);
+	static const FVector AloneAt(-1234567.0, 2345678.0, 321.0);
+	struct FState
+	{
+		FCloudTraceRun Run;
+		TWeakObjectPtr<UWorld> World;
+		TWeakObjectPtr<AActor> Capture;
+		FCaptureTargets Targets;
+		/** Without captures: every place each shared thing was drawn round, and how often it was. */
+		TMap<FString, TArray<FVector>> Places;
+		TMap<FString, int32> Usual;
+	};
+	TSharedRef<FState> State = MakeShared<FState>();
+	auto EditorWorld = []() -> UWorld* { return GEditor->GetEditorWorldContext().World(); };
+	auto Clock = [EditorWorld]() { return EditorWorld()->GetSubsystem<UDreamWorldSubsystem>(); };
+
+	WaitFrames(30);
+	Then([this, Restore, State, EditorWorld, Clock]()
+	{
+		State->World = EditorWorld();
+		FLevelEditorViewportClient* Client = nullptr;
+		for (FLevelEditorViewportClient* C : GEditor->GetLevelViewportClients())
+		{
+			const bool bThis = !Client && C && C->IsPerspective() && C->Viewport;
+			Client = bThis ? C : Client;
+			if (C)
+			{
+				C->SetRealtime(bThis);
+			}
+		}
+		if (TestNotNull(TEXT("a perspective level editor viewport"), Client))
+		{
+			Client->SetViewLocation(EditorAt);
+			Client->SetViewRotation(FRotator(-10.0, -38.0, 0.0));
+			Client->Invalidate();
+		}
+		SetWorld(*Restore, EditorWorld());
+		State->Targets.Make();
+		GShaderCompilingManager->FinishAllCompilation();
+		// (This world's clock has had a game's view from now on: the new map at the end brings another clock.)
+		Clock()->ReportView(GameAt, FRotator::ZeroRotator, true);
+	});
+
+	struct FStage { const TCHAR* Name; const TCHAR* Kind; };
+	static const FStage Stages[] = {
+		{ TEXT("no capture"), nullptr },
+		{ TEXT("a 2D capture"), TEXT("2D") },
+		{ TEXT("a cube capture"), TEXT("cube") },
+		{ TEXT("no capture again"), nullptr },
+	};
+	for (const FStage& Stage : Stages)
+	{
+		Then([State, Stage, EditorWorld]()
+		{
+			if (State->Capture.IsValid())
+			{
+				State->Capture->Destroy();
+			}
+			State->Capture = Stage.Kind ? SpawnCapture(EditorWorld(), Stage.Kind, EditorAt + FVector(4000.0, -3000.0, 2000.0), State->Targets) : nullptr;
+		});
+		WaitFrames(60);
+		Then([State, EditorWorld]() { State->Run.Start(EditorWorld()); });
+		WaitFrames(96);
+		Then([this, State, Stage, Clock]()
+		{
+			State->Run.Stop();
+			const FCloudTrace& Trace = *State->Run.Trace;
+			const FString Name = Stage.Name;
+			// (Otherwise it is not the case it is about.)
+			TestTrue(FString::Printf(TEXT("%s: the clock keeps the game's view (%s)"), *Name, *Clock()->GetViewLocation().ToString()), Clock()->GetViewLocation() == GameAt);
+			TestTrue(FString::Printf(TEXT("%s: the capture draws clouds, and only then"), *Name),
+				Trace.Views.ContainsByPredicate([](const FCloudTrace::FView& V) { return V.Kind != TEXT("watching"); }) == (Stage.Kind != nullptr));
+			const TMap<FString, int32> Counts = CheckShared(this, Name, Trace, EditorAt, false);
+			TMap<FString, TArray<FVector>> Places;
+			for (const FCloudTrace::FShared& S : Trace.Shared)
+			{
+				Places.FindOrAdd(S.What).AddUnique(S.Round);
+			}
+			if (State->Usual.IsEmpty())
+			{
+				State->Usual = Counts;
+				State->Places = Places;
+			}
+			for (const TPair<FString, int32>& Count : Counts)
+			{
+				const int32 Usual = State->Usual.FindRef(Count.Key);
+				const TArray<FVector>& Here = Places.FindOrAdd(Count.Key);
+				const TArray<FVector>& Before = State->Places.FindOrAdd(Count.Key);
+				AddInfo(FString::Printf(TEXT("%s: the %s drawn %d times in 96 frames (%d without a capture), round %d place(s), the first %s"),
+					*Name, *Count.Key, Count.Value, Usual, Here.Num(), Here.IsEmpty() ? TEXT("none") : *Here[0].ToString()));
+				TestTrue(FString::Printf(TEXT("%s: the %s is drawn as often as without a capture (%d, %d)"), *Name, *Count.Key, Count.Value, Usual), FMath::Abs(Count.Value - Usual) <= 2);
+				// (To the last bit.)
+				TestTrue(FString::Printf(TEXT("%s: the %s is drawn round the very place it is without a capture"), *Name, *Count.Key),
+					Here.Num() == 1 && Before.Num() == 1 && Here[0] == Before[0]);
+			}
+		});
+	}
+
+	// And with a capture alone, once no viewport draws the world any more.
+	Then([State, EditorWorld]()
+	{
+		for (FLevelEditorViewportClient* C : GEditor->GetLevelViewportClients())
+		{
+			if (C)
+			{
+				C->SetRealtime(false);
+			}
+		}
+		ASceneCapture2D* Capture = Cast<ASceneCapture2D>(SpawnCapture(EditorWorld(), TEXT("2D"), AloneAt + FVector(5.0e6, 0.0, 10000.0), State->Targets));
+		Capture->GetCaptureComponent2D()->bCaptureEveryFrame = false;
+		Capture->GetCaptureComponent2D()->bCaptureOnMovement = false;
+		State->Capture = Capture;
+	});
+	auto Draw = [State, Clock]()
+	{
+		Clock()->ReportView(AloneAt, FRotator::ZeroRotator, true);
+		if (const ASceneCapture2D* Capture = Cast<ASceneCapture2D>(State->Capture.Get()))
+		{
+			Capture->GetCaptureComponent2D()->CaptureScene();
+		}
+	};
+	EachFrame(60, Draw);
+	Then([State, EditorWorld]() { State->Run.Start(EditorWorld()); });
+	EachFrame(96, Draw);
+	Then([this, State]()
+	{
+		State->Run.Stop();
+		const FCloudTrace& Trace = *State->Run.Trace;
+		TestFalse(TEXT("a capture alone: a view that watches the world"), Trace.Views.ContainsByPredicate([](const FCloudTrace::FView& V) { return V.Kind == TEXT("watching"); }));
+		CheckShared(this, TEXT("a capture alone"), Trace, AloneAt, true);
+		if (State->Capture.IsValid())
+		{
+			State->Capture->Destroy();
+		}
+	});
+	Finish(Restore);
+	Then([this, State, EditorWorld, Clock]()
+	{
+		TestTrue(TEXT("the world whose clock had a game's view is gone"), State->World.Get() != EditorWorld());
+		TestTrue(TEXT("and the new one's clock has neither place"), !Clock() || (Clock()->GetViewLocation() != GameAt && Clock()->GetViewLocation() != AloneAt));
+	});
+	return true;
+}
+
 // Where each kind of view's clouds are drawn from: where its rays start, which no name says for sure. After the plugin has
 // taken what it takes of the views, each is told a ViewLocation nothing stands at (a cube capture's is whatever was in
 // its memory, a reflection capture's is the origin, a planar reflection's its parent's): the clouds must not be drawn
