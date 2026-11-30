@@ -7,6 +7,7 @@
 #include "DreamWorldSettings.h"
 #include "DreamWorldSubsystem.h"
 
+#include "Async/ParallelFor.h"
 #include "DataDrivenShaderPlatformInfo.h"
 #include "Engine/Texture.h"
 #include "Engine/World.h"
@@ -65,6 +66,24 @@ namespace DreamSky::ShapeTests
 	};
 	IMPLEMENT_GLOBAL_SHADER(FShapeCS, "/Plugin/DreamDynamicWorld/Private/DreamSkyShapeTest.usf", "ShapeCS", SF_Compute);
 
+	/** The cloud types' tops and the types that reach them (DreamSkyShapeTest.usf's TypeCS). */
+	class FShapeTypeCS : public FGlobalShader
+	{
+		DECLARE_GLOBAL_SHADER(FShapeTypeCS);
+		SHADER_USE_PARAMETER_STRUCT(FShapeTypeCS, FGlobalShader);
+
+		BEGIN_SHADER_PARAMETER_STRUCT(FParameters, )
+			SHADER_PARAMETER(uint32, NumPoints)
+			SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<float4>, OutTypes)
+		END_SHADER_PARAMETER_STRUCT()
+
+		static bool ShouldCompilePermutation(const FGlobalShaderPermutationParameters& Parameters)
+		{
+			return FShapeCS::ShouldCompilePermutation(Parameters);
+		}
+	};
+	IMPLEMENT_GLOBAL_SHADER(FShapeTypeCS, "/Plugin/DreamDynamicWorld/Private/DreamSkyShapeTest.usf", "TypeCS", SF_Compute);
+
 	/**
 	 * The weather the clouds stand in: a map as the weather draws it (512 texels over 120 km round the origin; cover,
 	 * darkness, precipitation, the region's cover), and the parameters the sky writes (the day's growth whole, the default
@@ -78,7 +97,7 @@ namespace DreamSky::ShapeTests
 		TArray<FFloat16Color> Map;
 		FVector4f Cloud0 = FVector4f(0.15f, 0.0f, 1.0f, 3.0f);
 		FVector4f Cloud1 = FVector4f(0.0f, 0.0f, 0.25f, -1.0f);
-		FVector4f Cloud2 = FVector4f(1.0f, 0.6f, 0.12f, 0.0f);
+		FVector4f Cloud2 = FVector4f(1.0f, 0.6f, 0.12f, 2.0f);
 		FVector4f CloudLayer = FVector4f(150000.0f, 0.0f, 0.6f, 1.0f);
 
 		/** One weather everywhere. */
@@ -250,6 +269,245 @@ namespace DreamSky::ShapeTests
 			return FString::Printf(TEXT("%d points, the largest difference %g, %d not bitwise the same, %d cloud in one only"), Num, Largest, NotBitwise, Crossed);
 		}
 	};
+
+	/**
+	 * A cloud painting over a clear sky, as UDreamCloudPainting keeps one (256 texels over 40 km, 8 bits each: its cover, how
+	 * far it pulls, how convective it is) and as DreamWeatherMap.usf draws it into the map.
+	 */
+	struct FPainting
+	{
+		static constexpr int32 N = 256;
+		static constexpr double Size = 4000000.0;
+		TArray<uint8> Cover, Amount, Kind;
+
+		FPainting()
+		{
+			for (TArray<uint8>* Channel : { &Cover, &Amount, &Kind })
+			{
+				Channel->Init(0, N * N);
+			}
+		}
+
+		static uint8 ToByte(float Value) { return uint8(FMath::Clamp(FMath::RoundToInt(Value * 255.0f), 0, 255)); }
+
+		/** UDreamCloudPainting::PaintAt with a cover of 1. */
+		void PaintAt(const FVector2D& UV, double Radius, float Strength, bool bConvective)
+		{
+			for (int32 I = 0; I < N * N; ++I)
+			{
+				const double D = FVector2D::Distance(FVector2D((I % N + 0.5) / N, (I / N + 0.5) / N), UV) / Radius;
+				if (D >= 1.0)
+				{
+					continue;
+				}
+				const float W = Strength * float(FMath::Square(1.0 - D * D));
+				const float A = Amount[I] / 255.0f, C = Cover[I] / 255.0f;
+				const float NewA = W + A * (1.0f - W);
+				Cover[I] = ToByte(NewA > 1.0e-4f ? (W + C * A * (1.0f - W)) / NewA : C);
+				Amount[I] = ToByte(NewA);
+				Kind[I] = ToByte(FMath::Lerp(Kind[I] / 255.0f, bConvective ? 1.0f : 0.0f, W));
+			}
+		}
+
+		/** The bank the showcase is painted with. */
+		void PaintBank()
+		{
+			for (int32 Pass = 0; Pass < 3; ++Pass)
+			{
+				for (int32 i = 0; i <= 60; ++i)
+				{
+					const double T = i / 60.0;
+					PaintAt(FVector2D(0.8 + 0.035 * FMath::Sin(T * 9.0 + Pass) + 0.012 * Pass, FMath::Lerp(0.16, 0.84, T)), 0.065 - 0.012 * Pass, 0.45f, false);
+				}
+			}
+		}
+
+		/** And its three heaps. */
+		void PaintHeaps(bool bConvective)
+		{
+			for (const FVector2D& UV : { FVector2D(0.7, 0.3), FVector2D(0.68, 0.55), FVector2D(0.72, 0.74) })
+			{
+				PaintAt(UV, 0.03, 0.8f, bConvective);
+			}
+		}
+
+		/** (cover, how far it pulls, how convective it is) at a place, bilinear; nothing off the painting. */
+		FVector3f At(const FVector2D& P) const
+		{
+			const FVector2D UV = P / Size + FVector2D(0.5, 0.5);
+			FVector3f Out = FVector3f::ZeroVector;
+			if (UV.X < 0.0 || UV.X > 1.0 || UV.Y < 0.0 || UV.Y > 1.0)
+			{
+				return Out;
+			}
+			const double X = UV.X * N - 0.5, Y = UV.Y * N - 0.5;
+			const int32 X0 = FMath::FloorToInt(X), Y0 = FMath::FloorToInt(Y);
+			const float FX = float(X - X0), FY = float(Y - Y0);
+			for (int32 Corner = 0; Corner < 4; ++Corner)
+			{
+				const bool bRight = (Corner & 1) != 0, bDown = (Corner & 2) != 0;
+				const int32 K = FMath::Clamp(Y0 + (bDown ? 1 : 0), 0, N - 1) * N + FMath::Clamp(X0 + (bRight ? 1 : 0), 0, N - 1);
+				Out += FVector3f(Cover[K], Amount[K], Kind[K]) * ((bRight ? FX : 1.0f - FX) * (bDown ? FY : 1.0f - FY) / 255.0f);
+			}
+			return Out;
+		}
+	};
+
+	/** The weather map of the pale weather whose cover Under gives at a place, a painting over it. */
+	FShapeScene DrawMap(TFunctionRef<float(const FVector2D&)> Under, const FPainting& Painting)
+	{
+		FShapeScene Scene = FShapeScene::Even(0.15f, 0.0f);
+		auto CoverAt = [&](const FVector2D& P)
+		{
+			const FVector3f Paint = Painting.At(P);
+			return FMath::Lerp(Under(P), Paint.X, Paint.Y);
+		};
+		ParallelFor(Scene.Map.Num(), [&](int32 I)
+		{
+			const FVector2D P = (FVector2D(I % FShapeScene::MapSize + 0.5, I / FShapeScene::MapSize + 0.5) / FShapeScene::MapSize - FVector2D(0.5, 0.5))
+				* FShapeScene::MapExtent;
+			const float Cover = CoverAt(P);
+			float Region = Cover;
+			for (int32 i = 0; i < 8; ++i)
+			{
+				const double Angle = UE_TWO_PI * (i + 0.5) / 8.0;
+				Region += CoverAt(P + FVector2D(FMath::Cos(Angle), FMath::Sin(Angle)) * 800000.0);
+			}
+			const FVector3f Paint = Painting.At(P);
+			Region = FMath::Lerp(Region / 9.0f, Cover, Paint.Y * (1.0f - Paint.Z));
+			Scene.Map[I] = FFloat16Color(FLinearColor(Cover, 0.0f, 0.0f, Region));
+		});
+		return Scene;
+	}
+
+	/** A clear sky with a painting over it. */
+	FShapeScene DrawPainting(const FPainting& Painting)
+	{
+		return DrawMap([](const FVector2D&) { return 0.15f; }, Painting);
+	}
+
+	/** The columns of cloud over the bank, 100 m apart, 40 samples up each: their tops (cm above the base; 0 where none). */
+	struct FColumns
+	{
+		static constexpr int32 NX = 180;
+		static constexpr int32 NY = 380;
+		static constexpr int32 NZ = 40;
+		TArray<float> Top;
+
+		static FVector2f At(int32 I) { return FVector2f(200000.0f + (I % NX + 0.5f) * 10000.0f, -1900000.0f + (I / NX + 0.5f) * 10000.0f); }
+
+		explicit FColumns(const FShapeScene& Scene)
+		{
+			TArray<FVector4f> Points;
+			Points.Reserve(NX * NY * NZ);
+			for (int32 I = 0; I < NX * NY * NZ; ++I)
+			{
+				const FVector2f P = At(I / NZ);
+				Points.Emplace(P.X, P.Y, (I % NZ + 0.5f) * (400000.0f / NZ), 0.0f);
+			}
+			const FSamples Samples = Sample(Scene, Points);
+			Top.Init(0.0f, NX * NY);
+			for (int32 I = 0; I < Samples.Shapes.Num(); ++I)
+			{
+				// (The level the toon surface is drawn at, and up from the bottom: the last one is the top.)
+				if (Samples.Shapes[I].X >= 0.06f)
+				{
+					Top[I / NZ] = Points[I].Z;
+				}
+			}
+		}
+	};
+
+	/** The map's cover at each column. */
+	TArray<float> ColumnCovers(const FShapeScene& Scene)
+	{
+		TArray<float> Covers;
+		for (int32 I = 0; I < FColumns::NX * FColumns::NY; ++I)
+		{
+			const FVector2f T = (FColumns::At(I) / FShapeScene::MapExtent + FVector2f(0.5f, 0.5f)) * float(FShapeScene::MapSize) - FVector2f(0.5f, 0.5f);
+			const FIntPoint From(FMath::FloorToInt(T.X), FMath::FloorToInt(T.Y));
+			const FVector2f Part = T - FVector2f(From);
+			float& Cover = Covers.Add_GetRef(0.0f);
+			for (int32 Corner = 0; Corner < 4; ++Corner)
+			{
+				const bool bRight = (Corner & 1) != 0, bDown = (Corner & 2) != 0;
+				Cover += Scene.Map[(From.Y + (bDown ? 1 : 0)) * FShapeScene::MapSize + From.X + (bRight ? 1 : 0)].R.GetFloat()
+					* (bRight ? Part.X : 1.0f - Part.X) * (bDown ? Part.Y : 1.0f - Part.Y);
+			}
+		}
+		return Covers;
+	}
+
+	/** How far each column is from where the covers cross 0.5 (cm). */
+	TArray<float> EdgeDistances(const TArray<float>& Covers)
+	{
+		TArray<FIntPoint> Edge;
+		for (int32 I = 0; I < Covers.Num(); ++I)
+		{
+			const FIntPoint P(I % FColumns::NX, I / FColumns::NX);
+			if (P.X + 1 < FColumns::NX && P.Y + 1 < FColumns::NY
+				&& ((Covers[I] >= 0.5f) != (Covers[I + 1] >= 0.5f) || (Covers[I] >= 0.5f) != (Covers[I + FColumns::NX] >= 0.5f)))
+			{
+				Edge.Add(P);
+			}
+		}
+		TArray<float> Distances;
+		Distances.Init(0.0f, Covers.Num());
+		ParallelFor(Covers.Num(), [&](int32 I)
+		{
+			int32 Nearest = MAX_int32;
+			for (const FIntPoint& E : Edge)
+			{
+				Nearest = FMath::Min(Nearest, FMath::Square(E.X - I % FColumns::NX) + FMath::Square(E.Y - I / FColumns::NX));
+			}
+			Distances[I] = FMath::Sqrt(float(Nearest)) * 10000.0f;
+		});
+		return Distances;
+	}
+
+	/** The pieces the columns of cloud fall into (joined at their corners too). */
+	TArray<TArray<int32>> Pieces(const FColumns& Columns)
+	{
+		TArray<TArray<int32>> All;
+		TBitArray<> Seen(false, Columns.Top.Num());
+		for (int32 First = 0; First < Columns.Top.Num(); ++First)
+		{
+			if (Seen[First] || Columns.Top[First] <= 0.0f)
+			{
+				continue;
+			}
+			TArray<int32>& Piece = All.AddDefaulted_GetRef();
+			Piece.Add(First);
+			Seen[First] = true;
+			for (int32 k = 0; k < Piece.Num(); ++k)
+			{
+				const int32 X = Piece[k] % FColumns::NX, Y = Piece[k] / FColumns::NX;
+				for (int32 NextY = FMath::Max(0, Y - 1); NextY <= FMath::Min(FColumns::NY - 1, Y + 1); ++NextY)
+				{
+					for (int32 NextX = FMath::Max(0, X - 1); NextX <= FMath::Min(FColumns::NX - 1, X + 1); ++NextX)
+					{
+						const int32 Next = NextY * FColumns::NX + NextX;
+						if (!Seen[Next] && Columns.Top[Next] > 0.0f)
+						{
+							Seen[Next] = true;
+							Piece.Add(Next);
+						}
+					}
+				}
+			}
+		}
+		return All;
+	}
+
+	/** The value 95% of them are under. */
+	float Percentile95(TArray<float>& Values)
+	{
+		Values.Sort();
+		return Values.Num() > 0 ? Values[FMath::Min(FMath::FloorToInt(0.95f * Values.Num()), Values.Num() - 1)] : 0.0f;
+	}
+
+	/** The formation's phases the painted edges are looked at in. */
+	constexpr float Phases[] = { 0.05f, 0.25f, 0.45f, 0.65f, 0.85f };
 }
 
 // The field sampled on the GPU: the same twice, finely enough to tell a cover a thousandth off, a near sample the same as
@@ -406,6 +664,221 @@ bool FDreamSkyShapeReadTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+// The cloud type that reaches a height is the inverse of the height a type reaches, whatever the constants are, and a
+// sheet's edge is kept at the type whose highest cumulus are as high as the deck's highest cells.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyShapeTypeTest, "DreamSky.Shape.Type", DreamSky::ShapeTests::Flags)
+bool FDreamSkyShapeTypeTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::ShapeTests;
+	if (!CanSample(*this))
+	{
+		return true;
+	}
+	constexpr int32 Num = 4096;
+	TArray<FVector4f> Types;
+	ENQUEUE_RENDER_COMMAND(DreamSkyShapeTypes)([&Types](FRHICommandListImmediate& RHICmdList)
+	{
+		constexpr uint32 Bytes = Num * sizeof(FVector4f);
+		FRHIGPUBufferReadback Readback(TEXT("DreamSky.ShapeTest.Types"));
+		{
+			FRDGBuilder GraphBuilder(RHICmdList, RDG_EVENT_NAME("DreamSky.ShapeTypes"));
+			FRDGBufferRef OutTypes = GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(sizeof(FVector4f), Num), TEXT("DreamSky.ShapeTest.OutTypes"));
+			auto* P = GraphBuilder.AllocParameters<FShapeTypeCS::FParameters>();
+			P->NumPoints = Num;
+			P->OutTypes = GraphBuilder.CreateUAV(OutTypes);
+			FComputeShaderUtils::AddPass(GraphBuilder, RDG_EVENT_NAME("ShapeTypes"), TShaderMapRef<FShapeTypeCS>(GetGlobalShaderMap(GMaxRHIFeatureLevel)), P,
+				FIntVector(Num / 64, 1, 1));
+			AddEnqueueCopyPass(GraphBuilder, &Readback, OutTypes, Bytes);
+			GraphBuilder.Execute();
+		}
+		RHICmdList.SubmitAndBlockUntilGPUIdle();
+		if (const FVector4f* Data = static_cast<const FVector4f*>(Readback.Lock(Bytes)))
+		{
+			Types.Append(Data, Num);
+			Readback.Unlock();
+		}
+	});
+	FlushRenderingCommands();
+	if (!TestEqual(TEXT("every type read"), Types.Num(), Num))
+	{
+		return false;
+	}
+	float Off = 0.0f;
+	int32 Falling = 0;
+	for (int32 i = 0; i < Num; ++i)
+	{
+		Off = FMath::Max(Off, FMath::Abs(Types[i].Z - Types[i].X));
+		Falling += i > 0 && !(Types[i].Y >= Types[i - 1].Y) ? 1 : 0;
+	}
+	// (0.001 of the layer is 4 m.)
+	TestTrue(FString::Printf(TEXT("a type reaches the top it was asked for, from %.3f to %.3f (off by %g at most)"), Types[0].X, Types.Last().X, Off),
+		Off < 0.001f && Types.Last().X - Types[0].X > 0.5f);
+	TestEqual(TEXT("types that fall as the top climbs"), Falling, 0);
+	TestNearlyEqual(TEXT("the highest cumulus of a sheet's edge are as high as the sheet's highest cells"), Types[0].W, 0.0f, 0.001f);
+	return true;
+}
+
+// A pale sheet's steep edge is kept as low as the sheet, however the bank is painted, with no more scraps off it than the
+// painting leaves; what is written for how far (Cloud2.w) is read as it says; and no other weather is touched by it: not
+// an even one, a darker sheet's edge nor a shower.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyShapeEdgeTest, "DreamSky.Shape.Edge", DreamSky::ShapeTests::Flags)
+bool FDreamSkyShapeEdgeTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::ShapeTests;
+	if (!CanSample(*this))
+	{
+		return true;
+	}
+	auto With = [](FShapeScene Scene, float Written, float Phase)
+	{
+		Scene.Cloud0.Y = 100000.0f;
+		Scene.Cloud1.Z = Phase;
+		Scene.Cloud2.W = Written;
+		return Scene;
+	};
+	FPainting Bank;
+	Bank.PaintBank();
+	const FShapeScene BankScene = DrawPainting(Bank);
+
+	// Its rim no higher than its middle, the clouds it would have unpainted aside; without this (1) a wall, which the
+	// measure must see.
+	{
+		const TArray<float> Covers = ColumnCovers(BankScene);
+		const TArray<float> Distances = EdgeDistances(Covers);
+		for (const float Written : { 2.0f, 1.0f })
+		{
+			TArray<float> Rim, Middle;
+			for (const float Phase : Phases)
+			{
+				const FColumns On(With(BankScene, Written, Phase));
+				const FColumns Bare(With(FShapeScene::Even(0.15f, 0.0f), Written, Phase));
+				for (int32 I = 0; I < On.Top.Num(); ++I)
+				{
+					if (On.Top[I] > 0.0f && Bare.Top[I] <= 0.0f)
+					{
+						if (Covers[I] >= 0.95f)
+						{
+							Middle.Add(On.Top[I]);
+						}
+						else if (Distances[I] <= 150000.0f)
+						{
+							Rim.Add(On.Top[I]);
+						}
+					}
+				}
+			}
+			const float RimTop = Percentile95(Rim), MiddleTop = Percentile95(Middle);
+			const FString What = FString::Printf(TEXT("a bank's rim (%.0f m, %d columns) against its middle (%.0f m, %d columns), %.0f written"),
+				RimTop * 0.01f, Rim.Num(), MiddleTop * 0.01f, Middle.Num(), Written);
+			TestTrue(What + TEXT(": both there"), Rim.Num() > 1000 && Middle.Num() > 1000);
+			TestTrue(What + (Written > 1.0f ? TEXT(": no more than 1.2 times as high") : TEXT(": a wall")), (RimTop <= 1.2f * MiddleTop) == (Written > 1.0f));
+			AddInfo(What);
+		}
+	}
+
+	// Painted as the showcase is, its heaps as they are painted there and convective: few scraps, the painting not
+	// erased. (A scrap is a piece of cloud under 1 km2 within 3 km of the painting's edge, mostly where no cloud would
+	// stand unpainted. The limits are a quarter of the scraps there were when the weather was read folded over itself, 150
+	// and 140, and their area, in km2, is a tenth more than where the weather is read where it stands, 4.56 and 4.89.)
+	for (const bool bConvective : { false, true })
+	{
+		const TCHAR* Heaps = bConvective ? TEXT("heaps painted convective") : TEXT("heaps as painted");
+		FPainting Painting = Bank;
+		Painting.PaintHeaps(bConvective);
+		const FShapeScene Painted = DrawPainting(Painting);
+		const TArray<float> Covers = ColumnCovers(Painted);
+		const TArray<float> Distances = EdgeDistances(Covers);
+		int32 Scraps = 0, ScrapColumns = 0, Full = 0, FullCloud = 0;
+		for (const float Phase : Phases)
+		{
+			const FColumns On(With(Painted, 2.0f, Phase));
+			const FColumns Bare(With(FShapeScene::Even(0.15f, 0.0f), 2.0f, Phase));
+			for (const TArray<int32>& Piece : Pieces(On))
+			{
+				int32 Unpainted = 0;
+				bool bNear = false;
+				for (const int32 I : Piece)
+				{
+					Unpainted += Bare.Top[I] > 0.0f ? 1 : 0;
+					bNear |= Distances[I] <= 300000.0f;
+				}
+				if (Piece.Num() < 100 && bNear && Unpainted * 2 < Piece.Num())
+				{
+					++Scraps;
+					ScrapColumns += Piece.Num();
+				}
+			}
+			for (int32 I = 0; I < On.Top.Num(); ++I)
+			{
+				Full += Covers[I] >= 0.9f ? 1 : 0;
+				FullCloud += Covers[I] >= 0.9f && On.Top[I] > 0.0f ? 1 : 0;
+			}
+		}
+		const float Area = ScrapColumns * 0.01f;
+		const float Cloudy = 100.0f * FullCloud / FMath::Max(Full, 1);
+		AddInfo(FString::Printf(TEXT("%s: %d scraps of %.2f km2 in all; %.2f%% of what is painted 0.9 and over is cloud"), Heaps, Scraps, Area, Cloudy));
+		TestTrue(FString::Printf(TEXT("%s: few scraps (%d)"), Heaps, Scraps), Scraps <= (bConvective ? 35 : 37));
+		TestTrue(FString::Printf(TEXT("%s: and small ones (%.2f km2 in all)"), Heaps, Area), Area <= (bConvective ? 5.38f : 5.02f));
+		TestTrue(FString::Printf(TEXT("%s: the painting is not erased (%.2f%% of %d columns cloud)"), Heaps, Cloudy, Full), Full > 1000 && Cloudy >= 95.0f);
+	}
+
+	// What is written, read: 1 none of it, 2 all of it; 0 and 0.55 (what the collection was made with before) all of it too.
+	{
+		TArray<FVector4f> Field = Scattered(1 << 19, 1900000.0f);
+		const FSamples All = Sample(With(BankScene, 2.0f, 0.25f), Field);
+		for (const float Written : { 0.0f, 0.55f, 3.0f })
+		{
+			const FDifference Same(All, Sample(With(BankScene, Written, 0.25f), Field));
+			TestTrue(FString::Printf(TEXT("%.2f is read as 2 -- %s"), Written, *Same.ToString()), Same.Num > 0 && Same.NotBitwise == 0);
+		}
+		const FSamples None = Sample(With(BankScene, 1.0f, 0.25f), Field);
+		const FDifference Some(None, All);
+		TestTrue(TEXT("1 is none of it -- ") + Some.ToString(), Some.Num > 0 && Some.Crossed > 100);
+		const FDifference Half(None, Sample(With(BankScene, 1.5f, 0.25f), Field));
+		TestTrue(TEXT("1.5 is some of it -- ") + Half.ToString(), Half.NotBitwise > 0 && Half.Crossed < Some.Crossed);
+	}
+
+	// Where it must not matter it does not, to the bit: an even weather, the edge of a darker sheet, a shower in a clear
+	// sky (a pale zone 2.5 km in radius, blended over 3 km more, whose towers must stand).
+	{
+		const TArray<FVector4f> Field = Scattered(1 << 18, 4000000.0f);
+		const TArray<FVector4f> Near = Scattered(1 << 20, 800000.0f);
+		auto Untouched = [&](const FString& Name, const FShapeScene& Scene, const TArray<FVector4f>& Points, float Phase)
+		{
+			const FDifference D(Sample(With(Scene, 1.0f, Phase), Points), Sample(With(Scene, 2.0f, Phase), Points));
+			TestTrue(Name + TEXT(" is not touched -- ") + D.ToString(), D.Num > 0 && D.NotBitwise == 0);
+		};
+		for (const float Cover : { 0.15f, 0.45f, 0.55f, 0.9f })
+		{
+			for (const float Darkness : { 0.0f, 0.25f, 0.85f })
+			{
+				Untouched(FString::Printf(TEXT("an even cover of %.2f, darkness %.2f"), Cover, Darkness), FShapeScene::Even(Cover, Darkness), Field, 0.25f);
+			}
+		}
+		for (const float Darkness : { 0.28f, 0.5f, 0.85f })
+		{
+			FShapeScene Edge = FShapeScene::Closing(150000.0f);
+			for (FFloat16Color& Texel : Edge.Map)
+			{
+				Texel.G = FFloat16(Darkness);
+			}
+			Edge.CloudLayer.Y = Darkness;
+			Untouched(FString::Printf(TEXT("a steep edge of darkness %.2f"), Darkness), Edge, Near, 0.25f);
+		}
+		const FShapeScene Shower = DrawMap([](const FVector2D& P)
+		{
+			return FMath::Lerp(0.95f, 0.15f, FMath::SmoothStep(0.0f, 300000.0f, float(P.Size()) - 250000.0f));
+		}, FPainting());
+		for (const float Phase : Phases)
+		{
+			Untouched(FString::Printf(TEXT("a shower, phase %.2f,"), Phase), Shower, Near, Phase);
+		}
+		const FDifference Pale(Sample(With(FShapeScene::Closing(150000.0f), 1.0f, 0.25f), Near), Sample(With(FShapeScene::Closing(150000.0f), 2.0f, 0.25f), Near));
+		TestTrue(TEXT("a pale one's steep edge is -- ") + Pale.ToString(), Pale.Crossed > 100);
+	}
+	return true;
+}
+
 // What the sky writes for the shape: the style's values, held to their ranges, and never one that reads as not written.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyShapeValuesTest, "DreamSky.Shape.Values", DreamSky::ShapeTests::Flags)
 bool FDreamSkyShapeValuesTest::RunTest(const FString& Parameters)
@@ -417,6 +890,11 @@ bool FDreamSkyShapeValuesTest::RunTest(const FString& Parameters)
 	if (TestNotNull(TEXT("the parameter's registration"), Cloud0))
 	{
 		TestEqual(TEXT("registered as the default style writes it"), float(Cloud0->Default.G), Default->CloudEdgeWander * 100000.0f);
+	}
+	const FDreamWorldParameterDesc* Cloud2 = All.FindByPredicate([](const FDreamWorldParameterDesc& Desc) { return Desc.Name == MPC_Cloud2; });
+	if (TestNotNull(TEXT("the sheet's edge's registration"), Cloud2))
+	{
+		TestEqual(TEXT("registered as the default style writes it"), float(Cloud2->Default.A), 1.0f + Default->CloudSheetEdge);
 	}
 
 	UWorld* World = UWorld::CreateWorld(EWorldType::Game, false);
@@ -431,14 +909,12 @@ bool FDreamSkyShapeValuesTest::RunTest(const FString& Parameters)
 	ADreamSky* Sky = World->SpawnActor<ADreamSky>(Params);
 	if (TestNotNull(TEXT("the clock"), Clock) && TestNotNull(TEXT("the sky"), Sky) && TestNotNull(TEXT("the collection"), Collection))
 	{
-		auto Written = [&](FName Name, float& Out)
+		auto Written = [&](FName Name, FLinearColor& Out)
 		{
-			FLinearColor Value = FLinearColor::Transparent;
+			Out = FLinearColor::Transparent;
 			Clock->Tick(0.0f);
 			const UMaterialParameterCollectionInstance* Instance = World->GetParameterCollectionInstance(Collection);
-			const bool bFound = Instance && Instance->GetVectorParameterValue(Name, Value);
-			Out = Value.G;
-			return bFound;
+			return Instance && Instance->GetVectorParameterValue(Name, Out);
 		};
 		const TPair<float, float> Wanders[] = { { 1.0f, 100000.0f }, { 2.5f, 250000.0f }, { 9.0f, 250000.0f }, { 0.01f, 1000.0f }, { 0.009f, 0.0f }, { 0.0f, 0.0f }, { -1.0f, 0.0f } };
 		for (const TPair<float, float>& Wander : Wanders)
@@ -446,10 +922,21 @@ bool FDreamSkyShapeValuesTest::RunTest(const FString& Parameters)
 			UDreamSkyStyle* Style = NewObject<UDreamSkyStyle>();
 			Style->CloudEdgeWander = Wander.Key;
 			Sky->Style = Style;
-			float Value = -1.0f;
+			FLinearColor Value;
 			TestTrue(TEXT("the value is written"), Written(MPC_Cloud0, Value));
-			TestNearlyEqual(*FString::Printf(TEXT("%.3f km is written as centimetres"), Wander.Key), Value, Wander.Value, 1.0f);
-			TestTrue(TEXT("and is 0 or at least 10 m"), Value == 0.0f || Value >= 1000.0f);
+			TestNearlyEqual(*FString::Printf(TEXT("%.3f km is written as centimetres"), Wander.Key), Value.G, Wander.Value, 1.0f);
+			TestTrue(TEXT("and is 0 or at least 10 m"), Value.G == 0.0f || Value.G >= 1000.0f);
+		}
+		const TPair<float, float> Edges[] = { { 1.0f, 2.0f }, { 0.0f, 1.0f }, { 0.5f, 1.5f }, { 7.0f, 2.0f }, { -1.0f, 1.0f } };
+		for (const TPair<float, float>& Edge : Edges)
+		{
+			UDreamSkyStyle* Style = NewObject<UDreamSkyStyle>();
+			Style->CloudSheetEdge = Edge.Key;
+			Sky->Style = Style;
+			FLinearColor Value;
+			TestTrue(TEXT("a sheet's edge is written"), Written(MPC_Cloud2, Value));
+			// (Exactly: less than 1 would be read as never written.)
+			TestEqual(*FString::Printf(TEXT("%.1f of a sheet's edge is written as 1 more"), Edge.Key), Value.A, Edge.Value);
 		}
 	}
 	World->DestroyWorld(false);

@@ -2030,6 +2030,14 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Clouds", meta = (ClampMin = "0", ClampMax = "2.5"))
 	float CloudEdgeWander = 1.0f;
 
+	/**
+	 * How far the edge of a pale cloud sheet is kept as low as the sheet, where the sheet closes within a couple of
+	 * kilometres (a painted bank's edge, say): 1 = wholly .. 0 = not at all, which lets towering cumulus stand round it
+	 * like a wall. Showers, heaps, storms and a sheet's wide, gentle edge stay as they are whatever it is.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Clouds", meta = (ClampMin = "0", ClampMax = "1"))
+	float CloudSheetEdge = 1.0f;
+
 	/** How deep the billows carve into the clouds: 0 = smooth blobs .. 1 = deeply billowed, broken up. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Clouds", meta = (ClampMin = "0", UIMax = "1.5"))
 	float CloudErosion = 0.6f;

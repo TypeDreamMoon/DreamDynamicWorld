@@ -137,6 +137,20 @@ exactly where it is drawn, which shows as straight walls; **this is not how the 
 value brings that back. From about 1.5 up an edge may push out a horn, and the larger the value, the further a shower's
 cloud may stand off its rain.
 
+Heaps painted before this setting come out **smaller** now: over 400 heaps, each one dab of a 1.2 km brush at a strength
+of 0.8, the clouds cover 39% less in all, 45% less painted *Convective*. Paint them again with a larger radius or more
+strokes where they should cover more.
+
+### The steep edge of a sheet
+
+From a clear sky into a closed sheet the cover passes through every cloud type between, the towering cumulus among them.
+Where a pale sheet closes within a couple of kilometres -- the edge of a painted bank -- they stood round it as a wall
+some twice as high as the sheet. `CloudSheetEdge` (1; 0 to 1) keeps the clouds there as low as the sheet; at 0 the wall
+stands. It looks for a steep change of the cover and, 1.5 km further in, a sheet that is closed as the deck closes, by
+the region's cover too, so a shower and a small heap keep their towers. A sheet under a storm's darkness keeps its
+towers as well, and a wide, gentle edge stays as it is: the clouds round the edge of a large pale weather zone stand
+somewhat higher than the ones in its middle.
+
 ## The cloud field
 
 The field (`Shaders/Private/DreamSkyCloudShape.ush`, from the 3D noise `T_DreamCloudNoise` that Setup generates) is

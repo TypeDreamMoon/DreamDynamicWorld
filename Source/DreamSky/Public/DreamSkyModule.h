@@ -56,7 +56,7 @@ namespace DreamSky::Names
 	inline const FName MPC_StarEquinox(TEXT("DDW_StarEquinox"));  // xyz the March equinox (0 h, 0 degrees) in the world, w how much brighter a magnitude is (1 = 2.512x)
 	inline const FName MPC_Cloud0(TEXT("DDW_Cloud0"));            // coverage, how far the clouds' weather read wanders (cm; 0 none, less than 1000 otherwise never written), scale, bands
 	inline const FName MPC_Cloud1(TEXT("DDW_Cloud1"));            // drift x, drift y (in 2.2 km x scale), formation phase 0..1 (DreamSky::CloudFormation), storm cells' clock (DreamSky::StormCellClock)
-	inline const FName MPC_Cloud2(TEXT("DDW_Cloud2"));            // cumulus grown by the hour (0..1), erosion, detail near the view, -
+	inline const FName MPC_Cloud2(TEXT("DDW_Cloud2"));            // cumulus grown by the hour (0..1), erosion, detail near the view, 1 + how far a sheet's steep edge is kept low (1..2; less than 1 never written)
 	inline const FName MPC_Cloud3(TEXT("DDW_Cloud3"));            // visibility (cm), haze height (cm), high cloud cover, high cloud altitude (cm)
 	inline const FName MPC_CloudLit(TEXT("DDW_CloudLit"));        // rgb, a = rim strength
 	inline const FName MPC_CloudShadow(TEXT("DDW_CloudShadow"));  // rgb, a = opacity
