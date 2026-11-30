@@ -36,6 +36,15 @@ public:
 	UPROPERTY()
 	TArray<uint8> Amount;
 
+	/**
+	 * Where the painted clouds stand as towering cumulus, 0 .. 255 (painted with PaintAt's bConvective). By default a
+	 * painted cloud is the painter's: a bank or a sheet closes into stratocumulus by its own cover, as painted. Painted
+	 * convective, it is weighed against the cover round it, as a weather zone's shower is -- a narrow band of cloud in a
+	 * clear sky then stands as a row of towers.
+	 */
+	UPROPERTY()
+	TArray<uint8> Convective;
+
 	/** A blank painting (nothing pulled) of a resolution. */
 	UFUNCTION(BlueprintCallable, Category = "Dream Weather|Cloud Paint")
 	void Initialize(int32 InResolution);
@@ -51,19 +60,23 @@ public:
 	/**
 	 * A brush stroke at a point of the footprint (UV 0..1, U along X, V along Y): within Radius (UV) the cover moves
 	 * toward TargetCover and the amount up, by Strength at the middle falling smoothly to nothing at the rim. With
-	 * bErase the amount goes down instead (the weather's own cover comes back). Returns whether anything changed.
+	 * bErase the amount goes down instead (the weather's own cover comes back). bConvective paints the clouds as towering
+	 * cumulus (Convective), off as a sheet or a bank, the default. Returns whether anything changed.
 	 */
 	UFUNCTION(BlueprintCallable, Category = "Dream Weather|Cloud Paint")
-	bool PaintAt(FVector2D UV, float Radius, float TargetCover, float Strength, bool bErase = false);
+	bool PaintAt(FVector2D UV, float Radius, float TargetCover, float Strength, bool bErase = false, bool bConvective = false);
 
 	/** The cover and amount at a point of the footprint (UV 0..1), 0..1 each, bilinear between texel centres as the GPU
 	 *  filters the texture; nothing (0, 0) outside it. */
 	FVector2f Sample(FVector2D UV) const;
 
+	/** How convective the painted clouds are at a point of the footprint (UV 0..1), 0..1, bilinear as Sample; 0 outside. */
+	float SampleConvective(FVector2D UV) const;
+
 	/** True once Initialize has made the grids (and they match the resolution). */
 	bool IsValidPainting() const;
 
-	/** The painting as a texture (R cover, G amount), made and kept up to date on asking. */
+	/** The painting as a texture (R cover, G amount, B convective), made and kept up to date on asking. */
 	UTexture2D* GetTexture();
 
 	/** Bumped by every change (a texture or a map drawn from an older one is stale). */
@@ -78,6 +91,9 @@ public:
 #endif
 
 private:
+	/** Convective as large as the grids (an older painting has none: as a sheet everywhere). */
+	void EnsureConvective();
+
 	UPROPERTY(Transient)
 	TObjectPtr<UTexture2D> Texture;
 	uint32 Revision = 1;
@@ -126,6 +142,12 @@ public:
 
 	/** Pulls InOut's cloud cover toward the painting at a position (what the weather map draws there). */
 	void ApplyTo(const FVector& Position, float& InOutCover) const;
+
+	/**
+	 * How much the painting keeps the clouds at a position to its own cover against the region's (0..1): its pull there,
+	 * but for where it is painted convective (UDreamCloudPainting::Convective). What the weather map's regional cover takes.
+	 */
+	float HoldsOwnCover(const FVector& Position) const;
 
 	virtual void OnRegister() override;
 	virtual void OnUnregister() override;

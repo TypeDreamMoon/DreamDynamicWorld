@@ -30,6 +30,10 @@ description: Dream World 工具栏菜单、云绘制和配置。
 
 <a id="configs"></a>
 
+手绘的云默认按美术的意图处理：一条云带或一片云层按自己的云量合拢成层积云，画成什么样就是什么样。下笔前勾上 *Convective*（对流），
+画出来的就是浓积云：这些云会和周围的云量比较，和天气区里的阵雨一样处理，所以晴空里的一条窄云带会立成一排云塔
+（`UDreamCloudPainting::Convective`；代码里用 `PaintAt` 的 `bConvective`）。
+
 ## 配置
 
 一个 **`UDreamWorldConfig`** 资产是一整套插件设置，可一次性还原：插件的每个项目设置对象（其某个模块中的任意 `UDeveloperSettings`，通过反射查找——之后添加的设置无需在此改动即可包含）、插件中高于其可扩展性级别且偏离默认值的控制台变量，以及世界所呈现的内容（一天时间、天气；模块通过 `UDreamWorldConfig::RegisterWorldState` 添加自己的内容）。`Capture` 从当前生效的内容填充它，`Apply` 将其还原（只还原有差异的部分，每个设置都会像在项目设置中编辑一样进行通告；插件中从控制台设置的其他控制台变量会回到它之下时的状态；天气会被强制切换），`DescribeDifferences` 列出有差异的内容。菜单中：*Save Current as New Config...*、*Update ... from Current* 和 *Log Differences from ...*（最后应用的配置）、*Write Current Settings to the Project*（项目的配置文件），以及本次会话要应用的每个配置。游戏也可以在运行时切换配置（`Apply` 可被蓝图调用）。

@@ -106,6 +106,14 @@ public:
 	FDreamWeatherSample SampleWeather(FVector Position) const;
 
 	/**
+	 * The cloud cover over the region round a point (0..1): its own and that of a ring some 8 km off, averaged -- what the
+	 * weather map holds in its fourth channel and the clouds close into a deck by. A shower in a clear sky stands out of
+	 * it (its own cover high, the region's low); an overcast over the whole region does not.
+	 */
+	UFUNCTION(BlueprintPure, Category = "Dream Weather")
+	float SampleRegionalCover(FVector Position) const;
+
+	/**
 	 * The weather at a point for given weather everywhere at a given world time: the influences there and the cloud
 	 * gates applied to Global, the temperature of that hour and season. SampleWeather is this for now; what integrates
 	 * the weather over time (the surfaces) asks it of the past.

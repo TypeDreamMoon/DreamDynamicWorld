@@ -51,6 +51,8 @@ float3 DCS_AdjustMap(float3 Weather)
 	return float3(Weather.xy * (1.0 - Adjust.xz) + Adjust.yw, Weather.z);
 }
 
+#include "/Plugin/DreamDynamicWorld/Shared/DreamWeatherShared.h"
+
 // The weather the map holds at a point (its world position, cm, horizontally): (cover, darkness, precipitation), or the
 // view's own values off the map. MapParams = (minus the drawn map's centre x, y; 1 / its extent; 1 when it is live).
 float3 DCS_MapAt(float2 Point, float3 Fallback, float4 MapParams, Texture2D Map, SamplerState MapSampler)
@@ -58,6 +60,18 @@ float3 DCS_MapAt(float2 Point, float3 Fallback, float4 MapParams, Texture2D Map,
 	float2 UV = (MapParams.xy + Point) * MapParams.z + 0.5;
 	float Inside = MapParams.w < 0.5 ? 0.0 : saturate(min(min(UV.x, 1.0 - UV.x), min(UV.y, 1.0 - UV.y)) * 8.0);
 	return lerp(Fallback, DCS_AdjustMap(Map.SampleLevel(MapSampler, saturate(UV), 0).xyz), Inside);
+}
+
+// The same with the cover over the region round the point in w (the map's fourth channel, DWX_RegionalOffset; the sky
+// modifiers change it as they change the cover). Fallback.w is the region's off the map.
+float4 DCS_MapAt4(float2 Point, float4 Fallback, float4 MapParams, Texture2D Map, SamplerState MapSampler)
+{
+	float2 UV = (MapParams.xy + Point) * MapParams.z + 0.5;
+	float Inside = MapParams.w < 0.5 ? 0.0 : saturate(min(min(UV.x, 1.0 - UV.x), min(UV.y, 1.0 - UV.y)) * 8.0);
+	float4 Read = Map.SampleLevel(MapSampler, saturate(UV), 0);
+	float4 Adjust = DCS_MAP_ADJUST;
+	float4 Weather = float4(DCS_AdjustMap(Read.xyz), Read.w * (1.0 - Adjust.x) + Adjust.y);
+	return lerp(Fallback, Weather, Inside);
 }
 
 // The weather at the view itself, for points off the map: (cover, darkness, and rain going with the darkness).
@@ -298,7 +312,7 @@ float DCS_Cumulonimbus(float2 Offset, float Z, float Size, float2 Downwind, floa
 // the two cumulonimbus standing nearest.
 struct FDCloudAnchor
 {
-	float2 Weather;       // the weather map's (cover, darkness), read where the point's weather wanders to
+	float3 Weather;       // the weather map's (cover, darkness, the region's cover), read where the point's weather wanders to
 	float2 Wander;        // how far off the point that is (cm): the samples near it read the map as far off
 	float4 Storm;         // the nearest cumulonimbus: its middle in the drifting field (cm, x, y), its size (0 = none), its seed
 	float4 Storm2;        // the next nearest, the same way
@@ -353,11 +367,12 @@ float4 DCS_Deck(float Cell, float Round, float Gap, float Shut, float Formed, fl
 }
 
 // The field at a point of the drifting field P (cm), World2 its place in the world (cm, horizontally), Rel the point
-// from the view (cm), Z its altitude above the layer's base (cm), Weather the weather map's (cover, darkness) there.
+// from the view (cm), Z its altitude above the layer's base (cm), Weather the weather map's (cover, darkness, the region's
+// cover) there.
 // bSearch: look for the storm cells around it (Wander = where its weather was read, from World2);
 // otherwise Storm and Storm2 are the cumulonimbus to stand there (FDCloudAnchor). Shared by DCS_Shape and DCS_ShapeNear: pass bSearch as a
 // literal, so each keeps only its own half.
-FDCloudShape DCS_Field(float2 P, float2 World2, float3 Rel, float Z, float2 Weather, bool bSearch, float4 Storm, float4 Storm2, float2 Wander,
+FDCloudShape DCS_Field(float2 P, float2 World2, float3 Rel, float Z, float3 Weather, bool bSearch, float4 Storm, float4 Storm2, float2 Wander,
 	float Scale, float4 Cloud0, float4 Cloud1, float4 Cloud2, float4 CloudLayer, float4 MapParams, float Detail,
 	Texture2D Map, SamplerState MapSampler, Texture3D Noise, SamplerState NoiseSampler)
 {
@@ -382,12 +397,18 @@ FDCloudShape DCS_Field(float2 P, float2 World2, float3 Rel, float Z, float2 Weat
 	// touched), varied in patches tens of kilometres wide (which change within an hour or so). It picks the cloud type
 	// (X: how tall they grow, when they close into a deck), the patches making some taller than others.
 	float Cover = saturate(Weather.x);
-	float Closing = smoothstep(0.7, 0.95, Cover);
+	// (The clouds close into a deck by no more cover than the region's round them, DWX_DeckCover: a patch of high cover
+	// in a clear sky -- a shower drifting through -- stands as a cluster of towering cumulus, not a slab with flat walls.)
+	float DeckCover = DWX_DeckCover(Cover, saturate(Weather.z));
+	float Closing = smoothstep(0.7, 0.95, DeckCover);
 	Cover *= lerp(lerp(0.6, 1.0, saturate(Cloud2.x)), 1.0, Closing);
 	float4 Wide = Noise.SampleLevel(NoiseSampler, float3(P / (6000000.0 * Scale), 0.37 + Phase), 0);
 	float Patches = (Wide.r - 0.5) * (1.0 - Closing);
 	float Coverage = clamp(3.0 * Cover * Cover + Patches * 0.5, 0.0, 3.0);
 	float X = Coverage / 3.0;
+	// (As the deck closes, and the cloud type from it: the towering cumulus' at most, short of an overcast over the region.)
+	float XDeck = min(X, DeckCover * DeckCover + max(Patches, 0.0) / 6.0);
+	float XType = min(X, max(XDeck, 0.5));
 	// How many of them stand is the formation's coverage: more than the type's for a thin cover (a clear sky still
 	// holds a few small cumulus -- some 3% of it at a cover of 0.15 --), a little less from a half up (a cover of 0.55
 	// is scattered cumulus over a third of the sky; a closing cover is the deck's), and the patches vary it less
@@ -419,8 +440,8 @@ FDCloudShape DCS_Field(float2 P, float2 World2, float3 Rel, float Z, float2 Weat
 	// thickness (a rain deck's deeper), each a little more than its cell is strong, so their clumps stay in its top
 	// and, thick against thin, in its underside -- not one slab filling the layer, flat grey from below, until the deck
 	// forms within it. (Never thinner than some 150 m where they stand, or the sun broke through a closing sky.)
-	float Rainy = smoothstep(0.15, 0.6, S.Dark) * smoothstep(0.8, 0.95, X);
-	float Spreading = smoothstep(0.4, 0.7, X);
+	float Rainy = smoothstep(0.15, 0.6, S.Dark) * smoothstep(0.8, 0.95, XDeck);
+	float Spreading = smoothstep(0.4, 0.7, XDeck);
 	float Flat = lerp(1.0, lerp(0.4, 0.8, Rainy), Spreading);
 	float Hs = H / (Grow * Flat);
 	float Hf = saturate(Hs - Lift * (1.0 - Hs));
@@ -428,7 +449,7 @@ FDCloudShape DCS_Field(float2 P, float2 World2, float3 Rel, float Z, float2 Weat
 	// as the formation's finer channel says, over a flat base.)
 	float Uneven = lerp(0.75, 1.25, F.b);
 	float Hu = saturate(Hf / Uneven);
-	float3 Profile = DCS_Profile(X, Hu);
+	float3 Profile = DCS_Profile(XType, Hu);
 	Profile.x = lerp(Profile.x, smoothstep(0.0, 0.04, Hu) * (1.0 - smoothstep(0.96, 1.0, Hu)) * (1.0 - max(Hu - 0.08, 0.0)), Spreading);
 	Profile.z *= lerp(1.3, 1.0, Grow);
 	float Threshold = pow(1.0 - Spread / 6.5, 3.0) - 0.25;
@@ -436,7 +457,7 @@ FDCloudShape DCS_Field(float2 P, float2 World2, float3 Rel, float Z, float2 Weat
 	float BaseU = Strength - (1.0 - Profile.x);
 	float Base = saturate(BaseU);
 	float Signed = BaseU;
-	float Top = DCS_ProfileTop(X);
+	float Top = DCS_ProfileTop(XType);
 	// (A stratocumulus' height and depth are its own where it stands: the drawing sees its thick and thin parts.)
 	float Local = min(0.08 + max(Strength, 0.0), 1.0);
 	S.Height = lerp(saturate(Hf / Top), saturate(Hu / Local), Spreading);
@@ -448,7 +469,7 @@ FDCloudShape DCS_Field(float2 P, float2 World2, float3 Rel, float Z, float2 Weat
 	// shapes the billows ate into crumbs): the deck's thickest cells appear first and spread, and only once it has
 	// all but closed do the cumulus within it shrink away whole -- so as the cover rises the sky only ever fills
 	// (shrinking them as the deck began opened blue sky again between the two).
-	float DeckW = smoothstep(0.55, 0.85, X);
+	float DeckW = smoothstep(0.55, 0.85, XDeck);
 	float DeckBand = 0.0;
 	float DeckThin = 0.0;
 	if (DeckW > 0.0)
@@ -466,7 +487,7 @@ FDCloudShape DCS_Field(float2 P, float2 World2, float3 Rel, float Z, float2 Weat
 		// smooth channel), broken where they cross a cell's thick middle and ragged along the fine channel. Along the
 		// cells' borders alone it opens only at their corners -- a lone lens-shaped hole in a wide thinned halo, an eye
 		// in the sky -- so those open later, once the deck is breaking up. (Never in a deck that has closed.)
-		float Shut = smoothstep(0.75, 0.93, X);
+		float Shut = smoothstep(0.75, 0.93, XDeck);
 		float Rift = 0.02 + 0.25 * smoothstep(0.6, 1.0, Shut) + 4.8 * abs(Wide.r - 0.5) + 0.4 * (C.b - 0.5) + 0.15 * (C.r - 0.5) + 1.1 * (C.g - 0.45);
 		Gap = min(Gap + 0.06, Rift);
 		// (A rain deck is deep only while it is closed: as it opens -- a storm clearing -- it first sinks back to a
@@ -767,8 +788,9 @@ FDCloudShape DCS_Shape(float3 Rel, float3 World, float Z, float4 Cloud0, float4 
 	// blended over a short distance) comes out ragged in the clouds, its side heaped, instead of a wall along the shape
 	// the level drew.
 	float2 Wander = (Noise.SampleLevel(NoiseSampler, float3(P / (1600000.0 * Scale), 0.13 + Z / 1500000.0), 0).rb - 0.5) * (2.0 * DCS_WEATHER_WANDER);
-	float3 Here = DCS_MapAt(World.xy + Wander, DCS_ViewWeather(Cloud0, CloudLayer), MapParams, Map, MapSampler);
-	return DCS_Field(P, World.xy, Rel, Z, Here.xy, true, float4(0, 0, 0, 0), float4(0, 0, 0, 0), Wander, Scale, Cloud0, Cloud1, Cloud2, CloudLayer,
+	float3 ViewHere = DCS_ViewWeather(Cloud0, CloudLayer);
+	float4 Here = DCS_MapAt4(World.xy + Wander, float4(ViewHere, ViewHere.x), MapParams, Map, MapSampler);
+	return DCS_Field(P, World.xy, Rel, Z, float3(Here.xy, Here.w), true, float4(0, 0, 0, 0), float4(0, 0, 0, 0), Wander, Scale, Cloud0, Cloud1, Cloud2, CloudLayer,
 		MapParams, Detail, Map, MapSampler, Noise, NoiseSampler);
 }
 
@@ -786,7 +808,8 @@ FDCloudShape DCS_ShapeNear(float3 World, float Z, FDCloudAnchor Anchor, float4 C
 {
 	float Scale = max(Cloud0.z, 0.05);
 	float2 P = World.xy + Cloud1.xy * 220000.0 * Scale;
-	float2 Weather = DCS_MapAt(World.xy + Anchor.Wander, float3(Anchor.Weather, 0.0), MapParams, Map, MapSampler).xy;
+	float4 Read = DCS_MapAt4(World.xy + Anchor.Wander, float4(Anchor.Weather.xy, 0.0, Anchor.Weather.z), MapParams, Map, MapSampler);
+	float3 Weather = float3(Read.xy, Read.w);
 	return DCS_Field(P, World.xy, float3(0, 0, 0), Z, Weather, false, Anchor.Storm, Anchor.Storm2, Anchor.Wander, Scale, Cloud0, Cloud1,
 		Cloud2, CloudLayer, MapParams, 0.0, Map, MapSampler, Noise, NoiseSampler);
 }

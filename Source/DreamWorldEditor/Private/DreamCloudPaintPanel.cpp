@@ -160,6 +160,16 @@ namespace DreamCloudPaintPanelImpl
 							SNew(SSpinBox<float>).MinValue(0.02f).MaxValue(1.0f).Delta(0.02f).Value_Lambda([this] { return Strength; }).OnValueChanged_Lambda([this](float V) { Strength = V; })
 						]
 					]
+					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(12.0f, 0.0f, 0.0f, 0.0f)
+					[
+						SNew(SCheckBox)
+						.IsChecked_Lambda([this] { return bConvective ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+						.OnCheckStateChanged_Lambda([this](ECheckBoxState State) { bConvective = State == ECheckBoxState::Checked; })
+						.ToolTipText(LOCTEXT("ConvectiveTip", "Paint the clouds as towering cumulus. Off (the default), painted clouds close by their own cover into a sheet or a bank, as painted; on, they are weighed against the cover round them like a weather zone's shower, so a narrow band of cloud in a clear sky stands as a row of towers."))
+						[
+							SNew(STextBlock).Text(LOCTEXT("Convective", "Convective"))
+						]
+					]
 				]
 				+ SVerticalBox::Slot().AutoHeight().Padding(6.0f, 4.0f)
 				[
@@ -334,6 +344,7 @@ namespace DreamCloudPaintPanelImpl
 		EMode Mode = EMode::Clouds;
 		float RadiusKm = 2.0f;
 		float Strength = 0.35f;
+		bool bConvective = false;
 
 	private:
 		TStrongObjectPtr<UTexture2D> Preview;
@@ -450,7 +461,8 @@ namespace DreamCloudPaintPanelImpl
 		for (int32 i = 1; i <= Dabs; ++i)
 		{
 			const FVector2D At = bFirst ? UV : FMath::Lerp(From, UV, double(i) / Dabs);
-			bChanged |= Paint->PaintAt(At, float(Radius), Mode == EMode::Clouds ? 1.0f : 0.0f, Panel->Strength * (bFirst ? 1.0f : 0.5f), Mode == EMode::Erase);
+			bChanged |= Paint->PaintAt(At, float(Radius), Mode == EMode::Clouds ? 1.0f : 0.0f, Panel->Strength * (bFirst ? 1.0f : 0.5f), Mode == EMode::Erase,
+				Panel->bConvective);
 		}
 		LastUV = UV;
 		if (bChanged)

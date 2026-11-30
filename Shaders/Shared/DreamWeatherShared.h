@@ -151,6 +151,27 @@ DWX_FN float3 DWX_ApplyZone(float3 V, float2 P, float4 Z0, float4 Z1, float4 Z2,
 // How much of a channel the clouds let through: nothing below Lo, all of it from Hi (Hi <= Lo: no limit). Rain needs
 // a closed cloud cover and lightning a dark one, whatever the channels say on their own: a change of weather that
 // blends every channel at once would otherwise rain from a sky already breaking up, or flash from a clearing one.
+// The cover over the region round a point: its own and that of a ring of DWX_REGIONAL_POINTS some 8 km off, averaged
+// (the weather map's fourth channel; UDreamWeatherSubsystem::SampleRegionalCover). A shower drifting through a clear
+// sky stands out of it; an overcast over the whole region does not.
+#define DWX_REGIONAL_RADIUS 800000.0f
+#define DWX_REGIONAL_POINTS 8
+
+// Where the ring's point Index (0 .. DWX_REGIONAL_POINTS - 1) lies from the point (cm).
+DWX_FN float2 DWX_RegionalOffset(int Index)
+{
+	float A = 6.2831853f * (float(Index) + 0.5f) / float(DWX_REGIONAL_POINTS);
+	return float2(cos(A) * DWX_REGIONAL_RADIUS, sin(A) * DWX_REGIONAL_RADIUS);
+}
+
+// The cover the clouds close into a deck by: no more than the region's (a little over it, so an overcast's edge closes
+// as it did), so a patch of high cover in a clear sky -- a shower -- stands as towering cumulus, not a slab with flat
+// walls; an overcast closes as before.
+DWX_FN float DWX_DeckCover(float Local, float Regional)
+{
+	return min(Local, Regional + 0.1f);
+}
+
 DWX_FN float DWX_CloudAllows(float Cloud, float Lo, float Hi)
 {
 	return Hi > Lo ? smoothstep(Lo, Hi, Cloud) : 1.0f;
