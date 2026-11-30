@@ -1,6 +1,7 @@
 // Copyright DreamMoon. All Rights Reserved.
 
 #include "DreamSkyCloudRenderer.h"
+#include "DreamSkyCloudTrace.h"
 #include "DreamAtmosphereSubsystem.h"
 #include "DreamAtmosphereTables.h"
 #include "Engine/TextureRenderTargetVolume.h"
@@ -10,6 +11,7 @@
 #include "DreamSkyStyle.h"
 #include "DreamSkySubsystem.h"
 #include "DreamWorldSubsystem.h"
+#include "DreamWorldViews.h"
 
 #include "DataDrivenShaderPlatformInfo.h"
 #include "Engine/Texture.h"
@@ -565,6 +567,46 @@ namespace DreamSkyCloudRender
 	constexpr int32 ProximityResolution = 128;
 }
 
+#if WITH_DEV_AUTOMATION_TESTS
+namespace DreamSkyCloudRender
+{
+	/** Render thread. */
+	static TSharedPtr<IDreamSkyCloudTrace, ESPMode::ThreadSafe> Trace;
+}
+
+void IDreamSkyCloudTrace::Set(const TSharedPtr<IDreamSkyCloudTrace, ESPMode::ThreadSafe>& InTrace)
+{
+	ENQUEUE_RENDER_COMMAND(DreamSkyCloudTrace)([InTrace](FRHICommandListImmediate&)
+		{
+			DreamSkyCloudRender::Trace = InTrace;
+		});
+	FlushRenderingCommands();
+}
+#endif
+
+namespace DreamSkyCloudRender
+{
+	static void TraceView(const FSceneView& View, const FVector3f& From, bool bOverCloudBase)
+	{
+#if WITH_DEV_AUTOMATION_TESTS
+		if (Trace.IsValid())
+		{
+			Trace->OnView(View, FVector(From), bOverCloudBase);
+		}
+#endif
+	}
+
+	static void TraceShared(const FSceneView& View, const TCHAR* What, const FVector& Round)
+	{
+#if WITH_DEV_AUTOMATION_TESTS
+		if (Trace.IsValid())
+		{
+			Trace->OnShared(View, What, Round);
+		}
+#endif
+	}
+}
+
 const TArray<FName>& FDreamSkyCloudViewExtension::GetParameterNames()
 {
 	static const TArray<FName> Names = {
@@ -670,6 +712,10 @@ void FDreamSkyCloudViewExtension::SetupViewFamily(FSceneViewFamily& InViewFamily
 	Settings.SkyDepth = Actor ? Actor->DomeRadius * 0.5f : 1.0e30f;
 
 	const UDreamWorldSubsystem* Clock = Sky ? Sky->ClockSubsystem.Get() : nullptr;
+	// (A capture's family is set up after the view that watches has told where it is this frame; that view's own family
+	// before it: SetupView.)
+	Settings.bWatched = Clock && Clock->HasViewLocation();
+	Settings.Watched = Settings.bWatched ? Clock->GetViewLocation() : FVector::ZeroVector;
 	UWorld* ViewWorld = GetWorld();
 	UMaterialParameterCollection* Collection = Clock ? Clock->GetParameterCollection() : nullptr;
 	if (Actor && Collection && ViewWorld && Actor->DrawsClouds())
@@ -911,6 +957,22 @@ void FDreamSkyCloudViewExtension::SetupViewFamily(FSceneViewFamily& InViewFamily
 		});
 }
 
+void FDreamSkyCloudViewExtension::SetupView(FSceneViewFamily& InViewFamily, FSceneView& InView)
+{
+	// Game thread, after SetupViewFamily: where the world is watched from this frame, ahead of all that draws in it (the
+	// captures come first). It is what the clock takes from the same view, whose extension may come before this one or
+	// after.
+	if (DreamWorld::IsWatchingView(InView))
+	{
+		TSharedRef<FDreamSkyCloudViewExtension, ESPMode::ThreadSafe> Self = StaticCastSharedRef<FDreamSkyCloudViewExtension>(AsShared());
+		ENQUEUE_RENDER_COMMAND(DreamSkyCloudWatched)([Self, Watched = InView.ViewLocation](FRHICommandListImmediate&)
+			{
+				Self->RenderSettings.Watched = Watched;
+				Self->RenderSettings.bWatched = true;
+			});
+	}
+}
+
 void FDreamSkyCloudViewExtension::PostRenderBasePassDeferred_RenderThread(FRDGBuilder& GraphBuilder, FSceneView& InView, const FRenderTargetBindingSlots& RenderTargets, TRDGUniformBufferRef<FSceneTextureUniformParameters> SceneTextures)
 {
 	const FFrameSettings& Settings = RenderSettings;
@@ -982,6 +1044,7 @@ void FDreamSkyCloudViewExtension::RenderClouds(FRDGBuilder& GraphBuilder, FScene
 		{
 			FDreamSkyCloudMarchCS::FParameters* Params = GraphBuilder.AllocParameters<FDreamSkyCloudMarchCS::FParameters>();
 			FillCommon(Params->Common);
+			DreamSkyCloudRender::TraceView(InView, Params->Common.CameraWorld, IsOverCloudBase(InView));
 			Params->SceneDepth = SceneDepth;
 			Params->WeatherMap = WeatherMap;
 			Params->WeatherMapSampler = TStaticSamplerState<SF_Bilinear, AM_Clamp, AM_Clamp, AM_Clamp>::GetRHI();
@@ -1124,9 +1187,16 @@ void FDreamSkyCloudViewExtension::RenderClouds(FRDGBuilder& GraphBuilder, FScene
 void FDreamSkyCloudViewExtension::UpdateSunMaps(FRDGBuilder& GraphBuilder, const FSceneView& InView, FGlobalShaderMap* ShaderMap,
 	FRDGTextureRef WeatherMap, FRDGTextureRef CloudNoise, TFunctionRef<void(DreamSkyCloudRender::FCommonParameters&)> FillCommon)
 {
-	// Once per frame (the first view draws them; the others, and the other graphs of the frame -- scene captures --, read
-	// them): a slice of one cascade, the near and the far taking turns (FSunMap), or a cascade whole when it must be. Each
-	// graph registers them for itself.
+	// Once per frame: a slice of one cascade, the near and the far taking turns (FSunMap), or a cascade whole when it must
+	// be; with them the storm proximity map, the panorama and the ground shadow. All of it round where the world is
+	// watched from, by the first view in the frame that watches it; the other views, and the other graphs of the frame,
+	// read it. Each graph registers it for itself.
+	// Captures only read it (as it was the frame before: they are drawn before that view, and drew it round themselves,
+	// so one far off took the sun maps out from over the player's clouds, and the sky light's panorama with them; nor has
+	// each of them a frame index for the panorama's jitter). But where no view that watches has drawn clouds for some
+	// frames -- whether one is set up says nothing, a game's is with its world's rendering off -- the first capture in
+	// the frame brings it up to date, round the same place, the last one the clock was told (its own, if never any).
+	// (What isn't there yet is drawn by whichever comes first.)
 	const uint64 Frame = GFrameCounterRenderThread;
 	DreamSkyCloudRender::FGraphClouds& Graph = GraphBuilder.Blackboard.GetOrCreate<DreamSkyCloudRender::FGraphClouds>();
 	if (Graph.bSunMaps)
@@ -1134,8 +1204,26 @@ void FDreamSkyCloudViewExtension::UpdateSunMaps(FRDGBuilder& GraphBuilder, const
 		return;
 	}
 	Graph.bSunMaps = true;
-	const bool bFirstThisFrame = SunMapFrame != Frame;
-	SunMapFrame = Frame;
+	const bool bWatches = DreamWorld::IsWatchingView(InView);
+	const bool bUnwatched = !WatchedFrame.IsSet() || Frame - WatchedFrame.GetValue() > 3;
+	const bool bFirstThisFrame = bWatches ? !WatchedFrame.IsSet() || WatchedFrame.GetValue() != Frame : bUnwatched && SunMapFrame != Frame;
+	// (A capture's may lie elsewhere: if the maps do not fit, both cascades are redrawn at once, not by turns.)
+	const bool bTakesOver = bFirstThisFrame && bWatches && bSharedByCapture;
+	if (bWatches)
+	{
+		WatchedFrame = Frame;
+	}
+	if (bFirstThisFrame)
+	{
+		SunMapFrame = Frame;
+		bSharedByCapture = !bWatches;
+	}
+	const FVector Round = RenderSettings.bWatched ? RenderSettings.Watched : InView.ViewMatrices.GetViewOrigin();
+	auto FillShared = [&FillCommon, &Round](DreamSkyCloudRender::FCommonParameters& Common)
+	{
+		FillCommon(Common);
+		Common.CameraWorld = FVector3f(Round);
+	};
 	const int32 Slices = FMath::Clamp(RenderSettings.SunMapSlices, 1, 8);
 	const FVector4f& MainLight = RenderSettings.Parameters[11];   // (DreamSkyCloudRender.usf's P_MainLight)
 	const FVector3f Light = FVector3f(MainLight.X, MainLight.Y, MainLight.Z).GetSafeNormal();
@@ -1154,9 +1242,9 @@ void FDreamSkyCloudViewExtension::UpdateSunMaps(FRDGBuilder& GraphBuilder, const
 		FSunMap& Map = SunMaps[Cascade];
 		const FIntVector Resolution = Cascade == 0 ? FIntVector(96, 96, 24) : FIntVector(64, 64, 16);
 		const float HalfExtent = Cascade == 0 ? 2400000.0f : 9000000.0f;
-		// (Centred on the view, snapped to its texels: the clouds' shadows do not swim as the view moves.)
+		// (Snapped to its texels: the clouds' shadows do not swim as the view moves.)
 		const double Texel = 2.0 * HalfExtent / Resolution.X;
-		const FVector2D Centre(FMath::RoundToDouble(InView.ViewLocation.X / Texel) * Texel, FMath::RoundToDouble(InView.ViewLocation.Y / Texel) * Texel);
+		const FVector2D Centre(FMath::RoundToDouble(Round.X / Texel) * Texel, FMath::RoundToDouble(Round.Y / Texel) * Texel);
 		const FVector4f CenterExtent(float(Centre.X), float(Centre.Y), HalfExtent, 1.0f);
 
 		// (Whole at once: none yet, the cinematic mode, a jump of the clock. Whole on its turn, a frame at most behind: moved
@@ -1164,7 +1252,7 @@ void FDreamSkyCloudViewExtension::UpdateSunMaps(FRDGBuilder& GraphBuilder, const
 		// quick sun redraws the cascades whole by turns, as before the slices --, or no slices.)
 		const bool bHave = Map.Texture.IsValid() && Map.Ground.IsValid() && Map.Texture->GetDesc().GetSize() == Resolution;
 		const bool bStale = CenterExtent != Map.CenterExtent || FVector3f::DotProduct(Light, Map.Light) < MaxTurnCos || Slices == 1;
-		const bool bWhole = !bHave || (bFirstThisFrame && (RenderSettings.bSunMapsWhole || bJumped || (bStale && Turn == Cascade)));
+		const bool bWhole = !bHave || (bFirstThisFrame && (RenderSettings.bSunMapsWhole || bJumped || (bStale && (Turn == Cascade || bTakesOver))));
 		const bool bSlice = !bWhole && bFirstThisFrame && Slices > 1 && Turn == Cascade;
 		if (!bWhole && !bSlice)
 		{
@@ -1211,12 +1299,13 @@ void FDreamSkyCloudViewExtension::UpdateSunMaps(FRDGBuilder& GraphBuilder, const
 		const FIntVector Count(Resolution.X, FMath::Min(Rows, Resolution.Y - FirstRow), Resolution.Z + 1);
 
 		FDreamSkyCloudSunMapCS::FParameters* Params = GraphBuilder.AllocParameters<FDreamSkyCloudSunMapCS::FParameters>();
-		FillCommon(Params->Common);
+		FillShared(Params->Common);
 		Params->WeatherMap = WeatherMap;
 		Params->WeatherMapSampler = TStaticSamplerState<SF_Bilinear, AM_Clamp, AM_Clamp, AM_Clamp>::GetRHI();
 		Params->CloudNoise = CloudNoise;
 		Params->CloudNoiseSampler = TStaticSamplerState<SF_Trilinear, AM_Wrap, AM_Wrap, AM_Wrap>::GetRHI();
 		Params->MapCenterExtent = Map.CenterExtent;
+		DreamSkyCloudRender::TraceShared(InView, Cascade == 0 ? TEXT("near sun map") : TEXT("far sun map"), FVector(Map.CenterExtent.X, Map.CenterExtent.Y, 0.0));
 		Params->MapResolution = Resolution;
 		Params->MapOffset = FIntVector(0, FirstRow, 0);
 		Params->OutTau = GraphBuilder.CreateUAV(Tau);
@@ -1245,7 +1334,8 @@ void FDreamSkyCloudViewExtension::UpdateSunMaps(FRDGBuilder& GraphBuilder, const
 		FRDGTextureRef Seeds[2] = {GraphBuilder.CreateTexture(SeedDesc, TEXT("DreamSky.StormSeed")), GraphBuilder.CreateTexture(SeedDesc, TEXT("DreamSky.StormSeed"))};
 		{
 			FDreamSkyStormSeedCS::FParameters* Params = GraphBuilder.AllocParameters<FDreamSkyStormSeedCS::FParameters>();
-			FillCommon(Params->Common);
+			FillShared(Params->Common);
+			DreamSkyCloudRender::TraceShared(InView, TEXT("storm proximity"), FVector(Params->Common.CameraWorld));
 			Params->WeatherMap = WeatherMap;
 			Params->WeatherMapSampler = TStaticSamplerState<SF_Bilinear, AM_Clamp, AM_Clamp, AM_Clamp>::GetRHI();
 			Params->ProximityResolution = Resolution;
@@ -1268,7 +1358,7 @@ void FDreamSkyCloudViewExtension::UpdateSunMaps(FRDGBuilder& GraphBuilder, const
 			TexCreate_ShaderResource | TexCreate_UAV), TEXT("DreamSky.StormProximity"));
 		{
 			FDreamSkyStormProximityCS::FParameters* Params = GraphBuilder.AllocParameters<FDreamSkyStormProximityCS::FParameters>();
-			FillCommon(Params->Common);
+			FillShared(Params->Common);
 			Params->ProximityResolution = Resolution;
 			Params->InSeed = Seeds[Current];
 			Params->OutProximity = GraphBuilder.CreateUAV(Proximity);
@@ -1298,7 +1388,8 @@ void FDreamSkyCloudViewExtension::UpdateSunMaps(FRDGBuilder& GraphBuilder, const
 		FRDGTextureRef Panorama = RegisterExternalTexture(GraphBuilder, PanoramaRHI, TEXT("DreamSky.CloudPanorama"));
 		const FIntPoint Resolution(PanoramaRHI->GetSizeXYZ().X, PanoramaRHI->GetSizeXYZ().Y);
 		FDreamSkyCloudPanoramaCS::FParameters* Params = GraphBuilder.AllocParameters<FDreamSkyCloudPanoramaCS::FParameters>();
-		FillCommon(Params->Common);
+		FillShared(Params->Common);
+		DreamSkyCloudRender::TraceShared(InView, TEXT("panorama"), FVector(Params->Common.CameraWorld));
 		Params->WeatherMap = WeatherMap;
 		Params->WeatherMapSampler = TStaticSamplerState<SF_Bilinear, AM_Clamp, AM_Clamp, AM_Clamp>::GetRHI();
 		Params->CloudNoise = CloudNoise;
@@ -1334,7 +1425,8 @@ void FDreamSkyCloudViewExtension::UpdateSunMaps(FRDGBuilder& GraphBuilder, const
 		FRDGTextureRef Shadow = RegisterExternalTexture(GraphBuilder, ShadowRHI, TEXT("DreamSky.CloudShadow"));
 		const FIntPoint Resolution(ShadowRHI->GetSizeXYZ().X, ShadowRHI->GetSizeXYZ().Y);
 		FDreamSkyCloudShadowCS::FParameters* Params = GraphBuilder.AllocParameters<FDreamSkyCloudShadowCS::FParameters>();
-		FillCommon(Params->Common);
+		FillShared(Params->Common);
+		DreamSkyCloudRender::TraceShared(InView, TEXT("ground shadow"), FVector(Params->Common.CameraWorld));
 		Params->WeatherMap = WeatherMap;
 		Params->WeatherMapSampler = TStaticSamplerState<SF_Bilinear, AM_Clamp, AM_Clamp, AM_Clamp>::GetRHI();
 		Params->CloudNoise = CloudNoise;

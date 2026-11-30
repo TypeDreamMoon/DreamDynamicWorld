@@ -33,7 +33,7 @@ public:
 
 	//~ ISceneViewExtension
 	virtual void SetupViewFamily(FSceneViewFamily& InViewFamily) override;
-	virtual void SetupView(FSceneViewFamily& InViewFamily, FSceneView& InView) override {}
+	virtual void SetupView(FSceneViewFamily& InViewFamily, FSceneView& InView) override;
 	virtual void BeginRenderViewFamily(FSceneViewFamily& InViewFamily) override {}
 	virtual void PostRenderBasePassDeferred_RenderThread(FRDGBuilder& GraphBuilder, FSceneView& InView, const FRenderTargetBindingSlots& RenderTargets, TRDGUniformBufferRef<FSceneTextureUniformParameters> SceneTextures) override;
 	virtual void SubscribeToPostProcessingPass(EPostProcessingPass Pass, const FSceneView& InView, FPostProcessingPassDelegateArray& InOutPassCallbacks, bool bIsPassEnabled) override;
@@ -61,6 +61,10 @@ private:
 		float HistoryWeight = 0.9f;
 		/** The world's clock (UDreamWorldSubsystem::GetWorldSeconds): how far it ran since a view's history. */
 		double WorldSeconds = 0.0;
+		/** Where the world is watched from (UDreamWorldSubsystem::GetViewLocation), once it is known: what every view's
+		 *  clouds read is drawn round it. */
+		FVector Watched = FVector::ZeroVector;
+		bool bWatched = false;
 		FVector4f Parameters[NumParameters];
 		FVector4f LookParameters[NumLookParameters];
 		FTextureResource* Noise = nullptr;
@@ -115,7 +119,8 @@ private:
 	};
 
 	/**
-	 * The optical depth toward the sun round the view, in two cascades (some 48 km across at 500 m texels, 180 km at
+	 * The optical depth toward the sun round where the world is watched from, in two cascades (some 48 km across at
+	 * 500 m texels, 180 km at
 	 * 2.8 km), each 10 km tall over the layer's base: what the realistic clouds are shadowed by. Kept between frames:
 	 * a frame redraws a slice of one cascade (rows of it, the cascades taking turns), so each is redrawn whole every
 	 * 2 x SunMapSlices frames; it is redrawn whole at once when it moves with the view (a texel), when the light has
@@ -154,6 +159,7 @@ private:
 	/** The splats on the lens, over the finished picture (after the mist). */
 	FScreenPassTexture DrawLensSplash(FRDGBuilder& GraphBuilder, const FSceneView& InView, const FPostProcessMaterialInputs& Inputs);
 	FScreenPassTexture DrawLightShafts(FRDGBuilder& GraphBuilder, const FSceneView& InView, const FPostProcessMaterialInputs& Inputs);
+	/** Brings what every view's clouds read up to date, or only hands it to the view's graph (see there). */
 	void UpdateSunMaps(FRDGBuilder& GraphBuilder, const FSceneView& InView, FGlobalShaderMap* ShaderMap, FRDGTextureRef WeatherMap,
 		FRDGTextureRef CloudNoise, TFunctionRef<void(DreamSkyCloudRender::FCommonParameters&)> FillCommon);
 
@@ -166,9 +172,13 @@ private:
 	 * over the layer may step where its sample searched for none. Redrawn a frame, with the sun maps.
 	 */
 	TRefCountPtr<IPooledRenderTarget> StormProximity;
-	/** The frame the sun maps were last brought up to date in (by whichever graph drew first in it), how many frames
-	 *  have brought them up to date (the cascade's turn), and the clock's time-jump serial they saw last. */
+	/** The frame the sun maps were last brought up to date in, how many times they have been (the cascade's turn), and
+	 *  the clock's time-jump serial they saw last. */
 	uint64 SunMapFrame = ~uint64(0);
 	uint64 SunMapTurn = 0;
 	uint32 SunMapJumpSerial = 0;
+	/** The last frame a view that watches the world drew its clouds in, and whether a capture brought the sun maps up to
+	 *  date last, for want of one. */
+	TOptional<uint64> WatchedFrame;
+	bool bSharedByCapture = false;
 };

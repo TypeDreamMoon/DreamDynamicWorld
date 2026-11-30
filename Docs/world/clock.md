@@ -41,8 +41,9 @@ weather's name for a player is its preset's `DisplayName`, localizable (the buil
 ## The view
 
 Much of the plugin stands round where the world is watched from (`GetViewLocation`, `GetViewRotation`): the weather, its
-effects and its sound, the surface maps, the sky's dome and whether the view is indoors. That is a player's view (in
-split screen the one drawn last), or an editor viewport's in a world that has had no game view.
+effects and its sound, the surface maps, the sky's dome, what all views' clouds read (their sun maps, the ground shadow
+from them and the panorama the sky light shows) and whether the view is indoors. That is a player's view (in split
+screen the one drawn last), or an editor viewport's in a world that has had no game view.
 Captures never count -- 2D and cube scene captures, planar reflections, reflection captures, the sky light's
 (`DreamWorld::IsWatchingView`) --, so a minimap, a mirror or a security camera leaves all of it where the player is.
 

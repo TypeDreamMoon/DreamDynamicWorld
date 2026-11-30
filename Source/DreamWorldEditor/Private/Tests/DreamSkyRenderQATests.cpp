@@ -18,6 +18,7 @@
 // Every picture is saved under <project>/Saved/DreamQA/.
 
 #include "CoreMinimal.h"
+#include "DreamSkyCloudTrace.h"
 #include "DreamSurfaceSubsystem.h"
 #include "DreamWeatherPreset.h"
 #include "DreamWeatherSettings.h"
@@ -1128,6 +1129,80 @@ namespace DreamQA
 		}));
 	}
 
+	/** What kind of capture draws a view (null: none of them, or an orthographic one). */
+	const TCHAR* CaptureKind(const FSceneView& View)
+	{
+		// (The plugin's own captures are orthographic, and those were never taken for a view.)
+		if (!View.IsPerspectiveProjection())
+		{
+			return nullptr;
+		}
+		return View.bIsPlanarReflection ? TEXT("planar reflection")
+			: View.bIsReflectionCapture ? TEXT("sky or reflection")
+			: View.bIsSceneCaptureCube ? TEXT("cube")
+			: View.bIsSceneCapture ? TEXT("2D") : nullptr;
+	}
+
+	/** What the captures draw to. */
+	struct FCaptureTargets
+	{
+		TStrongObjectPtr<UTextureRenderTarget2D> Flat;
+		TStrongObjectPtr<UTextureRenderTargetCube> Cube;
+
+		void Make()
+		{
+			Flat.Reset(NewObject<UTextureRenderTarget2D>());
+			Flat->InitCustomFormat(256, 128, PF_B8G8R8A8, true);
+			Flat->UpdateResourceImmediate(true);
+			Cube.Reset(NewObject<UTextureRenderTargetCube>());
+			Cube->Init(64, PF_FloatRGBA);
+			Cube->UpdateResourceImmediate(true);
+		}
+	};
+
+	/** A capture of a kind (CaptureKind's), drawn every frame: the sky light's, when RecaptureSky says so. */
+	AActor* SpawnCapture(UWorld* World, const FString& Kind, const FVector& At, const FCaptureTargets& Targets)
+	{
+		FActorSpawnParameters Params;
+		Params.ObjectFlags |= RF_Transient;
+		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		if (Kind == TEXT("2D"))
+		{
+			ASceneCapture2D* Capture = World->SpawnActor<ASceneCapture2D>(At, FRotator(30.0, 220.0, 0.0), Params);
+			Capture->GetCaptureComponent2D()->TextureTarget = Targets.Flat.Get();
+			Capture->GetCaptureComponent2D()->CaptureSource = SCS_FinalColorLDR;
+			Capture->GetCaptureComponent2D()->bCaptureEveryFrame = true;
+			return Capture;
+		}
+		if (Kind == TEXT("cube"))
+		{
+			ASceneCaptureCube* Capture = World->SpawnActor<ASceneCaptureCube>(At, FRotator::ZeroRotator, Params);
+			Capture->GetCaptureComponentCube()->TextureTarget = Targets.Cube.Get();
+			Capture->GetCaptureComponentCube()->bCaptureEveryFrame = true;
+			return Capture;
+		}
+		if (Kind == TEXT("planar reflection"))
+		{
+			return World->SpawnActor<APlanarReflection>(At, FRotator::ZeroRotator, Params);
+		}
+		ASkyLight* Light = World->SpawnActor<ASkyLight>(At, FRotator::ZeroRotator, Params);
+		Light->GetLightComponent()->SetMobility(EComponentMobility::Movable);
+		Light->GetLightComponent()->SourceType = SLS_CapturedScene;
+		Light->GetLightComponent()->bRealTimeCapture = false;
+		Light->GetLightComponent()->MarkRenderStateDirty();
+		return Light;
+	}
+
+	/** Has a sky light of SpawnCapture's captured again (nothing for the other kinds). */
+	void RecaptureSky(AActor* Capture)
+	{
+		if (const ASkyLight* Light = Cast<ASkyLight>(Capture))
+		{
+			Light->GetLightComponent()->SetCaptureIsDirty();
+			Light->GetLightComponent()->RecaptureSky();
+		}
+	}
+
 	/** A part of the plugin that keeps where the world is watched from. */
 	struct FViewFollower
 	{
@@ -1171,7 +1246,7 @@ namespace DreamQA
 		void SetupView(const FSceneViewFamily& Family, const FSceneView& View, bool bBefore)
 		{
 			UWorld* Watched = World.Get();
-			const TCHAR* Kind = KindOf(View);
+			const TCHAR* Kind = CaptureKind(View);
 			if (!Watched || !Kind || !Family.Scene || Family.Scene->GetWorld() != Watched)
 			{
 				return;
@@ -1192,26 +1267,13 @@ namespace DreamQA
 			}
 		}
 
-		/** By kind of capture ("2D", "cube", "planar reflection", "sky or reflection"). */
+		/** By kind of capture (CaptureKind). */
 		TMap<FString, FCount> Counts;
 
 	private:
 		static FVector Mark()
 		{
 			return FVector(7654321.0, -2345678.0, 1234567.0);
-		}
-
-		/** (The plugin's own captures are orthographic, and those were never taken for a view.) */
-		static const TCHAR* KindOf(const FSceneView& View)
-		{
-			if (!View.IsPerspectiveProjection())
-			{
-				return nullptr;
-			}
-			return View.bIsPlanarReflection ? TEXT("planar reflection")
-				: View.bIsReflectionCapture ? TEXT("sky or reflection")
-				: View.bIsSceneCaptureCube ? TEXT("cube")
-				: View.bIsSceneCapture ? TEXT("2D") : nullptr;
 		}
 
 		FViewFollower Follower;
@@ -1263,10 +1325,8 @@ namespace DreamQA
 		{
 			TSharedPtr<FCaptureWatch> Watch;
 			TArray<TSharedPtr<FCaptureWatchExtension, ESPMode::ThreadSafe>> Extensions;
-			TStrongObjectPtr<UTextureRenderTarget2D> Target;
-			TStrongObjectPtr<UTextureRenderTargetCube> CubeTarget;
+			FCaptureTargets Targets;
 			TWeakObjectPtr<AActor> Capture;
-			TWeakObjectPtr<ASkyLight> SkyLight;
 			TOptional<FVector> Window;
 			TOptional<float> Brightness;
 			int32 FramesOff = 0;
@@ -1281,12 +1341,7 @@ namespace DreamQA
 			{
 				State->Extensions.Add(FSceneViewExtensions::NewExtension<FCaptureWatchExtension>(State->Watch.ToSharedRef(), bBefore));
 			}
-			State->Target.Reset(NewObject<UTextureRenderTarget2D>());
-			State->Target->InitCustomFormat(256, 128, PF_B8G8R8A8, true);
-			State->Target->UpdateResourceImmediate(true);
-			State->CubeTarget.Reset(NewObject<UTextureRenderTargetCube>());
-			State->CubeTarget->Init(64, PF_FloatRGBA);
-			State->CubeTarget->UpdateResourceImmediate(true);
+			State->Targets.Make();
 		});
 
 		static const FCaptureStage Stages[] = {
@@ -1309,7 +1364,6 @@ namespace DreamQA
 					State->Capture->Destroy();
 				}
 				State->Capture = nullptr;
-				State->SkyLight = nullptr;
 				State->FramesOff = 0;
 				State->WindowOff = 0;
 				State->Last.Reset();
@@ -1317,49 +1371,9 @@ namespace DreamQA
 				{
 					return;
 				}
-				FActorSpawnParameters Params;
-				Params.ObjectFlags |= RF_Transient;
-				Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-				const FString Kind = Stage.Kind;
-				const FVector At = GetEye() + Stage.Offset;
-				if (Kind == TEXT("2D"))
-				{
-					ASceneCapture2D* Capture = World->SpawnActor<ASceneCapture2D>(At, FRotator(30.0, 220.0, 0.0), Params);
-					Capture->GetCaptureComponent2D()->TextureTarget = State->Target.Get();
-					Capture->GetCaptureComponent2D()->CaptureSource = SCS_FinalColorLDR;
-					Capture->GetCaptureComponent2D()->bCaptureEveryFrame = true;
-					State->Capture = Capture;
-				}
-				else if (Kind == TEXT("cube"))
-				{
-					ASceneCaptureCube* Capture = World->SpawnActor<ASceneCaptureCube>(At, FRotator::ZeroRotator, Params);
-					Capture->GetCaptureComponentCube()->TextureTarget = State->CubeTarget.Get();
-					Capture->GetCaptureComponentCube()->bCaptureEveryFrame = true;
-					State->Capture = Capture;
-				}
-				else if (Kind == TEXT("planar reflection"))
-				{
-					State->Capture = World->SpawnActor<APlanarReflection>(At, FRotator::ZeroRotator, Params);
-				}
-				else
-				{
-					ASkyLight* Light = World->SpawnActor<ASkyLight>(At, FRotator::ZeroRotator, Params);
-					Light->GetLightComponent()->SetMobility(EComponentMobility::Movable);
-					Light->GetLightComponent()->SourceType = SLS_CapturedScene;
-					Light->GetLightComponent()->bRealTimeCapture = false;
-					Light->GetLightComponent()->MarkRenderStateDirty();
-					State->SkyLight = Light;
-					State->Capture = Light;
-				}
+				State->Capture = SpawnCapture(World, Stage.Kind, GetEye() + Stage.Offset, State->Targets);
 			});
-			auto CaptureSky = [State]()
-			{
-				if (State->SkyLight.IsValid())
-				{
-					State->SkyLight->GetLightComponent()->SetCaptureIsDirty();
-					State->SkyLight->GetLightComponent()->RecaptureSky();
-				}
-			};
+			auto CaptureSky = [State]() { RecaptureSky(State->Capture.Get()); };
 			EachFrame(40, CaptureSky);
 			EachFrame(120, [State, Follower, GetWorld, GetEye, CaptureSky]()
 			{
@@ -1564,6 +1578,344 @@ bool FDreamQACapturesWindViewTest::RunTest(const FString& Parameters)
 		return Wind ? Wind->GetVolumeCenter() : FVector::ZeroVector;
 	};
 	AddCaptureStagesInBothWorlds(this, Restore, Follower, false);
+	return true;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+
+// The sky clouds beside captures. What every view's clouds read (the sun maps, the panorama the sky light shows, ...) is
+// drawn once a frame round where the world is watched from, by a view that watches it: a capture is drawn before that
+// view, and drew them round itself. And every view's own clouds are drawn from where it stands.
+namespace DreamQA
+{
+	/** Where a view's rays start from, by its projection alone: where two of them, unprojected at two depths, meet. */
+	FVector RaysMeet(const FSceneView& View)
+	{
+		const FMatrix ToWorld = View.ViewMatrices.GetWorldToClip().Inverse();
+		auto At = [&ToWorld](double X, double Y, double Depth)
+		{
+			const FVector4 P = ToWorld.TransformFVector4(FVector4(X, Y, Depth, 1.0));
+			return FVector(P.X, P.Y, P.Z) / P.W;
+		};
+		const FVector A = At(-0.7, 0.4, 0.5);
+		const FVector B = At(0.7, -0.4, 0.5);
+		const FVector U = (At(-0.7, 0.4, 0.02) - A).GetSafeNormal();
+		const FVector V = (At(0.7, -0.4, 0.02) - B).GetSafeNormal();
+		// (The point of the first ray nearest the second.)
+		const FVector W = A - B;
+		const double Uv = U | V;
+		return A + U * ((Uv * (V | W) - (U | W)) / FMath::Max(1.0 - Uv * Uv, 1.0e-9));
+	}
+
+	class FCloudTrace : public IDreamSkyCloudTrace
+	{
+	public:
+		struct FView
+		{
+			/** What captures (CaptureKind), "watching" for a view that watches the world. */
+			FString Kind;
+			FVector From = FVector::ZeroVector;
+			FVector RaysMeetAt = FVector::ZeroVector;
+			bool bOverCloudBase = false;
+			/** Whether the view's location and its origin are the same numbers. */
+			bool bLocationIsOrigin = false;
+		};
+
+		struct FShared
+		{
+			FString What;
+			bool bByCapture = false;
+			FVector Round = FVector::ZeroVector;
+		};
+
+		explicit FCloudTrace(const FSceneInterface* InScene) : Scene(InScene) {}
+
+		virtual void OnView(const FSceneView& View, const FVector& From, bool bOverCloudBase) override
+		{
+			if (View.Family && View.Family->Scene == Scene)
+			{
+				const TCHAR* Kind = CaptureKind(View);
+				Views.Add({ Kind ? Kind : TEXT("watching"), From, RaysMeet(View), bOverCloudBase, View.ViewLocation == View.ViewMatrices.GetViewOrigin() });
+			}
+		}
+
+		virtual void OnShared(const FSceneView& View, const TCHAR* What, const FVector& Round) override
+		{
+			if (View.Family && View.Family->Scene == Scene)
+			{
+				Shared.Add({ What, CaptureKind(View) != nullptr, Round });
+			}
+		}
+
+		/** (Read once it is no longer set.) */
+		TArray<FView> Views;
+		TArray<FShared> Shared;
+
+	private:
+		const FSceneInterface* Scene;
+	};
+
+	/** The trace of a world's clouds over some frames: Start, frames, Stop. */
+	struct FCloudTraceRun
+	{
+		TSharedPtr<FCloudTrace, ESPMode::ThreadSafe> Trace;
+
+		~FCloudTraceRun()
+		{
+			Stop();
+		}
+
+		void Start(UWorld* World)
+		{
+			Trace = MakeShared<FCloudTrace, ESPMode::ThreadSafe>(World ? World->Scene : nullptr);
+			IDreamSkyCloudTrace::Set(Trace);
+			bOn = true;
+		}
+
+		void Stop()
+		{
+			if (bOn)
+			{
+				bOn = false;
+				IDreamSkyCloudTrace::Set(nullptr);
+			}
+		}
+
+	private:
+		bool bOn = false;
+	};
+
+	/** The mean change of two pictures over the sky (bGround: over the ground and what stands on it), clear of the horizon. */
+	float PartChange(const FPicture& A, const FPicture& B, bool bGround)
+	{
+		return Change(A, B, bGround ? FIntRect(0, int32(A.Size.Y * 0.64f), A.Size.X, A.Size.Y) : FIntRect(0, 0, A.Size.X, int32(A.Size.Y * 0.60f)));
+	}
+
+	/**
+	 * How much two pictures of a still view without captures may differ (levels). Set before the test was run on anything:
+	 * 1.5 times the largest mean difference between any two of 16 pictures 60 frames apart, over two launches (240 pairs:
+	 * 0.268 over the sky, 0.531 over the ground), rounded up to 0.1.
+	 */
+	constexpr float SkyNoise = 0.5f;
+	constexpr float GroundNoise = 0.8f;
+
+	/** Every shared thing drawn: by whom, round where (Place), how often. Returns how often each was. */
+	TMap<FString, int32> CheckShared(FAutomationTestBase* Test, const FString& Name, const FCloudTrace& Trace, const FVector& Place, bool bByCaptures)
+	{
+		TMap<FString, int32> Counts;
+		TMap<FString, int32> Wrong;
+		int32 ByTheOther = 0;
+		FString Last;
+		for (const FCloudTrace::FShared& S : Trace.Shared)
+		{
+			++Counts.FindOrAdd(S.What);
+			ByTheOther += S.bByCapture != bByCaptures ? 1 : 0;
+			// (A sun map's middle is the nearest of its texels: 500 m ones near, 2812.5 m far.)
+			const double Texel = S.What == TEXT("near sun map") ? 50000.0 : (S.What == TEXT("far sun map") ? 281250.0 : 0.0);
+			const bool bRound = Texel > 0.0
+				? FMath::Abs(S.Round.X - Place.X) <= 0.5 * Texel + 1.0 && FMath::Abs(S.Round.Y - Place.Y) <= 0.5 * Texel + 1.0
+				: S.Round.Equals(Place, 1.0);
+			if (!bRound)
+			{
+				++Wrong.FindOrAdd(S.What);
+				Last = FString::Printf(TEXT("%s round %s, not %s"), *S.What, *S.Round.ToString(), *Place.ToString());
+			}
+		}
+		for (const TCHAR* What : { TEXT("near sun map"), TEXT("far sun map"), TEXT("storm proximity"), TEXT("panorama"), TEXT("ground shadow") })
+		{
+			Test->TestTrue(FString::Printf(TEXT("%s: the %s is drawn"), *Name, What), Counts.FindRef(What) > 0);
+			Test->TestEqual(FString::Printf(TEXT("%s: the %s drawn round another place (%s)"), *Name, What, *Last), Wrong.FindRef(What), 0);
+		}
+		Test->TestEqual(FString::Printf(TEXT("%s: drawn by %s"), *Name, bByCaptures ? TEXT("a view that watches") : TEXT("a capture")), ByTheOther, 0);
+		return Counts;
+	}
+}
+
+// A 2D capture 50 and 200 km off, beside a player who stands still: the player's picture stays as it is without one, and
+// what the clouds of every view read is drawn as often, round the player, and never by the capture.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamQACapturesSharedCloudsTest, "DreamQA.Captures.SharedClouds", DreamQA::Flags)
+bool FDreamQACapturesSharedCloudsTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamQA;
+	if (!FApp::CanEverRender() || !GEditor)
+	{
+		AddWarning(TEXT("Needs the editor with a renderer (not -nullrhi)."));
+		return true;
+	}
+	TSharedRef<FRestore> Restore = MakeShared<FRestore>();
+	GetMutableDefault<UEditorPerformanceSettings>()->bThrottleCPUWhenNotForeground = false;
+	FAutomationEditorCommonUtils::LoadMap(SkyTestMap);
+	struct FState
+	{
+		FCloudTraceRun Run;
+		FPicture Before;
+		FPicture Still;
+		TMap<FString, int32> Usual;
+		TWeakObjectPtr<AActor> Capture;
+		FCaptureTargets Targets;
+	};
+	TSharedRef<FState> State = MakeShared<FState>();
+	auto PlayWorld = []() -> UWorld* { return GEditor->PlayWorld; };
+	auto Picture = [PlayWorld]()
+	{
+		const UWorld* World = PlayWorld();
+		return ReadViewport(World && World->GetGameViewport() ? World->GetGameViewport()->Viewport : nullptr);
+	};
+	auto Eye = [PlayWorld]()
+	{
+		const UWorld* World = PlayWorld();
+		const APlayerController* Player = World ? World->GetFirstPlayerController() : nullptr;
+		return Player && Player->PlayerCameraManager ? Player->PlayerCameraManager->GetCameraLocation() : FVector::ZeroVector;
+	};
+	auto Same = [this, State](const FString& Name, const FPicture& P)
+	{
+		Save(P, TEXT("SharedClouds_") + Name.Replace(TEXT(" "), TEXT("_")));
+		if (TestTrue(FString::Printf(TEXT("%s: the picture reads back"), *Name), P.IsValid() && P.Size == State->Still.Size))
+		{
+			const float Sky = PartChange(State->Still, P, false);
+			const float Ground = PartChange(State->Still, P, true);
+			AddInfo(FString::Printf(TEXT("%s: against the picture without a capture, the sky changes by %.3f levels (%.1f at most), the ground by %.3f (%.1f)"),
+				*Name, Sky, SkyNoise, Ground, GroundNoise));
+			TestTrue(FString::Printf(TEXT("%s: the sky is as without a capture (%.3f)"), *Name, Sky), Sky >= 0.0f && Sky <= SkyNoise);
+			TestTrue(FString::Printf(TEXT("%s: the ground is as without a capture (%.3f)"), *Name, Ground), Ground >= 0.0f && Ground <= GroundNoise);
+		}
+	};
+
+	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
+	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([PlayWorld]() { return PlayWorld() != nullptr; }));
+	WaitFrames(30);
+	Then([Restore, State, PlayWorld]()
+	{
+		SetWorld(*Restore, PlayWorld());
+		State->Targets.Make();
+		GShaderCompilingManager->FinishAllCompilation();
+	});
+	WaitFrames(300);
+	Then([State, Picture]() { State->Before = Picture(); });
+	WaitFrames(60);
+	Then([State, Picture, Same]()
+	{
+		State->Still = Picture();
+		Same(TEXT("no capture"), State->Before);
+	});
+	Then([State, PlayWorld]() { State->Run.Start(PlayWorld()); });
+	WaitFrames(96);
+	Then([this, State, Eye]()
+	{
+		State->Run.Stop();
+		State->Usual = CheckShared(this, TEXT("no capture"), *State->Run.Trace, Eye(), false);
+	});
+	for (const double Away : { 5.0e6, 2.0e7 })
+	{
+		const FString Name = FString::Printf(TEXT("a capture %.0f km off"), Away / 1.0e5);
+		Then([State, PlayWorld, Eye, Away]()
+		{
+			State->Capture = SpawnCapture(PlayWorld(), TEXT("2D"), Eye() + FVector(Away, 0.0, 10000.0), State->Targets);
+		});
+		WaitFrames(300);
+		Then([State, PlayWorld]() { State->Run.Start(PlayWorld()); });
+		WaitFrames(96);
+		Then([this, State, Name, Eye, Picture, Same]()
+		{
+			State->Run.Stop();
+			const FCloudTrace& Trace = *State->Run.Trace;
+			TestTrue(FString::Printf(TEXT("%s: it draws clouds of its own"), *Name), Trace.Views.ContainsByPredicate([](const FCloudTrace::FView& V) { return V.Kind == TEXT("2D"); }));
+			for (const TPair<FString, int32>& Count : CheckShared(this, Name, Trace, Eye(), false))
+			{
+				const int32 Usual = State->Usual.FindRef(Count.Key);
+				AddInfo(FString::Printf(TEXT("%s: the %s drawn %d times in 96 frames, %d without a capture"), *Name, *Count.Key, Count.Value, Usual));
+				// (The frames it is counted over may begin on another turn of the two cascades, or be one more or less.)
+				TestTrue(FString::Printf(TEXT("%s: the %s is drawn as often as without a capture (%d, %d)"), *Name, *Count.Key, Count.Value, Usual), FMath::Abs(Count.Value - Usual) <= 2);
+			}
+			Same(Name, Picture());
+			if (State->Capture.IsValid())
+			{
+				State->Capture->Destroy();
+			}
+		});
+		WaitFrames(300);
+	}
+	Then([Picture, Same]() { Same(TEXT("no capture again"), Picture()); });
+	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
+	Finish(Restore);
+	return true;
+}
+
+// A world no view watches, shown through a capture alone, which says where it is watched from (ReportView): what the
+// clouds read is drawn by the capture, round that place and not its own.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamQACapturesAloneTest, "DreamQA.Captures.CloudsAlone", DreamQA::Flags)
+bool FDreamQACapturesAloneTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamQA;
+	if (!FApp::CanEverRender() || !GEditor)
+	{
+		AddWarning(TEXT("Needs the editor with a renderer (not -nullrhi)."));
+		return true;
+	}
+	TSharedRef<FRestore> Restore = MakeShared<FRestore>();
+	GetMutableDefault<UEditorPerformanceSettings>()->bThrottleCPUWhenNotForeground = false;
+	for (FLevelEditorViewportClient* C : GEditor->GetLevelViewportClients())
+	{
+		if (C)
+		{
+			C->SetRealtime(false);
+		}
+	}
+	FAutomationEditorCommonUtils::LoadMap(SkyTestMap);
+	static const FVector Place(12345.0, -6789.0, 321.0);
+	struct FState
+	{
+		FCloudTraceRun Run;
+		TWeakObjectPtr<ASceneCapture2D> Capture;
+		FCaptureTargets Targets;
+	};
+	TSharedRef<FState> State = MakeShared<FState>();
+	auto EditorWorld = []() -> UWorld* { return GEditor->GetEditorWorldContext().World(); };
+	auto Draw = [State, EditorWorld]()
+	{
+		if (UDreamWorldSubsystem* Clock = EditorWorld()->GetSubsystem<UDreamWorldSubsystem>())
+		{
+			Clock->ReportViewLocation(Place, false);
+		}
+		if (State->Capture.IsValid())
+		{
+			State->Capture->GetCaptureComponent2D()->CaptureScene();
+		}
+	};
+	WaitFrames(30);
+	Then([Restore, State, EditorWorld]()
+	{
+		SetWorld(*Restore, EditorWorld());
+		State->Targets.Make();
+		GShaderCompilingManager->FinishAllCompilation();
+		State->Capture = Cast<ASceneCapture2D>(SpawnCapture(EditorWorld(), TEXT("2D"), Place + FVector(5.0e6, 0.0, 10000.0), State->Targets));
+		State->Capture->GetCaptureComponent2D()->bCaptureEveryFrame = false;
+		State->Capture->GetCaptureComponent2D()->bCaptureOnMovement = false;
+	});
+	EachFrame(120, Draw);
+	Then([State, EditorWorld]() { State->Run.Start(EditorWorld()); });
+	EachFrame(96, Draw);
+	Then([this, State]()
+	{
+		State->Run.Stop();
+		const FCloudTrace& Trace = *State->Run.Trace;
+		int32 Watching = 0;
+		for (const FCloudTrace::FView& V : Trace.Views)
+		{
+			Watching += V.Kind == TEXT("watching") ? 1 : 0;
+		}
+		// (Otherwise it is not the case it is about: an editor viewport drew the world meanwhile.)
+		TestEqual(TEXT("captures alone: views that watch the world"), Watching, 0);
+		for (const TPair<FString, int32>& Count : CheckShared(this, TEXT("captures alone"), Trace, Place, true))
+		{
+			AddInfo(FString::Printf(TEXT("captures alone: the %s drawn %d times in 96 frames"), *Count.Key, Count.Value));
+		}
+		if (State->Capture.IsValid())
+		{
+			State->Capture->Destroy();
+		}
+	});
+	Finish(Restore);
 	return true;
 }
 
