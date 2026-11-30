@@ -231,6 +231,9 @@ void DreamSky::AtmosphereBridge::Apply(UDreamWorldSubsystem& Clock, ADreamSky& S
 
 	FVector4f Packed[4];
 	Grade.Pack(Packed);
+	// (The last one's spare component: the falloff of the glow beside the sun, 0 while there is none. Its strength and
+	// radius go with the zenith's and the ground's colours: UDreamSkySubsystem::WriteParameters.)
+	Packed[3].W = Look.SunGlow > 0.0f ? FMath::Clamp(Style.SunGlow.Falloff, 1.0f, 4.0f) : 0.0f;
 	for (int32 i = 0; i < 4; ++i)
 	{
 		Clock.SetVectorParameter(SkyGrade[i], FLinearColor(Packed[i].X, Packed[i].Y, Packed[i].Z, Packed[i].W));

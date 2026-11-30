@@ -14,9 +14,9 @@ DREAMSKY_API DECLARE_LOG_CATEGORY_EXTERN(LogDreamSky, Log, All);
 namespace DreamSky::Names
 {
 	// look of the dome
-	inline const FName MPC_Zenith(TEXT("DDW_SkyZenith"));         // rgb
+	inline const FName MPC_Zenith(TEXT("DDW_SkyZenith"));         // rgb, a = the strength of the glow beside the sun (0 = none; its falloff is DDW_SkyGrade3's a: taken, all three)
 	inline const FName MPC_Horizon(TEXT("DDW_SkyHorizon"));       // rgb, a = gradient exponent
-	inline const FName MPC_Ground(TEXT("DDW_SkyGround"));         // rgb
+	inline const FName MPC_Ground(TEXT("DDW_SkyGround"));         // rgb, a = the radius of the glow beside the sun, degrees (0 while there is none)
 	inline const FName MPC_SunHalo(TEXT("DDW_SunHalo"));          // rgb, a = halo exponent
 	inline const FName MPC_SunDisk(TEXT("DDW_SunDisk"));          // rgb (radiance), a = angular radius, degrees
 	inline const FName MPC_MoonDisk(TEXT("DDW_MoonDisk"));        // rgb, a = angular radius, degrees

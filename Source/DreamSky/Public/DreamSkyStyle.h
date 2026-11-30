@@ -1232,6 +1232,40 @@ struct DREAMSKY_API FDreamSkySunPillar
 };
 
 /**
+ * A round glow in the sky beside the sun, over the physical sky (the style's gradient has its own halo instead): the
+ * colour of SunHaloColor, as far from the sun every way. Off until Strength is above 0. The cover, an eclipse and the sky
+ * modifiers dim and tint it as they do SunHaloColor, dust as it does the sun's disk. The sky light sees only as much of it
+ * as of the disk (SunDiskInSkyLight); one that captures only when the sky changes does not capture again for a change to
+ * the glow alone. The sun's only: the moon has none.
+ */
+USTRUCT(BlueprintType)
+struct DREAMSKY_API FDreamSkySunGlow
+{
+	GENERATED_BODY()
+
+	/** How bright it is at its middle, of SunHaloColor (0 = none), before OverSunElevation. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sun", meta = (ClampMin = "0", UIMin = "0", UIMax = "1"))
+	float Strength = 0.0f;
+
+	/** How far from the sun (degrees) it has faded to a third (37%). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sun", meta = (ClampMin = "2", ClampMax = "90", UIMin = "4", UIMax = "40"))
+	float Radius = 14.0f;
+
+	/** How it fades: 1 = a sharp middle and a long tail, 2 = a soft bell, higher = an even middle and a quicker edge. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sun", meta = (ClampMin = "1", ClampMax = "4", UIMin = "1", UIMax = "3"))
+	float Falloff = 1.5f;
+
+	/** Times Strength, over the sun's elevation (SunHaloColor changes with it as well). By default none from 45 degrees up. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sun", meta = (XAxisName = "Sun elevation", YAxisName = "Times the strength"))
+	FRuntimeFloatCurve OverSunElevation;
+
+	FDreamSkySunGlow();
+
+	/** What of its strength the sun's elevation (degrees) leaves it. */
+	float AtElevation(float SunElevation) const;
+};
+
+/**
  * The air's refraction near the horizon: it lifts what lies low -- the sun and the moon show whole while they are
  * already a little under the horizon -- and lifts their lower edge more than the upper, so their disks are drawn
  * squashed as they set and rise. Only the disks as seen (and an eclipse on them); their light and its direction stay.
@@ -1677,7 +1711,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sun", meta = (XAxisName = "Sun elevation", YAxisName = "Radiance"))
 	FRuntimeCurveLinearColor SunDiskColor;
 
-	/** The glow around the sun (and along the horizon beside it). */
+	/**
+	 * The gradient sky's glow around the sun (and along the horizon beside it). Also the colour of SunGlow, and a part of
+	 * how bright the lens flare is: a change here changes all three.
+	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sun", meta = (XAxisName = "Sun elevation", YAxisName = "Colour"))
 	FRuntimeCurveLinearColor SunHaloColor;
 
@@ -1688,6 +1725,13 @@ public:
 	/** Tightness of the halo: higher = smaller. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sun", meta = (ClampMin = "1", UIMax = "64"))
 	float SunHaloExponent = 6.0f;
+
+	/**
+	 * A round glow beside the sun over the physical sky (off by default). Its colour is SunHaloColor: changing that also
+	 * changes the gradient sky's halo and how bright the lens flare is.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sun")
+	FDreamSkySunGlow SunGlow;
 
 	/**
 	 * How large the sun's disk is drawn, times SunDiskSize, over its elevation: larger near the horizon (the moon

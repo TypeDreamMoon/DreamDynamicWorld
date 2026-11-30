@@ -45,7 +45,7 @@ struct DREAMSKY_API FDreamSkyGradeValues
 	float GradientBlend = 0.0f;
 
 	/** The four float4s DSG_Grade reads: (exposure, saturation, hue, contrast), (tint, spread), (zenith tint, gradient
-	 *  blend), horizon tint. */
+	 *  blend), horizon tint (its last, 0 here, the sky's bridge fills with the falloff of the glow beside the sun). */
 	void Pack(FVector4f Out[4]) const;
 
 	/** This grade applied to a colour seen at a view elevation (its direction's z), on the CPU (the shared function). */
