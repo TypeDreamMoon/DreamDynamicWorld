@@ -100,5 +100,11 @@
 			"Name": "Metasound",
 			"Enabled": true
 		}
+	],
+	"LocalizationTargets": [
+		{
+			"Name": "DreamDynamicWorld",
+			"LoadingPolicy": "Editor"
+		}
 	]
 }

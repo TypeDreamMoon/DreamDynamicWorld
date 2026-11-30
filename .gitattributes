@@ -1,2 +1,4 @@
 *.uasset binary
 *.umap binary
+*.locres binary
+*.locmeta binary
