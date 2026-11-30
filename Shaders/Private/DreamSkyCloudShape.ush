@@ -308,6 +308,13 @@ float DCS_Cumulonimbus(float2 Offset, float Z, float Size, float2 Downwind, floa
 // The darkness from which a sample searches for storms (the map's, at or 9 km upwind of where its weather is read).
 #define DCS_STORM_SEARCH_DARKNESS 0.3
 
+// True where no sample anywhere searches for storms (nowhere is the weather dark enough): the shape leaves its search
+// out, the map read upwind among it. A pass that knows it (the sky cloud renderer's march, from its storm proximity map)
+// defines it before including this file; anywhere else every sample searches as it may.
+#ifndef DCS_NO_STORMS
+#define DCS_NO_STORMS false
+#endif
+
 // What a full sample found (DCS_Shape) that samples near it can take as theirs (DCS_ShapeNear): the weather there and
 // the two cumulonimbus standing nearest.
 struct FDCloudAnchor
@@ -574,7 +581,7 @@ FDCloudShape DCS_Field(float2 P, float2 World2, float3 Rel, float Z, float3 Weat
 	float3 ViewWeather = DCS_ViewWeather(Cloud0, CloudLayer);
 	bool bInDeck = DeckBand > 0.999;
 	bool bStorm = Storm.z > 0.0 && !bInDeck;
-	if (bSearch && !bInDeck)
+	if (bSearch && !bInDeck && !(DCS_NO_STORMS))
 	{
 		float Upwind = DCS_MapAt(World2 + Wander - Downwind * 900000.0, ViewWeather, MapParams, Map, MapSampler).y;
 		bStorm = max(S.Dark, saturate(Upwind * 1.3 - 0.2)) > DCS_STORM_SEARCH_DARKNESS;

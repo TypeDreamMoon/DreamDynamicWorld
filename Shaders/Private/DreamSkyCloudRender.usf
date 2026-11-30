@@ -115,6 +115,11 @@ float DSkyR_ToonRamp(float X, int Channel)
 #define DSKY_TOON_ADV6 LookParameters[152]
 #define DSKY_TOON_MOONHUE LookParameters[162].x
 
+// Whether no sample anywhere searches for storms this frame (DSkyR_NoteStorms; the shape's DCS_NO_STORMS): the passes that
+// read the storm proximity map note it before they march, and the shape leaves its search out. (Under a clear or a cloudy
+// sky, with no storm about, its map read upwind was some 6 % of the march.)
+static bool GDSkyR_NoStorms = false;
+#define DCS_NO_STORMS GDSkyR_NoStorms
 #include "/Plugin/DreamDynamicWorld/Private/DreamSkyStylized.ush"
 #include "/Plugin/DreamDynamicWorld/Private/DreamCloudMarch.ush"
 #include "/Plugin/DreamDynamicWorld/Private/DreamCloudLight.ush"
@@ -197,6 +202,16 @@ Texture2D<float2> InSeed;
 RWTexture2D<float2> OutSeed;
 RWTexture2D<float> OutProximity;
 Texture2D<float> StormProximity;
+
+// Notes whether no sample anywhere searches for storms (GDSkyR_NoStorms): the jump flood carries the nearest marked cell
+// to every cell, so where one cell has none, none is marked anywhere; off the map (and with no map) a sample reads the
+// view's weather, which must not be dark enough either (as DSkyR_StormReach has it).
+void DSkyR_NoteStorms()
+{
+	float3 ViewWeather = DCS_ViewWeather(P_Cloud0, P_CloudLayer);
+	bool bNoneMarked = P_MapParams.w < 0.5 || StormProximity.Load(int3(0, 0, 0)) > 1.0e9;
+	GDSkyR_NoStorms = bNoneMarked && saturate(ViewWeather.y * 1.3 - 0.2) <= DCS_STORM_SEARCH_DARKNESS;
+}
 
 float4 MapCenterExtent;   // SunMapCS: the cascade it draws
 int3 MapResolution;
@@ -1209,6 +1224,7 @@ float4 DSkyR_Realistic(float3 V, int2 Ray, float SceneT, out float SurfaceDepth)
 [numthreads(THREADGROUP_SIZE, THREADGROUP_SIZE, 1)]
 void MarchCS(uint3 Id : SV_DispatchThreadID)
 {
+	DSkyR_NoteStorms();
 	int2 Ray = int2(Id.xy);
 	if (any(Ray >= DSkyR_RaySize()))
 	{
@@ -1425,6 +1441,7 @@ void StormProximityCS(uint3 Id : SV_DispatchThreadID)
 [numthreads(THREADGROUP_SIZE, THREADGROUP_SIZE, 1)]
 void PanoramaCS(uint3 Id : SV_DispatchThreadID)
 {
+	DSkyR_NoteStorms();
 	// (Half the rows an update, alternately: PanoramaRows from PanoramaRowStart.)
 	int2 Texel = int2(Id.x, int(Id.y) + PanoramaRowStart);
 	if (any(Texel >= PanoramaResolution) || int(Id.y) >= PanoramaRows)
