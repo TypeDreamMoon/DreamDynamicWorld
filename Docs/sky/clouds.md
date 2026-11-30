@@ -118,6 +118,15 @@ The two tails follow CCHorizon's double exponential diffuse field; the diffuse f
 Volume Cloud by AshenOneArt (https://github.com/AshenOneArt/HPVolumeCloud, `Docs/PhiFwd_FromRTE.md`). No code was
 taken from either.
 
+### Showers and the region's cover
+
+Whether clouds close into a deck goes by the cover over the region round them as well as their own: the weather map
+holds, in its fourth channel, the cover averaged over the point and a ring some 8 km off (`DWX_RegionalOffset`;
+`UDreamWeatherSubsystem::SampleRegionalCover` on the CPU), and the clouds close by no more than a little over it
+(`DWX_DeckCover`). A shower drifting through a clear sky -- a weather zone of high cover a few kilometres across --
+stands as a cluster of towering cumulus, not a slab with flat walls; an overcast over the whole region closes as
+before. Painted clouds keep their own cover unless painted *Convective* (see the editor's cloud painting).
+
 ## The cloud field
 
 The field (`Shaders/Private/DreamSkyCloudShape.ush`, from the 3D noise `T_DreamCloudNoise` that Setup generates) is

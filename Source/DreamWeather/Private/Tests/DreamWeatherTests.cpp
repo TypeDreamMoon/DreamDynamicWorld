@@ -587,6 +587,97 @@ bool FDreamWeatherZoneTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamWeatherRegionalCoverTest, "DreamWeather.Zones.RegionalCover", DreamWeather::Tests::Flags)
+bool FDreamWeatherRegionalCoverTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamWeather::Tests;
+	using namespace DreamWeather::Tags;
+	using namespace DreamWind::Hlsl;
+	// A shower 2.5 km across drifting through a clear sky: its own cover full, the region's round it low -- the clouds close
+	// into a deck by the region's (DWX_DeckCover), so it stands as cumulus, not a slab.
+	{
+		UDreamWeatherSelector_Fixed* Fixed = NewObject<UDreamWeatherSelector_Fixed>();
+		Fixed->Preset = Clear();
+		FWeatherWorld W(Fixed);
+		if (!TestNotNull(TEXT("weather"), W.Weather))
+		{
+			return false;
+		}
+		W.AddZone(FVector::ZeroVector, 250000.0f, 300000.0f, 0, { { Channel_CloudCoverage, 1.0f }, { Channel_Precipitation, 0.8f } });
+		W.Clock->Tick(0.0f);
+		const float Local = W.Weather->SampleWeather(FVector::ZeroVector).CloudCoverage;
+		const float Regional = W.Weather->SampleRegionalCover(FVector::ZeroVector);
+		TestNearlyEqual(TEXT("a shower: its own cover full"), Local, 1.0f, 1e-3f);
+		TestTrue(FString::Printf(TEXT("the region round it mostly clear (%.2f)"), Regional), Regional < 0.4f);
+		TestTrue(TEXT("its clouds do not close into a deck"), DWX_DeckCover(Local, Regional) < 0.55f);
+	}
+	// An overcast over the whole region: the region's cover its own, the deck closes as before.
+	{
+		UDreamWeatherSelector_Fixed* Fixed = NewObject<UDreamWeatherSelector_Fixed>();
+		Fixed->Preset = Rain();
+		FWeatherWorld W(Fixed);
+		if (!TestNotNull(TEXT("weather"), W.Weather))
+		{
+			return false;
+		}
+		W.Clock->Tick(0.0f);
+		const float Local = W.Weather->SampleWeather(FVector::ZeroVector).CloudCoverage;
+		const float Regional = W.Weather->SampleRegionalCover(FVector::ZeroVector);
+		TestNearlyEqual(TEXT("an overcast: the region's cover its own"), Regional, Local, 1e-3f);
+		TestNearlyEqual(TEXT("and its deck closes as before"), DWX_DeckCover(Local, Regional), Local, 1e-4f);
+	}
+	// A band of cloud painted across a clear sky: by default the painter's -- it closes by its own cover, as painted --;
+	// painted convective it is weighed against the region round it, as a shower is, and stands as towers.
+	for (const bool bConvective : { false, true })
+	{
+		UDreamWeatherSelector_Fixed* Fixed = NewObject<UDreamWeatherSelector_Fixed>();
+		Fixed->Preset = Clear();
+		FWeatherWorld W(Fixed);
+		if (!TestNotNull(TEXT("weather"), W.Weather))
+		{
+			return false;
+		}
+		W.Clock->Tick(0.0f);
+		UDreamCloudPainting* Paint = NewObject<UDreamCloudPainting>();
+		Paint->Initialize(256);
+		// A band some 2.5 km wide across a footprint of 40 km, through the middle.
+		for (int32 i = 0; i <= 40; ++i)
+		{
+			Paint->PaintAt(FVector2D(0.5, i / 40.0), 0.03f, 1.0f, 1.0f, false, bConvective);
+		}
+		FActorSpawnParameters Params;
+		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		ADreamCloudPaint* Actor = W.World->SpawnActor<ADreamCloudPaint>(FVector::ZeroVector, FRotator::ZeroRotator, Params);
+		if (!TestNotNull(TEXT("the painting's actor"), Actor))
+		{
+			return false;
+		}
+		Actor->CloudPaint->Paint = Paint;
+		Actor->CloudPaint->Size = 4000000.0;
+		const float Local = W.Weather->SampleWeather(FVector::ZeroVector).CloudCoverage;
+		const float Regional = W.Weather->SampleRegionalCover(FVector::ZeroVector);
+		TestTrue(TEXT("the band painted overcast"), Local > 0.95f);
+		if (bConvective)
+		{
+			TestTrue(FString::Printf(TEXT("painted convective: the region round it clear (%.2f)"), Regional), Regional < 0.5f);
+			TestTrue(TEXT("and it stands as towers, no deck"), DWX_DeckCover(Local, Regional) < 0.6f);
+		}
+		else
+		{
+			TestNearlyEqual(TEXT("painted as a bank: the region its own"), Regional, Local, 0.03f);
+			TestTrue(TEXT("and it closes as painted"), DWX_DeckCover(Local, Regional) > 0.95f);
+		}
+		TestNearlyEqual(TEXT("the painting's kind kept"), Paint->SampleConvective(FVector2D(0.5, 0.5)), bConvective ? 1.0f : 0.0f, 0.02f);
+	}
+	// The ring's points stand some 8 km off, all round.
+	for (int32 Index = 0; Index < DWX_REGIONAL_POINTS; ++Index)
+	{
+		const float2 Offset = DWX_RegionalOffset(Index);
+		TestNearlyEqual(TEXT("a ring point 8 km off"), FMath::Sqrt(Offset.x * Offset.x + Offset.y * Offset.y), DWX_REGIONAL_RADIUS, 1.0f);
+	}
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamWeatherPolygonZoneTest, "DreamWeather.Zones.Polygon", DreamWeather::Tests::Flags)
 bool FDreamWeatherPolygonZoneTest::RunTest(const FString& Parameters)
 {

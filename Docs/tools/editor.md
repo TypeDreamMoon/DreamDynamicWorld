@@ -30,6 +30,11 @@ brush's radius (km; the wheel sizes it too) and strength are above the canvas, a
 Everywhere* and *Clear Sky Everywhere* fill it. Each stroke is one undo; the sky and the radar follow as you paint.
 The Content Browser makes paintings too (*Dream Cloud Painting*).
 
+By default painted clouds are the painter's: a bank or a sheet closes by its own cover into stratocumulus, as
+painted. Tick *Convective* before a stroke to paint towering cumulus instead: those clouds are weighed against the
+cover round them, as a weather zone's shower is, so a narrow band of cloud in a clear sky stands as a row of towers
+(`UDreamCloudPainting::Convective`; `PaintAt`'s `bConvective` from code).
+
 ## Configs
 
 A **`UDreamWorldConfig`** asset is a whole set of the plugin's settings put back in one go: every

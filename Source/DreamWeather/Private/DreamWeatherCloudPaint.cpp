@@ -43,7 +43,16 @@ void UDreamCloudPainting::Initialize(int32 InResolution)
 	Resolution = FMath::Clamp(InResolution, DreamCloudPaintImpl::MinResolution, DreamCloudPaintImpl::MaxResolution);
 	Cover.Init(0, Resolution * Resolution);
 	Amount.Init(0, Resolution * Resolution);
+	Convective.Init(0, Resolution * Resolution);
 	MarkChanged();
+}
+
+void UDreamCloudPainting::EnsureConvective()
+{
+	if (Convective.Num() != Resolution * Resolution)
+	{
+		Convective.Init(0, Resolution * Resolution);
+	}
 }
 
 void UDreamCloudPainting::Resize(int32 InResolution)
@@ -58,9 +67,11 @@ void UDreamCloudPainting::Resize(int32 InResolution)
 	{
 		return;
 	}
-	TArray<uint8> NewCover, NewAmount;
+	EnsureConvective();
+	TArray<uint8> NewCover, NewAmount, NewConvective;
 	NewCover.SetNumUninitialized(NewResolution * NewResolution);
 	NewAmount.SetNumUninitialized(NewResolution * NewResolution);
+	NewConvective.SetNumUninitialized(NewResolution * NewResolution);
 	for (int32 Y = 0; Y < NewResolution; ++Y)
 	{
 		for (int32 X = 0; X < NewResolution; ++X)
@@ -69,11 +80,13 @@ void UDreamCloudPainting::Resize(int32 InResolution)
 			const double V = (Y + 0.5) / NewResolution;
 			NewCover[Y * NewResolution + X] = DreamCloudPaintImpl::ToByte(DreamCloudPaintImpl::Bilinear(Cover, Resolution, U, V));
 			NewAmount[Y * NewResolution + X] = DreamCloudPaintImpl::ToByte(DreamCloudPaintImpl::Bilinear(Amount, Resolution, U, V));
+			NewConvective[Y * NewResolution + X] = DreamCloudPaintImpl::ToByte(DreamCloudPaintImpl::Bilinear(Convective, Resolution, U, V));
 		}
 	}
 	Resolution = NewResolution;
 	Cover = MoveTemp(NewCover);
 	Amount = MoveTemp(NewAmount);
+	Convective = MoveTemp(NewConvective);
 	MarkChanged();
 }
 
@@ -88,12 +101,13 @@ void UDreamCloudPainting::Fill(float InCover, float InAmount)
 	MarkChanged();
 }
 
-bool UDreamCloudPainting::PaintAt(FVector2D UV, float Radius, float TargetCover, float Strength, bool bErase)
+bool UDreamCloudPainting::PaintAt(FVector2D UV, float Radius, float TargetCover, float Strength, bool bErase, bool bConvective)
 {
 	if (!IsValidPainting())
 	{
 		Initialize(Resolution);
 	}
+	EnsureConvective();
 	const int32 N = Resolution;
 	const double R = FMath::Max(double(Radius), 0.5 / N);
 	const float Target = FMath::Clamp(TargetCover, 0.0f, 1.0f);
@@ -129,12 +143,17 @@ bool UDreamCloudPainting::PaintAt(FVector2D UV, float Radius, float TargetCover,
 				NewA = W + A * (1.0f - W);
 				NewC = NewA > 1.0e-4f ? (Target * W + C * A * (1.0f - W)) / NewA : C;
 			}
+			// (The stroke's kind laid over the texel's as its cover is: convective or a sheet, W of the way.)
+			const float K = Convective[I] / 255.0f;
+			const float NewK = bErase ? K : FMath::Lerp(K, bConvective ? 1.0f : 0.0f, W);
 			const uint8 BA = DreamCloudPaintImpl::ToByte(NewA);
 			const uint8 BC = DreamCloudPaintImpl::ToByte(NewC);
-			if (BA != Amount[I] || BC != Cover[I])
+			const uint8 BK = DreamCloudPaintImpl::ToByte(NewK);
+			if (BA != Amount[I] || BC != Cover[I] || BK != Convective[I])
 			{
 				Amount[I] = BA;
 				Cover[I] = BC;
+				Convective[I] = BK;
 				bChanged = true;
 			}
 		}
@@ -155,6 +174,15 @@ FVector2f UDreamCloudPainting::Sample(FVector2D UV) const
 	return FVector2f(DreamCloudPaintImpl::Bilinear(Cover, Resolution, UV.X, UV.Y), DreamCloudPaintImpl::Bilinear(Amount, Resolution, UV.X, UV.Y));
 }
 
+float UDreamCloudPainting::SampleConvective(FVector2D UV) const
+{
+	if (!IsValidPainting() || Convective.Num() != Cover.Num() || UV.X < 0.0 || UV.Y < 0.0 || UV.X > 1.0 || UV.Y > 1.0)
+	{
+		return 0.0f;
+	}
+	return DreamCloudPaintImpl::Bilinear(Convective, Resolution, UV.X, UV.Y);
+}
+
 bool UDreamCloudPainting::IsValidPainting() const
 {
 	return Resolution >= DreamCloudPaintImpl::MinResolution && Cover.Num() == Resolution * Resolution && Amount.Num() == Cover.Num();
@@ -166,17 +194,20 @@ UTexture2D* UDreamCloudPainting::GetTexture()
 	{
 		return nullptr;
 	}
+	EnsureConvective();
 	const int32 N = Resolution;
 	TArray<uint8> Texels;
-	Texels.SetNumUninitialized(N * N * 2);
+	Texels.SetNumUninitialized(N * N * 4);
 	for (int32 I = 0; I < N * N; ++I)
 	{
-		Texels[I * 2 + 0] = Cover[I];
-		Texels[I * 2 + 1] = Amount[I];
+		Texels[I * 4 + 0] = Cover[I];
+		Texels[I * 4 + 1] = Amount[I];
+		Texels[I * 4 + 2] = Convective[I];
+		Texels[I * 4 + 3] = 255;
 	}
 	if (!Texture || Texture->GetSizeX() != N)
 	{
-		Texture = UTexture2D::CreateTransient(N, N, PF_R8G8, MakeUniqueObjectName(GetTransientPackage(), UTexture2D::StaticClass(), TEXT("DreamCloudPaint")));
+		Texture = UTexture2D::CreateTransient(N, N, PF_R8G8B8A8, MakeUniqueObjectName(GetTransientPackage(), UTexture2D::StaticClass(), TEXT("DreamCloudPaint")));
 		if (!Texture)
 		{
 			return nullptr;
@@ -198,7 +229,7 @@ UTexture2D* UDreamCloudPainting::GetTexture()
 		uint8* Copy = static_cast<uint8*>(FMemory::Malloc(Texels.Num()));
 		FMemory::Memcpy(Copy, Texels.GetData(), Texels.Num());
 		FUpdateTextureRegion2D* Region = new FUpdateTextureRegion2D(0, 0, 0, 0, N, N);
-		Texture->UpdateTextureRegions(0, 1, Region, uint32(N * 2), 2, Copy, [](uint8* Data, const FUpdateTextureRegion2D* Regions)
+		Texture->UpdateTextureRegions(0, 1, Region, uint32(N * 4), 4, Copy, [](uint8* Data, const FUpdateTextureRegion2D* Regions)
 		{
 			FMemory::Free(Data);
 			delete Regions;
@@ -220,6 +251,7 @@ void UDreamCloudPainting::PostLoad()
 	{
 		Initialize(Resolution);
 	}
+	EnsureConvective();
 	MarkChanged();
 }
 
@@ -271,6 +303,16 @@ void UDreamCloudPaintComponent::ApplyTo(const FVector& Position, float& InOutCov
 	}
 	const FVector2f CA = Paint->Sample(WorldToUV(Position));
 	InOutCover = FMath::Lerp(InOutCover, CA.X, FMath::Clamp(CA.Y * Strength, 0.0f, 1.0f));
+}
+
+float UDreamCloudPaintComponent::HoldsOwnCover(const FVector& Position) const
+{
+	if (!IsUsable())
+	{
+		return 0.0f;
+	}
+	const FVector2D UV = WorldToUV(Position);
+	return FMath::Clamp(Paint->Sample(UV).Y * Strength, 0.0f, 1.0f) * (1.0f - Paint->SampleConvective(UV));
 }
 
 void UDreamCloudPaintComponent::OnRegister()

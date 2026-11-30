@@ -1,7 +1,8 @@
 // Copyright DreamMoon. All Rights Reserved.
 //
 // Draws the weather map: for every texel of a square around the camera, the global weather (cloud
-// coverage, darkness, precipitation) pulled toward each zone by its weight, in priority order. The zones'
+// coverage, darkness, precipitation) pulled toward each zone by its weight, in priority order, and in the fourth
+// channel the cover over the region round it (DWX_RegionalOffset). The zones'
 // falloff and the cloud gate on precipitation are DreamWeatherShared.h, the same code SampleWeather runs on the CPU.
 
 #include "/Engine/Private/Common.ush"
@@ -16,23 +17,18 @@ int2 Resolution;
 
 // NumZones records of DWX_ZONE_FLOAT4S, then the points of the polygon footprints.
 StructuredBuffer<float4> Zones;
-// The cloud painting (UDreamCloudPaint): R the cover painted, G how far it pulls; over PaintRect (min x, min y, 1 / size).
+// The cloud painting (UDreamCloudPaint): R the cover painted, G how far it pulls, B how convective it is; over PaintRect
+// (min x, min y, 1 / size).
 Texture2D PaintMap;
 SamplerState PaintSampler;
 float4 PaintRect;
 float PaintStrength;
 RWTexture2D<float4> OutMap;
 
-[numthreads(THREADGROUP_SIZE, THREADGROUP_SIZE, 1)]
-void MainCS(uint3 DispatchThreadId : SV_DispatchThreadID)
+// The weather at a point: the global weather pulled toward each zone, then the painting over them (cover, darkness,
+// precipitation; before the gate on precipitation).
+float3 DWM_WeatherAt(float2 P)
 {
-	if (DispatchThreadId.x >= (uint)Resolution.x || DispatchThreadId.y >= (uint)Resolution.y)
-	{
-		return;
-	}
-	float2 UV = (float2(DispatchThreadId.xy) + 0.5f) / float2(Resolution);
-	float2 P = MapCenter + (UV - 0.5f) * MapExtent;
-
 	float3 V = GlobalWeather.xyz;
 	for (uint i = 0; i < NumZones; ++i)
 	{
@@ -48,7 +44,40 @@ void MainCS(uint3 DispatchThreadId : SV_DispatchThreadID)
 			V.x = lerp(V.x, CoverAmount.x, saturate(CoverAmount.y * PaintStrength));
 		}
 	}
+	return V;
+}
+
+[numthreads(THREADGROUP_SIZE, THREADGROUP_SIZE, 1)]
+void MainCS(uint3 DispatchThreadId : SV_DispatchThreadID)
+{
+	if (DispatchThreadId.x >= (uint)Resolution.x || DispatchThreadId.y >= (uint)Resolution.y)
+	{
+		return;
+	}
+	float2 UV = (float2(DispatchThreadId.xy) + 0.5f) / float2(Resolution);
+	float2 P = MapCenter + (UV - 0.5f) * MapExtent;
+
+	float3 V = DWM_WeatherAt(P);
+	// The region's cover in the fourth channel (DWX_RegionalOffset): the clouds close into a deck by it, so a shower in
+	// a clear sky stands as cumulus.
+	float Regional = V.x;
+	for (int r = 0; r < DWX_REGIONAL_POINTS; ++r)
+	{
+		Regional += DWM_WeatherAt(P + DWX_RegionalOffset(r)).x;
+	}
+	Regional /= float(DWX_REGIONAL_POINTS + 1);
+	// (Where the painting holds its clouds to their own cover -- painted as a sheet or a bank, not convective -- the region
+	// is the texel's own: they close as painted. UDreamCloudPaintComponent::HoldsOwnCover on the CPU.)
+	if (PaintStrength > 0.0f)
+	{
+		float2 PaintUV = (P - PaintRect.xy) * PaintRect.zw;
+		if (all(PaintUV >= 0.0f) && all(PaintUV <= 1.0f))
+		{
+			float3 Painted = PaintMap.SampleLevel(PaintSampler, PaintUV, 0).rgb;
+			Regional = lerp(Regional, V.x, saturate(Painted.g * PaintStrength) * (1.0f - Painted.b));
+		}
+	}
 	// After the zones, as SampleWeather does: rain only under a cover closed enough for it.
 	V = DWX_GatePrecipitation(V, PrecipitationGate);
-	OutMap[DispatchThreadId.xy] = float4(V, 1.0f);
+	OutMap[DispatchThreadId.xy] = float4(V, Regional);
 }
