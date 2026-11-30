@@ -266,7 +266,9 @@ public:
 
 	/**
 	 * Called by the view extension with every view this world is watched from (game thread; DreamWorld::IsWatchingView: no
-	 * captures). A project that shows the world only through captures calls it itself, as the place it shows moves.
+	 * captures). A project with no local player and no view, which shows the world only through captures, calls it itself,
+	 * as the place it shows moves. With a local player it does not help, even with the world's rendering off: the player's
+	 * view is still set up every frame and replaces it; move the player's camera (its view target) there instead.
 	 */
 	void ReportView(const FVector& Location, const FRotator& Rotation, bool bIsGameView);
 

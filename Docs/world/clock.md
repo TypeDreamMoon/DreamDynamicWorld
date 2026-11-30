@@ -53,11 +53,17 @@ stands round `GetViewLocation`.
 Captures never count -- 2D and cube scene captures, planar reflections, reflection captures, the sky light's
 (`DreamWorld::IsWatchingView`) --, so a minimap, a mirror or a security camera leaves all of it where the player is.
 
-A project that shows the world **only** through captures (no player's or editor's view draws it) has no view this way
-and says where it is watched from itself, whenever that place moves: `UDreamWorldSubsystem::ReportView(Location,
-Rotation, true)`, in C++, on the game thread. The wind's volume follows the player's camera, and where there is none (as
-in the editor) the view; such a project with no player's camera tells it the same:
-`UDreamWindSubsystem::ReportViewOrigin(Location, true)`.
+While there is a local player, that is the player's camera, **even with the world's rendering off**
+(`bDisableWorldRendering`, as behind a loading screen or a full-screen menu): the engine still sets the player's view up
+every frame, and so after a teleport the weather and the surface maps are already in place when the world is shown
+again. A game that shows its world through captures then moves the player's camera (its view target) to where it is
+watched from. `ReportView` does not help there: the player's next view replaces what it says.
+
+Only a project with no local player and no view of the world (no player's or editor's view draws it) says itself where
+it is watched from, whenever that place moves: `UDreamWorldSubsystem::ReportView(Location, Rotation, true)`, in C++, on
+the game thread. It counts at once. (Where a view watched the world before, what all views' clouds read follows it once
+there has been none for three frames.) The wind's volume follows the player's camera, and where there is none (as in the
+editor) the view; such a project tells it the same: `UDreamWindSubsystem::ReportViewOrigin(Location, true)`.
 
 ## Shared render targets
 
