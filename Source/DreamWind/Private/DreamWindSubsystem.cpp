@@ -821,7 +821,7 @@ bool UDreamWindSubsystem::FindGroundHeight(const FVector& Position, double& OutZ
 	if (const FDreamWindTerrainGridData* Grid = FrameData.TerrainGrid.Get())
 	{
 		const float Z = Grid->HeightAt(Position.X, Position.Y);
-		if (Z > FDreamWindTerrainGridData::Unknown * 0.5f)
+		if (DreamWind::Hlsl::DW_HeightKnown(Z))
 		{
 			OutZ = Z;
 			return true;
@@ -1588,7 +1588,7 @@ float UDreamWindSubsystem::GetTerrainWindFactor(const FVector& Position) const
 		return 1.0f;
 	}
 	const float Top = Grid->HeightAt(Position.X, Position.Y);
-	const double Z = Top > FDreamWindTerrainGridData::Unknown * 0.5f ? double(Top) + 30.0 : Position.Z;
+	const double Z = DW_HeightKnown(Top) ? double(Top) + 30.0 : Position.Z;
 	FDreamWindSample S;
 	S.Velocity = float3(1.0f, 0.0f, 0.0f);
 	S.Gust = 1.0f;

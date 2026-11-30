@@ -82,7 +82,8 @@ struct DREAMWIND_API FDreamWindTerrainGridData
 	DreamWind::Hlsl::FDreamWindL1Params Params;
 
 	/** Swept, nothing below; and not swept yet (the grid does not cover the cell: the baked map, if any, stands in). The
-	 *  GPU's height maps hold the same (DreamWindShared.h). */
+	 *  GPU's height maps hold the same. Ask with DW_HeightKnown and DW_HeightCaptured (DreamWindShared.h): ground deeper
+	 *  than 10 km below the world's origin is not supported and reads as unknown. */
 	static constexpr float Unknown = DW_HEIGHT_UNKNOWN;
 	static constexpr float NotSwept = DW_HEIGHT_NOT_CAPTURED;
 
