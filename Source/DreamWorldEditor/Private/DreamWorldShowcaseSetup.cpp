@@ -101,11 +101,11 @@ namespace DreamWorld::ShowcaseSetup
 				Paint->PaintAt(UV, 0.065f - 0.012f * Pass, 1.0f, 0.45f);
 			}
 		}
-		// A few loose heaps ahead of the bank.
+		// A few loose heaps ahead of the bank: cumulus, painted convective (the bank stays a bank).
 		const FVector2D Heaps[] = { FVector2D(0.7, 0.3), FVector2D(0.68, 0.55), FVector2D(0.72, 0.74) };
 		for (const FVector2D& UV : Heaps)
 		{
-			Paint->PaintAt(UV, 0.03f, 1.0f, 0.8f);
+			Paint->PaintAt(UV, 0.03f, 1.0f, 0.8f, false, true);
 		}
 		return SurfaceSetup::SaveAsset(Paint) ? Paint : nullptr;
 	}
