@@ -18,6 +18,7 @@
 
 #include "CoreMinimal.h"
 #include "DreamSurfaceSubsystem.h"
+#include "DreamWeatherPreset.h"
 #include "DreamWeatherSettings.h"
 #include "DreamWeatherSubsystem.h"
 #include "DreamWorldSubsystem.h"
@@ -53,6 +54,7 @@
 #include "ShaderCompiler.h"
 #include "Tests/AutomationCommon.h"
 #include "Tests/AutomationEditorCommon.h"
+#include "UObject/StrongObjectPtr.h"
 #include "UObject/UObjectIterator.h"
 #include "UnrealClient.h"
 
@@ -234,9 +236,155 @@ namespace DreamQA
 		}
 	}
 
-	/** 15:00 under a cloudy sky, the clock stopped; no lightning (a flash brightens whatever frame it lands in). */
-	void SetWorld(UWorld* World)
+	/**
+	 * The global state the tests here change, as a test found it, put back when the test is over. A test makes one before it
+	 * changes anything and hands it to its steps (Finish is the last). Finish puts everything back; a test that returns
+	 * early, or whose steps are dropped unrun (a stopped run), puts it back as the last step holding this goes.
+	 */
+	class FRestore
 	{
+	public:
+		FRestore()
+		{
+			StrikesPerMinute = GetDefault<UDreamWeatherSettings>()->StrikesPerMinute;
+			bThrottle = GetDefault<UEditorPerformanceSettings>()->bThrottleCPUWhenNotForeground;
+			for (const TCHAR* Name : { TEXT("DreamSky.CloudRender.Look"), TEXT("DreamWorld.SharedTargets") })
+			{
+				if (IConsoleVariable* V = IConsoleManager::Get().FindConsoleVariable(Name))
+				{
+					Variables.Emplace(V, V->GetString());
+				}
+			}
+			if (GEditor)
+			{
+				for (FLevelEditorViewportClient* C : GEditor->GetLevelViewportClients())
+				{
+					if (C)
+					{
+						Viewports.Add({ C, IsOwnRealtime(*C), C->GetViewLocation(), C->GetViewRotation() });
+					}
+				}
+			}
+		}
+
+		~FRestore()
+		{
+			Restore();
+		}
+
+		FRestore(const FRestore&) = delete;
+		FRestore& operator=(const FRestore&) = delete;
+
+		/** A world whose clock and weather are about to change. */
+		void Hold(UWorld* World)
+		{
+			const UDreamWorldSubsystem* Clock = World ? World->GetSubsystem<UDreamWorldSubsystem>() : nullptr;
+			const UDreamWeatherSubsystem* Weather = World ? World->GetSubsystem<UDreamWeatherSubsystem>() : nullptr;
+			if (!Clock || Worlds.ContainsByPredicate([World](const FWorld& W) { return W.World == World; }))
+			{
+				return;
+			}
+			Worlds.Add({ World, Clock->IsPaused(), Clock->GetWorldSeconds(), TStrongObjectPtr<UDreamWeatherPreset>(Weather ? Weather->GetForcedWeather() : nullptr) });
+		}
+
+		void Restore()
+		{
+			if (bRestored)
+			{
+				return;
+			}
+			bRestored = true;
+			if (!UObjectInitialized() || IsEngineExitRequested())
+			{
+				return;
+			}
+			GetMutableDefault<UDreamWeatherSettings>()->StrikesPerMinute = StrikesPerMinute;
+			GetMutableDefault<UEditorPerformanceSettings>()->bThrottleCPUWhenNotForeground = bThrottle;
+			for (const TPair<IConsoleVariable*, FString>& V : Variables)
+			{
+				if (V.Key->GetString() != V.Value)
+				{
+					V.Key->Set(*V.Value, ECVF_SetByCode);
+				}
+			}
+			// (A world gone with its session or its map took its clock and weather with it.)
+			for (const FWorld& W : Worlds)
+			{
+				UWorld* World = W.World.Get();
+				if (UDreamWorldSubsystem* Clock = World ? World->GetSubsystem<UDreamWorldSubsystem>() : nullptr)
+				{
+					Clock->SetPaused(W.bPaused);
+					Clock->SetWorldSeconds(W.Seconds);
+				}
+				UDreamWeatherSubsystem* Weather = World ? World->GetSubsystem<UDreamWeatherSubsystem>() : nullptr;
+				if (Weather && Weather->GetForcedWeather() != W.Forced.Get())
+				{
+					if (W.Forced)
+					{
+						Weather->ForceWeather(W.Forced.Get(), 0.0f);
+					}
+					else
+					{
+						Weather->ClearForcedWeather(0.0f);
+					}
+				}
+			}
+			for (const FViewport& V : Viewports)
+			{
+				if (GEditor && GEditor->GetLevelViewportClients().Contains(V.Client))
+				{
+					V.Client->SetRealtime(V.bRealtime);
+					V.Client->SetViewLocation(V.Location);
+					V.Client->SetViewRotation(V.Rotation);
+					V.Client->Invalidate();
+				}
+			}
+		}
+
+	private:
+		struct FWorld
+		{
+			TWeakObjectPtr<UWorld> World;
+			bool bPaused = false;
+			double Seconds = 0.0;
+			TStrongObjectPtr<UDreamWeatherPreset> Forced;
+		};
+
+		struct FViewport
+		{
+			FLevelEditorViewportClient* Client = nullptr;
+			bool bRealtime = false;
+			FVector Location = FVector::ZeroVector;
+			FRotator Rotation = FRotator::ZeroRotator;
+		};
+
+		/** Its own realtime setting, the one SetRealtime changes: IsRealtime says what a temporary override makes of it. */
+		static bool IsOwnRealtime(const FLevelEditorViewportClient& C)
+		{
+			if (C.DoRealtimeAndOverridesMatch(true))
+			{
+				return true;
+			}
+			if (!C.IsRealtimeOverrideSet() || C.DoRealtimeAndOverridesMatch(false))
+			{
+				return false;
+			}
+			// An override that says the other thing.
+			return !C.IsRealtime();
+		}
+
+		float StrikesPerMinute = 0.0f;
+		bool bThrottle = false;
+		TArray<TPair<IConsoleVariable*, FString>> Variables;
+		TArray<FWorld> Worlds;
+		TArray<FViewport> Viewports;
+		bool bRestored = false;
+	};
+
+	/** 15:00 under a cloudy sky, the clock stopped; no lightning (a flash brightens whatever frame it lands in). */
+	void SetWorld(FRestore& Restore, UWorld* World)
+	{
+		Restore.Hold(World);
 		GetMutableDefault<UDreamWeatherSettings>()->StrikesPerMinute = 0.0f;
 		if (UDreamWorldSubsystem* Clock = World ? World->GetSubsystem<UDreamWorldSubsystem>() : nullptr)
 		{
@@ -297,6 +445,17 @@ namespace DreamQA
 		ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Step]() { Step(); return true; }));
 	}
 
+	/** The last step: the play session over and the test's map closed, then everything as the test found it. */
+	void Finish(const TSharedRef<FRestore>& Restore)
+	{
+		ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([]() { return !GEditor || GEditor->PlayWorld == nullptr; }));
+		Then([Restore]()
+		{
+			FAutomationEditorCommonUtils::CreateNewMap();
+			Restore->Restore();
+		});
+	}
+
 	/** The sky part of a view: its upper 40 % (the cameras look a little up, the horizon is lower). */
 	FIntRect SkyOf(const FPicture& P, int32 Top = 0, int32 Height = -1)
 	{
@@ -321,6 +480,7 @@ bool FDreamQASkyRenderPIETest::RunTest(const FString& Parameters)
 		AddWarning(TEXT("Needs the editor with a renderer (not -nullrhi)."));
 		return true;
 	}
+	TSharedRef<FRestore> Restore = MakeShared<FRestore>();
 	GetMutableDefault<UEditorPerformanceSettings>()->bThrottleCPUWhenNotForeground = false;
 	FAutomationEditorCommonUtils::LoadMap(SkyTestMap);
 	// Only the play session draws (DreamQA.SkyRender.EditorAndPIE has the editor viewport draw with it).
@@ -331,8 +491,8 @@ bool FDreamQASkyRenderPIETest::RunTest(const FString& Parameters)
 			C->SetRealtime(false);
 		}
 	}
-	UMaterial* Mirror = MakeMirrorMaterial();
-	Mirror->AddToRoot();
+	// (Held by the steps that use it, so it goes with them however the test ends.)
+	TStrongObjectPtr<UMaterial> Mirror(MakeMirrorMaterial());
 
 	struct FState
 	{
@@ -351,7 +511,7 @@ bool FDreamQASkyRenderPIETest::RunTest(const FString& Parameters)
 	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
 	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([PlayWorld]() { return PlayWorld() != nullptr; }));
 	WaitFrames(30);
-	Then([PlayWorld]() { SetWorld(PlayWorld()); GShaderCompilingManager->FinishAllCompilation(); });
+	Then([Restore, PlayWorld]() { SetWorld(*Restore, PlayWorld()); GShaderCompilingManager->FinishAllCompilation(); });
 
 	// 1. The game view, every look.
 	const FMode GameLooks[] = { { TEXT("Game_RT"), 0 }, { TEXT("Game_RR"), 1 }, { TEXT("Game_RP"), 2 } };
@@ -397,7 +557,7 @@ bool FDreamQASkyRenderPIETest::RunTest(const FString& Parameters)
 		AStaticMeshActor* Sphere = W->SpawnActor<AStaticMeshActor>(At, FRotator::ZeroRotator, Params);
 		Sphere->GetStaticMeshComponent()->SetMobility(EComponentMobility::Movable);
 		Sphere->GetStaticMeshComponent()->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Sphere.Sphere")));
-		Sphere->GetStaticMeshComponent()->SetMaterial(0, Mirror);
+		Sphere->GetStaticMeshComponent()->SetMaterial(0, Mirror.Get());
 		Sphere->SetActorScale3D(FVector(3.0));
 		State->Sphere = Sphere;
 		// Where it lands on screen.
@@ -502,7 +662,7 @@ bool FDreamQASkyRenderPIETest::RunTest(const FString& Parameters)
 	});
 
 	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
-	Then([Mirror]() { Mirror->RemoveFromRoot(); SetLook(-1); });
+	Finish(Restore);
 	return true;
 }
 
@@ -517,6 +677,7 @@ bool FDreamQASkyRenderEditorViewportTest::RunTest(const FString& Parameters)
 		AddWarning(TEXT("Needs the editor with a renderer (not -nullrhi)."));
 		return true;
 	}
+	TSharedRef<FRestore> Restore = MakeShared<FRestore>();
 	GetMutableDefault<UEditorPerformanceSettings>()->bThrottleCPUWhenNotForeground = false;
 	FAutomationEditorCommonUtils::LoadMap(SkyTestMap);
 
@@ -537,7 +698,7 @@ bool FDreamQASkyRenderEditorViewportTest::RunTest(const FString& Parameters)
 		return nullptr;
 	};
 
-	Then([this, Client]()
+	Then([this, Restore, Client]()
 	{
 		FLevelEditorViewportClient* C = Client();
 		if (!TestNotNull(TEXT("a perspective level editor viewport"), C))
@@ -549,7 +710,7 @@ bool FDreamQASkyRenderEditorViewportTest::RunTest(const FString& Parameters)
 		C->SetViewLocation(CameraAt);
 		C->SetViewRotation(CameraLooks);
 		C->Invalidate();
-		SetWorld(GEditor->GetEditorWorldContext().World());
+		SetWorld(*Restore, GEditor->GetEditorWorldContext().World());
 		GShaderCompilingManager->FinishAllCompilation();
 	});
 	const FMode EditorLooks[] = { { TEXT("RR"), 1 }, { TEXT("RT"), 0 } };
@@ -590,8 +751,8 @@ bool FDreamQASkyRenderEditorViewportTest::RunTest(const FString& Parameters)
 		// (Measured: cover 0.55.)
 		TestTrue(TEXT("editor viewport: the toon clouds are there"), Toon.Coverage > 0.2f);
 		TestTrue(TEXT("editor viewport: the realistic look is not noisier than the toon look by much (its history accumulates)"), Realistic.Noise < 2.0f * Toon.Noise + 1.0f);
-		SetLook(-1);
 	});
+	Finish(Restore);
 	return true;
 }
 
@@ -608,6 +769,7 @@ bool FDreamQASkyRenderEditorAndPIETest::RunTest(const FString& Parameters)
 		AddWarning(TEXT("Needs the editor with a renderer (not -nullrhi)."));
 		return true;
 	}
+	TSharedRef<FRestore> Restore = MakeShared<FRestore>();
 	GetMutableDefault<UEditorPerformanceSettings>()->bThrottleCPUWhenNotForeground = false;
 	FAutomationEditorCommonUtils::LoadMap(SkyTestMap);
 	for (FLevelEditorViewportClient* C : GEditor->GetLevelViewportClients())
@@ -624,7 +786,7 @@ bool FDreamQASkyRenderEditorAndPIETest::RunTest(const FString& Parameters)
 	WaitFrames(300);
 	Then([this]() { AddInfo(TEXT("the editor viewport and the play session drew the sky renderer together for 300 frames")); });
 	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
-	Then([]() { SetLook(-1); });
+	Finish(Restore);
 	return true;
 }
 
@@ -643,6 +805,7 @@ bool FDreamQASkyCrashSceneCaptureTest::RunTest(const FString& Parameters)
 		AddWarning(TEXT("Needs the editor with a renderer (not -nullrhi)."));
 		return true;
 	}
+	TSharedRef<FRestore> Restore = MakeShared<FRestore>();
 	GetMutableDefault<UEditorPerformanceSettings>()->bThrottleCPUWhenNotForeground = false;
 	FAutomationEditorCommonUtils::LoadMap(SkyTestMap);
 	for (FLevelEditorViewportClient* C : GEditor->GetLevelViewportClients())
@@ -657,15 +820,15 @@ bool FDreamQASkyCrashSceneCaptureTest::RunTest(const FString& Parameters)
 		TMap<FString, FPicture> Pictures;
 		TWeakObjectPtr<ASceneCapture2D> Capture;
 		TWeakObjectPtr<ASceneCaptureCube> CaptureCube;
-		TObjectPtr<UTextureRenderTarget2D> Target;
-		TObjectPtr<UTextureRenderTargetCube> CubeTarget;
+		TStrongObjectPtr<UTextureRenderTarget2D> Target;
+		TStrongObjectPtr<UTextureRenderTargetCube> CubeTarget;
 	};
 	TSharedRef<FState> State = MakeShared<FState>();
 	auto PlayWorld = []() { return GEditor ? GEditor->PlayWorld.Get() : nullptr; };
 	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
 	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([PlayWorld]() { return PlayWorld() != nullptr; }));
 	WaitFrames(30);
-	Then([PlayWorld]() { SetWorld(PlayWorld()); GShaderCompilingManager->FinishAllCompilation(); });
+	Then([Restore, PlayWorld]() { SetWorld(*Restore, PlayWorld()); GShaderCompilingManager->FinishAllCompilation(); });
 	// A 2D scene capture looking up the way the camera looks, a cube one at the camera.
 	Then([State, PlayWorld]()
 	{
@@ -673,23 +836,21 @@ bool FDreamQASkyCrashSceneCaptureTest::RunTest(const FString& Parameters)
 		FActorSpawnParameters Params;
 		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 		ASceneCapture2D* Capture = W->SpawnActor<ASceneCapture2D>(CameraAt, FRotator(30.0, 220.0, 0.0), Params);
-		State->Target = NewObject<UTextureRenderTarget2D>();
-		State->Target->AddToRoot();
+		State->Target.Reset(NewObject<UTextureRenderTarget2D>());
 		State->Target->InitCustomFormat(640, 320, PF_B8G8R8A8, false);
 		State->Target->UpdateResourceImmediate(true);
 		USceneCaptureComponent2D* C = Capture->GetCaptureComponent2D();
-		C->TextureTarget = State->Target;
+		C->TextureTarget = State->Target.Get();
 		C->CaptureSource = SCS_FinalColorLDR;
 		C->FOVAngle = 90.0f;
 		C->bCaptureEveryFrame = true;
 		C->bAlwaysPersistRenderingState = true;
 		State->Capture = Capture;
 		ASceneCaptureCube* Cube = W->SpawnActor<ASceneCaptureCube>(CameraAt, FRotator::ZeroRotator, Params);
-		State->CubeTarget = NewObject<UTextureRenderTargetCube>();
-		State->CubeTarget->AddToRoot();
+		State->CubeTarget.Reset(NewObject<UTextureRenderTargetCube>());
 		State->CubeTarget->Init(256, PF_B8G8R8A8);
 		State->CubeTarget->UpdateResourceImmediate(true);
-		Cube->GetCaptureComponentCube()->TextureTarget = State->CubeTarget;
+		Cube->GetCaptureComponentCube()->TextureTarget = State->CubeTarget.Get();
 		Cube->GetCaptureComponentCube()->bCaptureEveryFrame = true;
 		State->CaptureCube = Cube;
 	});
@@ -701,9 +862,9 @@ bool FDreamQASkyCrashSceneCaptureTest::RunTest(const FString& Parameters)
 		WaitFrames(90);
 		Then([State, Name]()
 		{
-			State->Pictures.Add(TEXT("Capture2D_") + Name, ReadTarget(State->Target));
-			State->Pictures.Add(TEXT("CaptureCubeUp_") + Name, ReadCubeFace(State->CubeTarget, CubeFace_PosZ));
-			State->Pictures.Add(TEXT("CaptureCubeSide_") + Name, ReadCubeFace(State->CubeTarget, CubeFace_NegX));
+			State->Pictures.Add(TEXT("Capture2D_") + Name, ReadTarget(State->Target.Get()));
+			State->Pictures.Add(TEXT("CaptureCubeUp_") + Name, ReadCubeFace(State->CubeTarget.Get(), CubeFace_PosZ));
+			State->Pictures.Add(TEXT("CaptureCubeSide_") + Name, ReadCubeFace(State->CubeTarget.Get(), CubeFace_NegX));
 			for (const TCHAR* Kind : { TEXT("Capture2D_"), TEXT("CaptureCubeUp_"), TEXT("CaptureCubeSide_") })
 			{
 				Save(State->Pictures[Kind + Name], Kind + Name);
@@ -730,8 +891,6 @@ bool FDreamQASkyCrashSceneCaptureTest::RunTest(const FString& Parameters)
 			TestTrue(FString::Printf(TEXT("%s: the renderer's clouds are in the capture"), Kind), Sa.Coverage > 0.01f && Sb.Deviation > 8.0f);
 			TestTrue(FString::Printf(TEXT("%s: the same clouds in either look"), Kind), Corr > 0.5f);
 		}
-		State->Target->RemoveFromRoot();
-		State->CubeTarget->RemoveFromRoot();
 		if (State->Capture.IsValid())
 		{
 			State->Capture->Destroy();
@@ -743,7 +902,7 @@ bool FDreamQASkyCrashSceneCaptureTest::RunTest(const FString& Parameters)
 	});
 
 	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
-	Then([]() { SetLook(-1); });
+	Finish(Restore);
 	return true;
 }
 
@@ -764,6 +923,7 @@ bool FDreamQASharedTargetsFramesTest::RunTest(const FString& Parameters)
 		AddWarning(TEXT("Needs the editor with a renderer (not -nullrhi)."));
 		return true;
 	}
+	TSharedRef<FRestore> Restore = MakeShared<FRestore>();
 	GetMutableDefault<UEditorPerformanceSettings>()->bThrottleCPUWhenNotForeground = false;
 	static const TCHAR* ShowcaseMap = TEXT("/DreamDynamicWorld/Showcase/Maps/Lvl_DreamWorldShowcase");
 	struct FRun
@@ -783,7 +943,6 @@ bool FDreamQASharedTargetsFramesTest::RunTest(const FString& Parameters)
 		Out[0] = Weather ? Weather->GetWeatherMapDrawCount() : 0;
 		Out[1] = Surface ? Surface->GetMapDrawCount() : 0;
 	};
-	const float Strikes = GetDefault<UDreamWeatherSettings>()->StrikesPerMinute;
 	// The editor's view, away from where play starts, as a user's would be.
 	auto PlaceEditorCamera = [](FLevelEditorViewportClient* C)
 	{
@@ -809,8 +968,9 @@ bool FDreamQASharedTargetsFramesTest::RunTest(const FString& Parameters)
 		return nullptr;
 	};
 	// A world at an hour of the showcase's schedule, its clock stopped, no lightning.
-	auto Hold = [](UWorld* World, float Hour)
+	auto Hold = [Restore](UWorld* World, float Hour)
 	{
+		Restore->Hold(World);
 		GetMutableDefault<UDreamWeatherSettings>()->StrikesPerMinute = 0.0f;
 		if (UDreamWorldSubsystem* Clock = World ? World->GetSubsystem<UDreamWorldSubsystem>() : nullptr)
 		{
@@ -935,16 +1095,8 @@ bool FDreamQASharedTargetsFramesTest::RunTest(const FString& Parameters)
 			}
 		});
 	}
-	// Leave the editor as the next test expects it: the rule on, lightning back, no showcase open.
-	Then([Strikes]()
-	{
-		if (IConsoleVariable* V = IConsoleManager::Get().FindConsoleVariable(TEXT("DreamWorld.SharedTargets")))
-		{
-			V->Set(1, ECVF_SetByCode);
-		}
-		GetMutableDefault<UDreamWeatherSettings>()->StrikesPerMinute = Strikes;
-		FAutomationEditorCommonUtils::CreateNewMap();
-	});
+	// Leave the editor as the test found it, no showcase open.
+	Finish(Restore);
 	// (The showcase out of memory: a test that loads it next gets it fresh from disk, not the editor's played copy.)
 	WaitFrames(2);
 	Then([]() { CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS); });
