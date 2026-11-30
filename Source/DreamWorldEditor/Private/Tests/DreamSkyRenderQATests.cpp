@@ -7,7 +7,8 @@
 // -nullrhi), e.g.
 //   UnrealEditor.exe <project> -ExecCmds="Automation RunTests DreamQA.SkyRender" -TestExit="Automation Test Queue Empty" -unattended
 // (DreamQA.SkyCrash.* on its own: it checks a crash).
-// (DreamQA.Captures.*: the captures' views are not taken for the view that watches the world.)
+// (DreamQA.Captures.*: the captures' views are not taken for the view that watches the world. DreamQA.Edges.*: passes at
+// a lower resolution read nothing past what they wrote.)
 // They are named DreamQA.* so the -nullrhi test runner (Invoke-DreamDynamicWorldTests.ps1) leaves them out.
 //
 // Each view is read back and measured on its sky part: how much of it is cloud (white or grey against the blue), how
@@ -26,6 +27,8 @@
 #include "DreamWindSubsystem.h"
 #include "DreamWorldSubsystem.h"
 
+#include "Algo/AllOf.h"
+#include "Algo/Count.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Components/SkyLightComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -56,6 +59,10 @@
 #include "Misc/AutomationTest.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
+#include "RenderGraphBuilder.h"
+#include "RenderGraphUtils.h"
+#include "RenderingThread.h"
+#include "RHIGPUReadback.h"
 #include "SceneInterface.h"
 #include "SceneView.h"
 #include "SceneViewExtension.h"
@@ -2265,6 +2272,481 @@ bool FDreamQACapturesCloudViewsTest::RunTest(const FString& Parameters)
 	WaitFrames(60);
 	AddStages(TEXT("play"), PlayWorld, PlayEye);
 	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
+	Finish(Restore);
+	return true;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+
+// The right and bottom sides of a view smaller than the textures it is drawn in. Passes at a lower resolution that read
+// back bilinearly reach past what was written there, and what they found depended on whatever used that memory before:
+// a line along the side, or across the picture. The engine can fill a graph's textures before they are first written
+// (r.RDG.ClobberResources: 1 with 1000, 2 with NaN): a picture that never reads past what is written is the same
+// whatever the fill.
+namespace DreamQA
+{
+	/**
+	 * Console variables held at a test's values over whatever else set them. As it goes (or Restore is called) each is as
+	 * it was found, its value and who had set it: left set by code, the quality levels would no longer change it.
+	 */
+	class FVariableOverrides
+	{
+	public:
+		FVariableOverrides() = default;
+		~FVariableOverrides() { Restore(); }
+		FVariableOverrides(const FVariableOverrides&) = delete;
+		FVariableOverrides& operator=(const FVariableOverrides&) = delete;
+
+		/** False when there is none, or it does not take the value. */
+		bool Set(const TCHAR* Name, int32 Value)
+		{
+			IConsoleVariable* V = IConsoleManager::Get().FindConsoleVariable(Name);
+			if (!V)
+			{
+				return false;
+			}
+			if (!Held.ContainsByPredicate([V](const FHeld& H) { return H.Variable == V; }))
+			{
+				Held.Add({ V, V->GetString(), SetBy(V) });
+			}
+			V->Set(Value, ECVF_SetByConsole);
+			return V->GetInt() == Value;
+		}
+
+		void Restore()
+		{
+			if (!IsEngineExitRequested())
+			{
+				for (const FHeld& H : Held)
+				{
+					if (H.SetBy != ECVF_SetByConsole)
+					{
+						H.Variable->Unset(ECVF_SetByConsole);
+					}
+					if (H.Variable->GetString() != H.Value)
+					{
+						H.Variable->Set(*H.Value, ECVF_SetByConsole);
+					}
+				}
+			}
+			Restored = MoveTemp(Held);
+			Held.Reset();
+		}
+
+		/** After Restore: the names of those that are not as they were found (none, then empty). */
+		FString NotRestored() const
+		{
+			TArray<FString> Names;
+			for (const FHeld& H : Restored)
+			{
+				if (H.Variable->GetString() != H.Value || SetBy(H.Variable) != H.SetBy)
+				{
+					Names.Add(IConsoleManager::Get().FindConsoleObjectName(H.Variable));
+				}
+			}
+			return FString::Join(Names, TEXT(", "));
+		}
+
+	private:
+		struct FHeld
+		{
+			IConsoleVariable* Variable = nullptr;
+			FString Value;
+			EConsoleVariableFlags SetBy = ECVF_SetByConstructor;
+		};
+
+		static EConsoleVariableFlags SetBy(const IConsoleVariable* V)
+		{
+			return EConsoleVariableFlags(V->GetFlags() & ECVF_SetByMask);
+		}
+
+		TArray<FHeld> Held;
+		TArray<FHeld> Restored;
+	};
+
+	/** What a graph's texture no pass wrote anything to reads as: the fill, where the textures are filled. */
+	float ReadUnwritten()
+	{
+		float Value = 0.0f;
+		ENQUEUE_RENDER_COMMAND(DreamQAReadUnwritten)([&Value](FRHICommandListImmediate& RHICmdList)
+		{
+			FRHIGPUTextureReadback Readback(TEXT("DreamQA.Unwritten"));
+			FRDGBuilder GraphBuilder(RHICmdList);
+			FRDGTextureRef Texture = GraphBuilder.CreateTexture(FRDGTextureDesc::Create2D(FIntPoint(16, 16), PF_A32B32G32R32F, FClearValueBinding::None,
+				TexCreate_RenderTargetable | TexCreate_ShaderResource), TEXT("DreamQA.Unwritten"));
+			FRenderTargetParameters* Params = GraphBuilder.AllocParameters<FRenderTargetParameters>();
+			Params->RenderTargets[0] = FRenderTargetBinding(Texture, ERenderTargetLoadAction::ENoAction);
+			GraphBuilder.AddPass(RDG_EVENT_NAME("DreamQA.WritesNothing"), Params, ERDGPassFlags::Raster, [](FRDGAsyncTask, FRHICommandList&) {});
+			AddEnqueueCopyPass(GraphBuilder, &Readback, Texture);
+			GraphBuilder.Execute();
+			RHICmdList.BlockUntilGPUIdle();
+			if (Readback.IsReady())
+			{
+				int32 Pitch = 0;
+				const FLinearColor* Pixels = static_cast<const FLinearColor*>(Readback.Lock(Pitch));
+				Value = Pixels ? Pixels[3 * Pitch + 5].G : 0.0f;
+				Readback.Unlock();
+			}
+		});
+		FlushRenderingCommands();
+		return Value;
+	}
+
+	/** Fills a graph's textures before they are first written from now on (0: not), and checks that it does. */
+	void FillUnwritten(FAutomationTestBase* Test, FVariableOverrides& Variables, int32 Fill)
+	{
+		const bool bSet = Variables.Set(TEXT("r.RDG.ClobberResources"), Fill);
+		const float Read = Fill ? ReadUnwritten() : 0.0f;
+		if (!bSet || (Fill == 1 && Read != 1000.0f) || (Fill == 2 && !FMath::IsNaN(Read)))
+		{
+			// (Nothing to compare without it.)
+			Test->AddError(FString::Printf(TEXT("the graphs' textures are not filled (r.RDG.ClobberResources %d, r.RDG.Validation 1 needed): one never written reads %f"), Fill, Read));
+		}
+	}
+
+	/** A picture read back in floating point. */
+	struct FHdrPicture
+	{
+		FIntPoint Size = FIntPoint::ZeroValue;
+		TArray<FLinearColor> Pixels;
+
+		bool IsValid() const { return Size.X > 0 && Pixels.Num() == Size.X * Size.Y; }
+		int32 NotFinite() const
+		{
+			return int32(Algo::CountIf(Pixels, [](const FLinearColor& C) { return !FMath::IsFinite(C.R) || !FMath::IsFinite(C.G) || !FMath::IsFinite(C.B); }));
+		}
+	};
+
+	FHdrPicture ReadHdr(UTextureRenderTarget2D* Target)
+	{
+		FHdrPicture P;
+		FTextureRenderTargetResource* Resource = Target ? Target->GameThread_GetRenderTargetResource() : nullptr;
+		if (Resource && Resource->ReadLinearColorPixels(P.Pixels))
+		{
+			P.Size = FIntPoint(Target->SizeX, Target->SizeY);
+		}
+		return P;
+	}
+
+	/** How many pixels of two pictures differ, if only in a bit (-1: not of one size, or not read). */
+	int32 CountChanged(const FHdrPicture& A, const FHdrPicture& B)
+	{
+		if (!A.IsValid() || !B.IsValid() || A.Size != B.Size)
+		{
+			return -1;
+		}
+		int32 Count = 0;
+		for (int32 i = 0; i < A.Pixels.Num(); ++i)
+		{
+			Count += FMemory::Memcmp(&A.Pixels[i], &B.Pixels[i], 3 * sizeof(float)) != 0 ? 1 : 0;
+		}
+		return Count;
+	}
+
+	/** A 2D capture that looks up at the sky, clear of everything on the ground, drawn when told to. */
+	ASceneCapture2D* SpawnSkyCapture(UWorld* World, UTextureRenderTarget2D* Target, ESceneCaptureSource Source)
+	{
+		FActorSpawnParameters Params;
+		Params.ObjectFlags |= RF_Transient;
+		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		ASceneCapture2D* Capture = World->SpawnActor<ASceneCapture2D>(CameraAt, FRotator(42.0, 220.0, 0.0), Params);
+		USceneCaptureComponent2D* Component = Capture->GetCaptureComponent2D();
+		Component->TextureTarget = Target;
+		Component->CaptureSource = Source;
+		Component->FOVAngle = 60.0f;
+		Component->bCaptureEveryFrame = false;
+		Component->bCaptureOnMovement = false;
+		return Capture;
+	}
+
+	UTextureRenderTarget2D* MakeHdrTarget(FIntPoint Size)
+	{
+		UTextureRenderTarget2D* Target = NewObject<UTextureRenderTarget2D>();
+		Target->InitCustomFormat(Size.X, Size.Y, PF_A32B32G32R32F, true);
+		Target->UpdateResourceImmediate(true);
+		return Target;
+	}
+}
+
+// The sky clouds at every Downsample, in captures smaller than the editor's viewport (so than the scene's textures) whose
+// sides stand at different places on the rays' blocks: with no history, with one (still, turning either way, and drawn at
+// another size before), the picture is the same to the bit whatever the fill. Nothing in it but the sky, whose pictures
+// repeat to the bit (the last checks that).
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamQAEdgesCloudsTest, "DreamQA.Edges.Clouds", DreamQA::Flags)
+bool FDreamQAEdgesCloudsTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamQA;
+	if (!FApp::CanEverRender() || !GEditor)
+	{
+		AddWarning(TEXT("Needs the editor with a renderer (not -nullrhi)."));
+		return true;
+	}
+	TSharedRef<FRestore> Restore = MakeShared<FRestore>();
+	GetMutableDefault<UEditorPerformanceSettings>()->bThrottleCPUWhenNotForeground = false;
+	FAutomationEditorCommonUtils::LoadMap(SkyTestMap);
+
+	enum class EHistory { None, Still, Turning, TurningBack, Resized };
+	static const TCHAR* HistoryNames[] = { TEXT("no history"), TEXT("a history, still"), TEXT("a history, turning"), TEXT("a history, turning back"), TEXT("a history drawn larger") };
+	// (The last is as the first.)
+	static const int32 Fills[] = { 0, 1, 2, 0 };
+	constexpr int32 HistoryFrames = 14;
+	struct FState
+	{
+		FVariableOverrides Variables;
+		FCloudTraceRun Run;
+		TWeakObjectPtr<ASceneCapture2D> Capture;
+		TStrongObjectPtr<UTextureRenderTarget2D> Target;
+		int32 Frame = 0;
+		TArray<FHdrPicture> Pictures;
+	};
+	TSharedRef<FState> State = MakeShared<FState>();
+	auto EditorWorld = []() -> UWorld* { return GEditor->GetEditorWorldContext().World(); };
+	WaitFrames(30);
+	Then([Restore, EditorWorld]()
+	{
+		SetWorld(*Restore, EditorWorld());
+		GShaderCompilingManager->FinishAllCompilation();
+	});
+	WaitFrames(120);
+	for (const FIntPoint& Size : { FIntPoint(240, 144), FIntPoint(239, 143) })
+	{
+		for (int32 Downsample = 1; Downsample <= 4; ++Downsample)
+		{
+			for (const EHistory History : { EHistory::None, EHistory::Still, EHistory::Turning, EHistory::TurningBack, EHistory::Resized })
+			{
+				const FString Name = FString::Printf(TEXT("%dx%d, downsample %d, %s"), Size.X, Size.Y, Downsample, HistoryNames[int32(History)]);
+				for (int32 Shot = 0; Shot < UE_ARRAY_COUNT(Fills); ++Shot)
+				{
+					Then([this, State, EditorWorld, Name, Size, Downsample, History, Shot]()
+					{
+						TestTrue(FString::Printf(TEXT("%s: the downsample is set"), *Name), State->Variables.Set(TEXT("DreamSky.CloudRender.Downsample"), Downsample));
+						FillUnwritten(this, State->Variables, Fills[Shot]);
+						State->Target.Reset(MakeHdrTarget(History == EHistory::Resized ? Size + FIntPoint(46, 34) : Size));
+						State->Capture = SpawnSkyCapture(EditorWorld(), State->Target.Get(), SCS_SceneColorHDR);
+						State->Capture->GetCaptureComponent2D()->bAlwaysPersistRenderingState = History != EHistory::None;
+						State->Frame = 0;
+						if (Shot == 0)
+						{
+							State->Run.Start(EditorWorld());
+						}
+					});
+					EachFrame(History == EHistory::None ? 4 : HistoryFrames, [State, Size, History]()
+					{
+						if (!State->Capture.IsValid())
+						{
+							return;
+						}
+						++State->Frame;
+						if (History == EHistory::Turning || History == EHistory::TurningBack)
+						{
+							const double Turned = (History == EHistory::Turning ? 1.0 : -1.0) * State->Frame;
+							State->Capture->SetActorRotation(FRotator(42.0 + 0.11 * Turned, 220.0 + 0.23 * Turned, 0.0));
+						}
+						if (History == EHistory::Resized && State->Frame == HistoryFrames - 3)
+						{
+							State->Target->ResizeTarget(Size.X, Size.Y);
+						}
+						State->Capture->GetCaptureComponent2D()->CaptureScene();
+					});
+					Then([State, Shot]()
+					{
+						State->Pictures.Add(ReadHdr(State->Target.Get()));
+						if (Shot == 0)
+						{
+							State->Run.Stop();
+						}
+						if (State->Capture.IsValid())
+						{
+							State->Capture->Destroy();
+						}
+						State->Variables.Set(TEXT("r.RDG.ClobberResources"), 0);
+					});
+					WaitFrames(2);
+				}
+				Then([this, State, Name, Size]()
+				{
+					const TArray<FHdrPicture>& P = State->Pictures;
+					TestTrue(FString::Printf(TEXT("%s: the pictures read back"), *Name), P.Num() == UE_ARRAY_COUNT(Fills)
+						&& Algo::AllOf(P, [&Size](const FHdrPicture& One) { return One.IsValid() && One.Size == Size; }));
+					TestTrue(FString::Printf(TEXT("%s: the clouds are drawn"), *Name), State->Run.Trace->Views.ContainsByPredicate([](const FCloudTrace::FView& V) { return V.Kind == TEXT("2D"); }));
+					if (P.Num() == UE_ARRAY_COUNT(Fills))
+					{
+						const int32 At1000 = CountChanged(P[0], P[1]);
+						const int32 AtNaN = CountChanged(P[0], P[2]);
+						TestTrue(FString::Printf(TEXT("%s: what was never written does not show (pixels changed by a fill of 1000: %d, of NaN: %d)"), *Name, At1000, AtNaN), At1000 == 0 && AtNaN == 0);
+						TestEqual(FString::Printf(TEXT("%s: pixels changed between two pictures without a fill"), *Name), CountChanged(P[0], P[3]), 0);
+						TestEqual(FString::Printf(TEXT("%s: pixels that are no numbers"), *Name), P[0].NotFinite() + P[1].NotFinite() + P[2].NotFinite() + P[3].NotFinite(), 0);
+					}
+					State->Pictures.Reset();
+				});
+			}
+		}
+	}
+	Then([this, State]()
+	{
+		State->Variables.Restore();
+		TestEqual(TEXT("console variables not as they were found"), State->Variables.NotRestored(), FString());
+	});
+	Finish(Restore);
+	return true;
+}
+
+namespace DreamQA
+{
+	/** A small bright lamp three metres in front of SpawnSkyCapture's captures. */
+	AActor* SpawnLamp(UWorld* World)
+	{
+		UMaterial* Material = NewObject<UMaterial>(GetTransientPackage(), NAME_None, RF_Transient);
+		Material->SetShadingModel(MSM_Unlit);
+		UMaterialExpressionConstant3Vector* Light = NewObject<UMaterialExpressionConstant3Vector>(Material);
+		Light->Constant = FLinearColor(2000.0f, 1900.0f, 1700.0f);
+		Material->GetExpressionCollection().AddExpression(Light);
+		Material->GetEditorOnlyData()->EmissiveColor.Expression = Light;
+		Material->PostEditChange();
+		FActorSpawnParameters Params;
+		Params.ObjectFlags |= RF_Transient;
+		AStaticMeshActor* Lamp = World->SpawnActor<AStaticMeshActor>(CameraAt + FRotator(42.0, 220.0, 0.0).Vector() * 300.0, FRotator::ZeroRotator, Params);
+		Lamp->SetMobility(EComponentMobility::Movable);
+		Lamp->GetStaticMeshComponent()->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Sphere.Sphere")));
+		Lamp->GetStaticMeshComponent()->SetMaterial(0, Material);
+		Lamp->SetActorScale3D(FVector(0.15));
+		return Lamp;
+	}
+
+	/**
+	 * A capture of the lamp against the sky with its post processing, but for what changes from frame to frame and the
+	 * anti-aliasing (the engine's reads past the view as well: pixels of the last row and column change with the fill, if
+	 * with none of the plugin's passes).
+	 */
+	void StartLampCapture(TWeakObjectPtr<ASceneCapture2D>& OutCapture, TStrongObjectPtr<UTextureRenderTarget2D>& OutTarget, UWorld* World, FIntPoint Size, bool bDepthOfField)
+	{
+		OutTarget.Reset(MakeHdrTarget(Size));
+		OutCapture = SpawnSkyCapture(World, OutTarget.Get(), SCS_FinalColorHDR);
+		USceneCaptureComponent2D* Component = OutCapture->GetCaptureComponent2D();
+		Component->ShowFlags.SetEyeAdaptation(false);
+		Component->ShowFlags.SetBloom(false);
+		Component->ShowFlags.SetMotionBlur(false);
+		Component->ShowFlags.SetAntiAliasing(false);
+		Component->ShowFlags.SetDepthOfField(bDepthOfField);
+		Component->PostProcessSettings.bOverride_DepthOfFieldFstop = true;
+		Component->PostProcessSettings.DepthOfFieldFstop = 1.4f;
+		Component->PostProcessSettings.bOverride_DepthOfFieldFocalDistance = true;
+		Component->PostProcessSettings.DepthOfFieldFocalDistance = 300.0f;
+		Component->PostProcessBlendWeight = 1.0f;
+	}
+}
+
+// The lens glare, from a quarter of the resolution, with the depth of field on: nothing ever writes its output past the
+// view, and where the view's size is no multiple of four, the glare's first pass read there. It spread what it found
+// across the whole picture. A lamp against the sky, whose pictures repeat to the bit (the limit for them was to be 1.5
+// times the largest change between any two of 8 of each size, in each of two launches; there was none).
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamQAEdgesGlareTest, "DreamQA.Edges.Glare", DreamQA::Flags)
+bool FDreamQAEdgesGlareTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamQA;
+	if (!FApp::CanEverRender() || !GEditor)
+	{
+		AddWarning(TEXT("Needs the editor with a renderer (not -nullrhi)."));
+		return true;
+	}
+	TSharedRef<FRestore> Restore = MakeShared<FRestore>();
+	GetMutableDefault<UEditorPerformanceSettings>()->bThrottleCPUWhenNotForeground = false;
+	FAutomationEditorCommonUtils::LoadMap(SkyTestMap);
+
+	enum EShot { Plain, Again, At1000, AtNaN, NoGlare, NoGlareAtNaN, NoDepthOfField, NumShots };
+	struct FShot { const TCHAR* Name; int32 Glare; bool bDepthOfField; int32 Fill; };
+	static const FShot Shots[NumShots] = {
+		{ TEXT("plain"), 1, true, 0 },
+		{ TEXT("again"), 1, true, 0 },
+		{ TEXT("filled with 1000"), 1, true, 1 },
+		{ TEXT("filled with NaN"), 1, true, 2 },
+		{ TEXT("no glare"), 0, true, 0 },
+		{ TEXT("no glare, filled with NaN"), 0, true, 2 },
+		{ TEXT("no depth of field"), 1, false, 0 },
+	};
+	struct FState
+	{
+		FVariableOverrides Variables;
+		TWeakObjectPtr<AActor> Lamp;
+		TWeakObjectPtr<ASceneCapture2D> Capture;
+		TStrongObjectPtr<UTextureRenderTarget2D> Target;
+		TArray<FHdrPicture> Pictures;
+	};
+	TSharedRef<FState> State = MakeShared<FState>();
+	auto EditorWorld = []() -> UWorld* { return GEditor->GetEditorWorldContext().World(); };
+	WaitFrames(30);
+	Then([this, Restore, State, EditorWorld]()
+	{
+		SetWorld(*Restore, EditorWorld());
+		State->Lamp = SpawnLamp(EditorWorld());
+		TestTrue(TEXT("the flare is off"), State->Variables.Set(TEXT("DreamSky.LensFlare"), 0));
+		GShaderCompilingManager->FinishAllCompilation();
+	});
+	WaitFrames(120);
+	// (The first is a multiple of four both ways: nothing reads past it.)
+	for (const FIntPoint& Size : { FIntPoint(240, 144), FIntPoint(239, 143), FIntPoint(238, 142), FIntPoint(237, 141) })
+	{
+		for (const FShot& Shot : Shots)
+		{
+			Then([this, State, EditorWorld, Size, Shot]()
+			{
+				TestTrue(FString::Printf(TEXT("%dx%d, %s: the glare is set"), Size.X, Size.Y, Shot.Name), State->Variables.Set(TEXT("DreamSky.LensGlare"), Shot.Glare));
+				FillUnwritten(this, State->Variables, Shot.Fill);
+				StartLampCapture(State->Capture, State->Target, EditorWorld(), Size, Shot.bDepthOfField);
+			});
+			EachFrame(6, [State]()
+			{
+				if (State->Capture.IsValid())
+				{
+					State->Capture->GetCaptureComponent2D()->CaptureScene();
+				}
+			});
+			Then([State, Size, Shot]()
+			{
+				State->Pictures.Add(ReadHdr(State->Target.Get()));
+				if (State->Capture.IsValid())
+				{
+					State->Capture->Destroy();
+				}
+				State->Variables.Set(TEXT("r.RDG.ClobberResources"), 0);
+			});
+			WaitFrames(2);
+		}
+		Then([this, State, Size]()
+		{
+			const TArray<FHdrPicture>& P = State->Pictures;
+			const FString Name = FString::Printf(TEXT("%dx%d"), Size.X, Size.Y);
+			if (TestTrue(FString::Printf(TEXT("%s: the pictures read back"), *Name), P.Num() == NumShots
+				&& Algo::AllOf(P, [&Size](const FHdrPicture& One) { return One.IsValid() && One.Size == Size; })))
+			{
+				const int32 Glare = CountChanged(P[Plain], P[NoGlare]);
+				const int32 DepthOfField = CountChanged(P[Plain], P[NoDepthOfField]);
+				const int32 Filled = CountChanged(P[Plain], P[At1000]);
+				const int32 FilledNaN = CountChanged(P[Plain], P[AtNaN]);
+				const int32 NoGlareNaN = CountChanged(P[NoGlare], P[NoGlareAtNaN]);
+				AddInfo(FString::Printf(TEXT("%s: of %d pixels, %d change with the glare off, %d with the depth of field off, %d between two pictures, %d with what was never written at 1000, %d at NaN (%d at NaN without the glare)"),
+					*Name, P[Plain].Pixels.Num(), Glare, DepthOfField, CountChanged(P[Plain], P[Again]), Filled, FilledNaN, NoGlareNaN));
+				// (Otherwise it is not the case it is about.)
+				TestTrue(FString::Printf(TEXT("%s: the glare shows (%d pixels)"), *Name, Glare), Glare * 100 >= P[Plain].Pixels.Num());
+				TestTrue(FString::Printf(TEXT("%s: the depth of field shows (%d pixels)"), *Name, DepthOfField), DepthOfField * 100 >= P[Plain].Pixels.Num());
+				TestEqual(FString::Printf(TEXT("%s: pixels changed between two pictures"), *Name), CountChanged(P[Plain], P[Again]), 0);
+				TestEqual(FString::Printf(TEXT("%s: pixels changed by what was never written, at 1000"), *Name), Filled, 0);
+				TestEqual(FString::Printf(TEXT("%s: pixels changed by what was never written, at NaN, without the glare (another pass's)"), *Name), NoGlareNaN, 0);
+				TestEqual(FString::Printf(TEXT("%s: pixels changed by what was never written, at NaN"), *Name), FilledNaN, 0);
+				TestEqual(FString::Printf(TEXT("%s: pixels that are no numbers"), *Name), P[Plain].NotFinite() + P[At1000].NotFinite() + P[AtNaN].NotFinite(), 0);
+			}
+			State->Pictures.Reset();
+		});
+	}
+	Then([this, State]()
+	{
+		if (State->Lamp.IsValid())
+		{
+			State->Lamp->Destroy();
+		}
+		State->Variables.Restore();
+		TestEqual(TEXT("console variables not as they were found"), State->Variables.NotRestored(), FString());
+	});
 	Finish(Restore);
 	return true;
 }
