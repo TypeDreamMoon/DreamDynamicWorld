@@ -44,4 +44,5 @@ prefix. They share the core module: the world clock, its scheduler and snapshots
 - [Setup](getting-started/setup.md): enable the plugin, run the Setup commandlet and place the actors.
 - [Showcase and test levels](tools/showcase.md): everything the plugin does in one level.
 - [Editor tools](tools/editor.md) and [console commands](tools/console.md): try a time of day, a weather or a debug view.
+- [The Dream World Panel](tools/panel.md): change settings by category (so far the lens effects).
 - [Tests and tools](tools/tests.md) and [architecture](contributing/architecture.md) for working on the plugin.

@@ -20,7 +20,8 @@ merged.
 - [Wind](wind/index.md): [terrain map and fluid](wind/terrain-and-fluid.md), [whirlwinds](wind/whirlwinds.md),
   [debug views](wind/debugging.md), [performance](wind/performance.md)
 - [Quality levels](quality.md), [Sequencer and offline renders](sequencer.md)
-- [Editor tools](tools/editor.md), [showcase and test levels](tools/showcase.md), [console commands](tools/console.md),
+- [Editor tools](tools/editor.md), [the Dream World Panel](tools/panel.md),
+  [showcase and test levels](tools/showcase.md), [console commands](tools/console.md),
   [tests and tools](tools/tests.md)
 - [Architecture](contributing/architecture.md)
 

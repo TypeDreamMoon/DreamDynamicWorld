@@ -36,7 +36,11 @@ minutes a night, no jump at midnight), the scheduler, the parameter ids, `DreamW
 and with its door and window open, every change told, the weather kept out inside and not right outside, the wind calm
 inside and blowing in through the open door, not through the glass window; with a renderer
 `DreamWind.Gpu.FluidPortals`, the fluid's draught through a hut) and the view probe (a closed room, a
-porch, the open; rays spread over the round, easing, teleports). `DreamSky.*` checks that a style's
+porch, the open; rays spread over the round, easing, teleports). `DreamWorld.Tuning.*` covers the Dream World Panel
+(every lens setting on one card, once, and each way of leaving one out found; edits, undo and reset reaching the source
+style and not a level's copy; the plugin's styles read-only, the same files after being copied, and no name ever
+overwritten; several skies, deleted, renamed and empty styles, other levels, play sessions; the flare's switch and
+preset agreeing; console variables found in the way and put back; its rows and filters). `DreamSky.*` checks that a style's
 day is continuous (the main light never jumps, sun and moon never light at once, exposure eases), drives a
 sky actor in a game world (snap on jumps, easing while the clock runs, the night hand-over) and the indoor and
 flash lighting. `DreamWeather.*`

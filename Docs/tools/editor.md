@@ -14,6 +14,7 @@ Beside the time of day slider on the level editor's toolbar, the **Dream World**
 | Cloud Look | `DreamSky.CloudRender.Look` for every sky: each sky's own, toon, realistic, painted |
 | Quality | `r.DreamWorld.Quality`: following the engine's scalability, or low to cinematic |
 | Debug Views | the plugin's debug views, toggled: every `...Debug` / `...DebugDraw` console variable of it (found by name, so new ones show up) |
+| Dream World Panel... | opens the [Dream World Panel](panel.md): the settings by category, each effect on its own card (so far the lens effects) |
 | Paint Cloud Cover... | opens the cloud painting tab |
 | Wind | re-captures the obstacles around the view (`MarkObstaclesDirty`, after moving buildings); bakes the level's terrain wind map |
 | Configs | saves and switches whole sets of settings (below) |
