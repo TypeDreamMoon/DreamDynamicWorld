@@ -4,7 +4,9 @@
 #include "DreamWorldEditorUI.h"
 #include "DreamWorldTestWorlds.h"
 #include "DreamSky.h"
+#include "DreamSkyDetails.h"
 #include "DreamSkySubsystem.h"
+#include "DreamTuningPanel.h"
 #include "DreamWorldSubsystem.h"
 
 #include "Editor.h"
@@ -42,10 +44,10 @@ namespace DreamWorld::EditorUI
 		return GEditor ? GEditor->GetEditorWorldContext().World() : nullptr;
 	}
 
-	void Notify(const FText& Message, bool bSuccess)
+	void Notify(const FText& Message, bool bSuccess, float Seconds)
 	{
 		FNotificationInfo Info(Message);
-		Info.ExpireDuration = 4.0f;
+		Info.ExpireDuration = Seconds;
 		if (TSharedPtr<SNotificationItem> Item = FSlateNotificationManager::Get().AddNotification(Info))
 		{
 			Item->SetCompletionState(bSuccess ? SNotificationItem::CS_Success : SNotificationItem::CS_Fail);
@@ -146,13 +148,20 @@ void FDreamWorldEditorModule::StartupModule()
 		.SetDisplayName(LOCTEXT("CloudPaintTab", "Dream Cloud Paint"))
 		.SetTooltipText(LOCTEXT("CloudPaintTabTip", "Paint the cloud cover by hand (Dream World > Paint Cloud Cover)."))
 		.SetMenuType(ETabSpawnerMenuType::Hidden);
+	FGlobalTabmanager::Get()->RegisterNomadTabSpawner(DreamWorld::Tuning::PanelTabName, FOnSpawnTab::CreateStatic(&DreamWorld::Tuning::SpawnPanelTab))
+		.SetDisplayName(DreamWorld::Tuning::PanelTitle())
+		.SetTooltipText(LOCTEXT("PanelTabTip", "Dream Dynamic World's settings by category (Dream World > Dream World Panel)."))
+		.SetMenuType(ETabSpawnerMenuType::Hidden);
+	FDreamSkyDetails::Register();
 }
 
 void FDreamWorldEditorModule::ShutdownModule()
 {
+	FDreamSkyDetails::Unregister();
 	DreamWorld::TestWorlds::Unregister();
 	if (FSlateApplication::IsInitialized())
 	{
+		FGlobalTabmanager::Get()->UnregisterNomadTabSpawner(DreamWorld::Tuning::PanelTabName);
 		FGlobalTabmanager::Get()->UnregisterNomadTabSpawner(DreamWorld::EditorUI::CloudPaintTabName);
 	}
 	if (UObjectInitialized())
@@ -169,7 +178,7 @@ void FDreamWorldEditorModule::RegisterMenus()
 	FToolMenuSection& Section = Toolbar->FindOrAddSection("DreamWorld");
 	Section.AddEntry(FToolMenuEntry::InitWidget("DreamWorldTime", DreamWorld::EditorUI::MakeTimeWidget(), LOCTEXT("TimeLabel", "Time of Day"), true));
 	Section.AddEntry(FToolMenuEntry::InitComboButton("DreamWorldMenu", FUIAction(), FNewToolMenuDelegate::CreateStatic(&DreamWorld::EditorUI::FillMenu),
-		LOCTEXT("MenuLabel", "Dream World"), LOCTEXT("MenuTip", "Dream Dynamic World: time, weather, the sky's look, quality, debug views, cloud painting, configs."),
+		LOCTEXT("MenuLabel", "Dream World"), LOCTEXT("MenuTip", "Dream Dynamic World: time, weather, the sky's look, quality, debug views, the Dream World Panel, cloud painting, configs."),
 		FSlateIcon(FAppStyle::GetAppStyleSetName(), "LevelEditor.Tabs.EnvironmentLightingViewer")));
 }
 

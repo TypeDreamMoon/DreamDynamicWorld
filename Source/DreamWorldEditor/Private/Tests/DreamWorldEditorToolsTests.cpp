@@ -23,7 +23,7 @@ bool FDreamWorldEditorToolsTest::RunTest(const FString& Parameters)
 		return Found ? Found->Blocks.Num() : -1;
 	};
 	TestEqual(TEXT("the world's entries: time, weather, look, quality, debug views"), Entries(TEXT("DreamWorldWorld")), 5);
-	TestEqual(TEXT("the tools: cloud painting, wind, configs"), Entries(TEXT("DreamWorldTools")), 3);
+	TestEqual(TEXT("the tools: the panel, cloud painting, wind, configs"), Entries(TEXT("DreamWorldTools")), 4);
 	TestEqual(TEXT("what it opens: the demo maps, the project settings"), Entries(TEXT("DreamWorldOpen")), 2);
 
 	// The Content Browser's factories: a blank painting, a config holding what is in effect.

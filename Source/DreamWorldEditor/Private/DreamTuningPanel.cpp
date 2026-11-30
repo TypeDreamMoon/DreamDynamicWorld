@@ -1,0 +1,1057 @@
+// Copyright DreamMoon. All Rights Reserved.
+//
+// The Dream World Panel: one place for the plugin's settings, by category, an effect a card. A setting stays saved where
+// it was (each card says where); so far the lens' are connected, all of them the sky style's.
+
+#include "DreamTuningPanel.h"
+#include "DreamTuningSettings.h"
+#include "DreamWorldEditorUI.h"
+#include "DreamSky.h"
+#include "DreamWeatherPreset.h"
+#include "DreamWeatherSubsystem.h"
+
+#include "ContentBrowserModule.h"
+#include "DetailCategoryBuilder.h"
+#include "DetailLayoutBuilder.h"
+#include "DetailWidgetRow.h"
+#include "Editor.h"
+#include "Framework/Docking/TabManager.h"
+#include "Framework/MultiBox/MultiBoxBuilder.h"
+#include "IContentBrowserSingleton.h"
+#include "IDetailCustomization.h"
+#include "IDetailPropertyRow.h"
+#include "IDetailTreeNode.h"
+#include "IDetailsView.h"
+#include "Misc/PackageName.h"
+#include "Modules/ModuleManager.h"
+#include "PropertyEditorModule.h"
+#include "PropertyHandle.h"
+#include "Brushes/SlateRoundedBoxBrush.h"
+#include "Styling/AppStyle.h"
+#include "Styling/CoreStyle.h"
+#include "Styling/StyleColors.h"
+#include "ToolMenus.h"
+#include "Widgets/Docking/SDockTab.h"
+#include "Widgets/Images/SImage.h"
+#include "Widgets/Input/SButton.h"
+#include "Widgets/Input/SCheckBox.h"
+#include "Widgets/Input/SComboButton.h"
+#include "Widgets/Input/SSearchBox.h"
+#include "Widgets/Layout/SBorder.h"
+#include "Widgets/Layout/SBox.h"
+#include "Widgets/Layout/SScrollBox.h"
+#include "Widgets/Layout/SSpacer.h"
+#include "Widgets/Layout/SWrapBox.h"
+#include "Widgets/SBoxPanel.h"
+#include "Widgets/Text/STextBlock.h"
+#include "Widgets/Views/SListView.h"
+#include "Widgets/Views/STableRow.h"
+
+#define LOCTEXT_NAMESPACE "DreamTuning"
+
+const FName DreamWorld::Tuning::PanelTabName(TEXT("DreamWorldPanel"));
+
+namespace DreamWorld::Tuning::PanelImpl
+{
+	/** Narrower than this (Slate units), the categories are a menu over the cards instead of a list beside them. */
+	constexpr float NarrowWidth = 600.0f;
+
+	/** The panel in the tab, while it is open. */
+	static TWeakPtr<SDreamTuningPanel> Opened;
+
+	static TSharedRef<STextBlock> MakeQuietText(const TAttribute<FText>& Text)
+	{
+		return SNew(STextBlock).Text(Text).ColorAndOpacity(FSlateColor::UseSubduedForeground());
+	}
+
+	static TSharedRef<SWidget> MakeLabelled(const FText& Label, TSharedRef<SWidget> Widget)
+	{
+		return SNew(SHorizontalBox)
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 4.0f, 0.0f)
+			[
+				MakeQuietText(Label)
+			]
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+			[
+				Widget
+			];
+	}
+
+	static TSharedRef<SWidget> MakeComboButton(const TAttribute<FText>& Text, const FText& ToolTip, FOnGetContent OnGetMenu)
+	{
+		return SNew(SComboButton)
+			.ToolTipText(ToolTip)
+			.OnGetMenuContent(OnGetMenu)
+			.ButtonContent()
+			[
+				SNew(STextBlock).Text(Text)
+			];
+	}
+
+	/** One of the toolbar's Dream World menus, as a menu of its own. */
+	static TSharedRef<SWidget> MakeToolbarMenu(FName Name, void (*Fill)(UToolMenu*))
+	{
+		UToolMenus* Menus = UToolMenus::Get();
+		if (!Menus->IsMenuRegistered(Name))
+		{
+			Menus->RegisterMenu(Name)->AddDynamicSection("DreamWorld", FNewToolMenuDelegate::CreateStatic(Fill));
+		}
+		return Menus->GenerateWidget(Name, FToolMenuContext());
+	}
+
+	static void FillPanelConfigs(UToolMenu* Menu)
+	{
+		FToolMenuSection& Section = Menu->AddSection("Note", LOCTEXT("ConfigsHold", "What a config holds"));
+		Section.AddEntry(FToolMenuEntry::InitWidget("NoteText",
+			SNew(SBox).WidthOverride(320.0f).Padding(FMargin(12.0f, 4.0f))
+			[
+				SNew(STextBlock).AutoWrapText(true).ColorAndOpacity(FSlateColor::UseSubduedForeground())
+				.Text(LOCTEXT("ConfigsNote", "Project settings, console variables, the time and the weather. Not what is saved in a style: the style asset holds that itself."))
+			],
+			FText::GetEmpty(), true));
+		DreamWorld::EditorUI::FillConfigsMenu(Menu);
+	}
+
+	static FText LevelName(const UWorld* World)
+	{
+		return World ? FText::FromString(FPackageName::GetShortName(World->GetPackage())) : FText::GetEmpty();
+	}
+
+	static TSharedRef<SWidget> MakeNotice(const FSlateBrush* Icon, const TAttribute<FText>& Text, const TAttribute<EVisibility>& Visibility,
+		TSharedRef<SWidget> Button = SNullWidget::NullWidget)
+	{
+		return SNew(SBorder)
+			.BorderImage(FAppStyle::Get().GetBrush("RoundedWarning"))
+			.Padding(FMargin(8.0f, 5.0f))
+			.Visibility(Visibility)
+			[
+				SNew(SHorizontalBox)
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 8.0f, 0.0f)
+				[
+					SNew(SImage).Image(Icon)
+				]
+				+ SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)
+				[
+					SNew(STextBlock).Text(Text).AutoWrapText(true)
+				]
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(8.0f, 0.0f, 0.0f, 0.0f)
+				[
+					Button
+				]
+			];
+	}
+}
+
+namespace DreamWorld::Tuning
+{
+	/** Lays a card's details view out: its settings in the cards' order, the advanced ones under Advanced. */
+	class FCardLayout : public IDetailCustomization
+	{
+	public:
+		FCardLayout(TWeakPtr<SDreamTuningPanel> InPanel, TWeakPtr<SDreamTuningPanel::FCardView> InView)
+			: Panel(InPanel)
+			, View(InView)
+		{
+		}
+
+		virtual void CustomizeDetails(IDetailLayoutBuilder& Builder) override
+		{
+			TArray<FName> Names;
+			Builder.GetCategoryNames(Names);
+			for (const FName& Name : Names)
+			{
+				Builder.HideCategory(Name);
+			}
+			const TSharedPtr<SDreamTuningPanel::FCardView> Shown = View.Pin();
+			if (!Shown)
+			{
+				return;
+			}
+			const FCard& Card = *Shown->Card;
+			IDetailCategoryBuilder& Rows = Builder.EditCategory(*FString::Printf(TEXT("DreamTuning%s"), *Card.Member.ToString()), Card.Title);
+			Rows.RestoreExpansionState(false);
+			Rows.InitiallyCollapsed(false);
+			if (Card.Switch.IsNone() && Shown->Shown.Contains(FName(TEXT("Preset"))))
+			{
+				AddFlareSwitch(Rows, Card);
+			}
+			for (const FName& Name : Shown->Shown)
+			{
+				const TSharedRef<IPropertyHandle> Handle = Builder.GetProperty(FName(*Card.PathOf(Name)));
+				if (!Handle->IsValidHandle())
+				{
+					continue;
+				}
+				const bool bAdvanced = !Shown->bFlat && !Card.Common.Contains(Name);
+				IDetailPropertyRow& Row = Rows.AddProperty(Handle, bAdvanced ? EPropertyLocation::Advanced : EPropertyLocation::Default);
+				if (!Card.Common.Contains(Name) && !Card.Advanced.Contains(Name))
+				{
+					Row.DisplayName(FText::Format(LOCTEXT("UnsortedName", "{0} (not sorted)"), Handle->GetPropertyDisplayName()));
+				}
+			}
+		}
+
+	private:
+		void AddFlareSwitch(IDetailCategoryBuilder& Rows, const FCard& Card) const
+		{
+			const FCard* Flare = &Card;
+			const TWeakPtr<SDreamTuningPanel> Weak = Panel;
+			const FText ToolTip = LOCTEXT("FlareSwitchTip", "Turns the flare on with the preset it had last (Natural if it had none), or off with the preset None.");
+			Rows.AddCustomRow(FlareSwitchName())
+				.NameContent()
+				[
+					SNew(STextBlock).Font(IDetailLayoutBuilder::GetDetailFont()).Text(FlareSwitchName()).ToolTipText(ToolTip)
+				]
+				.ValueContent()
+				[
+					SNew(SCheckBox)
+					.ToolTipText(ToolTip)
+					.IsChecked_Lambda([Weak, Flare]
+					{
+						const TSharedPtr<SDreamTuningPanel> Pinned = Weak.Pin();
+						return Pinned && Pinned->GetModel().IsOn(*Flare).Get(false) ? ECheckBoxState::Checked : ECheckBoxState::Unchecked;
+					})
+					.OnCheckStateChanged_Lambda([Weak, Flare](ECheckBoxState State)
+					{
+						if (const TSharedPtr<SDreamTuningPanel> Pinned = Weak.Pin(); Pinned && Pinned->IsEditingEnabled())
+						{
+							Pinned->GetModel().SetOn(Pinned->GetTarget(), *Flare, State == ECheckBoxState::Checked);
+							GEditor->RedrawLevelEditingViewports();
+						}
+					})
+				];
+		}
+
+		TWeakPtr<SDreamTuningPanel> Panel;
+		TWeakPtr<SDreamTuningPanel::FCardView> View;
+	};
+
+	void SDreamTuningPanel::Construct(const FArguments& Args)
+	{
+		using namespace PanelImpl;
+		Model = Args._Model;
+		check(Model);
+		for (const FCard& Card : GetCards())
+		{
+			TSharedRef<FCardView> View = MakeShared<FCardView>();
+			View->Card = &Card;
+			Cards.Add(View);
+		}
+		for (int32 Index = 0; Index < int32(ECategory::Count); ++Index)
+		{
+			Categories.Add(MakeShared<ECategory>(ECategory(Index)));
+		}
+
+		FPropertyEditorModule& PropertyEditor = FModuleManager::LoadModuleChecked<FPropertyEditorModule>("PropertyEditor");
+		RowButtonsHandle = PropertyEditor.GetGlobalRowExtensionDelegate().AddSP(this, &SDreamTuningPanel::AddRowButtons);
+		Model->OnUndone.AddSP(this, &SDreamTuningPanel::HandleUndone);
+		FCoreUObjectDelegates::OnObjectPropertyChanged.AddSP(this, &SDreamTuningPanel::HandleChanged);
+
+		ChildSlot
+		[
+			SNew(SBorder)
+			.BorderImage(FAppStyle::Get().GetBrush("Brushes.Panel"))
+			.Padding(8.0f)
+			[
+				SNew(SVerticalBox)
+				+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 6.0f)
+				[
+					MakeSearchBar()
+				]
+				+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 2.0f)
+				[
+					MakeWorldBar()
+				]
+				+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 2.0f)
+				[
+					MakeStyleBar()
+				]
+				+ SVerticalBox::Slot().AutoHeight()
+				[
+					MakeNotices()
+				]
+				+ SVerticalBox::Slot().FillHeight(1.0f).Padding(0.0f, 6.0f, 0.0f, 0.0f)
+				[
+					SNew(SHorizontalBox)
+					+ SHorizontalBox::Slot().AutoWidth().Padding(0.0f, 0.0f, 8.0f, 0.0f)
+					[
+						SNew(SBox)
+						.WidthOverride(184.0f)
+						.Visibility_Lambda([this] { return IsNarrow() ? EVisibility::Collapsed : EVisibility::Visible; })
+						[
+							MakeCategories()
+						]
+					]
+					+ SHorizontalBox::Slot().FillWidth(1.0f)
+					[
+						SNew(SVerticalBox)
+						+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Left).Padding(0.0f, 0.0f, 0.0f, 6.0f)
+						[
+							SNew(SBox)
+							.Visibility_Lambda([this] { return IsNarrow() ? EVisibility::Visible : EVisibility::Collapsed; })
+							[
+								MakeComboButton(TAttribute<FText>::CreateLambda([this] { return Filter.IsActive() ? LOCTEXT("AllCategories", "All Categories") : CategoryName(Category); }), LOCTEXT("CategoryTip", "The category shown."),
+									FOnGetContent::CreateSP(this, &SDreamTuningPanel::MakeCategoryMenu))
+							]
+						]
+						+ SVerticalBox::Slot().FillHeight(1.0f)
+						[
+							SAssignNew(Contents, SScrollBox)
+						]
+					]
+				]
+			]
+		];
+
+		Target = Model->GetTarget();
+		ShowCards(true);
+		RegisterActiveTimer(0.1f, FWidgetActiveTimerDelegate::CreateLambda([this](double, float)
+		{
+			Refresh();
+			return EActiveTimerReturnType::Continue;
+		}));
+	}
+
+	SDreamTuningPanel::~SDreamTuningPanel()
+	{
+		if (FPropertyEditorModule* PropertyEditor = FModuleManager::GetModulePtr<FPropertyEditorModule>("PropertyEditor"))
+		{
+			PropertyEditor->GetGlobalRowExtensionDelegate().Remove(RowButtonsHandle);
+		}
+	}
+
+	bool SDreamTuningPanel::IsNarrow() const
+	{
+		// (No size yet: not drawn yet.)
+		const double Width = GetTickSpaceGeometry().GetLocalSize().X;
+		return Width > 0.0 && Width < PanelImpl::NarrowWidth;
+	}
+
+	TSharedRef<SWidget> SDreamTuningPanel::MakeFilters()
+	{
+		using namespace PanelImpl;
+		auto MakeToggle = [this](const FText& Label, const FText& ToolTip, bool FFilter::* Flag)
+		{
+			return SNew(SCheckBox)
+				.Style(FAppStyle::Get(), "DetailsView.SectionButton")
+				.ToolTipText(ToolTip)
+				.IsChecked_Lambda([this, Flag] { return Filter.*Flag ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+				.OnCheckStateChanged_Lambda([this, Flag](ECheckBoxState State)
+				{
+					// (What has been typed counts at once: the search box tells of it a moment later.)
+					FFilter New = Filter;
+					New.Search = SearchBox->GetText().ToString();
+					New.*Flag = State == ECheckBoxState::Checked;
+					SetFilter(New);
+				})
+				[
+					SNew(STextBlock).Text(Label)
+				];
+		};
+		return SNew(SHorizontalBox)
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+			[
+				MakeToggle(LOCTEXT("Favourites", "Favourites"), LOCTEXT("FavouritesTip", "Shows only the settings with a star. The star is at the end of each row, and the stars are kept in your own editor settings."), &FFilter::bFavourites)
+			]
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(6.0f, 0.0f, 0.0f, 0.0f)
+			[
+				MakeToggle(LOCTEXT("ModifiedOnly", "Modified Only"), LOCTEXT("ModifiedOnlyTip", "Shows only the settings that differ from their defaults."), &FFilter::bModified)
+			]
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(6.0f, 0.0f, 0.0f, 0.0f)
+			[
+				MakeComboButton(LOCTEXT("Configs", "Configs"), LOCTEXT("ConfigsTip", "Save and switch Dream World Configs. They do not hold what is saved in a style."),
+					FOnGetContent::CreateStatic(&MakeToolbarMenu, FName("DreamWorldPanel.Configs"), &FillPanelConfigs))
+			];
+	}
+
+	TSharedRef<SWidget> SDreamTuningPanel::MakeSearchBar()
+	{
+		return SNew(SVerticalBox)
+			+ SVerticalBox::Slot().AutoHeight()
+			[
+				SNew(SHorizontalBox)
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 8.0f, 0.0f)
+				[
+					SNew(STextBlock).Font(FAppStyle::Get().GetFontStyle("HeadingExtraSmall")).Text(PanelTitle())
+				]
+				+ SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)
+				[
+					SAssignNew(SearchBox, SSearchBox)
+					.HintText(LOCTEXT("SearchHint", "Search connected settings"))
+					.ToolTipText(LOCTEXT("SearchTip", "Searches the names of the connected settings and of their cards, in every category. Every word has to be found."))
+					.DelayChangeNotificationsWhileTyping(true)
+					.OnTextChanged_Lambda([this](const FText& Text)
+					{
+						FFilter New = Filter;
+						New.Search = Text.ToString();
+						if (!(New == Filter))
+						{
+							SetFilter(New);
+						}
+					})
+				]
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(8.0f, 0.0f, 0.0f, 0.0f)
+				[
+					SNew(SBox)
+					.Visibility_Lambda([this] { return IsNarrow() ? EVisibility::Collapsed : EVisibility::Visible; })
+					[
+						MakeFilters()
+					]
+				]
+			]
+			+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Left)
+			[
+				SNew(SBox)
+				.Padding(FMargin(0.0f, 6.0f, 0.0f, 0.0f))
+				.Visibility_Lambda([this] { return IsNarrow() ? EVisibility::Visible : EVisibility::Collapsed; })
+				[
+					MakeFilters()
+				]
+			];
+	}
+
+	TSharedRef<SWidget> SDreamTuningPanel::MakeWorldBar()
+	{
+		using namespace PanelImpl;
+		return SNew(SWrapBox)
+			.UseAllottedSize(true)
+			.InnerSlotPadding(FVector2D(12.0, 4.0))
+			+ SWrapBox::Slot().VAlign(VAlign_Center)
+			[
+				MakeLabelled(LOCTEXT("Time", "Time"), EditorUI::MakeTimeWidget())
+			]
+			+ SWrapBox::Slot().VAlign(VAlign_Center)
+			[
+				MakeLabelled(LOCTEXT("Weather", "Weather"), MakeComboButton(
+					TAttribute<FText>::CreateLambda([]
+					{
+						const UDreamWeatherSubsystem* Weather = UDreamWeatherSubsystem::Get(EditorUI::PreviewWorld());
+						const UDreamWeatherPreset* Preset = Weather ? Weather->GetWeatherShown() : nullptr;
+						return Preset ? FText::FromString(Preset->GetName()) : LOCTEXT("NoWeather", "None");
+					}),
+					LOCTEXT("WeatherTip", "Forces a weather until it is handed back to its schedule. It is not saved."),
+					FOnGetContent::CreateStatic(&MakeToolbarMenu, FName("DreamWorldPanel.Weather"), &EditorUI::FillWeatherMenu)))
+			]
+			+ SWrapBox::Slot().VAlign(VAlign_Center)
+			[
+				MakeLabelled(LOCTEXT("Look", "Cloud Look"), MakeComboButton(
+					TAttribute<FText>::CreateLambda([this]
+					{
+						const ADreamSky* Sky = Model->GetSky();
+						if (!Sky)
+						{
+							return LOCTEXT("NoLook", "None");
+						}
+						switch (Sky->GetEffectiveCloudLook())
+						{
+						case EDreamSkyCloudLook::Toon: return LOCTEXT("LookToon", "Toon");
+						case EDreamSkyCloudLook::Realistic: return LOCTEXT("LookRealistic", "Realistic");
+						case EDreamSkyCloudLook::Painted: return LOCTEXT("LookPainted", "Painted");
+						default: return FText::GetEmpty();
+						}
+					}),
+					LOCTEXT("LookTip", "How the clouds are drawn this session, for every sky. It is not saved: each sky keeps its own Cloud Look."),
+					FOnGetContent::CreateStatic(&MakeToolbarMenu, FName("DreamWorldPanel.Look"), &EditorUI::FillLookMenu)))
+			]
+			+ SWrapBox::Slot().VAlign(VAlign_Center)
+			[
+				SNew(SBox)
+				.Visibility_Lambda([this] { return Model->GetSkies().Num() > 1 ? EVisibility::Visible : EVisibility::Collapsed; })
+				[
+					MakeLabelled(LOCTEXT("Sky", "Sky"), MakeComboButton(
+						TAttribute<FText>::CreateLambda([this]
+						{
+							const ADreamSky* Sky = Model->GetSky();
+							return Sky ? FText::FromString(Sky->GetActorLabel()) : FText::GetEmpty();
+						}),
+						LOCTEXT("SkyTip", "Which of the level's Dream Skies to edit."), FOnGetContent::CreateSP(this, &SDreamTuningPanel::MakeSkyMenu)))
+				]
+			];
+	}
+
+	TSharedRef<SWidget> SDreamTuningPanel::MakeStyleBar()
+	{
+		using namespace PanelImpl;
+		return SNew(SWrapBox)
+			.UseAllottedSize(true)
+			.InnerSlotPadding(FVector2D(8.0, 4.0))
+			.Visibility_Lambda([this] { return Model->GetSky() ? EVisibility::Visible : EVisibility::Collapsed; })
+			+ SWrapBox::Slot().VAlign(VAlign_Center)
+			[
+				MakeLabelled(LOCTEXT("Style", "Style"),
+					SNew(STextBlock)
+					.Text_Lambda([this]
+					{
+						const UDreamSkyStyle* Style = Model->GetStyle();
+						return !Style || Style->IsTemplate() ? LOCTEXT("DefaultStyle", "None (plugin default)") : FText::FromString(Style->GetName());
+					})
+					.ToolTipText_Lambda([this]
+					{
+						const UDreamSkyStyle* Style = Model->GetStyle();
+						return Style ? FText::FromString(Style->GetPathName()) : FText::GetEmpty();
+					}))
+			]
+			+ SWrapBox::Slot().VAlign(VAlign_Center)
+			[
+				SNew(SButton)
+				.ButtonStyle(FAppStyle::Get(), "SimpleButton")
+				.ContentPadding(0.0f)
+				.ToolTipText(LOCTEXT("BrowseTip", "Find the style in the Content Browser."))
+				.Visibility_Lambda([this]
+				{
+					const UDreamSkyStyle* Style = Model->GetStyle();
+					return Style && Style->IsAsset() ? EVisibility::Visible : EVisibility::Collapsed;
+				})
+				.OnClicked_Lambda([this]
+				{
+					GEditor->SyncBrowserToObject(Model->GetStyle());
+					return FReply::Handled();
+				})
+				[
+					SNew(SImage).Image(FAppStyle::Get().GetBrush("Icons.BrowseContent")).ColorAndOpacity(FSlateColor::UseForeground())
+				]
+			]
+			+ SWrapBox::Slot().VAlign(VAlign_Center)
+			[
+				SNew(SHorizontalBox)
+				.Visibility_Lambda([this] { return Model->GetLock() == ELock::None ? EVisibility::Collapsed : EVisibility::Visible; })
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 4.0f, 0.0f)
+				[
+					SNew(SImage).Image(FAppStyle::Get().GetBrush("Icons.Lock")).ColorAndOpacity(FStyleColors::Warning)
+				]
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+				[
+					SNew(STextBlock)
+					.ColorAndOpacity(FStyleColors::Warning)
+					.Text_Lambda([this] { return Model->GetLock() == ELock::Playing ? LOCTEXT("Locked", "Locked") : LOCTEXT("ReadOnly", "Read-only"); })
+				]
+			]
+			+ SWrapBox::Slot().VAlign(VAlign_Center)
+			[
+				SNew(STextBlock)
+				.ColorAndOpacity(FStyleColors::Warning)
+				.ToolTipText(LOCTEXT("UnsavedTip", "The panel never saves anything. Save as usual (File > Save All)."))
+				.Visibility_Lambda([this] { return Model->IsStyleUnsaved() || Model->IsSkyUnsaved() ? EVisibility::Visible : EVisibility::Collapsed; })
+				.Text_Lambda([this]
+				{
+					if (Model->IsStyleUnsaved())
+					{
+						return Model->IsSkyUnsaved() ? LOCTEXT("BothUnsaved", "Style and level not saved") : LOCTEXT("StyleUnsaved", "Style not saved");
+					}
+					return LOCTEXT("LevelUnsaved", "Level not saved");
+				})
+			]
+			+ SWrapBox::Slot().VAlign(VAlign_Center)
+			[
+				SNew(SButton)
+				.Text(LOCTEXT("Copy", "Make a Copy for This Level..."))
+				.ToolTipText(LOCTEXT("CopyTip", "Copies the style to the project's content and gives the copy to this sky. Existing assets are never overwritten, and nothing is saved. Undo gives the sky its old style back, but the new asset stays."))
+				.IsEnabled_Lambda([this] { return !Model->IsPlaying(); })
+				.OnClicked_Lambda([this]
+				{
+					CopyStyle();
+					return FReply::Handled();
+				})
+			];
+	}
+
+	TSharedRef<SWidget> SDreamTuningPanel::MakeNotices()
+	{
+		using namespace PanelImpl;
+		return SNew(SVerticalBox)
+			+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+			[
+				MakeNotice(FAppStyle::Get().GetBrush("Icons.WarningWithColor"),
+					TAttribute<FText>::CreateLambda([this]
+					{
+						const FText Level = LevelName(Model->GetWorld());
+						return Model->CanEdit()
+							? FText::Format(LOCTEXT("PlayingUnlocked", "Playing. Settings here are for the level being edited, {0}, and style changes stay after playing stops. Time, weather and cloud look change the world being played and are not saved."), Level)
+							: FText::Format(LOCTEXT("PlayingLocked", "Playing. The panel stays on the level being edited, {0}, and its settings are locked. Time, weather and cloud look change the world being played and are not saved."), Level);
+					}),
+					TAttribute<EVisibility>::CreateLambda([this] { return Model->IsPlaying() ? EVisibility::Visible : EVisibility::Collapsed; }),
+					SNew(SButton)
+					.Text(LOCTEXT("EditPlaying", "Edit While Playing"))
+					.ToolTipText(LOCTEXT("EditPlayingTip", "Unlocks the settings until playing stops. Changes to the style stay afterwards."))
+					.Visibility_Lambda([this] { return Model->GetLock() == ELock::Playing ? EVisibility::Visible : EVisibility::Collapsed; })
+					.OnClicked_Lambda([this]
+					{
+						Model->AllowEditingWhilePlaying();
+						Refresh();
+						return FReply::Handled();
+					}))
+			]
+			+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+			[
+				MakeNotice(FAppStyle::Get().GetBrush("Icons.Lock"),
+					TAttribute<FText>::CreateLambda([this] { return LockReason(Model->GetLock()); }),
+					TAttribute<EVisibility>::CreateLambda([this]
+					{
+						const ELock Lock = Model->GetLock();
+						// (The notice over it says so while playing.)
+						return Lock == ELock::None || Lock == ELock::NoSky || Lock == ELock::Playing ? EVisibility::Collapsed : EVisibility::Visible;
+					}))
+			]
+			+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+			[
+				MakeNotice(FAppStyle::Get().GetBrush("Icons.WarningWithColor"),
+					TAttribute<FText>::CreateLambda([this]
+					{
+						const ADreamSky* Sky = Model->GetSky();
+						const ADreamSky* InCharge = Model->GetSkyInCharge();
+						return FText::Format(LOCTEXT("NotInCharge", "The level has {0} Dream Skies, and {1} is the one in use. Changes to {2} show only if both use the same style."),
+							FText::AsNumber(Model->GetSkies().Num()), InCharge ? FText::FromString(InCharge->GetActorLabel()) : FText::GetEmpty(),
+							Sky ? FText::FromString(Sky->GetActorLabel()) : FText::GetEmpty());
+					}),
+					TAttribute<EVisibility>::CreateLambda([this]
+					{
+						const ADreamSky* InCharge = Model->GetSkyInCharge();
+						return InCharge && Model->GetSky() != InCharge ? EVisibility::Visible : EVisibility::Collapsed;
+					}))
+			];
+	}
+
+	TSharedRef<SWidget> SDreamTuningPanel::MakeCategories()
+	{
+		return SAssignNew(CategoryList, SListView<TSharedPtr<ECategory>>)
+			.ListItemsSource(&Categories)
+			.SelectionMode(ESelectionMode::Single)
+			.OnGenerateRow(this, &SDreamTuningPanel::MakeCategoryRow)
+			.OnSelectionChanged_Lambda([this](TSharedPtr<ECategory> Item, ESelectInfo::Type Info)
+			{
+				if (Item && Info != ESelectInfo::Direct)
+				{
+					ShowCategory(*Item);
+				}
+			});
+	}
+
+	TSharedRef<ITableRow> SDreamTuningPanel::MakeCategoryRow(TSharedPtr<ECategory> Item, const TSharedRef<STableViewBase>& Table)
+	{
+		const bool bConnected = IsConnected(*Item);
+		return SNew(STableRow<TSharedPtr<ECategory>>, Table)
+			.Padding(FMargin(6.0f, 5.0f))
+			.ToolTipText(bConnected ? FText::GetEmpty() : LOCTEXT("NotConnectedTip", "Not connected yet"))
+			[
+				SNew(STextBlock)
+				.Text(CategoryName(*Item))
+				.ColorAndOpacity(bConnected ? FSlateColor::UseForeground() : FSlateColor::UseSubduedForeground())
+			];
+	}
+
+	TSharedRef<SWidget> SDreamTuningPanel::MakeCategoryMenu()
+	{
+		FMenuBuilder Menu(true, nullptr);
+		for (const TSharedPtr<ECategory>& Item : Categories)
+		{
+			const ECategory Shown = *Item;
+			Menu.AddMenuEntry(CategoryName(Shown), IsConnected(Shown) ? FText::GetEmpty() : LOCTEXT("NotConnectedTip", "Not connected yet"), FSlateIcon(),
+				FUIAction(FExecuteAction::CreateSP(this, &SDreamTuningPanel::ShowCategory, Shown), FCanExecuteAction(), FIsActionChecked::CreateLambda([this, Shown] { return !Filter.IsActive() && Category == Shown; })),
+				NAME_None, EUserInterfaceActionType::RadioButton);
+		}
+		return Menu.MakeWidget();
+	}
+
+	TSharedRef<SWidget> SDreamTuningPanel::MakeSkyMenu()
+	{
+		FMenuBuilder Menu(true, nullptr);
+		for (ADreamSky* Sky : Model->GetSkies())
+		{
+			const TWeakObjectPtr<ADreamSky> Weak(Sky);
+			const FText Label = FText::FromString(Sky->GetActorLabel());
+			Menu.AddMenuEntry(Sky == Model->GetSkyInCharge() ? FText::Format(LOCTEXT("InCharge", "{0} (in use)"), Label) : Label, FText::FromString(Sky->GetPathName()), FSlateIcon(),
+				FUIAction(
+					FExecuteAction::CreateLambda([this, Weak] { ChooseSky(Weak.Get()); }),
+					FCanExecuteAction(),
+					FIsActionChecked::CreateLambda([this, Weak] { return Weak.IsValid() && Model->GetSky() == Weak.Get(); })),
+				NAME_None, EUserInterfaceActionType::RadioButton);
+		}
+		return Menu.MakeWidget();
+	}
+
+	TSharedRef<SWidget> SDreamTuningPanel::MakeVariableNotice(const FVariable& Variable)
+	{
+		using namespace PanelImpl;
+		const FVariable* Shown = &Variable;
+		return SNew(SBox)
+			.Padding(FMargin(8.0f, 2.0f, 8.0f, 4.0f))
+			.Visibility_Lambda([Shown] { return ReadVariable(*Shown).bOverrides ? EVisibility::Visible : EVisibility::Collapsed; })
+			[
+				MakeNotice(FAppStyle::Get().GetBrush("Icons.WarningWithColor"),
+					TAttribute<FText>::CreateLambda([Shown]
+					{
+						const FVariableState State = ReadVariable(*Shown);
+						return FText::Format(LOCTEXT("VariableNotice", "{0} is {1} (set by {2}): {3}."), FText::FromString(Shown->Name), FText::FromString(State.Value),
+							FText::FromString(State.SetBy), Shown->Effect);
+					}),
+					EVisibility::Visible,
+					SNew(SButton)
+					.Text(LOCTEXT("Restore", "Restore"))
+					.ToolTipText(LOCTEXT("RestoreTip", "Puts this console variable back to its default, so the settings on this card take effect."))
+					.OnClicked_Lambda([Shown]
+					{
+						const FOutcome Outcome = RestoreVariable(*Shown);
+						GEditor->RedrawLevelEditingViewports();
+						EditorUI::Notify(Outcome.Message, Outcome.bOk, 10.0f);
+						return FReply::Handled();
+					}))
+			];
+	}
+
+	TSharedRef<SWidget> SDreamTuningPanel::MakeCard(TSharedRef<FCardView> Card)
+	{
+		using namespace PanelImpl;
+		static const FSlateRoundedBoxBrush CardBrush(FStyleColors::Header, 6.0f, FStyleColors::Hover, 1.0f);
+		static const FSlateRoundedBoxBrush TagBrush(FStyleColors::Transparent, 4.0f, FStyleColors::Hover2, 1.0f);
+
+		FDetailsViewArgs ViewArgs;
+		ViewArgs.NameAreaSettings = FDetailsViewArgs::HideNameArea;
+		ViewArgs.ViewIdentifier = FName(*FString::Printf(TEXT("DreamWorldPanel%s"), *Card->Card->Member.ToString()));
+		ViewArgs.bUpdatesFromSelection = false;
+		ViewArgs.bLockable = false;
+		ViewArgs.bAllowSearch = false;
+		ViewArgs.bHideSelectionTip = true;
+		ViewArgs.bShowOptions = false;
+		ViewArgs.bShowHeaders = false;
+		ViewArgs.bShowObjectLabel = false;
+		ViewArgs.bShowPropertyMatrixButton = false;
+		ViewArgs.bShowModifiedPropertiesOption = false;
+		ViewArgs.bAllowFavoriteSystem = false;
+		ViewArgs.bShowScrollBar = false;
+		// (Wide enough for the star beside the arrow that resets a setting.)
+		ViewArgs.RightColumnMinWidth = 52.0f;
+		FPropertyEditorModule& PropertyEditor = FModuleManager::LoadModuleChecked<FPropertyEditorModule>("PropertyEditor");
+		Card->View = PropertyEditor.CreateDetailView(ViewArgs);
+
+		const TWeakPtr<SDreamTuningPanel> WeakPanel = SharedThis(this);
+		const TWeakPtr<FCardView> WeakCard = Card;
+		const FName Member = Card->Card->Member;
+		Card->View->SetIsPropertyVisibleDelegate(FIsPropertyVisible::CreateLambda([Member](const FPropertyAndParent& Property)
+		{
+			const FName Root = Property.ParentProperties.IsEmpty() ? Property.Property.GetFName() : Property.ParentProperties.Last()->GetFName();
+			return Root == Member;
+		}));
+		// This stops every way of editing (a value, resetting, pasting); a read-only delegate lets a paste through.
+		Card->View->SetIsPropertyEditingEnabledDelegate(FIsPropertyEditingEnabled::CreateLambda([WeakPanel]
+		{
+			const TSharedPtr<SDreamTuningPanel> Pinned = WeakPanel.Pin();
+			return Pinned && Pinned->IsEditingEnabled();
+		}));
+		Card->View->RegisterInstancedCustomPropertyLayout(UDreamSkyStyle::StaticClass(), FOnGetDetailCustomizationInstance::CreateLambda([WeakPanel, WeakCard]() -> TSharedRef<IDetailCustomization>
+		{
+			return MakeShared<FCardLayout>(WeakPanel, WeakCard);
+		}));
+		Card->View->OnFinishedChangingProperties().AddLambda([](const FPropertyChangedEvent&) { GEditor->RedrawLevelEditingViewports(); });
+
+		const FCard* Shown = Card->Card;
+		TSharedRef<SVerticalBox> Notices = SNew(SVerticalBox);
+		for (const FVariable& Variable : Shown->Variables)
+		{
+			Notices->AddSlot().AutoHeight()
+			[
+				MakeVariableNotice(Variable)
+			];
+		}
+		return SNew(SBorder)
+			.BorderImage(&CardBrush)
+			.Padding(FMargin(1.0f, 1.0f, 1.0f, 5.0f))
+			[
+				SNew(SVerticalBox)
+				+ SVerticalBox::Slot().AutoHeight().Padding(10.0f, 7.0f, 8.0f, 7.0f)
+				[
+					SNew(SHorizontalBox)
+					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+					[
+						SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold", 11)).Text(Shown->Title)
+					]
+					+ SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center).Padding(8.0f, 0.0f)
+					[
+						SNew(STextBlock)
+						.Font(IDetailLayoutBuilder::GetDetailFont())
+						.ToolTipText(LOCTEXT("StateTip", "Whether the effect is on in the style. Its other conditions, such as the weather, still apply."))
+						.Text_Lambda([this, Shown]
+						{
+							const TOptional<bool> On = Model->IsOn(*Shown);
+							return !On.IsSet() ? FText::GetEmpty() : On.GetValue() ? LOCTEXT("On", "On") : LOCTEXT("Off", "Off");
+						})
+						.ColorAndOpacity_Lambda([this, Shown]
+						{
+							return Model->IsOn(*Shown).Get(false) ? FSlateColor(FStyleColors::AccentGreen) : FSlateColor::UseSubduedForeground();
+						})
+					]
+					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+					[
+						SNew(SBorder)
+						.BorderImage(&TagBrush)
+						.Padding(FMargin(6.0f, 1.0f))
+						.ToolTipText_Lambda([this]
+						{
+							const UDreamSkyStyle* Style = Model->GetStyle();
+							return FText::Format(LOCTEXT("StyleTagTip", "Saved in the sky's style ({0}). Every sky with this style shares these settings, and Dream World Configs do not hold them."),
+								Style && !Style->IsTemplate() ? FText::FromString(Style->GetPathName()) : LOCTEXT("DefaultStyle", "None (plugin default)"));
+						})
+						[
+							SNew(STextBlock)
+							.Font(IDetailLayoutBuilder::GetDetailFont())
+							.ColorAndOpacity(FSlateColor::UseSubduedForeground())
+							.Text(LOCTEXT("StyleTag", "Style"))
+						]
+					]
+				]
+				+ SVerticalBox::Slot().AutoHeight()
+				[
+					Notices
+				]
+				+ SVerticalBox::Slot().AutoHeight()
+				[
+					Card->View.ToSharedRef()
+				]
+			];
+	}
+
+	void SDreamTuningPanel::ShowCards(bool bNewTarget)
+	{
+		using namespace PanelImpl;
+		UDreamSkyStyle* Style = Target.Style.Get();
+		const bool bFlat = Filter.IsActive();
+		if (bFlat)
+		{
+			CategoryList->ClearSelection();
+		}
+		else
+		{
+			CategoryList->SetSelection(Categories[int32(Category)], ESelectInfo::Direct);
+		}
+		Contents->ClearChildren();
+		auto AddText = [this](const FText& Text, bool bQuiet)
+		{
+			Contents->AddSlot().Padding(4.0f, 4.0f, 12.0f, 6.0f)
+			[
+				SNew(STextBlock).AutoWrapText(true).Text(Text).ColorAndOpacity(bQuiet ? FSlateColor::UseSubduedForeground() : FSlateColor::UseForeground())
+			];
+		};
+		if (Style && bFlat)
+		{
+			TArray<FText> Connected;
+			for (const TSharedPtr<ECategory>& Item : Categories)
+			{
+				if (IsConnected(*Item))
+				{
+					Connected.Add(CategoryName(*Item));
+				}
+			}
+			AddText(FText::Format(LOCTEXT("Searched", "Filtered settings. Only connected categories are included: {0}."), FText::Join(LOCTEXT("Comma", ", "), Connected)), true);
+		}
+
+		bool bAny = false;
+		for (const TSharedRef<FCardView>& Card : Cards)
+		{
+			const TArray<FName> Shown = Style && (bFlat || Card->Card->Category == Category) ? Model->GetShown(*Card->Card, Filter) : TArray<FName>();
+			const bool bRelaid = Shown != Card->Shown || bFlat != Card->bFlat;
+			Card->Shown = Shown;
+			Card->bFlat = bFlat;
+			if (Shown.IsEmpty())
+			{
+				if (Card->View)
+				{
+					Card->View->SetObject(nullptr);
+				}
+				continue;
+			}
+			bAny = true;
+			if (!Card->Widget)
+			{
+				Card->Widget = MakeCard(Card);
+			}
+			if (bNewTarget || Card->View->GetSelectedObjects().Num() != 1 || Card->View->GetSelectedObjects()[0].Get() != Style)
+			{
+				// (Afresh even on the same style: a colour picker left open can then change nothing that has been locked.)
+				Card->View->SetObject(Style, true);
+			}
+			else if (bRelaid)
+			{
+				Card->View->ForceRefresh();
+			}
+			Contents->AddSlot().Padding(0.0f, 0.0f, 10.0f, 8.0f)
+			[
+				Card->Widget.ToSharedRef()
+			];
+		}
+
+		if (!Style)
+		{
+			AddText(LOCTEXT("NoSky", "There is no Dream Sky in this level."), false);
+			AddText(LOCTEXT("NoSkyHelp", "Place a Dream Sky, or open a level with one, and its settings appear here."), true);
+		}
+		else if (bFlat && !bAny)
+		{
+			AddText(LOCTEXT("NoneFound", "No connected setting matches."), false);
+		}
+		else if (!bFlat && !IsConnected(Category))
+		{
+			AddText(FText::Format(LOCTEXT("NotConnected", "{0}: not connected yet"), CategoryName(Category)), false);
+			AddText(LOCTEXT("NotConnectedHelp", "Its settings have not moved. Edit them as before: on the Dream actors, in their assets or in the project settings."), true);
+		}
+	}
+
+	void SDreamTuningPanel::Refresh()
+	{
+		const FTarget Now = Model->GetTarget();
+		if (!(Now == Target))
+		{
+			Target = Now;
+			ShowCards(true);
+		}
+	}
+
+	void SDreamTuningPanel::HandleUndone()
+	{
+		Target = Model->GetTarget();
+		ShowCards(true);
+	}
+
+	void SDreamTuningPanel::HandleChanged(UObject* Object, FPropertyChangedEvent& Event)
+	{
+		// A switch, another editor of the same style: the rows keep whether they differ from their defaults until told.
+		if (Object && Object == Target.Style.Get())
+		{
+			for (const TSharedRef<FCardView>& Card : Cards)
+			{
+				if (Card->View && !Card->Shown.IsEmpty())
+				{
+					Card->View->InvalidateCachedState();
+				}
+			}
+		}
+	}
+
+	void SDreamTuningPanel::ChooseSky(ADreamSky* Sky)
+	{
+		Model->ChooseSky(Sky);
+		Refresh();
+	}
+
+	void SDreamTuningPanel::ShowCategory(ECategory InCategory)
+	{
+		Category = InCategory;
+		SetFilter(FFilter());
+	}
+
+	void SDreamTuningPanel::SetFilter(const FFilter& InFilter)
+	{
+		Filter = InFilter;
+		if (!SearchBox->GetText().ToString().Equals(Filter.Search))
+		{
+			SearchBox->SetText(FText::FromString(Filter.Search));
+		}
+		ShowCards(false);
+		Contents->ScrollToStart();
+	}
+
+	bool SDreamTuningPanel::IsEditingEnabled() const
+	{
+		return Target.Lock == ELock::None && Target == Model->GetTarget();
+	}
+
+	TSharedPtr<IDetailsView> SDreamTuningPanel::FindView(FName Member) const
+	{
+		const TSharedRef<FCardView>* Card = Cards.FindByPredicate([Member](const TSharedRef<FCardView>& C) { return C->Card->Member == Member; });
+		return Card && !(*Card)->Shown.IsEmpty() ? (*Card)->View : nullptr;
+	}
+
+	TArray<FName> SDreamTuningPanel::GetShown(FName Member) const
+	{
+		const TSharedRef<FCardView>* Card = Cards.FindByPredicate([Member](const TSharedRef<FCardView>& C) { return C->Card->Member == Member; });
+		return Card ? (*Card)->Shown : TArray<FName>();
+	}
+
+	void SDreamTuningPanel::AddRowButtons(const FOnGenerateGlobalRowExtensionArgs& Args, TArray<FPropertyRowExtensionButton>& OutButtons)
+	{
+		// (Every details view in the editor asks: only the cards' own rows get a star.)
+		const TSharedPtr<IDetailTreeNode> Node = Args.OwnerTreeNode.Pin();
+		const TSharedPtr<IDetailsView> View = Node ? Node->GetNodeDetailsViewSharedPtr() : nullptr;
+		const TSharedRef<FCardView>* Found = View && Args.PropertyHandle
+			? Cards.FindByPredicate([&View](const TSharedRef<FCardView>& C) { return C->View == View; }) : nullptr;
+		if (!Found)
+		{
+			return;
+		}
+		const FCard& Card = *(*Found)->Card;
+		const FString Path = Args.PropertyHandle->GeneratePathToProperty();
+		if (!(*Found)->Shown.ContainsByPredicate([&Card, &Path](const FName& Name) { return Card.PathOf(Name) == Path; }))
+		{
+			return;
+		}
+		const TWeakPtr<FModel> Weak = Model;
+		auto IsStarred = [Weak, Path]
+		{
+			const TSharedPtr<FModel> Pinned = Weak.Pin();
+			return Pinned && Pinned->IsFavourite(Path);
+		};
+		FPropertyRowExtensionButton& Star = OutButtons.AddDefaulted_GetRef();
+		Star.Icon = TAttribute<FSlateIcon>::CreateLambda([IsStarred]
+		{
+			return FSlateIcon(FAppStyle::GetAppStyleSetName(), IsStarred() ? "DetailsView.PropertyIsFavorite" : "DetailsView.PropertyIsNotFavorite");
+		});
+		Star.Label = LOCTEXT("Star", "Favourite");
+		Star.ToolTip = TAttribute<FText>::CreateLambda([IsStarred]
+		{
+			return IsStarred() ? LOCTEXT("Unstar", "Remove from favourites") : LOCTEXT("AddStar", "Add to favourites");
+		});
+		Star.UIAction = FUIAction(FExecuteAction::CreateLambda([Weak, Path]
+		{
+			if (const TSharedPtr<FModel> Pinned = Weak.Pin())
+			{
+				Pinned->SetFavourite(Path, !Pinned->IsFavourite(Path));
+			}
+		}));
+	}
+
+	void SDreamTuningPanel::CopyStyle()
+	{
+		// (What the copy is of is what the panel shows now: if that changes while the dialog is open, nothing is copied.)
+		Refresh();
+		const FTarget Of = Target;
+		const FString Suggested = Model->SuggestCopyName();
+		FSaveAssetDialogConfig Config;
+		Config.DialogTitleOverride = LOCTEXT("CopyTitle", "Copy the Style for This Level");
+		Config.DefaultPath = FPackageName::GetLongPackagePath(Suggested);
+		Config.DefaultAssetName = FPackageName::GetShortName(Suggested);
+		Config.AssetClassNames.Add(UDreamSkyStyle::StaticClass()->GetClassPathName());
+		Config.ExistingAssetPolicy = ESaveAssetDialogExistingAssetPolicy::Disallow;
+		const FString Path = FModuleManager::LoadModuleChecked<FContentBrowserModule>("ContentBrowser").Get().CreateModalSaveAssetDialog(Config);
+		if (!Path.IsEmpty())
+		{
+			const FOutcome Outcome = Model->CopyStyle(Of, FPackageName::ObjectPathToPackageName(Path));
+			Refresh();
+			GEditor->RedrawLevelEditingViewports();
+			EditorUI::Notify(Outcome.Message, Outcome.bOk, 12.0f);
+		}
+	}
+
+	FText PanelTitle()
+	{
+		return LOCTEXT("PanelTitle", "Dream World Panel");
+	}
+
+	TSharedRef<SDockTab> SpawnPanelTab(const FSpawnTabArgs& Args)
+	{
+		const TSharedRef<SDreamTuningPanel> Panel = SNew(SDreamTuningPanel).Model(MakeShared<FModel>(GetMutableDefault<UDreamTuningSettings>()));
+		PanelImpl::Opened = Panel;
+		return SNew(SDockTab).TabRole(ETabRole::NomadTab)
+			[
+				Panel
+			];
+	}
+
+	void OpenPanel(ADreamSky* Sky)
+	{
+		FGlobalTabmanager::Get()->TryInvokeTab(PanelTabName);
+		if (const TSharedPtr<SDreamTuningPanel> Panel = PanelImpl::Opened.Pin(); Panel && Sky)
+		{
+			Panel->ChooseSky(Sky);
+		}
+	}
+}
+
+#undef LOCTEXT_NAMESPACE

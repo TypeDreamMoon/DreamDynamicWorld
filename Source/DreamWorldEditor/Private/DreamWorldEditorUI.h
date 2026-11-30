@@ -10,7 +10,8 @@ class UToolMenu;
 class UWorld;
 class FSpawnTabArgs;
 
-/** The level editor's Dream World tools: the toolbar's time slider and menu, the cloud painting tab. */
+/** The level editor's Dream World tools: the toolbar's time slider and menu, the cloud painting tab. (The Dream World
+ *  Panel is in DreamTuningPanel.h.) */
 namespace DreamWorld::EditorUI
 {
 	/** The world the tools drive: the one being played in, else the level being edited. */
@@ -27,6 +28,10 @@ namespace DreamWorld::EditorUI
 
 	/** The toolbar's Dream World menu. */
 	void FillMenu(UToolMenu* Menu);
+	/** Its menus the Dream World Panel has too. */
+	void FillWeatherMenu(UToolMenu* Menu);
+	void FillLookMenu(UToolMenu* Menu);
+	void FillConfigsMenu(UToolMenu* Menu);
 
 	/** The cloud painting tab. */
 	extern const FName CloudPaintTabName;
@@ -35,5 +40,5 @@ namespace DreamWorld::EditorUI
 	TSharedRef<SWidget> MakeCloudPaintPanel();
 
 	/** Shows a short notification at the editor's corner. */
-	void Notify(const FText& Message, bool bSuccess = true);
+	void Notify(const FText& Message, bool bSuccess = true, float Seconds = 4.0f);
 }

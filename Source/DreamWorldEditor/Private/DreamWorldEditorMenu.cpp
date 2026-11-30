@@ -1,10 +1,11 @@
 // Copyright DreamMoon. All Rights Reserved.
 //
 // The level editor toolbar's Dream World menu: time, weather, the sky's look, quality, debug views, the wind's
-// editor actions, cloud painting, configs, the demo maps and the project settings.
+// editor actions, the Dream World Panel, cloud painting, configs, the demo maps and the project settings.
 
 #include "DreamWorldEditorUI.h"
 #include "DreamWorldEditorFactories.h"
+#include "DreamTuningPanel.h"
 #include "DreamWeatherPreset.h"
 #include "DreamWeatherSubsystem.h"
 #include "DreamWindEditorLibrary.h"
@@ -352,6 +353,8 @@ void DreamWorld::EditorUI::FillMenu(UToolMenu* Menu)
 	World.AddSubMenu("Debug", LOCTEXT("DebugMenu", "Debug Views"), LOCTEXT("DebugMenuTip", "The plugin's debug views (its ...Debug console variables)."), FNewToolMenuDelegate::CreateStatic(&FillDebug));
 
 	FToolMenuSection& Tools = Menu->AddSection("DreamWorldTools", LOCTEXT("ToolsSection", "Tools"));
+	Tools.AddMenuEntry("Panel", LOCTEXT("Panel", "Dream World Panel..."), LOCTEXT("PanelTip", "The settings by category, an effect a card. So far it has the lens effects."),
+		FSlateIcon(), FUIAction(FExecuteAction::CreateLambda([] { DreamWorld::Tuning::OpenPanel(); })));
 	Tools.AddMenuEntry("CloudPaint", LOCTEXT("CloudPaint", "Paint Cloud Cover..."), LOCTEXT("CloudPaintTip", "Paint where the clouds are, by hand, into the level's cloud painting."),
 		FSlateIcon(), FUIAction(FExecuteAction::CreateLambda([] { FGlobalTabmanager::Get()->TryInvokeTab(CloudPaintTabName); })));
 	Tools.AddSubMenu("Wind", LOCTEXT("WindMenu", "Wind"), LOCTEXT("WindMenuTip", "The wind's editor actions."), FNewToolMenuDelegate::CreateStatic(&FillWind));
@@ -360,6 +363,21 @@ void DreamWorld::EditorUI::FillMenu(UToolMenu* Menu)
 	FToolMenuSection& Open = Menu->AddSection("DreamWorldOpen", LOCTEXT("OpenSection", "Open"));
 	Open.AddSubMenu("Maps", LOCTEXT("MapsMenu", "Demo Maps"), LOCTEXT("MapsMenuTip", "The plugin's showcase and test maps."), FNewToolMenuDelegate::CreateStatic(&FillMaps));
 	Open.AddSubMenu("Settings", LOCTEXT("SettingsMenu", "Project Settings"), LOCTEXT("SettingsMenuTip", "Each of the plugin's project settings pages."), FNewToolMenuDelegate::CreateStatic(&FillSettings));
+}
+
+void DreamWorld::EditorUI::FillWeatherMenu(UToolMenu* Menu)
+{
+	DreamWorldEditorMenuImpl::FillWeather(Menu);
+}
+
+void DreamWorld::EditorUI::FillLookMenu(UToolMenu* Menu)
+{
+	DreamWorldEditorMenuImpl::FillLook(Menu);
+}
+
+void DreamWorld::EditorUI::FillConfigsMenu(UToolMenu* Menu)
+{
+	DreamWorldEditorMenuImpl::FillConfigs(Menu);
 }
 
 #undef LOCTEXT_NAMESPACE
