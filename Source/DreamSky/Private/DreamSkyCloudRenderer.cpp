@@ -28,8 +28,8 @@
 #include "Engine/TextureRenderTarget2D.h"
 #include "TextureResource.h"
 
-// (GPU stats, averaged over the frames by stat GPU and the CSV profiler: a single frame's timing of the march swings by
-// half again and more.)
+// (GPU stats, averaged over the frames by stat GPU and the CSV profiler: a single frame's timing of the march varies
+// from one frame to the next.)
 DECLARE_GPU_STAT_NAMED(DreamSkyClouds, TEXT("DreamSky Clouds"));
 DECLARE_GPU_STAT_NAMED(DreamSkyCloudsBelow, TEXT("DreamSky Clouds Below"));
 DECLARE_GPU_STAT_NAMED(DreamSkyLightShafts, TEXT("DreamSky Light Shafts"));
