@@ -46,7 +46,11 @@ bay cut into it stays clear in the bay. **The footprint is where the zone is at 
 outside it, fading to nothing `BlendDistance` beyond the outline (half strength at half of it). The weather map, the
 precipitation, the sounds, the surfaces and `DreamWeather.MarkEdge` all follow it, so a snow zone's snow reaches past
 its outline: given time to settle, snow lies nearly as deep in the blend as inside. To keep the weather close to the
-outline, shorten `BlendDistance`. A zone's channels are the weather's, so its **`Temperature` is an offset** on
+outline, shorten `BlendDistance`. A zone's clouds (its cover and darkness) fade over at least 2 km whatever
+`BlendDistance` says, or over the zone's own size if that is smaller (`DWX_ZoneCloudBlend`): they form in cells some 3
+km across, and a cover that turned from clear to overcast within one curled them into hooks, while a patch of ground
+weather -- a snowfield some metres across -- keeps its clouds to itself; its precipitation and the ground under it keep
+the zone's own blend. A zone's channels are the weather's, so its **`Temperature` is an offset** on
 the climate's temperature for the date and hour, not a temperature: a snowfield on a midsummer afternoon (some 25 °C)
 needs about −30 to freeze, and `DreamWeather.MarkEdge Air` (below) rings where it does. Anything else can bend the
 weather where it is by implementing `IDreamWeatherInfluence`.

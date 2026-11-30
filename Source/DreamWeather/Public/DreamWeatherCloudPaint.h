@@ -140,6 +140,12 @@ public:
 	/** Whether the weather can use it (enabled, a strength, a valid painting). */
 	bool IsUsable() const;
 
+	/**
+	 * The painting round a position as the weather reads it, smoothed over the clouds' cells (some 2.5 km; DWX_PaintTap,
+	 * the weather map's taps): (cover, amount, convective). A painted detail smaller than that is evened out.
+	 */
+	FVector3f SampleSmoothed(const FVector& Position) const;
+
 	/** Pulls InOut's cloud cover toward the painting at a position (what the weather map draws there). */
 	void ApplyTo(const FVector& Position, float& InOutCover) const;
 

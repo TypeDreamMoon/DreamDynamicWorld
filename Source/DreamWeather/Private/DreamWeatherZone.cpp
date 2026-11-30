@@ -151,6 +151,16 @@ float UDreamWeatherZoneComponent::GetWeightAt(FVector Position) const
 
 float UDreamWeatherZoneComponent::GetWeightAtTime(const FVector& Position, double WorldSeconds) const
 {
+	return WeightAtTime(Position, WorldSeconds, false);
+}
+
+float UDreamWeatherZoneComponent::GetCloudWeightAtTime(const FVector& Position, double WorldSeconds) const
+{
+	return WeightAtTime(Position, WorldSeconds, true);
+}
+
+float UDreamWeatherZoneComponent::WeightAtTime(const FVector& Position, double WorldSeconds, bool bClouds) const
+{
 	if (bLimitHeight)
 	{
 		const double Dz = Position.Z - GetComponentLocation().Z;
@@ -167,7 +177,9 @@ float UDreamWeatherZoneComponent::GetWeightAtTime(const FVector& Position, doubl
 	FVector4f Z0, Z1;
 	DreamWeather::Zone::Pack(*this, PolygonRecord, Z0, Z1, WorldSeconds);
 	using namespace DreamWind::Hlsl;
-	return DWX_ZoneWeight(float2(float(Position.X), float(Position.Y)), ToHlsl(Z0), ToHlsl(Z1), Strength, FDreamZonePoints(PolygonRecord));
+	const float2 At(float(Position.X), float(Position.Y));
+	return bClouds ? DWX_ZoneCloudWeight(At, ToHlsl(Z0), ToHlsl(Z1), Strength, FDreamZonePoints(PolygonRecord))
+		: DWX_ZoneWeight(At, ToHlsl(Z0), ToHlsl(Z1), Strength, FDreamZonePoints(PolygonRecord));
 }
 
 void UDreamWeatherZoneComponent::RebuildPolygon()
@@ -269,18 +281,26 @@ void UDreamWeatherZoneComponent::ApplyWeatherInfluence(const FVector& Position, 
 
 void UDreamWeatherZoneComponent::ApplyWeatherInfluenceAt(const FVector& Position, double WorldSeconds, FDreamWeatherValues& InOut) const
 {
-	const float W = bAffectsQueries ? GetWeightAtTime(Position, WorldSeconds) : 0.0f;
-	if (W <= 0.0f)
+	if (!bAffectsQueries)
+	{
+		return;
+	}
+	// (The cover and the darkness over at least the clouds' fade, as the weather map draws them; the rest over the zone's own.)
+	const float W = GetWeightAtTime(Position, WorldSeconds);
+	const float WClouds = GetCloudWeightAtTime(Position, WorldSeconds);
+	if (WClouds <= 0.0f)
 	{
 		return;
 	}
 	const TArray<FDreamWeatherChannelDef>& Defs = FDreamWeatherChannels::Get();
 	for (int32 i = 0; i < InOut.Values.Num() && i < Defs.Num(); ++i)
 	{
+		const bool bCloud = i == FDreamWeatherChannels::CloudCoverage || i == FDreamWeatherChannels::CloudDarkness;
+		const float Wi = bCloud ? WClouds : W;
 		float Value;
-		if (GetChannelValue(i, Value))
+		if (Wi > 0.0f && GetChannelValue(i, Value))
 		{
-			InOut.Values[i] = FMath::Clamp(FDreamWeatherChannels::Combine(Blend, InOut.Values[i], Value, W), Defs[i].Min, Defs[i].Max);
+			InOut.Values[i] = FMath::Clamp(FDreamWeatherChannels::Combine(Blend, InOut.Values[i], Value, Wi), Defs[i].Min, Defs[i].Max);
 		}
 	}
 }

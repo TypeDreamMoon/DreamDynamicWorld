@@ -25,6 +25,26 @@ float4 PaintRect;
 float PaintStrength;
 RWTexture2D<float4> OutMap;
 
+// The painting round a point, smoothed over the clouds' cells (DWX_PaintTap): (cover, amount, convective).
+// UDreamCloudPaintComponent::SampleSmoothed on the CPU.
+float3 DWM_PaintAt(float2 P)
+{
+	float3 Sum = 0.0f;
+	float Total = 0.0f;
+	for (int t = 0; t < DWX_PAINT_TAPS; ++t)
+	{
+		float3 Tap = DWX_PaintTap(t);
+		float2 PaintUV = (P + Tap.xy - PaintRect.xy) * PaintRect.zw;
+		Total += Tap.z;
+		if (all(PaintUV >= 0.0f) && all(PaintUV <= 1.0f))
+		{
+			float3 Texel = PaintMap.SampleLevel(PaintSampler, PaintUV, 0).rgb;
+			Sum += Tap.z * float3(Texel.r * Texel.g, Texel.g, Texel.b * Texel.g);
+		}
+	}
+	return DWX_PaintResolve(Sum, Total);
+}
+
 // The weather at a point: the global weather pulled toward each zone, then the painting over them (cover, darkness,
 // precipitation; before the gate on precipitation).
 float3 DWM_WeatherAt(float2 P)
@@ -37,12 +57,8 @@ float3 DWM_WeatherAt(float2 P)
 	// The painting over the zones (UDreamCloudPaintComponent::ApplyTo on the CPU).
 	if (PaintStrength > 0.0f)
 	{
-		float2 PaintUV = (P - PaintRect.xy) * PaintRect.zw;
-		if (all(PaintUV >= 0.0f) && all(PaintUV <= 1.0f))
-		{
-			float2 CoverAmount = PaintMap.SampleLevel(PaintSampler, PaintUV, 0).rg;
-			V.x = lerp(V.x, CoverAmount.x, saturate(CoverAmount.y * PaintStrength));
-		}
+		float3 Painted = DWM_PaintAt(P);
+		V.x = lerp(V.x, Painted.x, saturate(Painted.y * PaintStrength));
 	}
 	return V;
 }
@@ -70,12 +86,8 @@ void MainCS(uint3 DispatchThreadId : SV_DispatchThreadID)
 	// is the texel's own: they close as painted. UDreamCloudPaintComponent::HoldsOwnCover on the CPU.)
 	if (PaintStrength > 0.0f)
 	{
-		float2 PaintUV = (P - PaintRect.xy) * PaintRect.zw;
-		if (all(PaintUV >= 0.0f) && all(PaintUV <= 1.0f))
-		{
-			float3 Painted = PaintMap.SampleLevel(PaintSampler, PaintUV, 0).rgb;
-			Regional = lerp(Regional, V.x, saturate(Painted.g * PaintStrength) * (1.0f - Painted.b));
-		}
+		float3 Painted = DWM_PaintAt(P);
+		Regional = lerp(Regional, V.x, saturate(Painted.y * PaintStrength) * (1.0f - Painted.z));
 	}
 	// After the zones, as SampleWeather does: rain only under a cover closed enough for it.
 	V = DWX_GatePrecipitation(V, PrecipitationGate);
