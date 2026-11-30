@@ -1,6 +1,7 @@
 // Copyright DreamMoon. All Rights Reserved.
 
 #include "DreamAtmosphereTypes.h"
+#include "DreamAtmosphereHlslShim.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(DreamAtmosphereTypes)
 
@@ -16,6 +17,11 @@ void FDreamAtmosphereParameters::Pack(FVector4f Out[5]) const
 	Out[3] = FVector4f(OzoneAbsorption.R * PerMegametre, OzoneAbsorption.G * PerMegametre, OzoneAbsorption.B * PerMegametre,
 		FMath::Clamp(MultipleScattering, 0.0f, 2.0f));
 	Out[4] = FVector4f(GroundAlbedo.R, GroundAlbedo.G, GroundAlbedo.B, 0.0f);
+}
+
+int32 FDreamAtmosphereBakedSky::CurrentLayout()
+{
+	return DSA_SKY_LAYOUT;
 }
 
 bool FDreamAtmosphereParameters::Equals(const FDreamAtmosphereParameters& Other) const

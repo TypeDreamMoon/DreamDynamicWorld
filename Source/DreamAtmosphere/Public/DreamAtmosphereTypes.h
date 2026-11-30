@@ -104,8 +104,21 @@ struct DREAMATMOSPHERE_API FDreamAtmosphereBakedSky
 	UPROPERTY(VisibleAnywhere, Category = "Baked Sky")
 	FDreamAtmosphereParameters BakedFor;
 
-	/** Whether it holds a sky for this air. */
-	bool IsFor(const FDreamAtmosphereParameters& Parameters) const { return Zenith.Num() > 1 && Zenith.Num() == Horizon.Num() && BakedFor.Equals(Parameters); }
+	/**
+	 * Which directions its texels stand for (DSA_SKY_LAYOUT when it was baked; 0: from before there was a number). Only a
+	 * bake in the layout the sky is read with now is used: bake it again otherwise.
+	 */
+	UPROPERTY(VisibleAnywhere, Category = "Baked Sky")
+	int32 Layout = 0;
+
+	/** The layout the sky is baked and read with now (DSA_SKY_LAYOUT). */
+	static int32 CurrentLayout();
+
+	/** Whether there is a bake here at all, for whatever air and in whatever layout. */
+	bool IsBaked() const { return Zenith.Num() > 1 && Zenith.Num() == Horizon.Num(); }
+
+	/** Whether it holds a sky for this air, in the layout it is read with now. */
+	bool IsFor(const FDreamAtmosphereParameters& Parameters) const { return IsBaked() && Layout == CurrentLayout() && BakedFor.Equals(Parameters); }
 };
 
 /**

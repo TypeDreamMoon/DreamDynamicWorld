@@ -70,7 +70,12 @@ the style's air (the style's *Atmosphere ▸ Baked Sky*: a volume texture `<styl
 10^4 so the twilight keeps its digits, and for the CPU the zenith and the horizon all round for each light elevation).
 Setup bakes the default style's when it runs with a renderer (`-run=DreamDynamicWorldSetup -AllowCommandletRendering`,
 without `-nullrhi`); `DreamSky.BakeSky [style path]` in the editor bakes any style's. A bake stands only for the air it
-was made from: bake again after changing *Atmosphere* (until then the sky is the gradient there). The aerial
+was made from: bake again after changing *Atmosphere* (until then the sky is the gradient there). It also keeps the
+number of the table's layout it was baked in (*Baked Sky ▸ Layout*; which direction each texel stands for,
+`DSA_SKY_LAYOUT` in `DreamAtmosphereShared.h`): a bake in any other layout than the one the sky is read with now, the
+bakes from before there was a number (layout 0) among them, is not used either. There the sky is the gradient and the log
+warns once, naming the bake: bake that style again. Raise the number whenever the table's coordinates change
+(`DreamAtmosphere.Model.SkyTableLayout` fails until it is). The aerial
 perspective is off there (it needs the GPU's tables). `r.DreamAtmosphere.ForceBakedSky 1` takes the baked sky on a
 desktop GPU, to compare; `DreamSky.Atmosphere.BakedSky` checks that it lights the sky as the GPU's tables do.
 

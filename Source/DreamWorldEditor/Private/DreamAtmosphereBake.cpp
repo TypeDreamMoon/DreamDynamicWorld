@@ -58,7 +58,8 @@ bool DreamWorld::Setup::BakeStyleSky(UDreamSkyStyle* Style, bool bSave)
 	Style->Modify();
 	Style->BakedSky = Baked;
 	Style->MarkPackageDirty();
-	UE_LOG(LogDreamWorld, Display, TEXT("Sky table for %s: baked %s (%d light elevations)"), *Style->GetName(), *Texture->GetPathName(), Baked.Zenith.Num());
+	const FIntVector Size = Tables->GetCpuSkySize();
+	UE_LOG(LogDreamWorld, Display, TEXT("Sky table for %s: baked %s (%d x %d x %d, layout %d)"), *Style->GetName(), *Texture->GetPathName(), Size.X, Size.Y, Size.Z, Baked.Layout);
 	return !bSave || (DreamWorld::SurfaceSetup::SaveAsset(Texture) && DreamWorld::SurfaceSetup::SaveAsset(Style));
 }
 
