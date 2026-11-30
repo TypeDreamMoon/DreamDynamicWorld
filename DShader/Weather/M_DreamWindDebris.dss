@@ -12,6 +12,12 @@ uniform float Brightness = 0.7;
 /// @group Look @desc Share of the main (sun / moon) light a piece catches
 uniform float MainLightShare = 0.2;
 
+/// @group Look @desc How close to the eye a piece is gone, cm (one blown past the camera drew a blurred dark streak across the view)
+uniform float NearClip = 100.0;
+
+/// @group Look @desc Over how far past Near Clip a piece fades in, cm (0: at once)
+uniform float NearFade = 300.0;
+
 /// @custom
 float LeafMask(float2 UV)
 {
@@ -43,5 +49,6 @@ export void M_DreamWindDebris(inout material m)
     m.EmissiveColor = Particle.rgb * LeafShade(UV) * Light * Brightness;
     // Fade by dithering: a mask against the screen's noise, so masked pieces still fade in and out.
     float Noise = frac(sin(dot(floor(UE.ScreenPosition().PixelPosition), float2(12.9898, 78.233))) * 43758.5453);
-    m.OpacityMask = LeafMask(UV) * saturate((Particle.a - Noise) * 40.0);
+    float Near = saturate((UE.PixelDepth() - NearClip) / max(NearFade, 1.0));
+    m.OpacityMask = LeafMask(UV) * saturate((Particle.a * Near - Noise) * 40.0);
 }
