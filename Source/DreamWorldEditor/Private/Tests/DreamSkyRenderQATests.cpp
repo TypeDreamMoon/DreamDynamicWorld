@@ -73,6 +73,8 @@
 #include "UObject/UObjectIterator.h"
 #include "UnrealClient.h"
 
+#include <limits>
+
 #if WITH_DEV_AUTOMATION_TESTS
 
 namespace DreamQA
@@ -2601,7 +2603,9 @@ namespace DreamQA
 		return Opacities;
 	}
 
-	/** The rays whose middle stands at Min to Max (pixels; Max not). */
+	/** The rays whose middle stands at Min to Max (pixels; Max not). A Max past where the last ray's block begins takes in
+	 *  that ray too, wherever its middle stands: where the Downsample does not divide the size, that can be on the
+	 *  picture's side or past it (239 px at 1/2: at 239), and the side's own last rays were left out. */
 	FCloudiness MeasureClouds(const TArray<float>& Opacities, const FIntPoint& Rays, int32 Downsample, const FIntPoint& Min, const FIntPoint& Max)
 	{
 		FCloudiness Out;
@@ -2610,7 +2614,9 @@ namespace DreamQA
 			for (int32 X = 0; X < Rays.X; ++X)
 			{
 				const FVector2f At = (FVector2f(X, Y) + 0.5f) * float(Downsample);
-				if (At.X < Min.X || At.Y < Min.Y || At.X >= Max.X || At.Y >= Max.Y)
+				const bool bBeforeMaxX = At.X < Max.X || (X == Rays.X - 1 && X * Downsample < Max.X);
+				const bool bBeforeMaxY = At.Y < Max.Y || (Y == Rays.Y - 1 && Y * Downsample < Max.Y);
+				if (At.X < Min.X || At.Y < Min.Y || !bBeforeMaxX || !bBeforeMaxY)
 				{
 					continue;
 				}
@@ -2625,6 +2631,31 @@ namespace DreamQA
 		}
 		return Out;
 	}
+
+	/** What clouds a picture's sides show, by its rays' opacities: the look for clouds' own, and what its test tries. */
+	struct FCloudSides
+	{
+		/** How far in from a side (pixels). (What nothing wrote was seen to reach 68 px in; this is where it enters.) */
+		static constexpr int32 Band = 33;
+
+		FCloudiness Right;
+		FCloudiness Bottom;
+		/** Between the two. */
+		FCloudiness Corner;
+		FCloudiness Left;
+		FCloudiness Top;
+
+		FCloudSides(const TArray<float>& Opacities, const FRayReads& Reads, int32 Downsample)
+		{
+			const FIntPoint Size = Reads.Size;
+			const FIntPoint None = FIntPoint::ZeroValue;
+			Right = MeasureClouds(Opacities, Reads.Rays, Downsample, FIntPoint(Size.X - Band, 0), Size);
+			Bottom = MeasureClouds(Opacities, Reads.Rays, Downsample, FIntPoint(0, Size.Y - Band), Size);
+			Corner = MeasureClouds(Opacities, Reads.Rays, Downsample, Size - FIntPoint(Band, Band), Size);
+			Left = MeasureClouds(Opacities, Reads.Rays, Downsample, None, FIntPoint(Band, Size.Y));
+			Top = MeasureClouds(Opacities, Reads.Rays, Downsample, None, FIntPoint(Size.X, Band));
+		}
+	};
 }
 
 // The sky clouds at every Downsample, in captures smaller than the editor's viewport (so than the scene's textures) whose
@@ -2745,18 +2776,12 @@ bool FDreamQAEdgesCloudsTest::RunTest(const FString& Parameters)
 					{
 						C *= 1.0f / OpacityFrames;
 					}
-					const FIntPoint Rays = State->Reads.Rays;
-					const TArray<float> Opacities = RayOpacities(State->Sum, State->Reads);
-					// (As far in as what was never written was seen to reach.)
-					constexpr int32 Band = 33;
-					const FIntPoint None = FIntPoint::ZeroValue;
-					const FCloudiness Right = MeasureClouds(Opacities, Rays, Downsample, FIntPoint(Size.X - Band, 0), Size);
-					const FCloudiness Bottom = MeasureClouds(Opacities, Rays, Downsample, FIntPoint(0, Size.Y - Band), Size);
-					const FCloudiness Corner = MeasureClouds(Opacities, Rays, Downsample, Size - FIntPoint(Band, Band), Size);
-					const FCloudiness Left = MeasureClouds(Opacities, Rays, Downsample, None, FIntPoint(Band, Size.Y));
-					const FCloudiness Top = MeasureClouds(Opacities, Rays, Downsample, None, FIntPoint(Size.X, Band));
-					AddInfo(FString::Printf(TEXT("%s: the %d px on the right %s; at the bottom %s; in the corner between %s; on the left %s; at the top %s"), *Name, Band,
-						*Right.ToString(), *Bottom.ToString(), *Corner.ToString(), *Left.ToString(), *Top.ToString()));
+					const FCloudSides Sides(RayOpacities(State->Sum, State->Reads), State->Reads, Downsample);
+					const FCloudiness& Right = Sides.Right;
+					const FCloudiness& Bottom = Sides.Bottom;
+					const FCloudiness& Corner = Sides.Corner;
+					AddInfo(FString::Printf(TEXT("%s: the %d px on the right %s; at the bottom %s; in the corner between %s; on the left %s; at the top %s"), *Name, int32(FCloudSides::Band),
+						*Right.ToString(), *Bottom.ToString(), *Corner.ToString(), *Sides.Left.ToString(), *Sides.Top.ToString()));
 					auto Enough = [](const FCloudiness& C) { return C.Share(C.Covered) >= 0.25 && C.Share(C.Clear) >= 0.1 && C.Share(C.Edges) >= 0.05; };
 					TestTrue(FString::Printf(TEXT("%s: look for clouds, enough: clouds, clear sky and cloud edges on the right (%s)"), *Name, *Right.ToString()), Enough(Right));
 					TestTrue(FString::Printf(TEXT("%s: look for clouds, enough: clouds, clear sky and cloud edges at the bottom (%s)"), *Name, *Bottom.ToString()), Enough(Bottom));
@@ -2840,6 +2865,204 @@ bool FDreamQAEdgesCloudsTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("console variables not as they were found"), State->Variables.NotRestored(), FString());
 	});
 	Finish(Restore);
+	return true;
+}
+
+// The look for clouds' own measure (FRayReads, CountRaysNotFinite, RayOpacities, MeasureClouds), on made-up pictures:
+// nothing is drawn, no renderer is needed.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamQAEdgesLookTest, "DreamQA.Edges.LookForClouds", DreamQA::Flags)
+bool FDreamQAEdgesLookTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamQA;
+	constexpr float NaN = std::numeric_limits<float>::quiet_NaN();
+	constexpr float Infinity = std::numeric_limits<float>::infinity();
+
+	// Which settings can be read at all: the last ray's pixels must be in the picture.
+	for (const FIntPoint& Size : { FIntPoint(240, 144), FIntPoint(239, 143), FIntPoint(238, 142), FIntPoint(237, 141) })
+	{
+		for (int32 Downsample = 1; Downsample <= 4; ++Downsample)
+		{
+			const FRayReads Reads(Size, Downsample);
+			const bool bOutside = (Size.X == 238 && Downsample == 3) || (Size.X == 237 && Downsample == 4);
+			TestTrue(FString::Printf(TEXT("%dx%d, downsample %d: %s (%s)"), Size.X, Size.Y, Downsample, bOutside ? TEXT("a ray's pixel is refused") : TEXT("no ray's pixel is refused"), *Reads.Wrong),
+				Reads.Wrong.IsEmpty() != bOutside);
+		}
+	}
+
+	for (const FIntPoint& Size : { FIntPoint(240, 144), FIntPoint(239, 143) })
+	{
+		for (int32 Downsample = 1; Downsample <= 4; ++Downsample)
+		{
+			const FString Name = FString::Printf(TEXT("%dx%d, downsample %d"), Size.X, Size.Y, Downsample);
+			const FRayReads Reads(Size, Downsample);
+			const FIntPoint Rays = Reads.Rays;
+			if (!TestTrue(FString::Printf(TEXT("%s: its rays can be read"), *Name), Reads.Wrong.IsEmpty()))
+			{
+				continue;
+			}
+
+			// Which rays each part counts. A part is the rays of some columns and some rows, so those tell them all: with one
+			// column covered it counts as many as its rows, or none where the column is not its own; the rows the same way.
+			// (The middles by whole numbers: twice the pixel, (2 ray + 1) * Downsample. Right and below, every ray to the last,
+			// wherever its middle stands.)
+			struct FPart
+			{
+				const TCHAR* What;
+				TFunction<bool(int32)> Column;
+				TFunction<bool(int32)> Row;
+				TFunction<FCloudiness(const TArray<float>&)> Measure;
+			};
+			const int32 Band = 33;
+			auto All = [](int32) { return true; };
+			auto Last = [Downsample, Band](int32 Pixels) { return [=](int32 Ray) { return (2 * Ray + 1) * Downsample >= 2 * (Pixels - Band); }; };
+			auto First = [Downsample, Band](int32 Ray) { return (2 * Ray + 1) * Downsample < 2 * Band; };
+			const FPart Parts[] = {
+				{ TEXT("the whole picture"), All, All, [&](const TArray<float>& O) { return MeasureClouds(O, Rays, Downsample, FIntPoint::ZeroValue, Size); } },
+				{ TEXT("the right"), Last(Size.X), All, [&](const TArray<float>& O) { return FCloudSides(O, Reads, Downsample).Right; } },
+				{ TEXT("the bottom"), All, Last(Size.Y), [&](const TArray<float>& O) { return FCloudSides(O, Reads, Downsample).Bottom; } },
+				{ TEXT("the corner"), Last(Size.X), Last(Size.Y), [&](const TArray<float>& O) { return FCloudSides(O, Reads, Downsample).Corner; } },
+				{ TEXT("the left"), First, All, [&](const TArray<float>& O) { return FCloudSides(O, Reads, Downsample).Left; } },
+				{ TEXT("the top"), All, First, [&](const TArray<float>& O) { return FCloudSides(O, Reads, Downsample).Top; } },
+			};
+			for (const FPart& Part : Parts)
+			{
+				int32 Columns = 0;
+				int32 Rows = 0;
+				for (int32 X = 0; X < Rays.X; ++X)
+				{
+					Columns += Part.Column(X) ? 1 : 0;
+				}
+				for (int32 Y = 0; Y < Rays.Y; ++Y)
+				{
+					Rows += Part.Row(Y) ? 1 : 0;
+				}
+				TArray<float> Opacities;
+				Opacities.Init(0.0f, Rays.X * Rays.Y);
+				TestEqual(FString::Printf(TEXT("%s: how many rays are counted in %s"), *Name, Part.What), Part.Measure(Opacities).Rays, Columns * Rows);
+				int32 WrongColumns = 0;
+				for (int32 X = 0; X < Rays.X; ++X)
+				{
+					for (int32 Y = 0; Y < Rays.Y; ++Y)
+					{
+						Opacities[Y * Rays.X + X] = 1.0f;
+					}
+					WrongColumns += Part.Measure(Opacities).Covered != (Part.Column(X) ? Rows : 0) ? 1 : 0;
+					for (int32 Y = 0; Y < Rays.Y; ++Y)
+					{
+						Opacities[Y * Rays.X + X] = 0.0f;
+					}
+				}
+				int32 WrongRows = 0;
+				for (int32 Y = 0; Y < Rays.Y; ++Y)
+				{
+					for (int32 X = 0; X < Rays.X; ++X)
+					{
+						Opacities[Y * Rays.X + X] = 1.0f;
+					}
+					WrongRows += Part.Measure(Opacities).Covered != (Part.Row(Y) ? Columns : 0) ? 1 : 0;
+					for (int32 X = 0; X < Rays.X; ++X)
+					{
+						Opacities[Y * Rays.X + X] = 0.0f;
+					}
+				}
+				TestEqual(FString::Printf(TEXT("%s: columns of rays counted in %s more or less than once each"), *Name, Part.What), WrongColumns, 0);
+				TestEqual(FString::Printf(TEXT("%s: rows of rays counted in %s more or less than once each"), *Name, Part.What), WrongRows, 0);
+			}
+
+			// A picture as the composite makes it of some rays: linear between two rays' middles, the first ray's value before
+			// the first, and not a number from past the last (but at no weight). Tinted as DreamSky.CloudRender.Debug 3
+			// tints it, with an alpha that is none of it.
+			FRandomStream Random(1234);
+			TArray<float> Values;
+			for (int32 i = 0; i < Rays.X * Rays.Y; ++i)
+			{
+				Values.Add(Random.FRand());
+			}
+			auto Between = [Downsample](int32 Pixel, int32 Count, int32& OutFirst, float& OutSecond)
+			{
+				// ((Pixel + 0.5) / Downsample - 0.5, in whole numbers over 2 Downsample.)
+				const int32 At = FMath::Max(2 * Pixel + 1 - Downsample, 0);
+				OutFirst = At / (2 * Downsample);
+				OutSecond = float(At % (2 * Downsample)) / float(2 * Downsample);
+				return OutSecond == 0.0f || OutFirst + 1 < Count;
+			};
+			FHdrPicture Picture;
+			Picture.Size = Size;
+			int32 Outside = 0;
+			for (int32 Y = 0; Y < Size.Y; ++Y)
+			{
+				for (int32 X = 0; X < Size.X; ++X)
+				{
+					int32 RX = 0;
+					int32 RY = 0;
+					float FX = 0.0f;
+					float FY = 0.0f;
+					const bool bInX = Between(X, Rays.X, RX, FX);
+					const bool bInY = Between(Y, Rays.Y, RY, FY);
+					float Value = NaN;
+					if (bInX && bInY)
+					{
+						auto Ray = [&Values, &Rays](int32 AtX, int32 AtY) { return Values[AtY * Rays.X + AtX]; };
+						const float Upper = FX == 0.0f ? Ray(RX, RY) : FMath::Lerp(Ray(RX, RY), Ray(RX + 1, RY), FX);
+						const float Lower = FY == 0.0f ? Upper : (FX == 0.0f ? Ray(RX, RY + 1) : FMath::Lerp(Ray(RX, RY + 1), Ray(RX + 1, RY + 1), FX));
+						Value = 0.3f + 0.7f * FMath::Lerp(Upper, Lower, FY);
+					}
+					else
+					{
+						++Outside;
+					}
+					Picture.Pixels.Add(FLinearColor(0.1f * Value, 0.3f * Value, Value, 5.0f));
+				}
+			}
+			// (Set before it was first run: the weights take the rounding of single precision, some 1e-7, up to four times.)
+			constexpr float Tolerance = 1.0e-5f;
+			TestEqual(FString::Printf(TEXT("%s: rays read by what stands past the last ray (%d pixels do)"), *Name, Outside), CountRaysNotFinite(Picture, Reads), 0);
+			const TArray<float> Back = RayOpacities(Picture, Reads);
+			if (TestEqual(FString::Printf(TEXT("%s: rays read back"), *Name), Back.Num(), Values.Num()))
+			{
+				float Worst = 0.0f;
+				int32 NotFinite = 0;
+				for (int32 i = 0; i < Back.Num(); ++i)
+				{
+					if (FMath::IsFinite(Back[i]))
+					{
+						Worst = FMath::Max(Worst, FMath::Abs(Back[i] - Values[i]));
+					}
+					else
+					{
+						++NotFinite;
+					}
+				}
+				AddInfo(FString::Printf(TEXT("%s: the rays read back to %.2g; %d of the picture's pixels read past the last ray"), *Name, Worst, Outside));
+				TestEqual(FString::Printf(TEXT("%s: rays read back as no number"), *Name), NotFinite, 0);
+				TestTrue(FString::Printf(TEXT("%s: the rays are read back (to %g)"), *Name, Worst), Worst <= Tolerance);
+			}
+
+			// What is no number, or infinite, in a pixel a ray is read by: that ray is counted, the first and the last (theirs
+			// are read by no other), each colour; not in the alpha, nor in a pixel no ray is read by.
+			const int32 ReadOnce[] = { Reads.Rows[0].X * Size.X + Reads.Columns[0].X, Reads.Rows.Last().Y * Size.X + Reads.Columns.Last().Y };
+			for (const int32 Pixel : ReadOnce)
+			{
+				for (const float Bad : { NaN, Infinity, -Infinity })
+				{
+					for (int32 Channel = 0; Channel < 4; ++Channel)
+					{
+						const FLinearColor Was = Picture.Pixels[Pixel];
+						Picture.Pixels[Pixel].Component(Channel) = Bad;
+						TestEqual(FString::Printf(TEXT("%s: rays read by %g in channel %d of pixel %d"), *Name, Bad, Channel, Pixel), CountRaysNotFinite(Picture, Reads), Channel < 3 ? 1 : 0);
+						Picture.Pixels[Pixel] = Was;
+					}
+				}
+			}
+			if (Downsample == 4)
+			{
+				const FLinearColor Was = Picture.Pixels[0];
+				Picture.Pixels[0] = FLinearColor(NaN, NaN, NaN, NaN);
+				TestEqual(FString::Printf(TEXT("%s: rays read by a pixel that none is read by"), *Name), CountRaysNotFinite(Picture, Reads), 0);
+				Picture.Pixels[0] = Was;
+			}
+		}
+	}
 	return true;
 }
 
