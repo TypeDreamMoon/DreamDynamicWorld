@@ -1500,30 +1500,36 @@ void ShadowCS(uint3 Id : SV_DispatchThreadID)
 
 // What TemporalCS writes for a ray: its colour, or (DreamSky.CloudRender.Debug 3) the tint of the way it got it, opaque,
 // brighter where the clouds cover more.
-void DSkyR_TemporalOut(int2 Ray, float4 Color, float3 Tint)
+void DSkyR_TemporalOut(int2 Texel, float4 Color, float3 Tint)
 {
-	OutColor[Ray] = TemporalDebug != 0 ? float4(Tint * lerp(0.3, 1.0, 1.0 - Color.a), 0.0) : Color;
+	OutColor[Texel] = TemporalDebug != 0 ? float4(Tint * lerp(0.3, 1.0, 1.0 - Color.a), 0.0) : Color;
 }
 
 [numthreads(THREADGROUP_SIZE, THREADGROUP_SIZE, 1)]
 void TemporalCS(uint3 Id : SV_DispatchThreadID)
 {
-	int2 Ray = int2(Id.xy);
+	// One more texel to the right of the rays and one below them, the last ray's again: the composite and the next frame's
+	// read of the history, both bilinear, reach up to half a texel past the last ray, and where the texture is larger than
+	// the view's rays, nothing ever wrote there. (Where it is not, the samplers' clamp repeats the last ray.)
+	int2 Texel = int2(Id.xy);
 	int2 Size = DSkyR_RaySize();
-	if (any(Ray >= Size))
+	uint2 Extent;
+	OutColor.GetDimensions(Extent.x, Extent.y);
+	if (any(Texel > Size) || any(Id.xy >= Extent))
 	{
 		return;
 	}
-	if (all(Ray == 0))
+	if (all(Texel == 0))
 	{
 		OutRaySize[0] = uint2(Size);
 	}
+	int2 Ray = min(Texel, Size - 1);
 	float4 Current = CurrentColor[Ray];
 	float Depth = CurrentDepth[Ray];
-	OutDepth[Ray] = Depth;
+	OutDepth[Texel] = Depth;
 	if (Depth < -1.5 || HistoryWeight == 0.0)
 	{
-		DSkyR_TemporalOut(Ray, Current, float3(0.1, 0.3, 1.0));
+		DSkyR_TemporalOut(Texel, Current, float3(0.1, 0.3, 1.0));
 		return;
 	}
 	// The neighbourhood: its range keeps the history from ghosting; its mean stands in for a ray with no history (a cut, a
@@ -1551,7 +1557,7 @@ void TemporalCS(uint3 Id : SV_DispatchThreadID)
 	float4 Mean = Sum / max(Count, 1.0);
 	if (HistoryWeight < 0.0)
 	{
-		DSkyR_TemporalOut(Ray, Mean, float3(1.0, 0.9, 0.1));
+		DSkyR_TemporalOut(Texel, Mean, float3(1.0, 0.9, 0.1));
 		return;
 	}
 	// Where this ray's clouds were on screen the frame before: at their depth, where the wind had them then (CloudDrift:
@@ -1566,12 +1572,12 @@ void TemporalCS(uint3 Id : SV_DispatchThreadID)
 	float2 PrevRay = PrevUV * PrevSize;
 	if (Prev.w <= 0.0 || any(PrevRay < 0.0) || any(PrevRay > PrevSize))
 	{
-		DSkyR_TemporalOut(Ray, Mean, float3(1.0, 0.15, 0.1));
+		DSkyR_TemporalOut(Texel, Mean, float3(1.0, 0.15, 0.1));
 		return;
 	}
 	if (HistoryDepth.Load(int3(int2(PrevRay), 0)) < -1.5)
 	{
-		DSkyR_TemporalOut(Ray, Mean, float3(1.0, 0.15, 0.1));
+		DSkyR_TemporalOut(Texel, Mean, float3(1.0, 0.15, 0.1));
 		return;
 	}
 	float4 History = HistoryColor.SampleLevel(HistorySampler, PrevRay * HistoryInvExtent, 0);
@@ -1598,7 +1604,7 @@ void TemporalCS(uint3 Id : SV_DispatchThreadID)
 		}
 	}
 	// Kept within what this frame shows round the ray, so a cloud that moved or changed leaves no ghost.
-	DSkyR_TemporalOut(Ray, lerp(Current, clamp(History, Lo, Hi), Weight), float3(0.1, 1.0, 0.2));
+	DSkyR_TemporalOut(Texel, lerp(Current, clamp(History, Lo, Hi), Weight), float3(0.1, 1.0, 0.2));
 }
 
 float DSkyR_GridLine(float Degrees, float Spacing, float PixelDegrees)
