@@ -38,6 +38,18 @@ the hour, the date, sunrise and sunset, the clock fires `OnMinuteChanged` each g
 weather's name for a player is its preset's `DisplayName`, localizable (the built-in presets' under the namespace
 `DreamWeatherPresets`); `UDreamWeatherSubsystem::GetCurrentWeatherDisplayName` gives the current one's.
 
+## The view
+
+Much of the plugin stands round where the world is watched from (`GetViewLocation`, `GetViewRotation`): the weather, its
+effects and its sound, the surface maps, the sky's dome and whether the view is indoors. That is a player's view (in
+split screen the one drawn last), or an editor viewport's in a world that has had no game view.
+Captures never count -- 2D and cube scene captures, planar reflections, reflection captures, the sky light's
+(`DreamWorld::IsWatchingView`) --, so a minimap, a mirror or a security camera leaves all of it where the player is.
+
+A project that shows the world **only** through captures (no player's or editor's view draws it) has no view this way
+and says where it is watched from itself, whenever that place moves: `UDreamWorldSubsystem::ReportView(Location,
+Rotation, true)`, in C++, on the game thread.
+
 ## Shared render targets
 
 Declared in `DreamWorldSharedTargets.h`. The weather map, the surface maps, the wind's

@@ -264,7 +264,10 @@ public:
 	FRotator GetViewRotation() const { return ViewRotation; }
 	bool HasViewRotation() const { return bHasViewRotation; }
 
-	/** Called by the view extension with every view of this world (game thread). */
+	/**
+	 * Called by the view extension with every view this world is watched from (game thread; DreamWorld::IsWatchingView: no
+	 * captures). A project that shows the world only through captures calls it itself, as the place it shows moves.
+	 */
 	void ReportView(const FVector& Location, const FRotator& Rotation, bool bIsGameView);
 
 	/** The same without a direction (tests, scripted views). */
