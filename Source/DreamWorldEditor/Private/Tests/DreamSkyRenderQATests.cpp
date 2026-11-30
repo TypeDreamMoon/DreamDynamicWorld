@@ -2444,16 +2444,17 @@ namespace DreamQA
 	}
 
 	/** A 2D capture that looks up at the sky, clear of everything on the ground, drawn when told to. */
-	ASceneCapture2D* SpawnSkyCapture(UWorld* World, UTextureRenderTarget2D* Target, ESceneCaptureSource Source)
+	ASceneCapture2D* SpawnSkyCapture(UWorld* World, UTextureRenderTarget2D* Target, ESceneCaptureSource Source,
+		const FRotator& Looks = FRotator(42.0, 220.0, 0.0), float Fov = 60.0f)
 	{
 		FActorSpawnParameters Params;
 		Params.ObjectFlags |= RF_Transient;
 		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-		ASceneCapture2D* Capture = World->SpawnActor<ASceneCapture2D>(CameraAt, FRotator(42.0, 220.0, 0.0), Params);
+		ASceneCapture2D* Capture = World->SpawnActor<ASceneCapture2D>(CameraAt, Looks, Params);
 		USceneCaptureComponent2D* Component = Capture->GetCaptureComponent2D();
 		Component->TextureTarget = Target;
 		Component->CaptureSource = Source;
-		Component->FOVAngle = 60.0f;
+		Component->FOVAngle = Fov;
 		Component->bCaptureEveryFrame = false;
 		Component->bCaptureOnMovement = false;
 		return Capture;
@@ -2466,12 +2467,173 @@ namespace DreamQA
 		Target->UpdateResourceImmediate(true);
 		return Target;
 	}
+
+	/** How much cloud a part of a picture shows, by its rays. */
+	struct FCloudiness
+	{
+		int32 Rays = 0;
+		/** At least half opaque. */
+		int32 Covered = 0;
+		/** At most a tenth opaque. */
+		int32 Clear = 0;
+		/** Clearly unlike the ray to the right or the one below: by 0.3 of the opacity and more. */
+		int32 Edges = 0;
+
+		double Share(int32 Count) const { return Rays > 0 ? double(Count) / Rays : 0.0; }
+		FString ToString() const
+		{
+			return FString::Printf(TEXT("%.1f%% covered, %.1f%% clear, %.1f%% cloud edges"), 100.0 * Share(Covered), 100.0 * Share(Clear), 100.0 * Share(Edges));
+		}
+	};
+
+	/**
+	 * The pixels a picture's rays are read by, one axis after the other (X the nearer to the ray's middle, Y the further).
+	 *
+	 * The middle of a ray's block is a pixel's (an odd Downsample) or lies between two. Between two rays' middles the
+	 * composite's picture is linear, so the two pixels nearest a ray's middle on one side of it give the ray's own value
+	 * back: 1.5 times the nearer less half the further. They are taken on the side that faces the picture's middle. There
+	 * they lie between the ray and the next one in, never past the last ray's middle ((pixel + 0.5) / Downsample <= rays
+	 * - 0.5), so the composite's bilinear read gives them nothing from beyond the last ray. What stands there is what the
+	 * test is about (the guard texels, or what nothing wrote), and the look for clouds must find the same with either:
+	 * read on the right and below throughout, it found less cloud without the guard texels.
+	 *
+	 * An odd Downsample's middle pixel still reads the texel past its ray, at no weight. On the one card this was tried on
+	 * a fill of NaN did not show by it; another may differ. The look for clouds fails on what is no number: then find out
+	 * why, do not read other pixels instead.
+	 */
+	struct FRayReads
+	{
+		FIntPoint Size = FIntPoint::ZeroValue;
+		FIntPoint Rays = FIntPoint::ZeroValue;
+		TArray<FIntPoint> Columns;
+		TArray<FIntPoint> Rows;
+		/** The nearer pixel's weight; the further one's is what it lacks to 1. */
+		float Nearer = 1.0f;
+		/** Why they are of no use: a pixel outside the picture, or one past the last ray's middle (empty: none is). */
+		FString Wrong;
+
+		FRayReads() = default;
+		FRayReads(const FIntPoint& InSize, int32 Downsample)
+			: Size(InSize), Rays(FIntPoint::DivideAndRoundUp(InSize, Downsample)), Nearer(Downsample % 2 ? 1.0f : 1.5f)
+		{
+			Columns = Along(Size.X, Rays.X, Downsample);
+			Rows = Along(Size.Y, Rays.Y, Downsample);
+		}
+
+		/** Calls Read(pixel's index, weight) for each pixel a ray is read by. */
+		template <typename FRead>
+		void ForEach(int32 X, int32 Y, FRead Read) const
+		{
+			// (An odd Downsample's two are one pixel.)
+			const int32 Count = Nearer == 1.0f ? 1 : 2;
+			for (int32 Row = 0; Row < Count; ++Row)
+			{
+				for (int32 Column = 0; Column < Count; ++Column)
+				{
+					Read(Rows[Y][Row] * Size.X + Columns[X][Column], (Row ? 1.0f - Nearer : Nearer) * (Column ? 1.0f - Nearer : Nearer));
+				}
+			}
+		}
+
+	private:
+		TArray<FIntPoint> Along(int32 Pixels, int32 Count, int32 Downsample)
+		{
+			TArray<FIntPoint> Out;
+			for (int32 Ray = 0; Ray < Count; ++Ray)
+			{
+				const int32 Middle = Ray * Downsample + Downsample / 2;
+				const FIntPoint By = Downsample % 2 ? FIntPoint(Middle, Middle) : (Ray < Count / 2 ? FIntPoint(Middle, Middle + 1) : FIntPoint(Middle - 1, Middle - 2));
+				for (const int32 Pixel : { By.X, By.Y })
+				{
+					// ((Pixel + 0.5) / Downsample <= Count - 0.5, in whole numbers. Not moved to the side instead: it would be
+					// another ray's value.)
+					if (Wrong.IsEmpty() && (Pixel < 0 || Pixel >= Pixels || 2 * Pixel + 1 > (2 * Count - 1) * Downsample))
+					{
+						Wrong = FString::Printf(TEXT("ray %d of %d is read by pixel %d of %d at a downsample of %d"), Ray, Count, Pixel, Pixels, Downsample);
+					}
+				}
+				Out.Add(By);
+			}
+			return Out;
+		}
+	};
+
+	/** How many rays are read by a colour that is no number or infinite, in one picture (before any are added up: a NaN
+	 *  compares as neither covered nor clear, and a maximum may drop it). */
+	int32 CountRaysNotFinite(const FHdrPicture& Picture, const FRayReads& Reads)
+	{
+		int32 Count = 0;
+		for (int32 Y = 0; Y < Reads.Rays.Y; ++Y)
+		{
+			for (int32 X = 0; X < Reads.Rays.X; ++X)
+			{
+				bool bFinite = true;
+				Reads.ForEach(X, Y, [&Picture, &bFinite](int32 Pixel, float)
+				{
+					const FLinearColor& C = Picture.Pixels[Pixel];
+					bFinite &= FMath::IsFinite(C.R) && FMath::IsFinite(C.G) && FMath::IsFinite(C.B);
+				});
+				Count += bFinite ? 0 : 1;
+			}
+		}
+		return Count;
+	}
+
+	/** The clouds' opacity, ray by ray, from the mean of pictures drawn with DreamSky.CloudRender.Debug 3: the largest of the
+	 *  three colours of each of its tints is 1, times 0.3 without clouds to 1 under opaque ones. (Not the alpha: it is no
+	 *  part of the tint.) */
+	TArray<float> RayOpacities(const FHdrPicture& Debug, const FRayReads& Reads)
+	{
+		TArray<float> Opacities;
+		for (int32 Y = 0; Y < Reads.Rays.Y; ++Y)
+		{
+			for (int32 X = 0; X < Reads.Rays.X; ++X)
+			{
+				float Sum = 0.0f;
+				Reads.ForEach(X, Y, [&Debug, &Sum](int32 Pixel, float Weight)
+				{
+					const FLinearColor& C = Debug.Pixels[Pixel];
+					Sum += Weight * FMath::Max3(C.R, C.G, C.B);
+				});
+				Opacities.Add((Sum - 0.3f) / 0.7f);
+			}
+		}
+		return Opacities;
+	}
+
+	/** The rays whose middle stands at Min to Max (pixels; Max not). */
+	FCloudiness MeasureClouds(const TArray<float>& Opacities, const FIntPoint& Rays, int32 Downsample, const FIntPoint& Min, const FIntPoint& Max)
+	{
+		FCloudiness Out;
+		for (int32 Y = 0; Y < Rays.Y; ++Y)
+		{
+			for (int32 X = 0; X < Rays.X; ++X)
+			{
+				const FVector2f At = (FVector2f(X, Y) + 0.5f) * float(Downsample);
+				if (At.X < Min.X || At.Y < Min.Y || At.X >= Max.X || At.Y >= Max.Y)
+				{
+					continue;
+				}
+				const float Here = Opacities[Y * Rays.X + X];
+				const float Right = X + 1 < Rays.X ? Opacities[Y * Rays.X + X + 1] : Here;
+				const float Below = Y + 1 < Rays.Y ? Opacities[(Y + 1) * Rays.X + X] : Here;
+				++Out.Rays;
+				Out.Covered += Here >= 0.5f ? 1 : 0;
+				Out.Clear += Here <= 0.1f ? 1 : 0;
+				Out.Edges += FMath::Abs(Right - Here) >= 0.3f || FMath::Abs(Below - Here) >= 0.3f ? 1 : 0;
+			}
+		}
+		return Out;
+	}
 }
 
 // The sky clouds at every Downsample, in captures smaller than the editor's viewport (so than the scene's textures) whose
 // sides stand at different places on the rays' blocks: with no history, with one (still, turning either way, and drawn at
 // another size before), the picture is the same to the bit whatever the fill. Nothing in it but the sky, whose pictures
-// repeat to the bit (the last checks that).
+// repeat to the bit (the last checks that). Clouds stand along its right and bottom sides, where what was never written
+// would show: under an empty sky the clamp to the neighbourhood hides whatever the history reads, so first, at each size,
+// Downsample and end of a turn, the test looks for them in the clouds' own opacity, by pixels that what it fills never
+// reaches (FRayReads).
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamQAEdgesCloudsTest, "DreamQA.Edges.Clouds", DreamQA::Flags)
 bool FDreamQAEdgesCloudsTest::RunTest(const FString& Parameters)
 {
@@ -2490,9 +2652,18 @@ bool FDreamQAEdgesCloudsTest::RunTest(const FString& Parameters)
 	// (The last is as the first.)
 	static const int32 Fills[] = { 0, 1, 2, 0 };
 	constexpr int32 HistoryFrames = 14;
+	constexpr float Fov = 90.0f;
+	// How far the view has turned by a frame of a history.
+	auto Looks = [](double Turned) { return FRotator(40.0 + 0.11 * Turned, 0.23 * Turned, 0.0); };
 	struct FState
 	{
 		FVariableOverrides Variables;
+		/** Those of the look for clouds. */
+		FVariableOverrides Opacity;
+		FRayReads Reads;
+		FHdrPicture Sum;
+		/** Rays read by what is no number, over its pictures. */
+		int32 RaysNotFinite = 0;
 		FCloudTraceRun Run;
 		TWeakObjectPtr<ASceneCapture2D> Capture;
 		TStrongObjectPtr<UTextureRenderTarget2D> Target;
@@ -2512,17 +2683,98 @@ bool FDreamQAEdgesCloudsTest::RunTest(const FString& Parameters)
 	{
 		for (int32 Downsample = 1; Downsample <= 4; ++Downsample)
 		{
+			for (const double Turned : { 0.0, double(HistoryFrames), -double(HistoryFrames) })
+			{
+				const FString Name = FString::Printf(TEXT("%dx%d, downsample %d, turned %.0f frames"), Size.X, Size.Y, Downsample, Turned);
+				constexpr int32 OpacityFrames = 8;
+				Then([this, State, EditorWorld, Looks, Name, Size, Downsample, Turned]()
+				{
+					// (Without a history: each frame's clouds alone, and their mean.)
+					TestTrue(FString::Printf(TEXT("%s: look for clouds, variables: the clouds' opacity is drawn"), *Name), State->Variables.Set(TEXT("DreamSky.CloudRender.Downsample"), Downsample)
+						&& State->Opacity.Set(TEXT("DreamSky.CloudRender.History"), 0) && State->Opacity.Set(TEXT("DreamSky.CloudRender.Debug"), 3));
+					State->Target.Reset(MakeHdrTarget(Size));
+					State->Capture = SpawnSkyCapture(EditorWorld(), State->Target.Get(), SCS_SceneColorHDR, Looks(Turned), Fov);
+					State->Capture->GetCaptureComponent2D()->bAlwaysPersistRenderingState = true;
+					State->Reads = FRayReads(Size, Downsample);
+					State->Sum = FHdrPicture();
+					State->RaysNotFinite = 0;
+					State->Frame = 0;
+				});
+				EachFrame(OpacityFrames, [State, Size]()
+				{
+					if (!State->Capture.IsValid())
+					{
+						return;
+					}
+					State->Capture->GetCaptureComponent2D()->CaptureScene();
+					const FHdrPicture One = ReadHdr(State->Target.Get());
+					if (!One.IsValid() || One.Size != Size || !State->Reads.Wrong.IsEmpty())
+					{
+						return;
+					}
+					State->RaysNotFinite += CountRaysNotFinite(One, State->Reads);
+					if (State->Frame++ == 0)
+					{
+						State->Sum = One;
+					}
+					else
+					{
+						for (int32 i = 0; i < One.Pixels.Num(); ++i)
+						{
+							State->Sum.Pixels[i] += One.Pixels[i];
+						}
+					}
+				});
+				Then([this, State, Name, Size, Downsample]()
+				{
+					if (State->Capture.IsValid())
+					{
+						State->Capture->Destroy();
+					}
+					State->Opacity.Restore();
+					TestEqual(FString::Printf(TEXT("%s: look for clouds, variables: not as they were found after it"), *Name), State->Opacity.NotRestored(), FString());
+					// (Each kind of failure by a name of its own: variables, pixels, pictures, numbers; and the one about the view, enough.)
+					if (!TestTrue(FString::Printf(TEXT("%s: look for clouds, pixels: each is in the picture and not past the last ray (%s)"), *Name, *State->Reads.Wrong), State->Reads.Wrong.IsEmpty())
+						|| !TestTrue(FString::Printf(TEXT("%s: look for clouds, pictures: %d of %d read back"), *Name, State->Frame, OpacityFrames), State->Frame == OpacityFrames && State->Sum.IsValid() && State->Sum.Size == Size)
+						|| !TestEqual(FString::Printf(TEXT("%s: look for clouds, numbers: rays read by what is no number or infinite, over all pictures"), *Name), State->RaysNotFinite, 0))
+					{
+						// (What it shows of the clouds then says nothing.)
+						return;
+					}
+					for (FLinearColor& C : State->Sum.Pixels)
+					{
+						C *= 1.0f / OpacityFrames;
+					}
+					const FIntPoint Rays = State->Reads.Rays;
+					const TArray<float> Opacities = RayOpacities(State->Sum, State->Reads);
+					// (As far in as what was never written was seen to reach.)
+					constexpr int32 Band = 33;
+					const FIntPoint None = FIntPoint::ZeroValue;
+					const FCloudiness Right = MeasureClouds(Opacities, Rays, Downsample, FIntPoint(Size.X - Band, 0), Size);
+					const FCloudiness Bottom = MeasureClouds(Opacities, Rays, Downsample, FIntPoint(0, Size.Y - Band), Size);
+					const FCloudiness Corner = MeasureClouds(Opacities, Rays, Downsample, Size - FIntPoint(Band, Band), Size);
+					const FCloudiness Left = MeasureClouds(Opacities, Rays, Downsample, None, FIntPoint(Band, Size.Y));
+					const FCloudiness Top = MeasureClouds(Opacities, Rays, Downsample, None, FIntPoint(Size.X, Band));
+					AddInfo(FString::Printf(TEXT("%s: the %d px on the right %s; at the bottom %s; in the corner between %s; on the left %s; at the top %s"), *Name, Band,
+						*Right.ToString(), *Bottom.ToString(), *Corner.ToString(), *Left.ToString(), *Top.ToString()));
+					auto Enough = [](const FCloudiness& C) { return C.Share(C.Covered) >= 0.25 && C.Share(C.Clear) >= 0.1 && C.Share(C.Edges) >= 0.05; };
+					TestTrue(FString::Printf(TEXT("%s: look for clouds, enough: clouds, clear sky and cloud edges on the right (%s)"), *Name, *Right.ToString()), Enough(Right));
+					TestTrue(FString::Printf(TEXT("%s: look for clouds, enough: clouds, clear sky and cloud edges at the bottom (%s)"), *Name, *Bottom.ToString()), Enough(Bottom));
+					TestTrue(FString::Printf(TEXT("%s: look for clouds, enough: cloud edges in the corner between (%s)"), *Name, *Corner.ToString()), Corner.Share(Corner.Edges) >= 0.05);
+				});
+				WaitFrames(2);
+			}
 			for (const EHistory History : { EHistory::None, EHistory::Still, EHistory::Turning, EHistory::TurningBack, EHistory::Resized })
 			{
 				const FString Name = FString::Printf(TEXT("%dx%d, downsample %d, %s"), Size.X, Size.Y, Downsample, HistoryNames[int32(History)]);
 				for (int32 Shot = 0; Shot < UE_ARRAY_COUNT(Fills); ++Shot)
 				{
-					Then([this, State, EditorWorld, Name, Size, Downsample, History, Shot]()
+					Then([this, State, EditorWorld, Looks, Name, Size, Downsample, History, Shot]()
 					{
 						TestTrue(FString::Printf(TEXT("%s: the downsample is set"), *Name), State->Variables.Set(TEXT("DreamSky.CloudRender.Downsample"), Downsample));
 						FillUnwritten(this, State->Variables, Fills[Shot]);
 						State->Target.Reset(MakeHdrTarget(History == EHistory::Resized ? Size + FIntPoint(46, 34) : Size));
-						State->Capture = SpawnSkyCapture(EditorWorld(), State->Target.Get(), SCS_SceneColorHDR);
+						State->Capture = SpawnSkyCapture(EditorWorld(), State->Target.Get(), SCS_SceneColorHDR, Looks(0.0), Fov);
 						State->Capture->GetCaptureComponent2D()->bAlwaysPersistRenderingState = History != EHistory::None;
 						State->Frame = 0;
 						if (Shot == 0)
@@ -2530,7 +2782,7 @@ bool FDreamQAEdgesCloudsTest::RunTest(const FString& Parameters)
 							State->Run.Start(EditorWorld());
 						}
 					});
-					EachFrame(History == EHistory::None ? 4 : HistoryFrames, [State, Size, History]()
+					EachFrame(History == EHistory::None ? 4 : HistoryFrames, [State, Looks, Size, History]()
 					{
 						if (!State->Capture.IsValid())
 						{
@@ -2540,7 +2792,7 @@ bool FDreamQAEdgesCloudsTest::RunTest(const FString& Parameters)
 						if (History == EHistory::Turning || History == EHistory::TurningBack)
 						{
 							const double Turned = (History == EHistory::Turning ? 1.0 : -1.0) * State->Frame;
-							State->Capture->SetActorRotation(FRotator(42.0 + 0.11 * Turned, 220.0 + 0.23 * Turned, 0.0));
+							State->Capture->SetActorRotation(Looks(Turned));
 						}
 						if (History == EHistory::Resized && State->Frame == HistoryFrames - 3)
 						{
