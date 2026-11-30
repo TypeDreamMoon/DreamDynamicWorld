@@ -28,13 +28,38 @@ namespace DreamSkyAtmosphereTests
 		return 0.2126f * C.R + 0.7152f * C.G + 0.0722f * C.B;
 	}
 
-	void SetBlend(float Value)
+	/**
+	 * A console variable the test sets, put back however the test is left: the value it had, at the priority it had it by.
+	 * The test sets it at that priority too, so nothing of a higher one stays behind to shut out who sets it after.
+	 */
+	struct FKeptSetting
 	{
-		if (IConsoleVariable* Var = IConsoleManager::Get().FindConsoleVariable(TEXT("r.DreamSky.GradientBlendOverride")))
+		IConsoleVariable* Variable = nullptr;
+		FString Was;
+		EConsoleVariableFlags By = ECVF_SetByConstructor;
+		explicit FKeptSetting(const TCHAR* Name)
+			: Variable(IConsoleManager::Get().FindConsoleVariable(Name))
 		{
-			Var->Set(Value, ECVF_SetByCode);
+			if (Variable)
+			{
+				Was = Variable->GetString();
+				By = EConsoleVariableFlags(Variable->GetFlags() & ECVF_SetByMask);
+			}
 		}
-	}
+		~FKeptSetting()
+		{
+			Set(*Was);
+		}
+		FKeptSetting(const FKeptSetting&) = delete;
+		FKeptSetting& operator=(const FKeptSetting&) = delete;
+		void Set(const TCHAR* Value)
+		{
+			if (Variable)
+			{
+				Variable->Set(Value, By);
+			}
+		}
+	};
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyAtmosphereBridgeTest, "DreamSky.Atmosphere.PhysicalSky", DreamSkyAtmosphereTests::Flags)
@@ -46,16 +71,17 @@ bool FDreamSkyAtmosphereBridgeTest::RunTest(const FString& Parameters)
 		AddInfo(TEXT("No renderer (-nullrhi): no atmosphere tables, the sky keeps the style's curves. Run with a renderer (-RenderOffscreen)."));
 		return true;
 	}
+	FKeptSetting GradientBlend(TEXT("r.DreamSky.GradientBlendOverride"));
+	if (!TestNotNull(TEXT("the gradient's switch"), GradientBlend.Variable))
+	{
+		return false;
+	}
 	UWorld* World = UWorld::CreateWorld(EWorldType::Game, false);
 	if (!TestNotNull(TEXT("world"), World))
 	{
 		return false;
 	}
-	ON_SCOPE_EXIT
-	{
-		SetBlend(-1.0f);
-		World->DestroyWorld(false);
-	};
+	ON_SCOPE_EXIT { World->DestroyWorld(false); };
 	UDreamWorldSubsystem* Clock = World->GetSubsystem<UDreamWorldSubsystem>();
 	UDreamSkySubsystem* SkySubsystem = World->GetSubsystem<UDreamSkySubsystem>();
 	UDreamAtmosphereSubsystem* Atmosphere = UDreamAtmosphereSubsystem::Get(World);
@@ -94,14 +120,14 @@ bool FDreamSkyAtmosphereBridgeTest::RunTest(const FString& Parameters)
 	}
 
 	// The gradient all the way: the style's curves, exactly.
-	SetBlend(1.0f);
+	GradientBlend.Set(TEXT("1"));
 	Settle();
 	const FDreamSkyLighting Curves = SkySubsystem->GetLighting();
 	const FDreamSkyLook CurvesLook = SkySubsystem->GetLook();
 
 	// The physical sky: the sun's light through the air, the sky as bright as the style's (its colour the air's), the fog
 	// only the weather's (none in this calm).
-	SetBlend(0.0f);
+	GradientBlend.Set(TEXT("0"));
 	Settle();
 	const FDreamSkyLighting Air = SkySubsystem->GetLighting();
 	const FDreamSkyLook AirLook = SkySubsystem->GetLook();
@@ -121,7 +147,7 @@ bool FDreamSkyAtmosphereBridgeTest::RunTest(const FString& Parameters)
 	}
 
 	// Back to the gradient: the curves again, to the last digit.
-	SetBlend(1.0f);
+	GradientBlend.Set(TEXT("1"));
 	Settle();
 	const FDreamSkyLighting Again = SkySubsystem->GetLighting();
 	TestTrue(TEXT("the gradient again gives the style's lighting exactly"),
@@ -140,22 +166,19 @@ bool FDreamSkyAtmosphereBakedTest::RunTest(const FString& Parameters)
 		AddInfo(TEXT("No renderer (-nullrhi): nothing to bake from."));
 		return true;
 	}
-	IConsoleVariable* ForceBaked = IConsoleManager::Get().FindConsoleVariable(TEXT("r.DreamAtmosphere.ForceBakedSky"));
-	if (!TestNotNull(TEXT("the baked sky's switch"), ForceBaked))
+	FKeptSetting ForceBaked(TEXT("r.DreamAtmosphere.ForceBakedSky"));
+	FKeptSetting GradientBlend(TEXT("r.DreamSky.GradientBlendOverride"));
+	if (!TestNotNull(TEXT("the baked sky's switch"), ForceBaked.Variable) || !TestNotNull(TEXT("the gradient's switch"), GradientBlend.Variable))
 	{
 		return false;
 	}
+	ForceBaked.Set(TEXT("0"));
 	UWorld* World = UWorld::CreateWorld(EWorldType::Game, false);
 	if (!TestNotNull(TEXT("world"), World))
 	{
 		return false;
 	}
-	ON_SCOPE_EXIT
-	{
-		ForceBaked->Set(0, ECVF_SetByCode);
-		SetBlend(-1.0f);
-		World->DestroyWorld(false);
-	};
+	ON_SCOPE_EXIT { World->DestroyWorld(false); };
 	UDreamWorldSubsystem* Clock = World->GetSubsystem<UDreamWorldSubsystem>();
 	UDreamSkySubsystem* SkySubsystem = World->GetSubsystem<UDreamSkySubsystem>();
 	UDreamAtmosphereSubsystem* Atmosphere = UDreamAtmosphereSubsystem::Get(World);
@@ -169,6 +192,8 @@ bool FDreamSkyAtmosphereBakedTest::RunTest(const FString& Parameters)
 	// A style of the test's own (the default one is an asset), the default's values.
 	UDreamSkyStyle* Style = NewObject<UDreamSkyStyle>(GetTransientPackage());
 	Sky->Style = Style;
+	TestTrue(TEXT("the style the test changes is its own, not the asset"), Sky->GetEffectiveStyle() == Style && !Style->IsAsset()
+		&& Style->GetOutermost() == GetTransientPackage() && Style != UDreamSkySubsystem::GetDefaultStyle());
 	FDreamWorldClockConfig Config;
 	Config.StartTime = FDateTime(2026, 6, 21, 17, 0, 0);
 	Config.bAnimate = false;
@@ -182,7 +207,7 @@ bool FDreamSkyAtmosphereBakedTest::RunTest(const FString& Parameters)
 		}
 		FlushRenderingCommands();
 	};
-	SetBlend(0.0f);
+	GradientBlend.Set(TEXT("0"));
 	Settle();
 	if (!TestTrue(TEXT("the GPU's sky is ready"), Atmosphere->IsSkyReady() && !Atmosphere->IsSkyBaked()))
 	{
@@ -202,7 +227,7 @@ bool FDreamSkyAtmosphereBakedTest::RunTest(const FString& Parameters)
 	Style->BakedSky = Baked;
 
 	// As on a GPU that cannot build the tables: the baked sky, lighting the sky as the GPU's did.
-	ForceBaked->Set(1, ECVF_SetByCode);
+	ForceBaked.Set(TEXT("1"));
 	Settle();
 	TestTrue(TEXT("the sky comes from the baked table"), Atmosphere->IsSkyReady() && Atmosphere->IsSkyBaked());
 	TestTrue(TEXT("the dome samples the baked texture"), Atmosphere->GetSkyTexture() == Texture);
