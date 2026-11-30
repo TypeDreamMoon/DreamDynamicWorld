@@ -19,7 +19,9 @@ every prefix the plugin has, `DreamWind.`, `DreamWorld.`, `DreamSky.`, `DreamWea
 `DreamAtmosphere.` and `DreamWater.`. `-NoBuild` skips the build, `-Filter` picks other prefixes. The report lands in
 `<host>/Saved/DreamDynamicWorldTests/<stamp>/` (`index.json`, `editor.log`). Exit codes: `0` all passed, `1` the build
 failed or nothing ran, `2` a test failed. In the editor, `Automation RunTests DreamWind.` (or any prefix) runs them
-there. Tests that need a renderer (the `.Gpu.` ones and a few more) say so and pass without checking anything under
+there. (`DreamQA.*` is not among them: those tests need the editor with a renderer. `DreamQA.Captures.*` watches a
+world beside each kind of capture, in the editor and in play: none may be taken for the view.) Tests that need a
+renderer (the `.Gpu.` ones and a few more) say so and pass without checking anything under
 `-nullrhi`; run them with a renderer to have them check.
 
 ## What they cover

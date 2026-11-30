@@ -2,7 +2,15 @@
 
 #include "DreamWorldViewExtension.h"
 #include "DreamWorldSubsystem.h"
+#include "DreamWorldViews.h"
 #include "SceneView.h"
+
+bool DreamWorld::IsWatchingView(const FSceneView& View)
+{
+	// (A planar reflection's view and a cube capture's are scene captures' too; each is named all the same.)
+	return View.IsPerspectiveProjection()
+		&& !View.bIsSceneCapture && !View.bIsSceneCaptureCube && !View.bIsReflectionCapture && !View.bIsPlanarReflection;
+}
 
 FDreamWorldViewExtension::FDreamWorldViewExtension(const FAutoRegister& AutoRegister, UWorld* InWorld, UDreamWorldSubsystem* InSubsystem)
 	: FWorldSceneViewExtension(AutoRegister, InWorld)
@@ -12,8 +20,8 @@ FDreamWorldViewExtension::FDreamWorldViewExtension(const FAutoRegister& AutoRegi
 
 void FDreamWorldViewExtension::SetupView(FSceneViewFamily& InViewFamily, FSceneView& InView)
 {
-	// Game thread. Orthographic editor views sit at arbitrary far-away points; skip them.
-	if (!InView.IsPerspectiveProjection())
+	// Game thread.
+	if (!DreamWorld::IsWatchingView(InView))
 	{
 		return;
 	}

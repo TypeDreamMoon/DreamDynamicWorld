@@ -8,11 +8,13 @@
 #include "DreamWorldSettings.h"
 #include "DreamWorldSubsystem.h"
 #include "DreamWorldViewProbe.h"
+#include "DreamWorldViews.h"
 
 #include "Components/BoxComponent.h"
 #include "Engine/CollisionProfile.h"
 #include "Engine/World.h"
 #include "Misc/AutomationTest.h"
+#include "SceneView.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(DreamWorldTestListener)
 
@@ -520,6 +522,42 @@ bool FDreamWorldViewProbeTest::RunTest(const FString& Parameters)
 		W.Clock->Tick(0.016f);
 	}
 	TestTrue(FString::Printf(TEXT("and settles in the open (%.3f)"), W.Clock->GetViewOcclusion().Overhead), W.Clock->GetViewOcclusion().Overhead < 0.02f);
+	return true;
+}
+
+// Which views the world is watched from (the engine's own views, made without a renderer). With a renderer,
+// DreamQA.Captures.* have real captures beside a real view.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamWorldWatchingViewTest, "DreamWorld.View.Watching", DreamWorld::Tests::Flags)
+bool FDreamWorldWatchingViewTest::RunTest(const FString& Parameters)
+{
+	auto Watching = [](TFunctionRef<void(FSceneViewInitOptions&)> Change)
+	{
+		FSceneViewFamilyContext Family(FSceneViewFamily::ConstructionValues(nullptr, nullptr, FEngineShowFlags(ESFIM_Game)).SetTime(FGameTime()));
+		FSceneViewInitOptions Options;
+		Options.ViewFamily = &Family;
+		Options.SetViewRectangle(FIntRect(0, 0, 64, 64));
+		Options.ViewOrigin = FVector(100.0, 200.0, 300.0);
+		Options.ViewRotationMatrix = FMatrix::Identity;
+		Options.ProjectionMatrix = FReversedZPerspectiveMatrix(UE_PI / 4.0f, 1.0f, 1.0f, 10.0f);
+		Change(Options);
+		if (Options.StereoPass == EStereoscopicPass::eSSP_SECONDARY)
+		{
+			// (The engine wants the first eye's view in the family before the second's.)
+			FSceneViewInitOptions First = Options;
+			First.StereoPass = EStereoscopicPass::eSSP_PRIMARY;
+			First.StereoViewIndex = 0;
+			Family.Views.Add(new FSceneView(First));
+		}
+		return DreamWorld::IsWatchingView(FSceneView(Options));
+	};
+	TestTrue(TEXT("a player's or an editor viewport's"), Watching([](FSceneViewInitOptions&) {}));
+	TestTrue(TEXT("the left eye's"), Watching([](FSceneViewInitOptions& O) { O.StereoPass = EStereoscopicPass::eSSP_PRIMARY; }));
+	TestTrue(TEXT("the right eye's"), Watching([](FSceneViewInitOptions& O) { O.StereoPass = EStereoscopicPass::eSSP_SECONDARY; O.StereoViewIndex = 1; }));
+	TestFalse(TEXT("not a 2D capture's"), Watching([](FSceneViewInitOptions& O) { O.bIsSceneCapture = true; }));
+	TestFalse(TEXT("not a cube capture's"), Watching([](FSceneViewInitOptions& O) { O.bIsSceneCapture = true; O.bIsSceneCaptureCube = true; }));
+	TestFalse(TEXT("not a planar reflection's"), Watching([](FSceneViewInitOptions& O) { O.bIsSceneCapture = true; O.bIsPlanarReflection = true; }));
+	TestFalse(TEXT("not a reflection capture's or the sky light's"), Watching([](FSceneViewInitOptions& O) { O.bIsReflectionCapture = true; }));
+	TestFalse(TEXT("not an orthographic one"), Watching([](FSceneViewInitOptions& O) { O.ProjectionMatrix = FReversedZOrthoMatrix(1000.0f, 1000.0f, 0.001f, 0.0f); }));
 	return true;
 }
 

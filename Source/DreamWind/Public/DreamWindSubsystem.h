@@ -337,7 +337,14 @@ public:
 	/** Where the volume window is centred this frame (world space). */
 	FVector GetVolumeCenter() const { return VolumeCenter; }
 
-	/** Called by the view extension with the origin of the most recently set-up view. */
+	/** Where the world was last watched from: what the volume follows where there is no player's camera (the editor). */
+	FVector GetViewOrigin() const { return LatestViewOrigin; }
+
+	/**
+	 * Called by the view extension with the origin of every view the world is watched from (DreamWorld::IsWatchingView: no
+	 * captures), the last one set up staying. A project that shows the world only through captures, with no player's
+	 * camera, calls it itself, as the place it shows moves.
+	 */
 	void ReportViewOrigin(const FVector& ViewOrigin, bool bIsGameView);
 
 	/**
