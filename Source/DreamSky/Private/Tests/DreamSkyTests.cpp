@@ -389,14 +389,16 @@ bool FDreamSkyCloudBackendTest::RunTest(const FString& Parameters)
 			TestNearlyEqual(TEXT("the dome draws them as opaque as the style says"), Value.R, W.Sky->GetEffectiveStyle()->FlatClouds.Opacity, 1e-5f);
 			TestNearlyEqual(TEXT("their shadow as strong"), Value.A, W.Sky->GetEffectiveStyle()->FlatClouds.ShadowStrength, 1e-5f);
 		}
-		W.Sky->GetEffectiveStyle()->FlatClouds.bEnabled = false;
-		W.Clock->Tick(0.016f);
-		TestFalse(TEXT("the style's flat clouds off: none"), W.Sky->DrawsFlatClouds());
-		if (Instance && Instance->GetVectorParameterValue(DreamSky::Names::MPC_FlatClouds, Value))
 		{
-			TestEqual(TEXT("the dome draws none"), Value.R, 0.0f);
+			// (The class defaults, the other tests' too: put back as they were.)
+			const TGuardValue<bool> Off(W.Sky->GetEffectiveStyle()->FlatClouds.bEnabled, false);
+			W.Clock->Tick(0.016f);
+			TestFalse(TEXT("the style's flat clouds off: none"), W.Sky->DrawsFlatClouds());
+			if (Instance && Instance->GetVectorParameterValue(DreamSky::Names::MPC_FlatClouds, Value))
+			{
+				TestEqual(TEXT("the dome draws none"), Value.R, 0.0f);
+			}
 		}
-		W.Sky->GetEffectiveStyle()->FlatClouds.bEnabled = true;
 		Flat->Set(-1, ECVF_SetByScalability);
 		W.Clock->Tick(0.016f);
 	}
