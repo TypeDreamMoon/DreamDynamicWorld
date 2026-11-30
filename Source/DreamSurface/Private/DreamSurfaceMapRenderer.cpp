@@ -58,6 +58,8 @@ class FDreamSurfaceStateCS : public FGlobalShader
 		SHADER_PARAMETER(float, MapExtent)
 		SHADER_PARAMETER(uint32, NumZones)
 		SHADER_PARAMETER(uint32, bIntegrate)
+		SHADER_PARAMETER(uint32, StepBegin)
+		SHADER_PARAMETER(uint32, StepEnd)
 		SHADER_PARAMETER(FIntPoint, Resolution)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float4>, Steps)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float4>, Zones)
@@ -238,6 +240,14 @@ void FDreamSurfaceMapRenderer::State_RenderThread(FRDGBuilder& GraphBuilder, int
 	Params->MapExtent = Args.Extent;
 	Params->NumZones = uint32(FMath::Clamp(Args.NumZones, 0, Args.Zones.Num() / 5));
 	Params->bIntegrate = bIntegrate ? 1u : 0u;
+	// A slice of the whole steps (from what the slices before left in the step start) -- unless the step start was just
+	// made (nothing in it to go on from): then all of them.
+	const uint32 NumWhole = Params->NumSteps;
+	const bool bWhole = bIntegrate && !Args.bIntegrate;
+	const uint32 StepBegin = bWhole ? 0u : uint32(FMath::Clamp(Args.StepBegin, 0, int32(NumWhole)));
+	const uint32 StepEnd = (bWhole || Args.StepEnd <= 0) ? NumWhole : uint32(FMath::Clamp(Args.StepEnd, int32(StepBegin), int32(NumWhole)));
+	Params->StepBegin = StepBegin;
+	Params->StepEnd = StepEnd;
 	Params->Resolution = Resolution;
 	Params->Steps = GraphBuilder.CreateSRV(StepBuffer);
 	Params->Zones = GraphBuilder.CreateSRV(ZoneBuffer);
@@ -271,7 +281,8 @@ void FDreamSurfaceMapRenderer::State_RenderThread(FRDGBuilder& GraphBuilder, int
 
 	TShaderMapRef<FDreamSurfaceStateCS> Shader(GetGlobalShaderMap(GMaxRHIFeatureLevel));
 	FComputeShaderUtils::AddPass(GraphBuilder,
-		RDG_EVENT_NAME("DreamSurfaceMap %dx%d%s", Resolution.X, Resolution.Y, bIntegrate ? TEXT(", integrate") : TEXT("")),
+		RDG_EVENT_NAME("DreamSurfaceMap %dx%d%s", Resolution.X, Resolution.Y,
+			!bIntegrate ? TEXT("") : ((StepBegin > 0 || StepEnd < NumWhole) ? *FString::Printf(TEXT(", integrate steps %u-%u of %u"), StepBegin, StepEnd, NumWhole) : TEXT(", integrate"))),
 		Shader, Params, FComputeShaderUtils::GetGroupCount(Resolution, ThreadGroupSize));
 	GraphBuilder.SetTextureAccessFinal(Target, ERHIAccess::SRVMask);
 	GraphBuilder.SetTextureAccessFinal(IceTarget, ERHIAccess::SRVMask);

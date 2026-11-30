@@ -85,6 +85,14 @@ public:
 	UPROPERTY(Config, EditAnywhere, Category = "Surface Maps", meta = (ClampMin = "0", Units = "s"))
 	float MapInterval = 0.1f;
 
+	/**
+	 * How many frames an integration of a state map is spread over (a slice of the memory's steps a frame, every texel
+	 * going on from where the last slice left it, the map showing what it showed until the last is in): an integration
+	 * goes over the whole memory at every texel, and done in one frame that frame would stand out. 1: all at once.
+	 */
+	UPROPERTY(Config, EditAnywhere, Category = "Surface Maps", meta = (ClampMin = "1", ClampMax = "16"))
+	int32 IntegrateSlices = 4;
+
 	/** Real seconds between cover map updates while the near map stays put (shelters may move). */
 	UPROPERTY(Config, EditAnywhere, Category = "Surface Maps", meta = (ClampMin = "0", Units = "s"))
 	float CoverInterval = 0.5f;
