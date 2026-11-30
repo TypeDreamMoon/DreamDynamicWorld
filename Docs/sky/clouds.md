@@ -127,6 +127,16 @@ holds, in its fourth channel, the cover averaged over the point and a ring some 
 stands as a cluster of towering cumulus, not a slab with flat walls; an overcast over the whole region closes as
 before. Painted clouds keep their own cover unless painted *Convective* (see the editor's cloud painting).
 
+### Where the clouds' edges stray to
+
+Each point of the clouds reads the weather map a little off from where it stands, wandering slowly across the sky and with
+height, so the edge of a weather zone or a painting comes out ragged in the clouds instead of along the shape drawn.
+`CloudEdgeWander` (km, 1) is how far at most, each way. The wandering changes more slowly than the place it is added to,
+however far it goes and whatever `CloudScale` is, so an edge does not fold into hooks and rings. At 0 the edge stands
+exactly where it is drawn, which shows as straight walls; **this is not how the clouds looked before this setting**, and no
+value brings that back. From about 1.5 up an edge may push out a horn, and the larger the value, the further a shower's
+cloud may stand off its rain.
+
 ## The cloud field
 
 The field (`Shaders/Private/DreamSkyCloudShape.ush`, from the 3D noise `T_DreamCloudNoise` that Setup generates) is

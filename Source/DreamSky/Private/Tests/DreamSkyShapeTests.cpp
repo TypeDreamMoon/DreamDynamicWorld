@@ -1,8 +1,18 @@
 // Copyright DreamMoon. All Rights Reserved.
 
+#include "DreamSky.h"
+#include "DreamSkyModule.h"
+#include "DreamSkyStyle.h"
+#include "DreamWorldParameters.h"
+#include "DreamWorldSettings.h"
+#include "DreamWorldSubsystem.h"
+
 #include "DataDrivenShaderPlatformInfo.h"
 #include "Engine/Texture.h"
+#include "Engine/World.h"
 #include "GlobalShader.h"
+#include "Materials/MaterialParameterCollection.h"
+#include "Materials/MaterialParameterCollectionInstance.h"
 #include "Math/Float16Color.h"
 #include "Math/RandomStream.h"
 #include "Misc/App.h"
@@ -78,6 +88,19 @@ namespace DreamSky::ShapeTests
 			Scene.Map.Init(FFloat16Color(FLinearColor(Cover, Darkness, 0.0f, Cover)), MapSize * MapSize);
 			Scene.Cloud0.X = Cover;
 			Scene.CloudLayer.Y = Darkness;
+			return Scene;
+		}
+
+		/** A clear sky west of x = 0 closing to an overcast (a sheet of its own) within Width cm east of it. */
+		static FShapeScene Closing(float Width)
+		{
+			FShapeScene Scene = Even(0.15f, 0.0f);
+			for (int32 I = 0; I < Scene.Map.Num(); ++I)
+			{
+				const float X = ((I % MapSize + 0.5f) / MapSize - 0.5f) * MapExtent;
+				const float Cover = FMath::Lerp(0.15f, 1.0f, FMath::SmoothStep(0.0f, Width, X));
+				Scene.Map[I] = FFloat16Color(FLinearColor(Cover, 0.0f, 0.0f, Cover));
+			}
 			return Scene;
 		}
 	};
@@ -269,6 +292,167 @@ bool FDreamSkyShapeSampleTest::RunTest(const FString& Parameters)
 		TestTrue(Name + TEXT(": a cover 0.001 less is told -- ") + More.ToString(), More.Num > 0 && !More.IsNone());
 		AddInfo(FString::Printf(TEXT("%s: %d of %d cloud; a cover 0.001 less: %s"), *Name, Cloud, Points.Num(), *More.ToString()));
 	}
+	return true;
+}
+
+// Where the weather is read for the clouds never folds back over itself, however far it wanders and whatever the clouds'
+// scale, and strays no further than it may; under one weather everywhere it makes no difference; a value that was never
+// written is read as the default.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyShapeReadTest, "DreamSky.Shape.Read", DreamSky::ShapeTests::Flags)
+bool FDreamSkyShapeReadTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::ShapeTests;
+	if (!CanSample(*this))
+	{
+		return true;
+	}
+	// How the read moves with the place: at each point over 400 km, from four reads 60 m round it. Where the determinant
+	// of that is below 0 it runs backwards.
+	constexpr int32 Num = 16384;
+	constexpr float Round = 6000.0f;
+	const float Heights[] = { 5000.0f, 50000.0f, 100000.0f, 200000.0f, 390000.0f };
+	FRandomStream Random(4711);
+	TArray<FVector4f> Points;
+	Points.Reserve(Num * 4 * UE_ARRAY_COUNT(Heights));
+	for (const float Z : Heights)
+	{
+		for (int32 i = 0; i < Num; ++i)
+		{
+			const float X = Random.FRandRange(-2.0e7f, 2.0e7f), Y = Random.FRandRange(-2.0e7f, 2.0e7f);
+			Points.Emplace(X + Round, Y, Z, 0.0f);
+			Points.Emplace(X - Round, Y, Z, 0.0f);
+			Points.Emplace(X, Y + Round, Z, 0.0f);
+			Points.Emplace(X, Y - Round, Z, 0.0f);
+		}
+	}
+	for (const float Most : { 25000.0f, 50000.0f, 100000.0f, 150000.0f, 250000.0f })
+	{
+		for (const float Scale : { 0.5f, 1.0f, 2.0f })
+		{
+			const FString Name = FString::Printf(TEXT("%.2f km at most, scale %.1f"), Most * 1.0e-5f, Scale);
+			FShapeScene Scene = FShapeScene::Even(0.15f, 0.0f);
+			Scene.Cloud0.Y = Most;
+			Scene.Cloud0.Z = Scale;
+			const FSamples Samples = Sample(Scene, Points);
+			if (!TestEqual(Name + TEXT(": every point read"), Samples.Reads.Num(), Points.Num()))
+			{
+				return false;
+			}
+			double Off = 0.0;
+			float Furthest = 0.0f;
+			for (int32 h = 0; h < UE_ARRAY_COUNT(Heights); ++h)
+			{
+				int32 Folded = 0;
+				for (int32 i = h * Num; i < (h + 1) * Num; ++i)
+				{
+					const FVector4f* P = &Points[i * 4];
+					const FVector4f* Read = &Samples.Reads[i * 4];
+					const float DX = P[0].X - P[1].X, DY = P[2].Y - P[3].Y;
+					const float XX = 1.0f + (Read[0].X - Read[1].X) / DX, YX = (Read[0].Y - Read[1].Y) / DX;
+					const float XY = (Read[2].X - Read[3].X) / DY, YY = 1.0f + (Read[2].Y - Read[3].Y) / DY;
+					Folded += XX * YY - XY * YX < 0.0f ? 1 : 0;
+					Off += FVector2f(Read[0].X, Read[0].Y).Size();
+					Furthest = FMath::Max3(Furthest, FMath::Abs(Read[0].X), FMath::Abs(Read[0].Y));
+				}
+				TestTrue(FString::Printf(TEXT("%s, %.0f m up: at most 0.1%% of it folds (%.3f%%)"), *Name, Heights[h] * 0.01f, 100.0 * Folded / Num), Folded * 1000 <= Num);
+			}
+			Off /= double(Num * UE_ARRAY_COUNT(Heights));
+			TestTrue(FString::Printf(TEXT("%s: no further off than that (%.0f cm), nor than the limit"), *Name, Furthest), Furthest <= FMath::Min(Most, WanderLimit));
+			TestTrue(FString::Printf(TEXT("%s: it does wander (%.0f cm on average)"), *Name, Off), Off > 0.2 * Most);
+			if (Most == 100000.0f)
+			{
+				TestTrue(FString::Printf(TEXT("%s: by default 0.6 km on average at most (%.3f km)"), *Name, Off * 1.0e-5), Off <= 60000.0);
+			}
+		}
+	}
+
+	// Under one weather everywhere where it is read cannot matter.
+	const TArray<FVector4f> Field = Scattered(1 << 17, 4000000.0f);
+	for (const float Cover : { 0.15f, 0.45f, 0.55f, 0.9f })
+	{
+		for (const float Darkness : { 0.0f, 0.25f, 0.85f })
+		{
+			FShapeScene Scene = FShapeScene::Even(Cover, Darkness);
+			const FSamples Still = Sample(Scene, Field);
+			for (const float Most : { 100000.0f, 250000.0f })
+			{
+				Scene.Cloud0.Y = Most;
+				const FDifference Moved(Still, Sample(Scene, Field));
+				TestTrue(FString::Printf(TEXT("cover %.2f, darkness %.2f: the same read %.1f km off -- %s"), Cover, Darkness, Most * 1.0e-5f, *Moved.ToString()), Moved.IsNone());
+			}
+		}
+	}
+
+	// A value no sky ever wrote (0.08, what the collection was made with before) is the default; 0 is none at all.
+	{
+		FShapeScene Scene = FShapeScene::Closing(150000.0f);
+		TArray<FVector4f> Edge = Scattered(1 << 17, 400000.0f);
+		Scene.Cloud0.Y = 100000.0f;
+		const FSamples Default = Sample(Scene, Edge);
+		Scene.Cloud0.Y = 0.08f;
+		const FDifference Old(Default, Sample(Scene, Edge));
+		TestTrue(TEXT("0.08 cm is read as the default -- ") + Old.ToString(), Old.Num > 0 && Old.NotBitwise == 0);
+		Scene.Cloud0.Y = 0.0f;
+		const FSamples None = Sample(Scene, Edge);
+		const FDifference Still(Default, None);
+		TestTrue(TEXT("no wandering is not the default -- ") + Still.ToString(), Still.Num > 0 && Still.Crossed > 100);
+		int32 Moved = 0;
+		for (const FVector4f& Read : None.Reads)
+		{
+			Moved += Read.X != 0.0f || Read.Y != 0.0f ? 1 : 0;
+		}
+		TestEqual(TEXT("no wandering reads the weather where it stands"), Moved, 0);
+	}
+	return true;
+}
+
+// What the sky writes for the shape: the style's values, held to their ranges, and never one that reads as not written.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyShapeValuesTest, "DreamSky.Shape.Values", DreamSky::ShapeTests::Flags)
+bool FDreamSkyShapeValuesTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::Names;
+	const UDreamSkyStyle* Default = GetDefault<UDreamSkyStyle>();
+	const TArray<FDreamWorldParameterDesc> All = FDreamWorldParameters::GetAll();
+	const FDreamWorldParameterDesc* Cloud0 = All.FindByPredicate([](const FDreamWorldParameterDesc& Desc) { return Desc.Name == MPC_Cloud0; });
+	if (TestNotNull(TEXT("the parameter's registration"), Cloud0))
+	{
+		TestEqual(TEXT("registered as the default style writes it"), float(Cloud0->Default.G), Default->CloudEdgeWander * 100000.0f);
+	}
+
+	UWorld* World = UWorld::CreateWorld(EWorldType::Game, false);
+	if (!TestNotNull(TEXT("a world"), World))
+	{
+		return false;
+	}
+	UDreamWorldSubsystem* Clock = World->GetSubsystem<UDreamWorldSubsystem>();
+	const UMaterialParameterCollection* Collection = Cast<UMaterialParameterCollection>(UDreamWorldSettings::Get()->ParameterCollection.TryLoad());
+	FActorSpawnParameters Params;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	ADreamSky* Sky = World->SpawnActor<ADreamSky>(Params);
+	if (TestNotNull(TEXT("the clock"), Clock) && TestNotNull(TEXT("the sky"), Sky) && TestNotNull(TEXT("the collection"), Collection))
+	{
+		auto Written = [&](FName Name, float& Out)
+		{
+			FLinearColor Value = FLinearColor::Transparent;
+			Clock->Tick(0.0f);
+			const UMaterialParameterCollectionInstance* Instance = World->GetParameterCollectionInstance(Collection);
+			const bool bFound = Instance && Instance->GetVectorParameterValue(Name, Value);
+			Out = Value.G;
+			return bFound;
+		};
+		const TPair<float, float> Wanders[] = { { 1.0f, 100000.0f }, { 2.5f, 250000.0f }, { 9.0f, 250000.0f }, { 0.01f, 1000.0f }, { 0.009f, 0.0f }, { 0.0f, 0.0f }, { -1.0f, 0.0f } };
+		for (const TPair<float, float>& Wander : Wanders)
+		{
+			UDreamSkyStyle* Style = NewObject<UDreamSkyStyle>();
+			Style->CloudEdgeWander = Wander.Key;
+			Sky->Style = Style;
+			float Value = -1.0f;
+			TestTrue(TEXT("the value is written"), Written(MPC_Cloud0, Value));
+			TestNearlyEqual(*FString::Printf(TEXT("%.3f km is written as centimetres"), Wander.Key), Value, Wander.Value, 1.0f);
+			TestTrue(TEXT("and is 0 or at least 10 m"), Value == 0.0f || Value >= 1000.0f);
+		}
+	}
+	World->DestroyWorld(false);
 	return true;
 }
 

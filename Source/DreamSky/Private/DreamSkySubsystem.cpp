@@ -989,7 +989,10 @@ void UDreamSkySubsystem::WriteParameters(UDreamWorldSubsystem& Clock, const UDre
 	// the same clouds. Wrapped to keep the shader's float precision.
 	const double Distance = FMath::Fmod(Clock.GetWorldSeconds() / 3600.0 * double(Style.CloudSpeed), 4096.0);
 	const double Yaw = FMath::DegreesToRadians(double(Style.CloudDirection));
-	Clock.SetVectorParameter(MPC_Cloud0, FLinearColor(Look.CloudCoverage, 0.0f, Style.CloudScale, float(Style.CloudBands)));
+	// (y: how far the clouds read the weather off, cm; nothing between 0 and 10 m, which the shader takes for a value never
+	// written.)
+	const float EdgeWander = FMath::Clamp(Style.CloudEdgeWander, 0.0f, 2.5f);
+	Clock.SetVectorParameter(MPC_Cloud0, FLinearColor(Look.CloudCoverage, EdgeWander >= 0.01f ? FMath::Max(EdgeWander * 100000.0f, 1000.0f) : 0.0f, Style.CloudScale, float(Style.CloudBands)));
 	// z: how far the clouds have grown and dissolved (the formation noise's phase, from the world time as well).
 	Clock.SetVectorParameter(MPC_Cloud1, FLinearColor(float(FMath::Cos(Yaw) * Distance), float(FMath::Sin(Yaw) * Distance),
 		DreamSky::CloudFormation(Clock.GetWorldSeconds(), Style.CloudFormationSpeed),
