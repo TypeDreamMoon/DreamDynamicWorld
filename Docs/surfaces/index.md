@@ -123,7 +123,12 @@ dusty or flooded plain before it: it keeps its own colour while the plain greys 
 fog it hardly shows.) `DDW_SurfaceViewHail.w` says whether the maps may hold hail or silt at all (hail in some step of the
 memory or a zone, a muddy water body); while it is 0 the materials do not read the hail maps. GPU cost: some 0.03 ms a
 frame (both maps and the cover); an integration (a step going by) costs the near map some 0.37 ms and the far one 0.20 ms
-on the showcase (2026-11-29), the far map a frame after the near one so no frame pays both. What an integration spends
+on the showcase (2026-11-29), the far map after the near one so no frame pays both. A live map spreads an integration
+over *Integrate Slices* frames (4): a slice of the memory's steps a frame, every texel going on from where the last
+slice left it in the step start, the map showing what it showed until the last slice, which writes it (and moves it,
+if it moved); a step going by, the map moving on or the zones changing midway starts it over. The same work in all, a
+quarter of it a frame: some 0.11 ms (2026-11-30; `DreamSurface.IntegrateEveryFrame 2` keeps integrating a slice a
+frame to measure it, `1` all at once). What an integration spends
 goes mostly on the zones: a zone that stands still over the steps has its shape at a texel worked out once, not at
 every step, and a zone that does not reach a texel (or weighs nothing at a step) is passed over -- the same result to
 the bit (`DreamSurface.ZoneCache 0` works every zone out at every step, to compare). The hail's part of the integral is

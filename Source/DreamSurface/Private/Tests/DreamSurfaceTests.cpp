@@ -114,14 +114,17 @@ namespace DreamSurface::Tests
 		}
 
 		/**
-		 * Sets the clock and runs a frame there, and another: when a step going by has both maps integrate, the far one
-		 * does it a frame after the near one.
+		 * Sets the clock and runs frames there until both maps show it: when a step going by has both maps integrate,
+		 * each spreads its integration over IntegrateSlices frames, the far one after the near one.
 		 */
 		void GoTo(double Seconds)
 		{
 			Clock->SetWorldSeconds(Seconds);
-			Clock->Tick(0.0f);
-			Clock->Tick(0.0f);
+			const int32 Frames = 2 * FMath::Max(UDreamSurfaceSettings::Get()->IntegrateSlices, 1) + 2;
+			for (int32 i = 0; i < Frames; ++i)
+			{
+				Clock->Tick(0.0f);
+			}
 		}
 
 		/** Runs the clock forward to Seconds a step at a time, a frame at each (the way a session sees the weather). */
@@ -1363,6 +1366,58 @@ bool FDreamSurfaceGpuTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+
+// An integration spread over frames (IntegrateSlices): a step going by starts it, the map shows what it showed until the
+// last slice is in, then holds the same state the query has -- as an integration in one frame does.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSurfaceGpuSlicedTest, "DreamSurface.Gpu.SlicedIntegration", DreamSurface::Tests::Flags)
+bool FDreamSurfaceGpuSlicedTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSurface::Tests;
+	if (!FApp::CanEverRender() || GUsingNullRHI)
+	{
+		AddInfo(TEXT("No RHI: skipped (run it in an editor that renders)."));
+		return true;
+	}
+	const int32 Slices = UDreamSurfaceSettings::Get()->IntegrateSlices;
+	if (!TestTrue(TEXT("integrations are spread over frames by default"), Slices > 1))
+	{
+		return false;
+	}
+	FSurfaceWorld W(Sequence({ { Clear(), 6.0f }, { Rain(), 6.0f } }));
+	if (!TestNotNull(TEXT("surface"), W.Surface))
+	{
+		return false;
+	}
+	W.Clock->ReportView(FVector(0, 0, 0), FRotator::ZeroRotator, true);
+	// The first drawing integrates at once (there is nothing yet to show meanwhile).
+	W.GoTo(At(30.0));
+	W.Clock->Tick(0.0f);
+	FlushRenderingCommands();
+	const FDreamSurfaceMaps* Maps = W.Surface->GetMaps();
+	if (!TestNotNull(TEXT("maps (run the Setup)"), Maps) || !TestNotNull(TEXT("near map"), Maps->GetNearMap()))
+	{
+		return false;
+	}
+	const FVector2D Point(-1200, 300);
+	const FMapTexel Before = ReadMaps(*Maps, true, Point);
+	// Hours on (steps gone by, the rain stopped and drying): the integration goes a slice a frame.
+	W.Clock->SetWorldSeconds(At(37.3));
+	W.Clock->Tick(0.0f);
+	FlushRenderingCommands();
+	const FMapTexel During = ReadMaps(*Maps, true, Point);
+	TestTrue(TEXT("while it is under way the map shows what it showed"), Before.bRead && During.bRead && During.State.Equals(Before.State, 1.0e-4f));
+	for (int32 i = 1; i < Slices + 1; ++i)
+	{
+		W.Clock->Tick(0.0f);
+		FlushRenderingCommands();
+	}
+	const FMapTexel After = ReadMaps(*Maps, true, Point);
+	const FDreamSurfaceState Cpu = W.Surface->SampleSurface(FVector(After.Texel, 0.0));
+	AddInfo(FString::Printf(TEXT("after %d slices: GPU %s / CPU %s"), Slices, *Describe(After.State), *Describe(Cpu)));
+	TestTrue(TEXT("once every slice is in, the map holds the query's state"), After.bRead && Cpu.Equals(After.State, 0.01f));
+	TestFalse(TEXT("and it changed"), After.State.Equals(Before.State, 1.0e-3f));
+	return true;
+}
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSurfaceGpuMovingZoneTest, "DreamSurface.Gpu.MovingZone", DreamSurface::Tests::Flags)
 bool FDreamSurfaceGpuMovingZoneTest::RunTest(const FString& Parameters)

@@ -47,6 +47,8 @@ float2 MapCenter;       // world cm
 float MapExtent;        // world cm the map spans
 uint NumZones;
 uint bIntegrate;        // 1: integrate the whole steps into StepStart first
+uint StepBegin;         // integrating: the whole steps StepBegin .. StepEnd - 1 (from StepStart when StepBegin > 0: a
+uint StepEnd;           //   slice of an integration spread over frames); into StepStart alone unless StepEnd reaches NumSteps
 int2 Resolution;
 
 StructuredBuffer<float4> Steps;
@@ -333,10 +335,11 @@ void StateCS(uint3 DispatchThreadId : SV_DispatchThreadID)
 	float4 S3;
 	if (bIntegrate != 0)
 	{
-		S = float4(0.0f, 0.0f, 0.0f, 0.0f);
-		S2 = float4(0.0f, 0.0f, 0.0f, 0.0f);
-		S3 = float4(0.0f, 0.0f, 0.0f, 0.0f);
-		for (uint k = 0; k < NumSteps; ++k)
+		const uint Last = min(StepEnd, NumSteps);
+		S = StepBegin > 0 ? StepStart[DispatchThreadId.xy] : float4(0.0f, 0.0f, 0.0f, 0.0f);
+		S2 = StepBegin > 0 ? IceStepStart[DispatchThreadId.xy] : float4(0.0f, 0.0f, 0.0f, 0.0f);
+		S3 = StepBegin > 0 ? HailStepStart[DispatchThreadId.xy] : float4(0.0f, 0.0f, 0.0f, 0.0f);
+		for (uint k = StepBegin; k < Last; ++k)
 		{
 			uint First = k * DSM_STEP_FLOAT4S;
 			FDreamSurfaceTexelDrive D = DriveHere(Steps[First + 0], Steps[First + 1], Steps[First + 2], Steps[First + 3], P, (int)k, WindFactor, Shapes);
@@ -361,6 +364,10 @@ void StateCS(uint3 DispatchThreadId : SV_DispatchThreadID)
 		StepStart[DispatchThreadId.xy] = S;
 		IceStepStart[DispatchThreadId.xy] = S2;
 		HailStepStart[DispatchThreadId.xy] = S3;
+		if (Last < NumSteps)
+		{
+			return;
+		}
 	}
 	else
 	{

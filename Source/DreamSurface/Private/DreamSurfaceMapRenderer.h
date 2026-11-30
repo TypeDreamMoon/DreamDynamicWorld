@@ -40,6 +40,12 @@ public:
 		float Extent = 12800.0f;
 		/** Integrate the whole steps first (a step went by, the map moved, the zones changed). */
 		bool bIntegrate = true;
+		/**
+		 * Integrating: only the whole steps StepBegin .. StepEnd - 1 (StepEnd 0: to the last), from what the step start
+		 * holds when StepBegin > 0; the map is written only by the slice that reaches the last step.
+		 */
+		int32 StepBegin = 0;
+		int32 StepEnd = 0;
 		/** Four float4 per whole step (FDreamSurfaceMapSteps::Steps). */
 		TArray<FVector4f> Steps;
 		float StepHours = 0.25f;

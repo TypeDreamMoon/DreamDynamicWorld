@@ -68,6 +68,12 @@ private:
 		bool bLive = false;
 		/** Its integration was put off by a frame (the other map integrated in it): integrate next time. */
 		bool bOwesIntegrate = false;
+		/** An integration a slice of its steps a frame: how many slices, the next one, and what it integrates for. */
+		int32 SliceCount = 0;
+		int32 SliceNext = 0;
+		int64 SliceStep = TNumericLimits<int64>::Min();
+		FVector2D SliceCenter = FVector2D::ZeroVector;
+		float SliceExtent = 0.0f;
 	};
 
 	/** bGameWorld: a game's world (the surface maps sized for the quality level, r.DreamSurface.Quality, once, here). */
@@ -76,6 +82,12 @@ private:
 	void ForgetDrawn();
 	/** Draws a state map (bMayIntegrate false: a map whose integration is due waits a frame); true when it integrated. */
 	bool DrawState(int32 Slot, FMap& Map, const FVector2D& Center, float Extent, bool bForce, bool bMayIntegrate, UDreamSurfaceSubsystem& Surface, UDreamWeatherSubsystem& Weather, double Now);
+	/**
+	 * Hands the renderer a state map's update at Center, Extent (bIntegrate: the whole steps first). StepEnd > 0: only the
+	 * whole steps StepBegin .. StepEnd - 1, from what the step start holds (the map written only by the slice reaching
+	 * the last step). False when the map's targets are missing.
+	 */
+	bool EnqueueState(int32 Slot, FMap& Map, const FVector2D& Center, float Extent, bool bIntegrate, int32 StepBegin, int32 StepEnd, UDreamSurfaceSubsystem& Surface);
 	void DrawCover(UDreamWorldSubsystem& Clock, const FVector2D& Center, float Extent, double Now);
 	void DrawTrails(UDreamSurfaceSubsystem& Surface, UDreamWorldSubsystem& Clock, const struct FDreamWeatherSample& View, double Now);
 

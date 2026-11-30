@@ -107,6 +107,8 @@ function Feature($Key, $Name, $Default, $Kind, $Hour, $Weather, $View, $Setup = 
 $Features = @(
     (Feature SurfaceMaps 'Surface maps (one full update)' 'yes' events 12.3 '' Wide -Setup @('DreamSurface.IntegrateEveryFrame 1') `
         -Reset @('DreamSurface.IntegrateEveryFrame 0') -Event '^DreamSurfaceMap')
+    (Feature SurfaceMapsSlice 'Surface maps (an integration''s share of a frame, spread over IntegrateSlices)' 'yes' events 12.3 '' Wide `
+        -Setup @('DreamSurface.IntegrateEveryFrame 2') -Reset @('DreamSurface.IntegrateEveryFrame 0') -Event '^DreamSurfaceMap')
     (Feature SurfaceMaterial 'Surface materials (their draws)' 'per material' events 12.3 '' Wide -Event 'DreamSurface(Terrain|Toon)?Demo|MI_DreamSurface' -Under 'BasePass')
     (Feature Trails 'Trails (prints, stirred water)' 'yes' events 19.6 '' Wide -Setup @('DreamSurface.Walk 300 -200 900 200') -Event '^DreamSurfaceTrails')
     (Feature Ripples 'Ripples and wet spots (base pass)' 'yes, in rain' toggle 12.3 '' Wide -Setup @('ShowFlag.Particles 0') `

@@ -112,24 +112,27 @@ float DGF_Density(FDGroundFog F, float3 X, float Distance, float Mip, Texture2D 
 
 // The fog along the ray Camera + Dir * t, t in T0..T1 (cm): (light it adds, premultiplied; the share of what is behind
 // it that it hides). Samples: how many fine steps the segment is cut into (more for a short one, never finer than
-// MinStep); Jitter 0..1 a per-pixel, per-frame offset.
+// MinStep); Jitter 0..1 a per-pixel, per-frame offset. Iterations: how many steps it took (the debug view's).
 float4 DGF_Shade(FDGroundFog F, FDGroundFogLight Lt, float3 Camera, float3 Dir, float T0, float T1, float Samples,
 	float MinStep, float Jitter, Texture2D Layer, SamplerState LayerSampler, Texture3D Noise, SamplerState NoiseSampler,
-	Texture2D CloudShadow, SamplerState CloudShadowSampler)
+	Texture2D CloudShadow, SamplerState CloudShadowSampler, out float Iterations)
 {
-	// The fine step: the segment cut into Samples, but no longer than an optical depth of one and a half in the densest
-	// fog (a long ray through a dense layer would step past the thin skin its top is lit in; the march stops once the
-	// view sees through no more, and skips the clear air above the fog), and never finer than MinStep.
+	// The fine step: the segment cut into Samples, but no longer than an optical depth of one and a half in the fog it is
+	// in -- the densest fog's at first, then the last sample's, growing at most twice a step (a long ray through a dense
+	// layer would step past the thin skin its top is lit in; through the thin mist it may stride four times as far as
+	// through the pooled fog) --, and never finer than MinStep; the march stops once the view sees through no more, and
+	// skips the clear air above the fog.
 	float SigmaMax = max(max(F.SigmaPool, F.SigmaMist), 1.0e-7);
-	float Fine = max(min((T1 - T0) / max(Samples, 1.0), 1.5 / SigmaMax), MinStep);
-	// The noise's level of detail to the step (128 texels a tile): finer than two texels a step is detail the step
-	// cannot see, and reads that miss the cache.
-	float NoiseMip = clamp(log2(max(Fine * F.InvNoise * 64.0, 1.0)), 0.0, 5.0);
+	float Even = (T1 - T0) / max(Samples, 1.0);
+	float Longest = max(1.5 / SigmaMax, MinStep);
+	float Fine = clamp(Even, MinStep, Longest);
+	float Limit = Longest;
 	FDCloudMarchParams P = DCM_DefaultParams(Fine);
 	P.MaxSkip = 8.0 * Fine;
 	P.BackOff = 1.0;
 	P.Jitter = Jitter;
-	P.MinTransmittance = 0.01;
+	// (The last 2 % of what lies behind the fog is not worth the samples.)
+	P.MinTransmittance = 0.02;
 
 	FDCloudLightParams LP = DCL_DefaultParams();
 	LP.G1 = 0.6;
@@ -158,10 +161,24 @@ float4 DGF_Shade(FDGroundFog F, FDGroundFogLight Lt, float3 Camera, float3 Dir, 
 			C *= LP.MsEccentricity;
 		}
 	}
+	// The clouds' shadow at the ray's two ends, read between along it (it changes over hundreds of metres, a ray's
+	// samples a few metres apart: a read at every sample cost a texture read for nothing).
+	float CloudNear = DGF_CloudLight(Lt, Camera + Dir * T0, CloudShadow, CloudShadowSampler);
+	float CloudFar = DGF_CloudLight(Lt, Camera + Dir * T1, CloudShadow, CloudShadowSampler);
+	float InvSpan = 1.0 / max(T1 - T0, 1.0e-3);
 	FDCloudMarch M = DCM_Begin(T0, T1, P);
 	int MaxSamples = int(2.0 * Samples) + 8;
+	Iterations = 0.0;
 	for (int i = 0; i < MaxSamples && DCM_Running(M); ++i)
 	{
+		Iterations += 1.0;
+		// This step's length (the fog it is in), and the noise's level of detail to it (128 texels a tile: finer than two
+		// texels a step is detail the step cannot see, and reads that miss the cache).
+		P.FineStep = clamp(Even, MinStep, Limit);
+		P.ExitDistance = 2.0 * P.FineStep;
+		P.MinSkip = P.FineStep;
+		P.MaxSkip = 8.0 * P.FineStep;
+		float NoiseMip = clamp(log2(max(P.FineStep * F.InvNoise * 64.0, 1.0)), 0.0, 5.0);
 		float3 X = Camera + Dir * M.T;
 		float Top, Height01, ShadowTop;
 		float Sigma = DGF_Density(F, X, M.T, NoiseMip, Layer, LayerSampler, Noise, NoiseSampler, Top, Height01, ShadowTop);
@@ -171,6 +188,8 @@ float4 DGF_Shade(FDGroundFog F, FDGroundFogLight Lt, float3 Camera, float3 Dir, 
 		// Above the fog's top the march may skip (by what lies between, the top being flat enough near by).
 		Field.Distance = Sigma > 0.0 ? 0.0 : max(X.z - Top, 0.0) * 0.8;
 		float Dt = DCM_Advance(M, Field, P);
+		// (The next step's longest: an optical depth of one and a half in this sample's fog, at most twice this step.)
+		Limit = Sigma > 1.0e-9 ? clamp(1.5 / Sigma, MinStep, 2.0 * P.FineStep) : min(2.0 * P.FineStep, (T1 - T0));
 		if (Dt > 0.0 && Sigma > 1.0e-9)
 		{
 			// The fog above the sample, toward the light and straight up (a layer: its depth to the top over the sine).
@@ -188,7 +207,7 @@ float4 DGF_Shade(FDGroundFog F, FDGroundFogLight Lt, float3 Camera, float3 Dir, 
 			float LightT = saturate(exp(-A * Above0) * Along / max(View, 1.0e-6));
 			float TauLight = -log(max(LightT, 1.0e-6));
 			// The terrain's shadow (the layer's alpha: below that height the light is behind the ground) and the clouds'.
-			float Lit = smoothstep(ShadowTop - F.ShadowSoft, ShadowTop + F.ShadowSoft, X.z) * DGF_CloudLight(Lt, X, CloudShadow, CloudShadowSampler);
+			float Lit = smoothstep(ShadowTop - F.ShadowSoft, ShadowTop + F.ShadowSoft, X.z) * lerp(CloudNear, CloudFar, saturate((M.T - T0) * InvSpan));
 			float3 Sun = Lt.Sun * (Lit * dot(Phase, exp(-Occlusion * TauLight)));
 			// The sky's light and the sunlight diffused down through the fog above: a scattering slab lets through
 			// some 1 / (1 + 0.3 tau) of the light falling on its top (forward-peaked, nearly lossless scattering), so
