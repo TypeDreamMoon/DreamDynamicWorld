@@ -548,10 +548,20 @@ bool FDreamWeatherZoneTest::RunTest(const FString& Parameters)
 	W.Clock->Tick(0.0f);
 
 	TestNearlyEqual(TEXT("full effect inside"), W.Weather->SampleWeather(FVector(500, 0, 0)).Precipitation, 1.0f, 1e-4f);
-	// (The falloff on the coverage: rain halfway across is held back by the half-closed cover, see CloudGates.)
+	// (The falloff on the coverage: rain halfway across is held back by the half-closed cover, see CloudGates.) A zone
+	// 10 m across keeps its clouds to itself: they fade over its own blend, its size being under the clouds' 2 km.
 	const float Cover0 = W.Weather->GetGlobalValues().Get(C::CloudCoverage);
 	TestNearlyEqual(TEXT("half way across the blend"), W.Weather->SampleWeather(FVector(1500, 0, 0)).CloudCoverage, (Cover0 + 1.0f) * 0.5f, 1e-3f);
 	TestNearlyEqual(TEXT("untouched beyond"), W.Weather->SampleWeather(FVector(2500, 0, 0)).Precipitation, 0.0f, 1e-4f);
+	// A zone 10 km across with a blend of 10 m: its clouds fade over the clouds' 2 km (DWX_CLOUD_BLEND_MIN), its rain over
+	// its own blend.
+	W.AddZone(FVector(5000000, 0, 0), 500000.0f, 1000.0f, 0, { { Channel_Precipitation, 1.0f }, { Channel_CloudCoverage, 1.0f } });
+	W.Clock->Tick(0.0f);
+	TestNearlyEqual(TEXT("a large zone: the rain half way across its blend"), W.Weather->SampleWeather(FVector(5500500, 0, 0)).Precipitation, 0.5f, 1e-3f);
+	TestNearlyEqual(TEXT("its cover half way across the clouds' 2 km"), W.Weather->SampleWeather(FVector(5500000 + 0.5 * DWX_CLOUD_BLEND_MIN, 0, 0)).CloudCoverage,
+		(Cover0 + 1.0f) * 0.5f, 1e-3f);
+	TestNearlyEqual(TEXT("its rain untouched beyond its own blend"), W.Weather->SampleWeather(FVector(5502000, 0, 0)).Precipitation, 0.0f, 1e-4f);
+	TestNearlyEqual(TEXT("its clouds untouched beyond theirs"), W.Weather->SampleWeather(FVector(5500000 + DWX_CLOUD_BLEND_MIN + 100, 0, 0)).CloudCoverage, Cover0, 1e-4f);
 	TestNearlyEqual(TEXT("the zone stands on the whole height"), W.Weather->SampleWeather(FVector(0, 0, 100000)).Precipitation, 1.0f, 1e-4f);
 
 	// Overlapping zones: the higher priority wins.
@@ -568,11 +578,11 @@ bool FDreamWeatherZoneTest::RunTest(const FString& Parameters)
 	// The map's records, run through the shared code on the CPU, give the query's answer: what the sky shows
 	// is what gameplay reads.
 	const TArray<FVector4f>& Records = W.Weather->GetMapZones();
-	TestEqual(TEXT("four zones in the map"), W.Weather->GetMapZoneCount(), 4);
-	TestEqual(TEXT("and no polygon points after them"), Records.Num(), 12);
+	TestEqual(TEXT("five zones in the map"), W.Weather->GetMapZoneCount(), 5);
+	TestEqual(TEXT("and no polygon points after them"), Records.Num(), 15);
 	using namespace DreamWind::Hlsl;
 	const FDreamWeatherValues& G = W.Weather->GetGlobalValues();
-	for (const FVector& At : { FVector(-300, 0, 0), FVector(1400, 300, 0), FVector(5000, 0, 0), FVector(8050, 40, 0) })
+	for (const FVector& At : { FVector(-300, 0, 0), FVector(1400, 300, 0), FVector(5000, 0, 0), FVector(8050, 40, 0), FVector(5500500, 0, 0), FVector(5600000, 300, 0) })
 	{
 		float3 V(G.Get(C::CloudCoverage), G.Get(C::CloudDarkness), G.Get(C::Precipitation));
 		for (int32 i = 0; i < W.Weather->GetMapZoneCount() * 3; i += 3)
@@ -640,10 +650,11 @@ bool FDreamWeatherRegionalCoverTest::RunTest(const FString& Parameters)
 		W.Clock->Tick(0.0f);
 		UDreamCloudPainting* Paint = NewObject<UDreamCloudPainting>();
 		Paint->Initialize(256);
-		// A band some 2.5 km wide across a footprint of 40 km, through the middle.
+		// A band some 5.6 km wide across a footprint of 40 km, through the middle (wide enough that the weather's smoothing over
+		// the clouds' cells keeps its cover).
 		for (int32 i = 0; i <= 40; ++i)
 		{
-			Paint->PaintAt(FVector2D(0.5, i / 40.0), 0.03f, 1.0f, 1.0f, false, bConvective);
+			Paint->PaintAt(FVector2D(0.5, i / 40.0), 0.07f, 1.0f, 1.0f, false, bConvective);
 		}
 		FActorSpawnParameters Params;
 		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
@@ -656,7 +667,7 @@ bool FDreamWeatherRegionalCoverTest::RunTest(const FString& Parameters)
 		Actor->CloudPaint->Size = 4000000.0;
 		const float Local = W.Weather->SampleWeather(FVector::ZeroVector).CloudCoverage;
 		const float Regional = W.Weather->SampleRegionalCover(FVector::ZeroVector);
-		TestTrue(TEXT("the band painted overcast"), Local > 0.95f);
+		TestTrue(FString::Printf(TEXT("the band painted overcast (%.3f)"), Local), Local > 0.85f);
 		if (bConvective)
 		{
 			TestTrue(FString::Printf(TEXT("painted convective: the region round it clear (%.2f)"), Regional), Regional < 0.5f);
@@ -664,8 +675,8 @@ bool FDreamWeatherRegionalCoverTest::RunTest(const FString& Parameters)
 		}
 		else
 		{
-			TestNearlyEqual(TEXT("painted as a bank: the region its own"), Regional, Local, 0.03f);
-			TestTrue(TEXT("and it closes as painted"), DWX_DeckCover(Local, Regional) > 0.95f);
+			TestTrue(FString::Printf(TEXT("painted as a bank: the region near its own (%.2f, %.2f)"), Regional, Local), Regional > Local - 0.12f);
+			TestNearlyEqual(TEXT("and it closes by its own cover, as painted"), DWX_DeckCover(Local, Regional), Local, 1e-4f);
 		}
 		TestNearlyEqual(TEXT("the painting's kind kept"), Paint->SampleConvective(FVector2D(0.5, 0.5)), bConvective ? 1.0f : 0.0f, 0.02f);
 	}
@@ -720,7 +731,11 @@ bool FDreamWeatherPolygonZoneTest::RunTest(const FString& Parameters)
 	TestNearlyEqual(TEXT("nothing deep in the cut-out quarter"), Rain(1500, 1500), 0.0f, 1e-4f);
 	const float Cover0 = W.Weather->GetGlobalValues().Get(C::CloudCoverage);
 	const float Edge = 1.0f - FMath::SmoothStep(0.0f, 1000.0f, 300.0f);
-	TestNearlyEqual(TEXT("the blend runs from the cut's edge"), W.Weather->SampleWeather(FVector(1200, 300, 0)).CloudCoverage, Cover0 + (1.0f - Cover0) * Edge, 1e-3f);
+	TestNearlyEqual(TEXT("the blend runs from the cut's edge"), Rain(1200, 300), Edge, 1e-3f);
+	// (Its clouds over its own size, its farthest corner some 28 m out: under the clouds' 2 km.)
+	const float CloudBlend = FVector2D(2000, 2000).Size();
+	TestNearlyEqual(TEXT("the clouds' from the arm's edge, over its size"), W.Weather->SampleWeather(FVector(2000 + 0.5 * CloudBlend, -1000, 0)).CloudCoverage,
+		Cover0 + (1.0f - Cover0) * 0.5f, 1e-3f);
 
 	// Turned with the zone's yaw: a quarter turn puts the cut-out north-west.
 	Zone->Zone->SetWorldRotation(FRotator(0.0, 90.0, 0.0));
@@ -734,7 +749,8 @@ bool FDreamWeatherPolygonZoneTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("one zone in the map"), W.Weather->GetMapZoneCount(), 1);
 	TestEqual(TEXT("its six points after it"), Records.Num(), 3 + 6);
 	const FDreamWeatherValues& G = W.Weather->GetGlobalValues();
-	for (const FVector2D& At : { FVector2D(1000, -1000), FVector2D(1500, 1500), FVector2D(1200, 300), FVector2D(300, 1200), FVector2D(-2400, 0), FVector2D(2600, 2600) })
+	for (const FVector2D& At : { FVector2D(1000, -1000), FVector2D(1500, 1500), FVector2D(1200, 300), FVector2D(300, 1200), FVector2D(-2400, 0), FVector2D(2600, 2600),
+		FVector2D(3400, -1000) })
 	{
 		float3 V(G.Get(C::CloudCoverage), G.Get(C::CloudDarkness), G.Get(C::Precipitation));
 		V = DWX_ApplyZone(V, float2(float(At.X), float(At.Y)), ToHlsl(Records[0]), ToHlsl(Records[1]), ToHlsl(Records[2]), FDreamZonePoints(Records));
@@ -1362,11 +1378,11 @@ bool FDreamWeatherCloudPaintTest::RunTest(const FString& Parameters)
 	}
 	TestNull(TEXT("no painting yet: none in use"), W.Weather->GetActiveCloudPaint());
 	Actor->CloudPaint->Paint = Paint;
-	Actor->CloudPaint->Size = 100000.0;
+	Actor->CloudPaint->Size = 4000000.0;
 	TestTrue(TEXT("in use"), W.Weather->GetActiveCloudPaint() == Actor->CloudPaint);
 	TestNearlyEqual(TEXT("overcast where it is painted"), W.Weather->SampleWeather(FVector(10000.0, 0.0, 0.0)).CloudCoverage, 1.0f, 1e-3f);
-	TestNearlyEqual(TEXT("the weather's own outside its footprint"), W.Weather->SampleWeather(FVector(200000.0, 0.0, 0.0)).CloudCoverage, Own, 1e-4f);
-	TestTrue(TEXT("its footprint's record"), Actor->CloudPaint->GetFootprintRecord().Equals(FVector4f(-40000.0f, -50000.0f, 1.0e-5f, 1.0e-5f), 1e-3f));
+	TestNearlyEqual(TEXT("the weather's own outside its footprint"), W.Weather->SampleWeather(FVector(2400000.0, 0.0, 0.0)).CloudCoverage, Own, 1e-4f);
+	TestTrue(TEXT("its footprint's record"), Actor->CloudPaint->GetFootprintRecord().Equals(FVector4f(-1990000.0f, -2000000.0f, 2.5e-7f, 2.5e-7f), 1e-3f));
 	Actor->CloudPaint->Strength = 0.5f;
 	TestNearlyEqual(TEXT("half strength: half way"), W.Weather->SampleWeather(FVector(10000.0, 0.0, 0.0)).CloudCoverage, FMath::Lerp(Own, 1.0f, 0.5f), 1e-3f);
 	Paint->Fill(0.0f, 1.0f);
@@ -1382,6 +1398,45 @@ bool FDreamWeatherCloudPaintTest::RunTest(const FString& Parameters)
 		Switch->Set(0, ECVF_SetByCode);
 		TestNull(TEXT("switched off: none in use"), W.Weather->GetActiveCloudPaint());
 		Switch->Set(1, ECVF_SetByCode);
+	}
+
+	// Read smoothed over the clouds' cells (DWX_PaintTap): a patch painted some 1 km across is evened out over them, one some
+	// 12 km across keeps its cover; at the patch's edge the cover ramps over a few kilometres, not one texel.
+	{
+		UDreamCloudPainting* Patches = NewObject<UDreamCloudPainting>();
+		Patches->Initialize(256);
+		Patches->PaintAt(FVector2D(0.25, 0.5), 0.0125f, 1.0f, 1.0f);
+		// (Three strokes: one brush's soft rim pulls only part way.)
+		for (int32 k = 0; k < 3; ++k)
+		{
+			Patches->PaintAt(FVector2D(0.7, 0.5), 0.15f, 1.0f, 1.0f);
+		}
+		Actor->CloudPaint->Paint = Patches;
+		const FVector Small = Actor->CloudPaint->UVToWorld(FVector2D(0.25, 0.5));
+		const FVector Large = Actor->CloudPaint->UVToWorld(FVector2D(0.7, 0.5));
+		const FVector3f AtSmall = Actor->CloudPaint->SampleSmoothed(Small);
+		const FVector3f AtLarge = Actor->CloudPaint->SampleSmoothed(Large);
+		TestTrue(FString::Printf(TEXT("a patch some 1 km across evened out (%.2f)"), AtSmall.Y), AtSmall.Y < 0.35f);
+		TestNearlyEqual(TEXT("its cover what was painted"), AtSmall.X, 1.0f, 0.02f);
+		TestTrue(FString::Printf(TEXT("one some 12 km across keeps it (%.3f)"), AtLarge.Y), AtLarge.Y > 0.97f);
+		const float Inner = Actor->CloudPaint->SampleSmoothed(Large + FVector(250000.0, 0.0, 0.0)).Y;
+		const float Outer = Actor->CloudPaint->SampleSmoothed(Large + FVector(650000.0, 0.0, 0.0)).Y;
+		TestTrue(FString::Printf(TEXT("its edge ramps over kilometres (%.2f .. %.2f)"), Inner, Outer), Inner > 0.6f && Outer < 0.4f && Outer > 0.02f);
+		// The query is the weather map's taps run on the CPU: their sum by hand.
+		using namespace DreamWind::Hlsl;
+		float3 Sum(0.0f, 0.0f, 0.0f);
+		float Total = 0.0f;
+		for (int32 t = 0; t < DWX_PAINT_TAPS; ++t)
+		{
+			const float3 Tap = DWX_PaintTap(t);
+			Total += Tap.z;
+			const FVector2f CA = Patches->Sample(Actor->CloudPaint->WorldToUV(Small + FVector(Tap.x, Tap.y, 0.0)));
+			Sum += float3(CA.X * CA.Y, CA.Y, 0.0f) * Tap.z;
+		}
+		TestNearlyEqual(TEXT("the taps' weights: a Gaussian of 1.25 km"), Total, 1.0f + 6.0f * FMath::Exp(-0.5f) + 12.0f * FMath::Exp(-2.0f), 1e-4f);
+		TestNearlyEqual(TEXT("the query sums the map's taps"), AtSmall.Y, DWX_PaintResolve(Sum, Total).y, 1e-5f);
+		TestNearlyEqual(TEXT("and the weather reads it so"), W.Weather->SampleWeather(Small).CloudCoverage, FMath::Lerp(Own, AtSmall.X, AtSmall.Y), 1e-3f);
+		Actor->CloudPaint->Paint = Paint;
 	}
 	Actor->CloudPaint->bEnabled = false;
 	TestNull(TEXT("turned off: none in use"), W.Weather->GetActiveCloudPaint());
