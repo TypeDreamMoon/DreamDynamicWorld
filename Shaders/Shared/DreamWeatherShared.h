@@ -95,9 +95,9 @@ DWX_FN float DWX_ShapeSignedDistance(float2 P, float4 Z0, float4 Z1)
 }
 
 // Signed horizontal distance from a point to the zone's footprint: negative inside, cm. Points: where a polygon's
-// points are (box and circle do not read it). Farther than Within from a polygon's farthest point it gives that bound
-// instead (a weight fading over Within is nothing there either way).
-DWX_FN float DWX_ZoneSignedDistanceWithin(float2 P, float4 Z0, float4 Z1, DWX_POINTS Points, float Within)
+// points are (box and circle do not read it). Farther than the blend distance from a polygon's farthest point it
+// gives that bound instead (the weight there is nothing either way).
+DWX_FN float DWX_ZoneSignedDistance(float2 P, float4 Z0, float4 Z1, DWX_POINTS Points)
 {
 	if (Z1.w <= 1.5f)
 	{
@@ -116,51 +116,18 @@ DWX_FN float DWX_ZoneSignedDistanceWithin(float2 P, float4 Z0, float4 Z1, DWX_PO
 		return 1.0e30f;
 	}
 	float Bound = r - Points[First].z;
-	if (Bound >= max(Within, 1.0f))
+	if (Bound >= max(Z1.z, 1.0f))
 	{
 		return Bound;
 	}
 	return DWX_PolygonSignedDistance(lx, ly, Points, First, Count);
 }
 
-// ...within the zone's own blend distance.
-DWX_FN float DWX_ZoneSignedDistance(float2 P, float4 Z0, float4 Z1, DWX_POINTS Points)
-{
-	return DWX_ZoneSignedDistanceWithin(P, Z0, Z1, Points, Z1.z);
-}
-
-// How much the zone has its way at a point: Weight inside, fading to nothing Blend outside.
-DWX_FN float DWX_ZoneWeightOver(float2 P, float4 Z0, float4 Z1, float Weight, DWX_POINTS Points, float Blend)
-{
-	float d = DWX_ZoneSignedDistanceWithin(P, Z0, Z1, Points, Blend);
-	return Weight * (1.0f - smoothstep(0.0f, max(Blend, 1.0f), d));
-}
-
-// ...fading over the zone's BlendDistance.
+// How much the zone has its way at a point: Weight inside, fading to nothing BlendDistance outside.
 DWX_FN float DWX_ZoneWeight(float2 P, float4 Z0, float4 Z1, float Weight, DWX_POINTS Points)
 {
-	return DWX_ZoneWeightOver(P, Z0, Z1, Weight, Points, Z1.z);
-}
-
-// The least distance a zone's clouds fade over (cm): the clouds form in cells some 3 km across, and a cover that turns
-// from clear to overcast within one cut its cells into crescents, which the erosion thinned into hooks. A zone's cover
-// and darkness fade over at least this -- or over its own size, if it is smaller: a patch of ground weather (a snowfield
-// some metres across, its cover closed only so that its snow falls) keeps its clouds to itself --; its precipitation (the
-// wet ground under it) over its own BlendDistance.
-#define DWX_CLOUD_BLEND_MIN 200000.0f
-
-// How far a zone's clouds fade (cm): its BlendDistance, at least DWX_CLOUD_BLEND_MIN or its size (a circle's radius, a box's
-// shorter half extent, a polygon's farthest point from its centre), whichever is less.
-DWX_FN float DWX_ZoneCloudBlend(float4 Z1, DWX_POINTS Points)
-{
-	float Size = Z1.w > 1.5f ? (Z1.y >= 3.0f ? Points[(int)Z1.x].z : 0.0f) : (Z1.w > 0.5f ? Z1.x : min(Z1.x, Z1.y));
-	return max(Z1.z, min(DWX_CLOUD_BLEND_MIN, Size));
-}
-
-// How much the zone has its way on the clouds at a point.
-DWX_FN float DWX_ZoneCloudWeight(float2 P, float4 Z0, float4 Z1, float Weight, DWX_POINTS Points)
-{
-	return DWX_ZoneWeightOver(P, Z0, Z1, Weight, Points, DWX_ZoneCloudBlend(Z1, Points));
+	float d = DWX_ZoneSignedDistance(P, Z0, Z1, Points);
+	return Weight * (1.0f - smoothstep(0.0f, max(Z1.z, 1.0f), d));
 }
 
 // A zone pulls a channel toward its own value by its weight; a value below -0.5 means "not set here".
@@ -175,12 +142,10 @@ DWX_FN float3 DWX_ApplyZoneWeight(float3 V, float4 Z2, float W)
 	return float3(DWX_ApplyChannel(V.x, Z2.x, W), DWX_ApplyChannel(V.y, Z2.y, W), DWX_ApplyChannel(V.z, Z2.z, W));
 }
 
-// ...after one zone: the cover and the darkness by its weight on the clouds, the precipitation by its own.
+// ...after one zone.
 DWX_FN float3 DWX_ApplyZone(float3 V, float2 P, float4 Z0, float4 Z1, float4 Z2, DWX_POINTS Points)
 {
-	float Clouds = DWX_ZoneCloudWeight(P, Z0, Z1, Z2.w, Points);
-	float Own = DWX_ZoneWeight(P, Z0, Z1, Z2.w, Points);
-	return float3(DWX_ApplyChannel(V.x, Z2.x, Clouds), DWX_ApplyChannel(V.y, Z2.y, Clouds), DWX_ApplyChannel(V.z, Z2.z, Own));
+	return DWX_ApplyZoneWeight(V, Z2, DWX_ZoneWeight(P, Z0, Z1, Z2.w, Points));
 }
 
 // How much of a channel the clouds let through: nothing below Lo, all of it from Hi (Hi <= Lo: no limit). Rain needs

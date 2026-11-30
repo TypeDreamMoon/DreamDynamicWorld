@@ -155,11 +155,7 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Zone", meta = (EditCondition = "Shape == EDreamWeatherZoneShape::Polygon"))
 	TArray<FVector2D> Points;
 
-	/**
-	 * Distance outside the footprint over which the zone fades out, cm. Its clouds (cover and darkness) fade over at
-	 * least 2 km, or over the zone's own size if it is smaller: they form in cells some 3 km across, and a sharper edge
-	 * curled them into hooks; a patch of ground weather keeps its clouds to itself.
-	 */
+	/** Distance outside the footprint over which the zone fades out, cm. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Zone", meta = (ClampMin = "100"))
 	float BlendDistance = 30000.0f;
 
@@ -207,13 +203,6 @@ public:
 
 	/** ...at a world time. */
 	float GetWeightAtTime(const FVector& Position, double WorldSeconds) const;
-
-	/**
-	 * How much the zone has its way on the clouds (its cover and darkness) at a point, 0..1: as GetWeightAtTime, fading
-	 * over at least 2 km whatever BlendDistance says, or the zone's size if smaller (DWX_ZoneCloudBlend: the clouds form
-	 * in cells some 3 km across).
-	 */
-	float GetCloudWeightAtTime(const FVector& Position, double WorldSeconds) const;
 
 	/** Where the footprint's centre is now (it moves with Motion; the component itself stays where it was placed). */
 	UFUNCTION(BlueprintPure, Category = "Dream Weather")
@@ -296,9 +285,6 @@ private:
 
 	/** The world clock's time (zero without one). */
 	double NowSeconds() const;
-
-	/** GetWeightAtTime, or on the clouds GetCloudWeightAtTime. */
-	float WeightAtTime(const FVector& Position, double WorldSeconds, bool bClouds) const;
 
 	uint32 StableId = 0;
 };
