@@ -12,7 +12,7 @@
       events  sums the feature's own GPU events in -Samples dumps (a pass that does not run every frame - the surface
               maps update every 0.1 s - is reported per frame it ran, with the share of frames it ran in);
       stat    averages the feature's GPU stat (r.GPUCsvStatsEnabled, the CSV profiler) over -StatFrames frames: for a
-              pass whose single frame's timing swings by half again and more, as the cloud renderer's march does.
+              pass whose timing varies from one frame to the next, as the cloud renderer's march does.
     Each figure of a toggle or events feature is a median of its dumps; a stat feature's is the mean over its frames. The table goes to <host>/Saved/ClaudeRuns/gpu-features-<stamp>.md and the console.
 
     The GPU must be quiet: before starting it waits (up to -WaitMinutes) until nvidia-smi reads under -MaxBusy percent;
@@ -121,7 +121,7 @@ $Features = @(
     (Feature Dust 'Dust particles' 'yes, by weather' toggle 12 WP_Dust Wide -Off @('ShowFlag.Particles 0') -On @('ShowFlag.Particles 1'))
     (Feature Debris 'Wind debris (leaves, autumn)' 'yes, by season and wind' toggle 12 WP_Overcast Grove -Setup @('DreamWorld.Date 2026-10-20') `
         -Off @('ShowFlag.Particles 0') -On @('ShowFlag.Particles 1') -Reset @('DreamWorld.Date 2026-01-20'))
-    # (Its GPU stat over many frames: one frame's march swings from 0.6 to 2.7 ms at this view.)
+    # (Its GPU stat over many frames: the march's timing varies from one frame to the next.)
     (Feature Clouds 'Cloud renderer' 'yes' stat 10 WP_Cloudy Up -Stat 'DreamSkyClouds')
     (Feature LightShafts 'Light shafts' 'yes' toggle 12 WP_Cloudy Sun -Off @('DreamSky.LightShafts 0') -On @('DreamSky.LightShafts 1') -Event '^DreamSky\.LightShafts')
     (Feature Aurora 'Aurora' 'by sky modifier' toggle 19.5 WP_Clear NightUp -Off @('DreamSky.Modifier.Clear 0') -On @('DreamSky.Modifier.Add Aurora 0') `

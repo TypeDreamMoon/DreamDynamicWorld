@@ -116,8 +116,8 @@ float DSkyR_ToonRamp(float X, int Channel)
 #define DSKY_TOON_MOONHUE LookParameters[162].x
 
 // Whether no sample anywhere searches for storms this frame (DSkyR_NoteStorms; the shape's DCS_NO_STORMS): the passes that
-// read the storm proximity map note it before they march, and the shape leaves its search out. (Under a clear or a cloudy
-// sky, with no storm about, its map read upwind was some 6 % of the march.)
+// read the storm proximity map note it before they march, and the shape leaves its search out, its map read upwind with
+// it.
 static bool GDSkyR_NoStorms = false;
 #define DCS_NO_STORMS GDSkyR_NoStorms
 #include "/Plugin/DreamDynamicWorld/Private/DreamSkyStylized.ush"
