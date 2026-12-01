@@ -6,6 +6,7 @@
 // is captured, that the thing it looks for is there to be found. Needs a renderer.
 
 #include "DreamSurfaceMaps.h"
+#include "DreamSurfaceMask.h"
 #include "DreamSurfaceSettings.h"
 #include "DreamSurfaceSubsystem.h"
 #include "DreamWaterBody.h"
@@ -24,8 +25,13 @@
 #include "Engine/StaticMeshActor.h"
 #include "Engine/TextureRenderTarget2D.h"
 #include "Engine/World.h"
+#include "HAL/PlatformProcess.h"
+#include "HAL/PlatformTime.h"
+#include "Materials/MaterialParameterCollection.h"
+#include "Materials/MaterialParameterCollectionInstance.h"
 #include "Misc/App.h"
 #include "Misc/AutomationTest.h"
+#include "Misc/Crc.h"
 #include "RenderingThread.h"
 #include "ShaderCompiler.h"
 #include "TextureResource.h"
@@ -724,6 +730,348 @@ bool FDreamSurfaceHighCameraTest::RunTest(const FString& Parameters)
 			TestTrue(*(At + TEXT("and has nothing overhead")), Over.G == 0.0f);
 			TestTrue(*(At + TEXT("nor is there any lee")), Lee < -1.0e6f);
 		}
+	}
+	return true;
+}
+
+// ---- The near map moving ---------------------------------------------------------------------------------------------
+
+namespace DreamSurfaceUnknownGroundTests
+{
+	/** Where the near map lies (the cover and the mask maps with it): its middle and its width. */
+	struct FNearPlace
+	{
+		FVector2D Center = FVector2D::ZeroVector;
+		double Extent = 0.0;
+
+		bool Is(const FNearPlace& Other) const { return Center.Equals(Other.Center, 0.1) && FMath::IsNearlyEqual(Extent, Other.Extent, 0.1); }
+		FString Text() const { return FString::Printf(TEXT("(%.0f, %.0f) %.0f"), Center.X, Center.Y, Extent); }
+	};
+
+	/** Where the world's materials look for the near map now (DDW_SurfaceNear). */
+	FNearPlace MaterialPlace(const FRig& R)
+	{
+		FNearPlace Out;
+		FLinearColor V(0.0f, 0.0f, 0.0f, 0.0f);
+		UMaterialParameterCollection* Collection = R.Clock->GetParameterCollection();
+		const UMaterialParameterCollectionInstance* Instance = Collection ? R.World->GetParameterCollectionInstance(Collection) : nullptr;
+		if (Instance && Instance->GetVectorParameterValue(TEXT("DDW_SurfaceNear"), V) && V.A > 0.5f && V.B > 0.0f)
+		{
+			Out.Center = FVector2D(-V.R, -V.G);
+			Out.Extent = 1.0 / V.B;
+		}
+		return Out;
+	}
+
+	/** The cover and the mask maps, read back whole. */
+	struct FCoverAndMask
+	{
+		FReadMap Cover;
+		FReadMap Mask;
+
+		explicit FCoverAndMask(const FDreamSurfaceMaps& Maps) : Cover(Maps.GetCoverMap()), Mask(Maps.GetMaskMap()) {}
+		bool IsValid() const { return Cover.IsValid() && Mask.IsValid() && Cover.Size == Mask.Size; }
+
+		/** The texel a point lies in (-1: none), for a map lying at Place. */
+		int32 Texel(const FNearPlace& Place, const FVector2D& P) const
+		{
+			const FVector2D UV = (P - Place.Center) / Place.Extent + 0.5;
+			const int32 X = FMath::FloorToInt32(UV.X * Cover.Size), Y = FMath::FloorToInt32(UV.Y * Cover.Size);
+			return X >= 0 && Y >= 0 && X < Cover.Size && Y < Cover.Size ? Y * Cover.Size + X : -1;
+		}
+
+		/** The middle of a texel of a map lying at Place. */
+		FVector2D Middle(const FNearPlace& Place, int32 Index) const
+		{
+			return Place.Center + (FVector2D(Index % Cover.Size + 0.5, Index / Cover.Size + 0.5) / Cover.Size - 0.5) * Place.Extent;
+		}
+	};
+
+	/** A place where one thing the two maps hold stands out, and how that is told. */
+	struct FNearProbe
+	{
+		enum EKind { Low, Height, Mask };
+		const TCHAR* Name;
+		FVector2D At;
+		EKind Kind;
+
+		/** What it stands for first, then the cover's strength (and the mask's other channels). */
+		TArray<float> Values(const FCoverAndMask& Maps, int32 Index) const
+		{
+			const FLinearColor C = Maps.Cover.Pixels[Index], M = Maps.Mask.Pixels[Index];
+			switch (Kind)
+			{
+			case Low: return { C.B, C.G };
+			case Height: return { C.R, C.G };
+			default: return { M.G, C.G, M.R, M.B, M.A };
+			}
+		}
+		float Allowed(int32 Value) const { return Value == 0 && Kind != Mask ? 0.1f : 0.01f; }
+		/** How far apart the right value and one from a wrong place must be for the probe to tell them apart. */
+		float Apart() const { return Kind == Low ? 5.0f : Kind == Height ? 250.0f : 0.5f; }
+
+		bool Same(const TArray<float>& A, const TArray<float>& B) const
+		{
+			bool bSame = A.Num() == B.Num();
+			for (int32 i = 0; bSame && i < A.Num(); ++i)
+			{
+				bSame = FMath::Abs(A[i] - B[i]) <= Allowed(i);   // (a NaN is the same as nothing)
+			}
+			return bSame;
+		}
+	};
+
+	FString NearValuesText(const TArray<float>& Values)
+	{
+		return FString::JoinBy(Values, TEXT(" "), [](float V) { return FString::Printf(TEXT("%.4f"), V); });
+	}
+
+	/** Frames to run from rest, and what must be seen in them. */
+	struct FNearMove
+	{
+		FString Name;
+		/** The view in each frame, and the near map's width from the first on. */
+		TArray<FVector> Views;
+		float Extent = 12800.0f;
+		/** The first frame in which the materials read the maps at their new place. */
+		int32 Switch = 0;
+		/**
+		 * Where the maps would lie in a frame if they were drawn at once where the near map is going (or, while the
+		 * cover's interval holds them back, where they were) instead of where the materials read them. Only to know where
+		 * a wrong value comes from, and that a probe would show it.
+		 */
+		TFunction<FNearPlace(int32)> Drawn;
+		/** Let the cover's interval go by before the first frame. */
+		bool bIntervalGone = false;
+	};
+
+	struct FNearMoves
+	{
+		FAutomationTestBase& Test;
+		FRig& R;
+		const TArray<FNearProbe>& Probes;
+
+		/** Runs a move from rest at Before. From: the maps at rest over the wrong places (null: those read here at rest). */
+		TUniquePtr<FCoverAndMask> Run(const FNearMove& Move, const FVector& Before, const FCoverAndMask* From = nullptr, const FNearPlace* FromPlace = nullptr)
+		{
+			UDreamSurfaceSettings* S = GetMutableDefault<UDreamSurfaceSettings>();
+			// At rest: every slice done, and the cover drawn just now, whatever its interval.
+			R.Frame(Before, 2 * FMath::Max(S->IntegrateSlices, 1) + 12);
+			FPlatformProcess::Sleep(S->CoverInterval > 0.0f ? S->CoverInterval + 0.1f : 0.0f);
+			const double DrawnAt = FPlatformTime::Seconds();
+			R.Frame(Before);
+			const FDreamSurfaceMaps* Maps = R.Surface->GetMaps();
+			const FNearPlace Rest = MaterialPlace(R);
+			const FVector4f LevelBefore = R.Wind->GetFrameData().L1Near;
+			TUniquePtr<FCoverAndMask> Still = Maps ? MakeUnique<FCoverAndMask>(*Maps) : nullptr;
+			if (!Test.TestTrue(Move.Name + TEXT(": the maps can be read"), Still && Still->IsValid() && Rest.Extent > 0.0))
+			{
+				return nullptr;
+			}
+			Test.AddInfo(FString::Printf(TEXT("%s: at rest at %s, cover CRC %08x, mask CRC %08x"), *Move.Name, *Rest.Text(),
+				FCrc::MemCrc32(Still->Cover.Pixels.GetData(), Still->Cover.Pixels.Num() * sizeof(FLinearColor)),
+				FCrc::MemCrc32(Still->Mask.Pixels.GetData(), Still->Mask.Pixels.Num() * sizeof(FLinearColor))));
+			const FCoverAndMask& Wrongs = From ? *From : *Still;
+			const FNearPlace WrongsPlace = FromPlace ? *FromPlace : Rest;
+
+			// What each probe shows at rest; it must be there to be missed.
+			TArray<TArray<float>> Right;
+			for (const FNearProbe& P : Probes)
+			{
+				const int32 Index = Still->Texel(Rest, P.At);
+				Right.Add(Index >= 0 ? P.Values(*Still, Index) : TArray<float>());
+				const TArray<float>& V = Right.Last();
+				const bool bThere = V.Num() > 0 && (P.Kind == FNearProbe::Low ? FMath::Abs(V[0]) >= 5.0f
+					: P.Kind == FNearProbe::Height ? V[0] >= 250.0f && V[1] >= 0.9f : V[0] <= 0.3f);
+				Test.TestTrue(FString::Printf(TEXT("%s: control: the %s is there (%s)"), *Move.Name, P.Name, *NearValuesText(V)), bThere);
+				if (!bThere)
+				{
+					return nullptr;
+				}
+			}
+			if (Move.bIntervalGone)
+			{
+				FPlatformProcess::Sleep(S->CoverInterval + 0.1f);
+			}
+
+			S->NearMapExtent = Move.Extent;
+			const double Snap = Move.Extent / 8.0;
+			int32 Expected = 0, AsExpected = 0, FromThere = 0, Elsewhere = 0;
+			TArray<FString> WrongFrames;
+			double Took = 0.0;
+			for (int32 i = 0; i < Move.Views.Num(); ++i)
+			{
+				R.Frame(Move.Views[i]);
+				const FNearPlace Place = MaterialPlace(R);
+				const FNearPlace Own{ Maps->GetNearCenter(), Maps->GetNearExtent() };
+				const FNearPlace Target{ FVector2D(FMath::GridSnap(Move.Views[i].X, Snap), FMath::GridSnap(Move.Views[i].Y, Snap)), Move.Extent };
+				const FNearPlace Wanted = i < Move.Switch ? Rest : Target;
+				Test.TestTrue(FString::Printf(TEXT("%s, frame %d: the materials read at %s (%s wanted), where the near map says it is (%s)"), *Move.Name, i,
+					*Place.Text(), *Wanted.Text(), *Own.Text()), Place.Is(Wanted) && Place.Is(Own));
+				const FCoverAndMask Now(*Maps);
+				Took = FPlatformTime::Seconds() - DrawnAt;
+				if (!Test.TestTrue(FString::Printf(TEXT("%s, frame %d: the maps can be read"), *Move.Name, i), Now.IsValid() && Place.Extent > 0.0))
+				{
+					return nullptr;
+				}
+				const FNearPlace Drawn = Move.Drawn ? Move.Drawn(i) : Place;
+				for (int32 k = 0; k < Probes.Num(); ++k)
+				{
+					const FNearProbe& P = Probes[k];
+					const int32 Index = Now.Texel(Place, P.At);
+					const TArray<float> Got = Index >= 0 ? P.Values(Now, Index) : TArray<float>();
+					// Where the texel would lie if the map lay at Drawn, and what was at rest there.
+					const FVector2D There = Index >= 0 ? Now.Middle(Drawn, Index) : FVector2D::ZeroVector;
+					const int32 ThereIndex = Wrongs.Texel(WrongsPlace, There);
+					const TArray<float> Wrong = ThereIndex >= 0 ? P.Values(Wrongs, ThereIndex) : TArray<float>();
+					const bool bMisplaced = !Drawn.Is(Place);
+					bool bFinite = Got.Num() == Right[k].Num();
+					for (const float V : Got)
+					{
+						bFinite = bFinite && FMath::IsFinite(V);
+					}
+					const bool bApart = !bMisplaced || (Wrong.Num() > 0 && FMath::Abs(Wrong[0] - Right[k][0]) >= P.Apart());
+					if (!bFinite || !bApart)
+					{
+						Test.AddError(FString::Printf(TEXT("%s, frame %d: control: the %s reads %s (finite wanted); from a wrong place it would read %s, right %s (%.1f apart wanted)"),
+							*Move.Name, i, P.Name, *NearValuesText(Got), *NearValuesText(Wrong), *NearValuesText(Right[k]), P.Apart()));
+					}
+					const bool bRight = P.Same(Got, Right[k]);
+					const bool bFromThere = !bRight && bMisplaced && P.Same(Got, Wrong);
+					Expected += bMisplaced ? 1 : 0;
+					AsExpected += bMisplaced && !bRight ? 1 : 0;
+					FromThere += bFromThere ? 1 : 0;
+					Elsewhere += !bMisplaced && !bRight ? 1 : 0;
+					if (!bRight)
+					{
+						WrongFrames.AddUnique(FString::FromInt(i));
+						Test.AddError(FString::Printf(TEXT("%s, frame %d: the %s at (%.0f, %.0f) reads %s, not %s; the maps read at %s; %s"), *Move.Name, i, P.Name, P.At.X, P.At.Y,
+							*NearValuesText(Got), *NearValuesText(Right[k]), *Place.Text(), bMisplaced
+							? *FString::Printf(TEXT("drawn at %s they would give (%.0f, %.0f)'s %s: %s"), *Drawn.Text(), There.X, There.Y, *NearValuesText(Wrong), bFromThere ? TEXT("THE SAME") : TEXT("not the same"))
+							: TEXT("no reason is known")));
+					}
+				}
+			}
+			const FVector4f LevelAfter = R.Wind->GetFrameData().L1Near;
+			Test.TestTrue(Move.Name + TEXT(": control: the wind's near level stayed where it was"), LevelBefore == LevelAfter);
+			Test.AddInfo(FString::Printf(TEXT("%s: %d frames, over %.3f s after the last draw at rest (cover interval %.2f s). Readings a map drawn elsewhere would spoil: %d, wrong of these: %d, the value of the place expected: %d. Wrong otherwise: %d. Frames with a wrong one: %s"),
+				*Move.Name, Move.Views.Num(), Took, S->CoverInterval, Expected, AsExpected, FromThere, Elsewhere, WrongFrames.IsEmpty() ? TEXT("none") : *FString::Join(WrongFrames, TEXT(" "))));
+			return Still;
+		}
+	};
+}
+
+// The near map moves with the last slice of its integration, frames after the view has crossed into another cell; the
+// materials read the cover (roofs, the ground's lows) and the mask where the near map lies. So the two must hold, in every
+// frame, what belongs where they are read: never another place's, not for the frames in between either.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSurfaceCoverMovesTest, "DreamSurface.Gpu.CoverMovesWithNearMap", DreamSurfaceUnknownGroundTests::Flags)
+bool FDreamSurfaceCoverMovesTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSurfaceUnknownGroundTests;
+	if (!CanRun(*this))
+	{
+		return true;
+	}
+	UDreamSurfaceSettings* S = GetMutableDefault<UDreamSurfaceSettings>();
+	struct FRestore
+	{
+		UDreamSurfaceSettings* Settings;
+		const float Extent = Settings->NearMapExtent;
+		const int32 Slices = Settings->IntegrateSlices;
+		const float Interval = Settings->CoverInterval;
+		~FRestore()
+		{
+			Settings->NearMapExtent = Extent;
+			Settings->IntegrateSlices = Slices;
+			Settings->CoverInterval = Interval;
+		}
+	} Restore{ S };
+	if (!TestTrue(FString::Printf(TEXT("the defaults this is about: four slices, 128 m, the cover every half second (%d, %.0f, %.2f)"), Restore.Slices, Restore.Extent, Restore.Interval),
+		Restore.Slices == 4 && Restore.Extent == 12800.0f && Restore.Interval == 0.5f))
+	{
+		return false;
+	}
+
+	// Flat ground with, well apart: a block 2 m wide and 60 cm high (the ground's lows stop at 40 cm: the middle of its
+	// top has the same low all over), a roof 4 m wide, 3 m up, and a brush that takes most of the water.
+	FRig R({ { Channel_CloudCoverage, 0.2f } });
+	R.Slab(FVector(0.0, 0.0, 0.0), FVector2D(14000.0, 14000.0));
+	R.Slab(FVector(-1000.0, -800.0, 60.0), FVector2D(200.0, 200.0));
+	R.Slab(FVector(1200.0, -2000.0, 300.0), FVector2D(400.0, 400.0));
+	ADreamSurfaceMask* Brush = R.World->SpawnActor<ADreamSurfaceMask>(FVector(-1800.0, 1600.0, 0.0), FRotator::ZeroRotator, R.Params);
+	Brush->Mask->Extent = FVector2D(200.0, 200.0);
+	Brush->Mask->FadeDistance = 50.0f;
+	Brush->Mask->Wetness = 1.0f;
+	Brush->Mask->Water = 0.2f;
+	Brush->Mask->Snow = 1.0f;
+	Brush->Mask->Dust = 1.0f;
+	const TArray<FNearProbe> Probes = {
+		{ TEXT("low"), FVector2D(-975.0, -775.0), FNearProbe::Low },
+		{ TEXT("roof"), FVector2D(1225.0, -1975.0), FNearProbe::Height },
+		{ TEXT("mask"), FVector2D(-1775.0, 1625.0), FNearProbe::Mask } };
+	FNearMoves Moves{ *this, R, Probes };
+
+	const FVector A(700.0, 0.0, 300.0), B(900.0, 0.0, 300.0);
+	auto Stay = [](const FVector& View, int32 Frames) { TArray<FVector> Out; Out.Init(View, Frames); return Out; };
+	// Drawn at a new place from the first frame, read at the old one until the last slice: the cell's own offset.
+	auto AtOnce = [](const FVector2D& Center, double Extent) { return [Center, Extent](int32) { return FNearPlace{ Center, Extent }; }; };
+	R.Settle(A);
+
+	FNearMove Move;
+	Move.Name = TEXT("1 one cell on");
+	Move.Views = Stay(B, 12);
+	Move.Switch = 3;
+	Move.Drawn = AtOnce(FVector2D(1600.0, 0.0), 12800.0);
+	Moves.Run(Move, A);
+
+	Move.Name = TEXT("2 and back");
+	Move.Views = Stay(A, 12);
+	Move.Drawn = AtOnce(FVector2D(0.0, 0.0), 12800.0);
+	Moves.Run(Move, B);
+
+	Move.Name = TEXT("3 on again while the slices run");
+	Move.Views = Stay(B, 2);
+	Move.Views.Append(Stay(FVector(900.0, 900.0, 300.0), 12));
+	Move.Switch = 5;
+	Move.Drawn = [](int32 i) { return FNearPlace{ i < 2 ? FVector2D(1600.0, 0.0) : FVector2D(1600.0, 1600.0), 12800.0 }; };
+	Moves.Run(Move, A);
+
+	Move.Name = TEXT("4 across a corner");
+	Move.Views = Stay(FVector(900.0, 900.0, 300.0), 12);
+	Move.Switch = 3;
+	Move.Drawn = AtOnce(FVector2D(1600.0, 1600.0), 12800.0);
+	Moves.Run(Move, FVector(700.0, 700.0, 300.0));
+
+	S->IntegrateSlices = 1;
+	Move.Name = TEXT("5 in one slice");
+	Move.Views = Stay(B, 12);
+	Move.Switch = 0;
+	Move.Drawn = AtOnce(FVector2D(1600.0, 0.0), 12800.0);
+	Moves.Run(Move, A);
+	S->IntegrateSlices = Restore.Slices;
+
+	S->CoverInterval = Restore.Interval;
+	Move.Name = TEXT("6 with the cover's own interval");
+	Move.Switch = 3;
+	Moves.Run(Move, A);
+
+	// The width changed, the middle not: the materials take the new width with the last slice. Until the interval has
+	// gone by nothing else has the cover drawn again: it would be read at the new width, drawn at the old one.
+	const FVector Middle(0.0, 0.0, 300.0);
+	const FNearPlace Wide{ FVector2D::ZeroVector, 12800.0 };
+	Move.Name = TEXT("7a narrower, the middle as it was");
+	Move.Views = Stay(Middle, 8);
+	Move.Extent = 9600.0f;
+	Move.Drawn = AtOnce(FVector2D::ZeroVector, 12800.0);
+	const TUniquePtr<FCoverAndMask> AtWide = Moves.Run(Move, Middle);
+
+	// And wider again, the interval long gone: drawn at the new width at once, read at the old one until the last slice.
+	Move.Name = TEXT("7b wider again");
+	Move.Extent = 12800.0f;
+	Move.bIntervalGone = true;
+	if (TestTrue(TEXT("the maps at the wide width were kept"), AtWide.IsValid()))
+	{
+		Moves.Run(Move, Middle, AtWide.Get(), &Wide);
 	}
 	return true;
 }
