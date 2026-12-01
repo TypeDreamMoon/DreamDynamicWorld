@@ -33,6 +33,10 @@ description: World Position Offset, shadows, Lumen and what the wind costs.
 * Volume: 64×64×32 at 100 cm voxels covers 64 m × 64 m × 32 m for 1 MB and one pass; the far level
   (4 m voxels, 256 m) doubles both. Raise resolution or voxel size in the settings; the render targets are
   re-initialised in memory. Turn the far level off (`bVolumeFarLevel`) for interiors.
+* Runtime terrain map: its far level's two blur passes write two temporary textures of two channels each, the mean
+  height and how much of it was known: about 1 MB together at the default 256², about 16 MB at 1024² (calculated). They
+  exist only while the far level's map is worked out, and are released afterwards. The GPU time of the second channel
+  was not measured.
 * Measured (i9-14900KF, editor viewport, `ProfileGPU`): near volume update 0.018 ms + far 0.022 ms +
   two 0.004 ms history copies ≈ **0.05 ms GPU** for both levels; `NS_DreamWindLeaves` GPU sim 0.015 ms.
   CPU (`DreamWind.Perf.CpuSample`): cheap sample **0.05 µs**, full **0.09 µs**; sources add a few ns each.
