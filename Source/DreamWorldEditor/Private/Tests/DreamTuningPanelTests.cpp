@@ -13,6 +13,7 @@
 
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "AssetRegistry/IAssetRegistry.h"
+#include "AssetToolsModule.h"
 #include "DirectoryWatcherModule.h"
 #include "Editor.h"
 #include "Framework/Docking/TabManager.h"
@@ -23,7 +24,10 @@
 #include "IDetailTreeNode.h"
 #include "IDetailsView.h"
 #include "IDirectoryWatcher.h"
+#include "IAssetTools.h"
 #include "IPropertyRowGenerator.h"
+#include "Engine/Blueprint.h"
+#include "Kismet2/KismetEditorUtilities.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Guid.h"
@@ -43,6 +47,7 @@
 #include "Serialization/StructuredArchive.h"
 #include "Tests/AutomationCommon.h"
 #include "Tests/AutomationEditorCommon.h"
+#include "UObject/ObjectRedirector.h"
 #include "UObject/Package.h"
 #include "UObject/SavePackage.h"
 #include "UObject/StrongObjectPtr.h"
@@ -281,6 +286,14 @@ namespace DreamWorld::Tuning::PanelTests
 
 		bool IsWatching() const { return Handle.IsValid() && GLog->IsRedirectingTo(const_cast<FRegistryCheck*>(this)); }
 
+		/** Whether it has been told so of a file it waits for; and how much it has been told of the folders in all. */
+		bool HasHeard(const FString& Path, const TCHAR* Event) const
+		{
+			const FTold* File = Told.FindByPredicate([&Path](const FTold& Each) { return FPaths::IsSamePath(Each.Path, Path); });
+			return File && File->Events.Contains(Event);
+		}
+		int32 HeardInAll() const { return Heard; }
+
 		/** The files of the test there are: it waits to be told of those that are packages', that they came and then went. */
 		void AddFiles(const TArray<FString>& Files)
 		{
@@ -405,7 +418,9 @@ namespace DreamWorld::Tuning::PanelTests
 				const FString Path = FPaths::ConvertRelativePathToFull(Change.Filename);
 				// (A rescan stands for events that were lost, of any of the files.)
 				bLost |= Change.Action == FFileChangeData::FCA_RescanRequired;
-				bTold |= Folders.ContainsByPredicate([&Path](const FString& Folder) { return FPaths::IsSamePath(Path, DirectoryOf(Folder)) || FPaths::IsUnderDirectory(Path, DirectoryOf(Folder)); });
+				const bool bAboutFolders = Folders.ContainsByPredicate([&Path](const FString& Folder) { return FPaths::IsSamePath(Path, DirectoryOf(Folder)) || FPaths::IsUnderDirectory(Path, DirectoryOf(Folder)); });
+				bTold |= bAboutFolders;
+				Heard += bAboutFolders ? 1 : 0;
 				if (FTold* File = FindFile(Path))
 				{
 					File->Events.Add(Change.Action == FFileChangeData::FCA_Added ? TEXT("added") : Change.Action == FFileChangeData::FCA_Removed ? TEXT("removed")
@@ -425,6 +440,7 @@ namespace DreamWorld::Tuning::PanelTests
 		double Started = 0.0;
 		double QuietSince = 0.0;
 		int32 QuietFrames = 0;
+		int32 Heard = 0;
 	};
 
 	static const FCard& CardOf(FName Member)
@@ -620,6 +636,60 @@ namespace DreamWorld::Tuning::PanelTests
 				return FString();
 			}
 			return Files.Last().Path;
+		}
+
+		/** Deletes a file of the test's now, as at its end would: only as it was written. Whether it is gone. */
+		bool DeleteOwnFile(const FString& Path)
+		{
+			const FWrittenFile* File = Files.FindByPredicate([&Path](const FWrittenFile& Written) { return FPaths::IsSamePath(Written.Path, Path); });
+			const FString Left = File ? DeleteWritten(*File, Directory) : FString::Printf(TEXT("%s was not written by the test: left as it is"), *Path);
+			if (!Left.IsEmpty())
+			{
+				Report(Left);
+			}
+			return Left.IsEmpty() && !IFileManager::Get().FileExists(*Path);
+		}
+
+		/**
+		 * A file the editor is to write for the test (the asset tools save what they rename): listed before, by its name,
+		 * in the test's own directory and where there is none yet; its hash once it is written (TakeHash).
+		 */
+		bool ExpectFile(const FString& Path)
+		{
+			if (!FPaths::IsSamePath(FPaths::GetPath(Path), Directory) || IFileManager::Get().FileExists(*Path))
+			{
+				Report(FString::Printf(TEXT("%s is not in the test's own directory, %s, or is there already: not expected"), *Path, *Directory));
+				return false;
+			}
+			Files.Add(FWrittenFile{ Path });
+			return true;
+		}
+
+		/**
+		 * The hash anew of a file of the test's that the editor has written over (renaming a saved asset can leave a
+		 * redirector in its old file): only one already listed, in the test's own directory. Whether it is there.
+		 */
+		bool TakeHashAgain(const FString& Path)
+		{
+			FWrittenFile* File = Files.FindByPredicate([&Path](const FWrittenFile& Written) { return FPaths::IsSamePath(Written.Path, Path); });
+			if (!File || !FPaths::IsSamePath(FPaths::GetPath(Path), Directory) || !IFileManager::Get().FileExists(*Path))
+			{
+				return false;
+			}
+			File->Hash = FMD5Hash::HashFile(*Path);
+			return File->Hash.IsValid();
+		}
+
+		/** The hash of a file the editor has written as expected; whether it is there. */
+		bool TakeHash(const FString& Path)
+		{
+			FWrittenFile* File = Files.FindByPredicate([&Path](const FWrittenFile& Written) { return FPaths::IsSamePath(Written.Path, Path); });
+			if (!File || File->Hash.IsValid() || !IFileManager::Get().FileExists(*Path))
+			{
+				return false;
+			}
+			File->Hash = FMD5Hash::HashFile(*Path);
+			return File->Hash.IsValid();
 		}
 
 		/** Out of memory at the next collection (its package too, unless it holds something else), and, unless it has or had
@@ -1501,7 +1571,14 @@ namespace DreamWorld::Tuning::PanelTests
 		Saved = nullptr;
 		CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
 		const FMD5Hash SavedHash = FMD5Hash::HashFile(*SavedFile);
-		TestTrue(TEXT("it is only on disk"), SavedHash.IsValid() && !FindPackage(nullptr, *SavedName));
+		// (Saved as a test saves, the asset registry is not told of it: in this frame it is on disk alone.)
+		auto Registered = [](const FString& Package)
+		{
+			TArray<FAssetData> Assets;
+			IAssetRegistry::GetChecked().GetAssetsByPackageName(FName(*Package), Assets);
+			return !Assets.IsEmpty();
+		};
+		TestTrue(TEXT("it is only on disk"), SavedHash.IsValid() && !FindPackage(nullptr, *SavedName) && !Registered(SavedName));
 		Refused = Model.CopyStyle(Model.GetTarget(), SavedName);
 		TestTrue(FString::Printf(TEXT("refused, taken on disk: %s"), *Refused.Message.ToString()),
 			!Refused.bOk && Sky->Style == Copy && FMD5Hash::HashFile(*SavedFile) == SavedHash && !FindPackage(nullptr, *SavedName));
@@ -1535,7 +1612,227 @@ namespace DreamWorld::Tuning::PanelTests
 		TestTrue(TEXT("a style that is no asset is read-only"), Model.GetLock() == ELock::NotAnAsset && !Model.SetOn(Model.GetTarget(), Dirt, true));
 		TestTrue(TEXT("and can be copied to one"), Scene.CopyStyle(Model, Scene.NewName(TEXT("DS_FromTransient"))).bOk && Sky->Style->IsAsset()
 			&& !Sky->Style->HasAnyFlags(RF_Transient) && Model.CanEdit());
+
+		// A name taken in the asset registry alone: told of a saved style that is then out of memory, and its file deleted,
+		// in this frame (before the registry hears of the file going).
+		UDreamSkyStyle* Told = Scene.AddStyle(TEXT("DS_OnlyRegistered"));
+		const FString ToldName = Told->GetPackage()->GetName();
+		const FString ToldFile = Scene.Save(*Told);
+		if (!TestFalse(TEXT("one more is saved"), ToldFile.IsEmpty()))
+		{
+			return false;
+		}
+		IAssetRegistry::GetChecked().AssetsSaved({ FAssetData(Told) });
+		FTestLevel::Discard(*Told, true);
+		Told = nullptr;
+		CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
+		const bool bToldDeleted = Scene.DeleteOwnFile(ToldFile);
+		TestTrue(TEXT("it is only in the asset registry"), bToldDeleted && Registered(ToldName) && !FindPackage(nullptr, *ToldName) && !FPackageName::DoesPackageExist(ToldName));
+		Refused = Model.CopyStyle(Model.GetTarget(), ToldName);
+		TestTrue(FString::Printf(TEXT("refused, taken in the asset registry alone: %s"), *Refused.Message.ToString()), !Refused.bOk && !FindPackage(nullptr, *ToldName));
+
+		// A name taken by an object that is no asset: in memory alone, and the asset registry knows nothing of it.
+		UPackage* Plain = Scene.AddPackage(TEXT("DS_TakenPlain"));
+		if (Plain == GetTransientPackage())
+		{
+			return false;
+		}
+		const FString PlainName = Plain->GetName();
+		const TStrongObjectPtr<UDreamCloudPainting> NoAsset(NewObject<UDreamCloudPainting>(Plain, TEXT("Something")));
+		TestTrue(TEXT("an object that is no asset, in memory alone"), !NoAsset->IsAsset() && !Registered(PlainName) && !FPackageName::DoesPackageExist(PlainName));
+		Refused = Model.CopyStyle(Model.GetTarget(), PlainName);
+		TestTrue(FString::Printf(TEXT("refused, taken by an object that is no asset: %s"), *Refused.Message.ToString()),
+			!Refused.bOk && !FindObject<UDreamSkyStyle>(Plain, *FPackageName::GetShortName(PlainName)));
 		PluginUnchanged(TEXT("at the end"));
+		return true;
+	}
+
+	// Styles saved in files, renamed and deleted as the content browser does it, through the asset tools (which save what
+	// they rename themselves: that file is listed before it is written). What the asset registry does about it is looked
+	// at as in DreamWorld.Tuning.OwnAssets.
+	IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamTuningSavedStylesTest, "DreamWorld.Tuning.SavedStyles", Flags)
+	bool FDreamTuningSavedStylesTest::RunTest(const FString& Parameters)
+	{
+		IAssetRegistry& AssetRegistry = IAssetRegistry::GetChecked();
+		const bool bWasScanning = AssetRegistry.IsLoadingAssets();
+		if (bWasScanning)
+		{
+			AssetRegistry.WaitForCompletion();
+		}
+		if (!TestTrue(FString::Printf(TEXT("the registry knows all of the project (its first scan waited for: %d)"), int32(bWasScanning)),
+			!AssetRegistry.IsLoadingAssets() && AssetRegistry.IsSearchAllAssets()))
+		{
+			return false;
+		}
+		const TSharedRef<FRegistryCheck> Registry = MakeShared<FRegistryCheck>();
+		ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, Registry] { return Registry->Update(*this); }));
+		if (!TestTrue(TEXT("the registry's warnings and errors are listened to, and its directory watched"), Registry->IsWatching()))
+		{
+			return false;
+		}
+		FTestLevel Scene(*this, Registry->AddFolder());
+		if (!Scene.HasBegun())
+		{
+			return false;
+		}
+		ADreamSky* Sky = Scene.AddSky();
+		UDreamSkyStyle* Used = Scene.AddStyle(TEXT("DS_Used"));
+		UDreamSkyStyle* Spare = Scene.AddStyle(TEXT("DS_Spare"));
+		const FString UsedFile = Scene.Save(*Used);
+		const FString SpareFile = Scene.Save(*Spare);
+		if (!TestTrue(TEXT("both are saved"), !UsedFile.IsEmpty() && !SpareFile.IsEmpty()))
+		{
+			return false;
+		}
+
+		// What the editor hears of the two files, before anything is renamed or deleted: else the asset registry, told of a
+		// deletion first, would take their coming for news later, and warn. (This watch is told after the registry's.)
+		Registry->AddFiles({ UsedFile, SpareFile });
+		IDirectoryWatcher* Watcher = FModuleManager::LoadModuleChecked<FDirectoryWatcherModule>(TEXT("DirectoryWatcher")).Get();
+		auto HeardBoth = [&Registry, &UsedFile, &SpareFile] { return Registry->HasHeard(UsedFile, TEXT("added")) && Registry->HasHeard(SpareFile, TEXT("added")); };
+		const double Until = FPlatformTime::Seconds() + 5.0;
+		double QuietSince = FPlatformTime::Seconds();
+		for (int32 Heard = Registry->HeardInAll(); Watcher && FPlatformTime::Seconds() < Until; FPlatformProcess::Sleep(0.05f))
+		{
+			Watcher->Tick(-1.0f);
+			if (Registry->HeardInAll() != Heard)
+			{
+				Heard = Registry->HeardInAll();
+				QuietSince = FPlatformTime::Seconds();
+			}
+			if (HeardBoth() && FPlatformTime::Seconds() - QuietSince >= 0.5)
+			{
+				break;
+			}
+		}
+		TArray<FAssetData> UsedData;
+		TArray<FAssetData> SpareData;
+		AssetRegistry.GetAssetsByPackageName(Used->GetPackage()->GetFName(), UsedData);
+		AssetRegistry.GetAssetsByPackageName(Spare->GetPackage()->GetFName(), SpareData);
+		if (!TestTrue(TEXT("the editor has heard both files come, then nothing more for half a second, and the registry has them"),
+			HeardBoth() && FPlatformTime::Seconds() - QuietSince >= 0.5 && !UsedData.IsEmpty() && !SpareData.IsEmpty()))
+		{
+			return false;
+		}
+		FTestLevel::Use(*Sky, Used);
+		FModel Model(Scene.Settings.Get());
+		const FString SparePath = Spare->GetPathName();
+		Scene.Settings->FlarePresets.Add(SparePath, EDreamSkyLensFlarePreset::Anamorphic);
+
+		// Renamed (one no level refers to, so no level is saved with it): saved under its new name, and the preset it had
+		// goes with it. Its old file is gone, or is a redirector to the new name: one of them, either is all right.
+		const FString NewPackage = Scene.NewName(TEXT("DS_SpareRenamed"));
+		const FString NewFile = NewPackage.IsEmpty() ? FString() : AssetFileOf(NewPackage);
+		if (NewPackage.IsEmpty() || !Scene.ExpectFile(NewFile))
+		{
+			return false;
+		}
+		Registry->AddFiles({ NewFile });
+		IAssetTools& Tools = FModuleManager::LoadModuleChecked<FAssetToolsModule>(TEXT("AssetTools")).Get();
+		const bool bRenamed = Tools.RenameAssets({ FAssetRenameData(Spare, FPackageName::GetLongPackagePath(NewPackage), FPackageName::GetShortName(NewPackage)) });
+		const bool bNewFile = Scene.TakeHash(NewFile);
+		TestTrue(TEXT("renamed, and saved under its new name"), bRenamed && Spare->GetPackage()->GetName() == NewPackage && bNewFile);
+		const UObjectRedirector* Redirector = FindObject<UObjectRedirector>(nullptr, *SparePath);
+		const bool bOldGone = !IFileManager::Get().FileExists(*SpareFile);
+		const bool bOldRedirects = !bOldGone && Redirector && Redirector->DestinationObject == Spare && Scene.TakeHashAgain(SpareFile);
+		if (Redirector && Redirector->IsAsset())
+		{
+			Scene.Own(const_cast<UObjectRedirector*>(Redirector));
+		}
+		AddInfo(FString::Printf(TEXT("the old file after the rename: %s"), bOldGone ? TEXT("gone") : bOldRedirects ? TEXT("a redirector to the new name") : TEXT("something else")));
+		TestTrue(TEXT("its old file is gone, or is a redirector to the new name"), bOldGone || bOldRedirects);
+		TestTrue(TEXT("its preset went with it"), !Scene.Settings->FlarePresets.Contains(SparePath)
+			&& Scene.Settings->FlarePresets.FindRef(Spare->GetPathName()) == EDreamSkyLensFlarePreset::Anamorphic);
+		TestTrue(TEXT("the sky's own style is still the one edited"), Model.GetStyle() == Used && Model.CanEdit());
+
+		// Deleted, the one the sky has: its file goes, the sky has no style, and the panel shows the read-only class defaults.
+		const FTarget Before = Model.GetTarget();
+		TestEqual(TEXT("the sky's style deleted"), ObjectTools::ForceDeleteObjects({ Used }, false), 1);
+		TestFalse(TEXT("its file is gone"), IFileManager::Get().FileExists(*UsedFile));
+		TestFalse(TEXT("nothing is done with what the panel showed"), Model.SetOn(Before, CardOf(TEXT("LensDirt")), true));
+		TestTrue(TEXT("the class defaults are shown, read-only"), !Sky->Style && Model.GetLock() == ELock::Defaults);
+		return true;
+	}
+
+	// A sky made from a blueprint of it: found like any, and the style its blueprint gives it is what is edited.
+	IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamTuningBlueprintSkyTest, "DreamWorld.Tuning.BlueprintSky", Flags)
+	bool FDreamTuningBlueprintSkyTest::RunTest(const FString& Parameters)
+	{
+		FTestLevel Scene(*this);
+		if (!Scene.HasBegun())
+		{
+			return false;
+		}
+		UDreamSkyStyle* Style = Scene.AddStyle(TEXT("DS_FromBlueprint"));
+		// (In memory alone, in no one's folder.)
+		const FName Name = MakeUniqueObjectName(GetTransientPackage(), UBlueprint::StaticClass(), TEXT("BP_DreamWorldPanelTestSky"));
+		UBlueprint* Blueprint = FKismetEditorUtilities::CreateBlueprint(ADreamSky::StaticClass(), GetTransientPackage(), Name, BPTYPE_Normal);
+		UClass* SkyClass = Blueprint ? Blueprint->GeneratedClass.Get() : nullptr;
+		if (!TestTrue(TEXT("a blueprint of the sky"), SkyClass && SkyClass->IsChildOf(ADreamSky::StaticClass())))
+		{
+			return false;
+		}
+		// The blueprint's default as one sets it in its editor: on its class defaults, then compiled. (What a new one copies
+		// from them is the list of what differs from the native class, made when compiling: set after, it is not copied.)
+		CastChecked<ADreamSky>(SkyClass->GetDefaultObject())->Style = Style;
+		FKismetEditorUtilities::CompileBlueprint(Blueprint);
+		SkyClass = Blueprint->GeneratedClass.Get();
+		ADreamSky* Defaults = SkyClass ? Cast<ADreamSky>(SkyClass->GetDefaultObject()) : nullptr;
+		if (!TestTrue(TEXT("compiled, the blueprint's style is its default"), Defaults && Defaults->Style == Style))
+		{
+			return false;
+		}
+		FActorSpawnParameters Spawn;
+		Spawn.ObjectFlags |= RF_Transactional;
+		Spawn.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		ADreamSky* Sky = GEditor->GetEditorWorldContext().World()->SpawnActor<ADreamSky>(SkyClass, FTransform::Identity, Spawn);
+		AddInfo(FString::Printf(TEXT("spawned %d, of the blueprint %d, its style %s"), Sky != nullptr, Sky && Sky->GetClass() == SkyClass, Sky ? *GetNameSafe(Sky->Style) : TEXT("-")));
+		if (!TestTrue(TEXT("one of it in the level, with the blueprint's style"), Sky && Sky->GetClass() == SkyClass && Sky->Style == Style))
+		{
+			return false;
+		}
+		Sky->RefreshOverrides();
+		FModel Model(Scene.Settings.Get());
+		TestTrue(TEXT("it is the sky, and the panel works on its style"), Model.GetSkies() == TArray<ADreamSky*>{ Sky } && Model.GetSky() == Sky && Model.GetStyle() == Style && Model.CanEdit());
+		const FCard& Dirt = CardOf(TEXT("LensDirt"));
+		TestTrue(TEXT("a switch changes the style"), Model.SetOn(Model.GetTarget(), Dirt, true) && Style->LensDirt.bEnabled);
+		TestTrue(TEXT("and nothing else: the blueprint's sky and the one in the level still have that style"), Defaults->Style == Style && Sky->Style == Style);
+		GEditor->UndoTransaction();
+		TestFalse(TEXT("undone"), Style->LensDirt.bEnabled);
+		Blueprint->ClearFlags(RF_Public | RF_Standalone);
+		Blueprint->MarkAsGarbage();
+		return true;
+	}
+
+	// A level whose actors are each kept in a package of their own: a change to its sky is told of as not saved, though
+	// the level's own package does not change.
+	IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamTuningExternalActorsTest, "DreamWorld.Tuning.ExternalActors", Flags)
+	bool FDreamTuningExternalActorsTest::RunTest(const FString& Parameters)
+	{
+		FTestLevel Scene(*this);
+		if (!Scene.HasBegun())
+		{
+			return false;
+		}
+		ULevel* Level = GEditor->GetEditorWorldContext().World()->PersistentLevel;
+		Level->SetUseExternalActors(true);
+		ADreamSky* Sky = Scene.AddSky();
+		UDreamSkyStyle* Style = Scene.AddStyle(TEXT("DS_External"));
+		FTestLevel::Use(*Sky, Style);
+		if (!Sky || !Level->IsUsingExternalActors() || !Sky->IsPackageExternal() || Sky->GetPackage() == Level->GetPackage())
+		{
+			// (Not every level can be made so here: then this is not tested, and says so.)
+			AddWarning(TEXT("not tested: the sky could not be put in a package of its own in this level"));
+			return true;
+		}
+		FModel Model(Scene.Settings.Get());
+		Level->GetPackage()->SetDirtyFlag(false);
+		Sky->GetPackage()->SetDirtyFlag(false);
+		Style->GetPackage()->SetDirtyFlag(false);
+		TestFalse(TEXT("nothing is unsaved at first"), Model.IsSkyUnsaved() || Model.IsStyleUnsaved());
+		TestTrue(TEXT("a switch changes the style, and it is not saved"), Model.SetOn(Model.GetTarget(), CardOf(TEXT("LensDirt")), true) && Model.IsStyleUnsaved());
+		Sky->Modify();
+		TestTrue(TEXT("a change to the sky is told of, though the level's own package has not changed"), Model.IsSkyUnsaved() && !Level->GetPackage()->IsDirty());
 		return true;
 	}
 
