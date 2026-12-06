@@ -186,6 +186,7 @@ namespace DreamWorld::Tuning
 		/** Remembers the preset the panel's style has, unless it is None. */
 		void NoteFlarePreset();
 		void HandleAssetRenamed(const FAssetData& Asset, const FString& OldPath);
+		void HandleAssetRemoved(const FAssetData& Asset);
 		void HandlePreChange(UObject* Object, const class FEditPropertyChain& Chain);
 		void HandlePlay(bool bSimulating) { bEditWhilePlaying = false; }
 
@@ -196,6 +197,7 @@ namespace DreamWorld::Tuning
 		bool bEditWhilePlaying = false;
 		FDelegateHandle PreChangeHandle;
 		FDelegateHandle RenamedHandle;
+		FDelegateHandle RemovedHandle;
 		FDelegateHandle PlayBeginHandle;
 		FDelegateHandle PlayEndHandle;
 	};

@@ -164,6 +164,7 @@ namespace DreamWorld::Tuning
 		}
 		PreChangeHandle = FCoreUObjectDelegates::OnPreObjectPropertyChanged.AddRaw(this, &FModel::HandlePreChange);
 		RenamedHandle = IAssetRegistry::GetChecked().OnAssetRenamed().AddRaw(this, &FModel::HandleAssetRenamed);
+		RemovedHandle = IAssetRegistry::GetChecked().OnAssetRemoved().AddRaw(this, &FModel::HandleAssetRemoved);
 		PlayBeginHandle = FEditorDelegates::PreBeginPIE.AddRaw(this, &FModel::HandlePlay);
 		PlayEndHandle = FEditorDelegates::EndPIE.AddRaw(this, &FModel::HandlePlay);
 	}
@@ -175,6 +176,7 @@ namespace DreamWorld::Tuning
 		if (IAssetRegistry* Registry = IAssetRegistry::Get())
 		{
 			Registry->OnAssetRenamed().Remove(RenamedHandle);
+			Registry->OnAssetRemoved().Remove(RemovedHandle);
 		}
 		FCoreUObjectDelegates::OnPreObjectPropertyChanged.Remove(PreChangeHandle);
 		if (GEditor)
@@ -375,6 +377,15 @@ namespace DreamWorld::Tuning
 		if (Settings->FlarePresets.RemoveAndCopyValue(OldPath, Last))
 		{
 			Settings->FlarePresets.Add(Asset.GetObjectPathString(), Last);
+			Settings->Save();
+		}
+	}
+
+	void FModel::HandleAssetRemoved(const FAssetData& Asset)
+	{
+		// (A style that is gone keeps nothing in its user's settings: they would only fill up with paths of no asset.)
+		if (Settings->FlarePresets.Remove(Asset.GetObjectPathString()) > 0)
+		{
 			Settings->Save();
 		}
 	}
