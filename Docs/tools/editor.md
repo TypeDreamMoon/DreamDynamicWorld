@@ -36,6 +36,10 @@ painted. Tick *Convective* before a stroke to paint towering cumulus instead: th
 cover round them, as a weather zone's shower is, so a narrow band of cloud in a clear sky stands as a row of towers
 (`UDreamCloudPainting::Convective`; `PaintAt`'s `bConvective` from code).
 
+Heaps painted with an earlier version come out **smaller** (39% less cloud in all over 400 test heaps, 45% less painted
+*Convective*): use a larger radius or more strokes where they should cover more. See
+[where the clouds' edges stray to](../sky/clouds.md#where-the-clouds-edges-stray-to).
+
 ## Configs
 
 A **`UDreamWorldConfig`** asset is a whole set of the plugin's settings put back in one go: every

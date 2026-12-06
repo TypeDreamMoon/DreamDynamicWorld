@@ -989,13 +989,17 @@ void UDreamSkySubsystem::WriteParameters(UDreamWorldSubsystem& Clock, const UDre
 	// the same clouds. Wrapped to keep the shader's float precision.
 	const double Distance = FMath::Fmod(Clock.GetWorldSeconds() / 3600.0 * double(Style.CloudSpeed), 4096.0);
 	const double Yaw = FMath::DegreesToRadians(double(Style.CloudDirection));
-	Clock.SetVectorParameter(MPC_Cloud0, FLinearColor(Look.CloudCoverage, 0.0f, Style.CloudScale, float(Style.CloudBands)));
+	// (y: how far the clouds read the weather off, cm; nothing between 0 and 10 m, which the shader takes for a value never
+	// written.)
+	const float EdgeWander = FMath::Clamp(Style.CloudEdgeWander, 0.0f, 2.5f);
+	Clock.SetVectorParameter(MPC_Cloud0, FLinearColor(Look.CloudCoverage, EdgeWander >= 0.01f ? FMath::Max(EdgeWander * 100000.0f, 1000.0f) : 0.0f, Style.CloudScale, float(Style.CloudBands)));
 	// z: how far the clouds have grown and dissolved (the formation noise's phase, from the world time as well).
 	Clock.SetVectorParameter(MPC_Cloud1, FLinearColor(float(FMath::Cos(Yaw) * Distance), float(FMath::Sin(Yaw) * Distance),
 		DreamSky::CloudFormation(Clock.GetWorldSeconds(), Style.CloudFormationSpeed),
 		DreamSky::StormCellClock(Clock.GetWorldSeconds(), Style.StormCellLife, CVarDreamSkyStormCellStage.GetValueOnGameThread())));
 	const float Grown = FMath::Lerp(1.0f, DreamSky::CumulusGrowthAt(Clock.GetTimeOfDay(), Applied.SunElevation, Style.CloudEveningFrom, Style.CloudEveningGrowth), FMath::Clamp(Style.CloudDiurnal, 0.0f, 1.0f));
-	Clock.SetVectorParameter(MPC_Cloud2, FLinearColor(Grown, Style.CloudErosion, Style.CloudDetail, 0.0f));
+	// (w: 1 more than how far a sheet's steep edge is kept low; less than 1 is a value never written.)
+	Clock.SetVectorParameter(MPC_Cloud2, FLinearColor(Grown, Style.CloudErosion, Style.CloudDetail, 1.0f + FMath::Clamp(Style.CloudSheetEdge, 0.0f, 1.0f)));
 	Clock.SetVectorParameter(MPC_Cloud3, FLinearColor(Style.CloudVisibility, Style.CloudHazeHeight, Look.HighCover, Style.CloudHighAltitude));
 	// The clouds clearing round the sun and the moon (the renderer and the dome read it).
 	{

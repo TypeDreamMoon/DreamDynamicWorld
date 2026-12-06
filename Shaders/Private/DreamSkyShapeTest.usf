@@ -1,0 +1,59 @@
+// Copyright DreamMoon. All Rights Reserved.
+//
+// The clouds' shape (DreamSkyCloudShape.ush) at given points, and its cloud types' tops, read back by the tests
+// (DreamSkyShapeTests.cpp); nothing else uses it. What is compared is the field itself: no exposure, no history, no march.
+
+#include "/Engine/Private/Common.ush"
+#include "/Plugin/DreamDynamicWorld/Private/DreamSkyCloudShape.ush"
+
+float4 Cloud0;
+float4 Cloud1;
+float4 Cloud2;
+float4 CloudLayer;
+float4 MapParams;
+uint NumPoints;
+Texture2D WeatherMap;
+SamplerState WeatherMapSampler;
+Texture3D CloudNoise;
+SamplerState CloudNoiseSampler;
+// A point: its place in the world (cm, x, y) and its altitude above the layer's base (cm, z).
+StructuredBuffer<float4> Points;
+// What a full sample gives: its solid and signed shape, its density, its height through the cloud; then how far off its
+// weather was read (cm, x, y) and what a near sample there, taking that one for its anchor, has for the first two.
+RWStructuredBuffer<float4> OutShapes;
+RWStructuredBuffer<float4> OutReads;
+
+[numthreads(64, 1, 1)]
+void ShapeCS(uint3 Id : SV_DispatchThreadID)
+{
+	if (Id.x >= NumPoints)
+	{
+		return;
+	}
+	float3 At = Points[Id.x].xyz;
+	float3 World = float3(At.xy, At.z + CloudLayer.x);
+	// (Without the fine fraying near the view.)
+	FDCloudShape C = DCS_Shape(float3(0.0, 0.0, 0.0), World, At.z, Cloud0, Cloud1, Cloud2, CloudLayer, MapParams, 0.0, WeatherMap,
+		WeatherMapSampler, CloudNoise, CloudNoiseSampler);
+	FDCloudShape Near = DCS_ShapeNear(World, At.z, C.Anchor, Cloud0, Cloud1, Cloud2, CloudLayer, MapParams, WeatherMap,
+		WeatherMapSampler, CloudNoise, CloudNoiseSampler);
+	OutShapes[Id.x] = float4(C.Solid, C.Signed, C.Density, C.Height);
+	OutReads[Id.x] = float4(C.Anchor.Wander, Near.Solid, Near.Signed);
+}
+
+// The cloud types: at NumPoints tops from the lowest to the whole layer (x) the type that reaches each (y) and the top
+// that type has (z); the deck's highest cells less the highest cumulus of DCS_DeckType (w).
+RWStructuredBuffer<float4> OutTypes;
+
+[numthreads(64, 1, 1)]
+void TypeCS(uint3 Id : SV_DispatchThreadID)
+{
+	if (Id.x >= NumPoints)
+	{
+		return;
+	}
+	float Top = lerp(DCS_ProfileTop(0.0), DCS_ProfileTop(1.0), Id.x / float(NumPoints - 1));
+	float Type = DCS_ProfileType(Top);
+	OutTypes[Id.x] = float4(Top, Type, DCS_ProfileTop(Type),
+		DCS_DECK_TOP + DCS_DECK_RELIEF - DCS_ProfileTop(DCS_DeckType()) * (1.0 + DCS_CUMULUS_UNEVEN));
+}
