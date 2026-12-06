@@ -40,7 +40,7 @@ float FDreamWindTerrainGridData::Weight(double WorldX, double WorldY) const
 	const double CenterY = (double(WindowMin.Y) + Size * 0.5) * CellSize;
 	const double Edge = FMath::Max(FMath::Abs(WorldX - CenterX), FMath::Abs(WorldY - CenterY)) / Extent * 2.0;
 	// (A cell not swept yet is not covered: whatever stands in for the grid there keeps it.)
-	if (HeightAt(WorldX, WorldY) < NotSwept * 0.75f)
+	if (!DreamWind::Hlsl::DW_HeightCaptured(HeightAt(WorldX, WorldY)))
 	{
 		return 0.0f;
 	}
@@ -235,6 +235,8 @@ void FDreamWindTerrainGrid::MarkDirty(const FBox& Bounds)
 
 void FDreamWindTerrainGrid::Derive(const FVector2D& WindDir2)
 {
+	using DreamWind::Hlsl::DW_HeightKnown;
+	using DreamWind::Hlsl::DW_L1BlurTap;
 	const UDreamWindSettings* S = UDreamWindSettings::Get();
 	const int32 N = Size;
 	TSharedRef<FDreamWindTerrainGridData, ESPMode::ThreadSafe> Out = MakeShared<FDreamWindTerrainGridData, ESPMode::ThreadSafe>();
@@ -282,44 +284,56 @@ void FDreamWindTerrainGrid::Derive(const FVector2D& WindDir2)
 		Swap(Shadow, Next);
 	}
 
-	// The terrain's large shapes: the heights blurred (unknown cells as the window's mean), then speed-up and steering.
-	double Sum = 0.0;
-	int32 Known = 0;
-	for (float V : H)
-	{
-		if (V > FDreamWindTerrainGridData::Unknown * 0.5f)
-		{
-			Sum += V;
-			++Known;
-		}
-	}
-	const float Mean = Known > 0 ? float(Sum / Known) : 0.0f;
-	TArray<float> Filled = H;
-	for (float& V : Filled)
-	{
-		V = V > FDreamWindTerrainGridData::Unknown * 0.5f ? V : Mean;
-	}
+	// The terrain's large shapes: the known heights blurred as the GPU blurs them (BlurCS), the mean of those in the square
+	// round a cell in two passes that carry along how much of their reach was known; then speed-up and steering.
 	const FDreamWindTerrainBakeSettings& Shape = S->RuntimeShape;
 	const int32 R = FMath::Clamp(FMath::RoundToInt(Shape.BlurRadius / CellSize / 2.0f), 1, N / 2);
-	TArray<float> Temp, Blur;
-	Temp.SetNumUninitialized(N * N);
-	Blur.SetNumUninitialized(N * N);
+	const float Taps = float(2 * R + 1);
+	TArray<float> Blur = H, Reach, NextBlur, NextReach;
+	Reach.SetNumUninitialized(N * N);
+	NextBlur.SetNumUninitialized(N * N);
+	NextReach.SetNumUninitialized(N * N);
+	for (int32 I = 0; I < N * N; ++I)
+	{
+		Reach[I] = DW_HeightKnown(H[I]) ? 1.0f : 0.0f;
+	}
 	for (int32 Pass = 0; Pass < 2; ++Pass)
 	{
-		const TArray<float>& In = Pass == 0 ? Filled : Temp;
-		TArray<float>& Dest = Pass == 0 ? Temp : Blur;
+		const int32 DX = Pass == 0 ? 1 : 0;
+		const int32 DY = 1 - DX;
 		for (int32 Y = 0; Y < N; ++Y)
 		{
 			for (int32 X = 0; X < N; ++X)
 			{
-				float Acc = 0.0f;
+				float Acc = 0.0f, Weight = 0.0f, First = 0.0f, FromFirst = 0.0f;
 				for (int32 j = -R; j <= R; ++j)
 				{
-					Acc += Pass == 0 ? At(In, X + j, Y) : At(In, X, Y + j);
+					const float V = At(Blur, X + DX * j, Y + DY * j);
+					const float W = At(Reach, X + DX * j, Y + DY * j);
+					Acc += V;
+					if (W > 0.0f)
+					{
+						First = Weight > 0.0f ? First : V;
+						FromFirst += W * (V - First);
+						Weight += W;
+					}
 				}
-				Dest[Y * N + X] = Acc / float(2 * R + 1);
+				if (Weight > 0.0f && Weight < Taps)
+				{
+					// (Not all known: again, the gaps filled with the known ones' mean.)
+					const float KnownMean = First + FromFirst / Weight;
+					Acc = 0.0f;
+					for (int32 j = -R; j <= R; ++j)
+					{
+						Acc += DW_L1BlurTap(At(Blur, X + DX * j, Y + DY * j), At(Reach, X + DX * j, Y + DY * j), KnownMean);
+					}
+				}
+				NextBlur[Y * N + X] = Weight > 0.0f ? Acc / Taps : FDreamWindTerrainGridData::Unknown;
+				NextReach[Y * N + X] = Weight / Taps;
 			}
 		}
+		Swap(Blur, NextBlur);
+		Swap(Reach, NextReach);
 	}
 	Out->Derived.SetNumUninitialized(N * N);
 	for (int32 Y = 0; Y < N; ++Y)
@@ -328,7 +342,8 @@ void FDreamWindTerrainGrid::Derive(const FVector2D& WindDir2)
 		{
 			const int32 I = Y * N + X;
 			FVector4f D(1.0f, 0.0f, 0.0f, Shadow[I]);
-			if (H[I] > FDreamWindTerrainGridData::Unknown * 0.5f)
+			// (No shape where no ground is known. Where it is, its cell lies in its neighbours' squares: their blurs are known.)
+			if (DW_HeightKnown(H[I]))
 			{
 				D.X = 1.0f + Shape.ExposureGain * FMath::Clamp((H[I] - Blur[I]) / FMath::Max(Shape.ExposureScale, 1.0f), -1.0f, 1.0f);
 				FVector2f Steer(-(At(Blur, X + 1, Y) - At(Blur, X - 1, Y)), -(At(Blur, X, Y + 1) - At(Blur, X, Y - 1)));

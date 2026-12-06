@@ -231,7 +231,7 @@ Texture2D WindL1NearHeight;
 Texture2D WindL1FarHeight;
 SamplerState WindL1Sampler;
 
-// A level's top-surface height at the texel holding a point (cm; below -1e6 where it knows none).
+// A level's top-surface height at the texel holding a point (cm; DW_HeightKnown says whether it is one).
 float WindTopAt(Texture2D Heights, float3 P, FDreamWindL1Level L)
 {
 	uint Width, Height;
@@ -255,7 +255,7 @@ float WindFactorAt(float2 P)
 	// the top surface: the texel's own (no blending with an unknown neighbour's), from the finer level
 	const bool bNear = WN > 0.0f;
 	const float Top = bNear ? WindTopAt(WindL1NearHeight, P0, LN) : WindTopAt(WindL1FarHeight, P0, LF);
-	if (Top < -1.0e6f)
+	if (!DW_HeightKnown(Top))
 	{
 		return 1.0f;
 	}
@@ -269,8 +269,8 @@ float WindFactorAt(float2 P)
 	return Speed * Open;
 }
 
-// The ground's height at a point for the floods: the runtime terrain map's top surface (the finer level's), below -1e6
-// where it knows none (no flood there).
+// The ground's height at a point for the floods: the runtime terrain map's top surface (the finer level's). Where it knows
+// none (DW_HeightKnown) there is no flood.
 float GroundAt(float2 P)
 {
 	const FDreamWindL1Level LN = DW_UnpackL1Level(WindL1Near);
@@ -280,7 +280,7 @@ float GroundAt(float2 P)
 	{
 		return WindTopAt(WindL1NearHeight, P0, LN);
 	}
-	return DW_L1Weight(P0, LF) > 0.0f ? WindTopAt(WindL1FarHeight, P0, LF) : -1.0e7f;
+	return DW_L1Weight(P0, LF) > 0.0f ? WindTopAt(WindL1FarHeight, P0, LF) : DW_HEIGHT_UNKNOWN;
 }
 
 // A step's flood at the point (Step: its block in Floods, NumSteps for the step in progress): how flooded (DSF_Flooded of
@@ -289,7 +289,7 @@ float2 FloodHere(uint Step, float2 P, float Ground)
 {
 	float Depth = 0.0f;
 	float Turbidity = 0.0f;
-	if (Ground < -1.0e6f)
+	if (!DW_HeightKnown(Ground))
 	{
 		return float2(0.0f, 0.0f);
 	}
@@ -329,7 +329,7 @@ void StateCS(uint3 DispatchThreadId : SV_DispatchThreadID)
 	{
 		bHailHere = bHailHere || (((HailWork >> h) & 1u) != 0u && Shapes.S[h] > 0.0f);
 	}
-	const float Ground = bFloodHere ? GroundAt(P) : -1.0e7f;
+	const float Ground = bFloodHere ? GroundAt(P) : DW_HEIGHT_UNKNOWN;
 	float4 S;
 	float4 S2;
 	float4 S3;
@@ -385,8 +385,9 @@ void StateCS(uint3 DispatchThreadId : SV_DispatchThreadID)
 // ---------------------------------------------------------------------------------------------------------------------
 // The cover map: per texel, the height (world cm) up to which something overhead keeps the sky off, and how fully
 // (R = height, G = 0..1). The wind's baked level heights are the level's top surfaces, so what lies below the top
-// surface at a texel lies under a roof (UDreamWeatherSubsystem::GetExposureAt asks the same); shelter boxes cover up to
-// their top. A material compares its own height with it (DreamSurface's MF_DreamSurfaceSample).
+// surface at a texel lies under a roof (UDreamWeatherSubsystem::GetExposureAt asks the same), and where no top surface is
+// known nothing is overhead and nothing lies low; shelter boxes cover up to their top. A material compares its own
+// height with it (DreamSurface's MF_DreamSurfaceSample).
 
 float4 Terrain0;        // DW_UnpackTerrain
 float4 Terrain1;
@@ -410,16 +411,68 @@ bool RuntimeCovers(float2 P)
 	return DW_L1Weight(float3(P.x, P.y, 0.0f), DW_UnpackL1Level(L1Level)) > 0.99f;
 }
 
-// The level height (the top surface) at a world point: the runtime map's where it covers it, else the baked map's (a
-// point beyond the baked map stands at its edge's height).
-float TerrainHeightAt(float2 P, FDreamWindTerrainParams T)
+// The runtime map's height at a world point, blended between the known heights of the four texels round it. Where the
+// texel holding the point has none, that texel's value (DW_HEIGHT_UNKNOWN, DW_HEIGHT_NOT_CAPTURED): ground ends with its
+// texels, and no height is blended with what is none. bWhole: all four are known. Otherwise the blend is the ground's
+// height still, but not quite that of the point: by the ground's slope over up to half a texel.
+float RuntimeHeightAt(float2 P, out bool bWhole)
 {
+	bWhole = false;
+	const float2 UV = DW_L1UV(float3(P.x, P.y, 0.0f), DW_UnpackL1Level(L1Level));
+	uint Width, Rows;
+	L1HeightMap.GetDimensions(Width, Rows);
+	const int2 Size = int2(Width, Rows);
+	const float2 Texel = frac(UV) * float2(Size);
+	const float Own = L1HeightMap.Load(int3(min(int2(Texel), Size - 1), 0)).r;
+	if (!DW_HeightKnown(Own))
+	{
+		return Own;
+	}
+	const float2 F = frac(Texel - 0.5f);
+	const int2 T0 = int2(floor(Texel - 0.5f)) + Size;   // (the map wraps)
+	const int2 T1 = T0 + 1;
+	const float4 H = float4(L1HeightMap.Load(int3(T0 % Size, 0)).r, L1HeightMap.Load(int3(int2(T1.x, T0.y) % Size, 0)).r,
+		L1HeightMap.Load(int3(int2(T0.x, T1.y) % Size, 0)).r, L1HeightMap.Load(int3(T1 % Size, 0)).r);
+	const float4 Known = float4(DW_HeightKnown(H.x) ? 1.0f : 0.0f, DW_HeightKnown(H.y) ? 1.0f : 0.0f,
+		DW_HeightKnown(H.z) ? 1.0f : 0.0f, DW_HeightKnown(H.w) ? 1.0f : 0.0f);
+	if (all(Known > 0.5f))
+	{
+		bWhole = true;
+		return L1HeightMap.SampleLevel(L1HeightSampler, UV, 0).r;
+	}
+	// (The point's own texel is known and weighs a quarter at least.)
+	const float4 W = Known * float4((1.0f - F.x) * (1.0f - F.y), F.x * (1.0f - F.y), (1.0f - F.x) * F.y, F.x * F.y);
+	return dot(W, Known * H) / dot(W, float4(1.0f, 1.0f, 1.0f, 1.0f));
+}
+
+// The level height (the top surface) at a world point: the runtime map's where it covers it, else the baked map's (a
+// point beyond the baked map stands at its edge's height). The baked map also stands in for what the runtime map has not
+// captured yet, as on the CPU. Not every point has one (DW_HeightKnown). bWhole: as RuntimeHeightAt's.
+float TerrainHeightAt(float2 P, FDreamWindTerrainParams T, out bool bWhole)
+{
+	bWhole = true;
+	const float2 BakedUV = DW_TerrainUV(float3(P.x, P.y, 0.0f), T);
 	if (RuntimeCovers(P))
 	{
-		return L1HeightMap.SampleLevel(L1HeightSampler, DW_L1UV(float3(P.x, P.y, 0.0f), DW_UnpackL1Level(L1Level)), 0).r;
+		const float Height = RuntimeHeightAt(P, bWhole);
+		if (DW_HeightCaptured(Height) || DW_TerrainInside(BakedUV, T) <= 0.5f)
+		{
+			return Height;
+		}
+		bWhole = true;
 	}
-	float2 UV = saturate(DW_TerrainUV(float3(P.x, P.y, 0.0f), T));
+	float2 UV = saturate(BakedUV);
 	return DW_TerrainHeight(TerrainTexture.SampleLevel(TerrainSampler, DW_TerrainAtlasUV(UV, 0, T), 0), T);
+}
+
+// The heights on opposite sides of a point (P + Offset, P - Offset), for DSF_GroundLow. Both or neither: an even slope's
+// two sides cancel out; one alone, or one off by part of a texel where the ground ends, would make a hollow or a rise of
+// it. Neither: so high that it leaves them out.
+float2 LowPair(float2 P, float2 Offset, float Here, FDreamWindTerrainParams T)
+{
+	bool bWhole0, bWhole1;
+	const float2 Pair = float2(TerrainHeightAt(P + Offset, T, bWhole0), TerrainHeightAt(P - Offset, T, bWhole1));
+	return bWhole0 && bWhole1 ? Pair : float2(Here + 1.0e6f, Here + 1.0e6f);
 }
 
 // Roof captures (UDreamSurfaceRoofCaptureComponent), up to four: each a depth capture looking straight down, two float4s:
@@ -462,18 +515,26 @@ void CoverCS(uint3 DispatchThreadId : SV_DispatchThreadID)
 
 	FDreamWindTerrainParams T = DW_UnpackTerrain(Terrain0, Terrain1, Terrain2);
 	float2 UV = DW_TerrainUV(float3(P.x, P.y, 0.0f), T);
+	bool bWhole = false;
+	float Top = DW_HEIGHT_UNKNOWN;
 	if (RuntimeCovers(P) || DW_TerrainInside(UV, T) > 0.5f)
 	{
-		Height = TerrainHeightAt(P, T);
+		Top = TerrainHeightAt(P, T, bWhole);
+	}
+	if (DW_HeightKnown(Top))
+	{
+		Height = Top;
 		Strength = 1.0f;
-		// The ground's lows (DSF_GroundLow): the heights on a ring around the texel, and halfway in.
-		float R = LowRadius;
-		float H = R * 0.5f;
-		float4 A = float4(TerrainHeightAt(P + float2(R, 0.0f), T), TerrainHeightAt(P - float2(R, 0.0f), T),
-			TerrainHeightAt(P + float2(0.0f, R), T), TerrainHeightAt(P - float2(0.0f, R), T));
-		float4 B = float4(TerrainHeightAt(P + float2(H, H), T), TerrainHeightAt(P - float2(H, H), T),
-			TerrainHeightAt(P + float2(H, -H), T), TerrainHeightAt(P + float2(-H, H), T));
-		Low = DSF_GroundLow(Height, A, B);
+		// The ground's lows (DSF_GroundLow): the heights on a ring around the texel, and halfway in. None right where the
+		// ground ends.
+		if (bWhole)
+		{
+			float R = LowRadius;
+			float H = R * 0.5f;
+			float4 A = float4(LowPair(P, float2(R, 0.0f), Height, T), LowPair(P, float2(0.0f, R), Height, T));
+			float4 B = float4(LowPair(P, float2(H, H), Height, T), LowPair(P, float2(H, -H), Height, T));
+			Low = DSF_GroundLow(Height, A, B);
+		}
 	}
 	for (uint i = 0; i < NumShelters; ++i)
 	{

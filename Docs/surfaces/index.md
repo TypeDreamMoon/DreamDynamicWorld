@@ -20,6 +20,12 @@ the melt wets the ground. A dust storm lays dust, a dry wind a little, and rain 
 (shelters, the wind's baked roofs) nothing lands, and the shade keeps the sun off. The rates are in *Project
 Settings ▸ Dream Surface ▸ Rates*, in game hours.
 
+**At the edge of the known ground.** How low a point lies is judged only from ground the wind's runtime terrain map
+knows. A point counts only where all four of the map's texels around it are known, and of the points compared with
+it, opposite ones only count together, so an even slope is not taken for a hollow at the edge of the ground. The result
+is 0 within about half a near-level texel of where the known ground ends (about 50 cm at the default 1 m texels), and
+where no ground is known. Water there still gathers in the surface's small hollows.
+
 ## The cold
 
 What freezes is the ground, not the air: its temperature is the air's, warmer in the sun (*Sun Warming*,
@@ -48,6 +54,8 @@ off it; a lee also dries slower, frosts sooner and rimes less. The open is as it
 terrain map (its near level's speed-up, both levels' shadow), the CPU's queries its CPU grid, so they agree; at the
 wind's low quality level (no runtime terrain map) the maps take the weather's wind everywhere. The lees are the terrain
 map's as it stands, for the whole memory: they move as the wind turns. `DreamWind.TerrainFactor x y` prints it.
+
+Where the terrain map knows no ground, the GPU's factor is 1, as in the open: such ground is never in a lee.
 
 ## Hail
 
@@ -135,3 +143,14 @@ the bit (`DreamSurface.ZoneCache 0` works every zone out at every step, to compa
 stepped only where some step or zone brings hail, the flood's only inside the box the water bodies reach; a material
 skips the hail, the silt and the cold's patterns where there is none of them, and works the cover's exposure and the
 mask brushes out once a pixel for all its layers (the surface materials' draws: some 0.18 ms at the showcase's view).
+
+* **When the maps move.** The cover map and the mask map beside it are drawn where the near map lies, and move (and change
+  width) with it, in the same frame. With an integration spread over slices, the near map moves with the last slice.
+* **Very fast cameras (not tested).** If the view enters a new step of the near map before the slices for the last one
+  are done, they start over, so the near map can stay behind until the view slows down, and the cover and mask maps stay
+  there with it. With the default settings, this starts at about 120 m/s at 30 fps and 240 m/s at 60 fps (calculated,
+  for movement straight along one axis; lower across a corner). If the maps stay behind for long, their edges can lie
+  outside the area the near level of the wind's runtime terrain map covers. There they use the baked map, if there is
+  one, or have no heights.
+* **Teleports (the pictures and the roof shelter not tested).** After a teleport, the near map stays at the old place until its
+  slices are done. If the cover map is redrawn during that time, the old place can lose its roof shelter for those frames.

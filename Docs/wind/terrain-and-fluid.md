@@ -20,6 +20,19 @@ alike. *Project Settings ▸ Dream Wind ▸ Terrain | Runtime*, on by default (`
   `RuntimeRefreshStrips` (16) refresh strips, the levels in turn, so a moved building or a streamed-in cell shows up
   within about two seconds by itself. Gameplay that moves big blockers calls **`MarkObstaclesDirty(Bounds)`** on the
   wind subsystem to have the box looked at again at once.
+* **Where no ground is known.** A height is either a real height or one of two marks: *captured, nothing there*
+  (only pass-through or uncaptured things below, or nothing at all), or *not captured yet* (an area that has just come
+  into view). Neither mark follows the camera's height. Where a cell is marked, the wind's speed multiplier is 1, it
+  is not steered and casts no shadow of its own; a known obstacle's shadow still reaches over it. Near such a cell,
+  the far level's speed-up and steering come from the known heights around it only, as the CPU grid's do, each at
+  its own cell size. On the GPU, an area not captured yet leaves the surfaces' roof height to the baked map, if there
+  is one; the CPU grid's cells not swept yet leave the sample to it.
+* **How far down it sees.** The GPU capture sees ground down to 1 km below the camera, whatever the settings;
+  `RuntimeCaptureAltitude` only sets how far above the camera it looks from. The CPU grid's sweeps reach
+  `RuntimeCaptureAltitude` (1 km by default) above and below the camera, so changing it moves that limit. Ground
+  further below than that is not known: from higher up, the wind is the open's (no speed-up, steering or wind shadow
+  from that ground), and on the surface maps it makes no puddles' lows, floods or roofs. Ground deeper than 10 km below
+  the world's origin is not supported and reads as not known, on the GPU and the CPU alike.
 * Compute passes turn the heights into the derived map whenever they change or the wind turns by 5°: the speed-up and
   steering from the blurred heights (the bake's `RuntimeShape` settings), and the wind shadow height swept along the
   current wind (`OcclusionRange` near, `RuntimeFarShadowRange` far, falling `OcclusionSlope` per cm). A sample under
@@ -38,6 +51,11 @@ alike. *Project Settings ▸ Dream Wind ▸ Terrain | Runtime*, on by default (`
   -Scene WindField`): the wind shadow costs **0.04–0.30 ms** of the frame with the runtime map, against 0.71–0.74 ms for
   the baked march; its capture scatter and derive passes take 0.06 ms in the frames they run. Each scene capture is a
   render with a fixed cost of about 0.3 ms, which is why they are spread out.
+
+**Not tested:** wind materials such as grass close to the edge of the captured ground, the wind debug materials, the
+top height Niagara's GPU wind interface returns, whether the boundary between the near and far levels can be seen,
+vehicles, and several worlds running at once. Floods where no ground is captured were tested with a GPU test only, not
+in a level.
 
 ## Walls block the wind
 

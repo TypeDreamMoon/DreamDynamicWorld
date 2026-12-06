@@ -423,7 +423,7 @@ void UNiagaraDataInterfaceDreamWind::VMSampleWindDeviation(FVectorVMExternalFunc
 		const FVector WorldPos = InstData->LWCConverter.ConvertSimulationPositionToWorld(InPosition.GetAndAdvance());
 		float Top = -1.0e30f;
 		const float GridTop = Grid ? Grid->HeightAt(WorldPos.X, WorldPos.Y) : FDreamWindTerrainGridData::NotSwept;
-		if (GridTop > FDreamWindTerrainGridData::Unknown * 0.5f)
+		if (DreamWind::Hlsl::DW_HeightKnown(GridTop))
 		{
 			Top = GridTop;
 		}

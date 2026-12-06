@@ -337,7 +337,7 @@ bool FDreamSkyLightShaftsTest::RunTest(const FString& Parameters)
 	return true;
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyLensFlareTest, "DreamSky.LensFlare", DreamSky::NightTests::Flags)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyLensFlareTest, "DreamSky.LensFlare.Basics", DreamSky::NightTests::Flags)
 bool FDreamSkyLensFlareTest::RunTest(const FString& Parameters)
 {
 	using namespace DreamSky::NightTests;
