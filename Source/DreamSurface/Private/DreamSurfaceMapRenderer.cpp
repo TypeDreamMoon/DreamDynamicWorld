@@ -52,6 +52,7 @@ class FDreamSurfaceStateCS : public FGlobalShader
 		SHADER_PARAMETER(FVector4f, PartialChannels)
 		SHADER_PARAMETER(FVector4f, PartialAir)
 		SHADER_PARAMETER(FVector4f, PartialKinds)
+		SHADER_PARAMETER(FVector2f, AirLapse)
 		SHADER_PARAMETER(float, PartialHours)
 		SHADER_PARAMETER(FVector2f, PrecipitationGate)
 		SHADER_PARAMETER(FVector2f, MapCenter)
@@ -234,6 +235,7 @@ void FDreamSurfaceMapRenderer::State_RenderThread(FRDGBuilder& GraphBuilder, int
 	Params->PartialChannels = Args.PartialChannels;
 	Params->PartialAir = Args.PartialAir;
 	Params->PartialKinds = Args.PartialKinds;
+	Params->AirLapse = Args.AirLapse;
 	Params->PartialHours = Args.PartialHours;
 	Params->PrecipitationGate = Args.PrecipitationGate;
 	Params->MapCenter = Args.Center;

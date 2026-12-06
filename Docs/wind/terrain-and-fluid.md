@@ -15,7 +15,8 @@ alike. *Project Settings ▸ Dream Wind ▸ Terrain | Runtime*, on by default (`
   speed-up and steering, and shadows out to `RuntimeFarShadowRange` (500 m). Each is a ring buffer over the world, so
   as the camera moves only the strip that came into view is looked at (one eighth of the level at a time).
 * The heights come from a top-down depth capture `RuntimeCaptureAltitude` (1 km) above the camera, without foliage,
-  grass, particles, translucency, skeletal meshes, decals and pass-through actors. At most one capture runs a frame:
+  grass, particles, translucency, skeletal meshes, decals and pass-through actors (movers and water bodies among them:
+  the capture renders, so a mesh out of collision still shows unless it is left out). At most one capture runs a frame:
   what came into view first, and otherwise, every `RuntimeRefreshInterval` frames (4), the next of each level's
   `RuntimeRefreshStrips` (16) refresh strips, the levels in turn, so a moved building or a streamed-in cell shows up
   within about two seconds by itself. Gameplay that moves big blockers calls **`MarkObstaclesDirty(Bounds)`** on the

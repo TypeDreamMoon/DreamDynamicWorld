@@ -53,6 +53,8 @@ public:
 		FVector4f PartialChannels = FVector4f::Zero();
 		FVector4f PartialAir = FVector4f::Zero();
 		FVector4f PartialKinds = FVector4f::Zero();
+		/** How the air cools with height and the height the steps are at (FDreamSurfaceMapSteps::AirLapse). */
+		FVector2f AirLapse = FVector2f::ZeroVector;
 		float PartialHours = 0.0f;
 		FVector4f Rates[6];
 		FVector2f PrecipitationGate = FVector2f::ZeroVector;

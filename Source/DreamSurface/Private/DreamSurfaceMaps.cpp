@@ -556,6 +556,7 @@ bool FDreamSurfaceMaps::EnqueueState(int32 Slot, FMap& Map, const FVector2D& Cen
 	Args.PartialChannels = Steps.PartialChannels;
 	Args.PartialAir = Steps.PartialAir;
 	Args.PartialKinds = Steps.PartialKinds;
+	Args.AirLapse = Steps.AirLapse;
 	Args.PartialHours = Steps.PartialHours;
 	const FDreamSurfaceRates& Rates = UDreamSurfaceSettings::Get()->Rates;
 	Args.Rates[0] = Rates.R0();

@@ -25,4 +25,8 @@ class FDreamSurfaceModule : public IModuleInterface
 public:
 	virtual void StartupModule() override;
 	virtual void ShutdownModule() override;
+
+private:
+	/** The wind passes through water bodies (UDreamWindPassThroughComponent::AddRule). */
+	FDelegateHandle WaterPassThrough;
 };

@@ -1076,4 +1076,163 @@ bool FDreamSurfaceCoverMovesTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+// ---- The air at the ground ---------------------------------------------------------------------------------------------
+
+namespace DreamSurfaceUnknownGroundTests
+{
+	/** The near maps' state over a point (the state map's four parts, then the ice map's) and the middle of its texel. */
+	struct FAirGroundTexel
+	{
+		TArray<float> Parts;
+		FVector2D Middle = FVector2D::ZeroVector;
+		bool bRead = false;
+	};
+
+	FAirGroundTexel AirGroundRead(const FDreamSurfaceMaps& Maps, const FVector2D& P)
+	{
+		FAirGroundTexel Out;
+		const FReadMap State(Maps.GetNearMap());
+		const FReadMap Ice(Maps.GetNearIceMap());
+		if (!State.IsValid() || !Ice.IsValid() || State.Size != Ice.Size)
+		{
+			return Out;
+		}
+		const FVector2D UV = (P - Maps.GetNearCenter()) / Maps.GetNearExtent() + 0.5;
+		const int32 X = FMath::Clamp(FMath::FloorToInt32(UV.X * State.Size), 0, State.Size - 1);
+		const int32 Y = FMath::Clamp(FMath::FloorToInt32(UV.Y * State.Size), 0, State.Size - 1);
+		const FLinearColor S = State.Pixels[Y * State.Size + X];
+		const FLinearColor C = Ice.Pixels[Y * Ice.Size + X];
+		Out.Parts = { S.R, S.G, S.B, S.A, C.R, C.G, C.B, C.A };
+		Out.Middle = Maps.GetNearCenter() + (FVector2D(X + 0.5, Y + 0.5) / State.Size - 0.5) * Maps.GetNearExtent();
+		Out.bRead = true;
+		return Out;
+	}
+
+	/** A query's state in the same order: wet, water, snow, dust, ice, frost, rime, frozen water. */
+	TArray<float> AirGroundParts(const FDreamSurfaceState& S)
+	{
+		return { S.Wetness, S.Water, S.Snow, S.Dust, S.Ice, S.Frost, S.Rime, S.FrozenWater };
+	}
+
+	/** The largest difference of any part. */
+	float AirGroundApart(const TArray<float>& A, const TArray<float>& B)
+	{
+		if (A.Num() != B.Num())
+		{
+			return TNumericLimits<float>::Max();
+		}
+		float Out = 0.0f;
+		for (int32 i = 0; i < A.Num(); ++i)
+		{
+			Out = FMath::Max(Out, FMath::Abs(A[i] - B[i]));
+		}
+		return Out;
+	}
+
+	FString AirGroundText(const TArray<float>& V)
+	{
+		FString Out;
+		for (const float X : V)
+		{
+			Out += FString::Printf(TEXT("%s%.4f"), Out.IsEmpty() ? TEXT("") : TEXT(" "), X);
+		}
+		return Out;
+	}
+}
+
+// The ground's wet and snow do not follow the camera's height (the surface steps take the air at the ground under the view,
+// not at the view), and a texel well above that ground takes the air at its own height, as the query at its point does.
+// A platform 150 m up on the near map, the air at the ground just above freezing: the platform's air is about a degree
+// colder, below freezing, so more of a snowfall lands there as snow and stays -- the control that the height is taken.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSurfaceAirAtTheGroundTest, "DreamSurface.Gpu.AirAtTheGround", DreamSurfaceUnknownGroundTests::Flags)
+bool FDreamSurfaceAirAtTheGroundTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSurfaceUnknownGroundTests;
+	if (!CanRun(*this))
+	{
+		return true;
+	}
+	FRig R({ { Channel_CloudCoverage, 1.0f }, { Channel_Wind, 0.05f } });
+	UDreamWeatherSubsystem* Weather = R.World->GetSubsystem<UDreamWeatherSubsystem>();
+	if (!TestNotNull(TEXT("weather"), Weather))
+	{
+		return false;
+	}
+	constexpr double PlatformZ = 15000.0;
+	const FVector2D GroundP(0.0, 0.0), PlatformP(4000.0, 0.0);
+	R.Slab(FVector(GroundP, 0.0), FVector2D(3000.0, 3000.0));
+	R.Slab(FVector(PlatformP, PlatformZ), FVector2D(1000.0, 1000.0));
+	const FVector Low(0.0, 0.0, 200.0), High(0.0, 0.0, 90000.0);
+	R.Settle(Low);
+
+	// Under a closed cover, the air at the ground at +0.5 C in the early afternoon (the day's warmest hours, nearly flat):
+	// dry until 13:00, a snowfall's worth of precipitation for an hour and a half, then it stops; read at 15:00.
+	const double Start = R.Clock->GetWorldSeconds();
+	const double Middle = Start + 4.0 * 3600.0;
+	const float Offset = 0.5f - Weather->GetBaseTemperatureAt(FVector(GroundP, 0.0), 0.0f, 1.0f, Middle);
+	AddInfo(FString::Printf(TEXT("at 14:00 the air at the ground %.2f C, on the platform %.2f C (offset %.2f)"),
+		Weather->GetBaseTemperatureAt(FVector(GroundP, 0.0), Offset, 1.0f, Middle), Weather->GetBaseTemperatureAt(FVector(PlatformP, PlatformZ), Offset, 1.0f, Middle), Offset));
+	auto Overcast = [Offset](float Precipitation)
+	{
+		return MakePreset({ { Channel_CloudCoverage, 1.0f }, { Channel_Precipitation, Precipitation }, { Channel_Wind, 0.05f }, { Channel_Temperature, Offset } });
+	};
+	Weather->ForceWeather(Overcast(0.0f), 0.0f);
+	R.RunHours(3.0, Low);
+	Weather->ForceWeather(Overcast(0.6f), 0.0f);
+	R.RunHours(1.5, Low);
+	Weather->ForceWeather(Overcast(0.0f), 0.0f);
+	R.RunHours(0.5, Low);
+
+	struct FReading
+	{
+		FAirGroundTexel Ground;
+		FAirGroundTexel Platform;
+	};
+	auto Read = [&R, GroundP, PlatformP](const FVector& View, FReading& Out)
+	{
+		R.Settle(View);
+		const FDreamSurfaceMaps* Maps = R.Surface->GetMaps();
+		if (!Maps)
+		{
+			return false;
+		}
+		Out.Ground = AirGroundRead(*Maps, GroundP);
+		Out.Platform = AirGroundRead(*Maps, PlatformP);
+		return Out.Ground.bRead && Out.Platform.bRead;
+	};
+	FReading AtLow, AtHigh;
+	if (!TestTrue(TEXT("the near maps could be read, the camera 2 m up"), Read(Low, AtLow)) || !TestTrue(TEXT("and 900 m up"), Read(High, AtHigh)))
+	{
+		return false;
+	}
+	// (the queries at the points themselves: each lies in the middle of its flat slab, the texel's middle no more than half a
+	// texel away)
+	const TArray<float> CpuGround = AirGroundParts(R.Surface->SampleSurface(FVector(GroundP, 0.0)));
+	const TArray<float> CpuPlatform = AirGroundParts(R.Surface->SampleSurface(FVector(PlatformP, PlatformZ)));
+	AddInfo(FString::Printf(TEXT("ground (wet water snow dust | ice frost rime frozen): GPU camera 2 m %s, camera 900 m %s, CPU %s"),
+		*AirGroundText(AtLow.Ground.Parts), *AirGroundText(AtHigh.Ground.Parts), *AirGroundText(CpuGround)));
+	AddInfo(FString::Printf(TEXT("platform 150 m up: GPU camera 2 m %s, camera 900 m %s, CPU %s; the texels' middles (%.0f, %.0f) and (%.0f, %.0f)"),
+		*AirGroundText(AtLow.Platform.Parts), *AirGroundText(AtHigh.Platform.Parts), *AirGroundText(CpuPlatform),
+		AtLow.Ground.Middle.X, AtLow.Ground.Middle.Y, AtLow.Platform.Middle.X, AtLow.Platform.Middle.Y));
+
+	// 1. The camera's height changes nothing on the ground nor on the platform.
+	const float GroundMoved = AirGroundApart(AtLow.Ground.Parts, AtHigh.Ground.Parts);
+	const float PlatformMoved = AirGroundApart(AtLow.Platform.Parts, AtHigh.Platform.Parts);
+	TestTrue(FString::Printf(TEXT("the camera 2 m or 900 m up, the ground's state is the same (largest difference %.5f, at most 0.002)"), GroundMoved), GroundMoved <= 0.002f);
+	TestTrue(FString::Printf(TEXT("and the platform's (largest difference %.5f, at most 0.002)"), PlatformMoved), PlatformMoved <= 0.002f);
+	// 2 and 3. The map holds the query's state at the texel, the platform at its own height (both camera heights).
+	for (const FReading* Reading : { &AtLow, &AtHigh })
+	{
+		const TCHAR* Camera = Reading == &AtLow ? TEXT("camera 2 m up") : TEXT("camera 900 m up");
+		const float PlatformApart = AirGroundApart(Reading->Platform.Parts, CpuPlatform);
+		const float GroundApart = AirGroundApart(Reading->Ground.Parts, CpuGround);
+		TestTrue(FString::Printf(TEXT("%s: the platform 150 m up holds the query's state at its height (largest difference %.5f, at most 0.01)"), Camera, PlatformApart), PlatformApart <= 0.01f);
+		TestTrue(FString::Printf(TEXT("%s: the ground holds the query's state (largest difference %.5f, at most 0.01)"), Camera, GroundApart), GroundApart <= 0.01f);
+	}
+	// 4. Control: the platform's colder air shows (without it the test cannot tell whether the height is taken).
+	const float MoreSnow = AtLow.Platform.Parts[2] - AtLow.Ground.Parts[2];
+	TestTrue(FString::Printf(TEXT("control: more snow lies on the platform than on the ground (%.4f more, at least 0.05; less: the test cannot tell)"), MoreSnow), MoreSnow >= 0.05f);
+	return true;
+}
+
 #endif // WITH_DEV_AUTOMATION_TESTS

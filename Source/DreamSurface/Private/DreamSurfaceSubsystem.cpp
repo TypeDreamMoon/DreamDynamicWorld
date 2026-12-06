@@ -77,6 +77,7 @@ void UDreamSurfaceSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 			ViewState = FDreamSurfaceState();
 			RegionState = FDreamSurfaceState();
 			ViewStep = TNumericLimits<int64>::Min();
+			GroundStep = TNumericLimits<int64>::Min();
 			if (Maps)
 			{
 				Maps->Stop(ClockSubsystem.Get());
@@ -460,6 +461,7 @@ void UDreamSurfaceSubsystem::OnWeatherFrame(UDreamWorldSubsystem& Clock, UDreamW
 		ViewState = FDreamSurfaceState();
 		RegionState = FDreamSurfaceState();
 		ViewStep = TNumericLimits<int64>::Min();
+		GroundStep = TNumericLimits<int64>::Min();
 		if (Maps)
 		{
 			Maps->Stop(&Clock);
@@ -480,18 +482,52 @@ void UDreamSurfaceSubsystem::OnWeatherFrame(UDreamWorldSubsystem& Clock, UDreamW
 		ViewAnchor = At;
 		ViewStep = StepIndex;
 		ViewStepStart = IntegrateSteps(At, StepIndex - MemorySteps(), StepIndex, FDreamSurfaceState(), true);
-		RegionStepStart = IntegrateSteps(At, StepIndex - MemorySteps(), StepIndex, FDreamSurfaceState(), true, true);
+	}
+	// The region's state and the maps' steps at the ground under the view: only moving across it changes them, not going
+	// up or down.
+	const bool bMovedOver = FVector2D::DistSquared(FVector2D(At), FVector2D(GroundAnchor)) > FMath::Square(DreamSurface::Private::ViewAnchorReach);
+	if (bMovedOver || StepIndex != GroundStep)
+	{
+		GroundAnchor = FVector(At.X, At.Y, GroundHeightUnder(At));
+		GroundStep = StepIndex;
+		RegionStepStart = IntegrateSteps(GroundAnchor, StepIndex - MemorySteps(), StepIndex, FDreamSurfaceState(), true, true);
 		BuildMapSteps(StepIndex);
 	}
 	const float Partial = float((Now - double(StepIndex) * Seconds) / 3600.0);
 	ViewState = Step(ViewStepStart, DriveAt(ViewAnchor, double(StepIndex) * Seconds, true), UDreamSurfaceSettings::Get()->Rates, Partial);
-	RegionState = Step(RegionStepStart, DriveAt(ViewAnchor, double(StepIndex) * Seconds, true, true), UDreamSurfaceSettings::Get()->Rates, Partial);
+	RegionState = Step(RegionStepStart, DriveAt(GroundAnchor, double(StepIndex) * Seconds, true, true), UDreamSurfaceSettings::Get()->Rates, Partial);
 	MapSteps.PartialHours = Partial;
 
 	if (Maps)
 	{
 		Maps->Update(*this, Clock, Weather);
 	}
+}
+
+double UDreamSurfaceSubsystem::GroundHeightUnder(const FVector& Position) const
+{
+	const UWorld* World = GetWorld();
+	const UDreamWindSubsystem* Wind = World ? World->GetSubsystem<UDreamWindSubsystem>() : nullptr;
+	if (Wind)
+	{
+		// The runtime terrain grid's top surface where it has swept something, else the baked map's.
+		if (const FDreamWindTerrainGridData* Grid = Wind->GetFrameData().TerrainGrid.Get())
+		{
+			const float Height = Grid->HeightAt(Position.X, Position.Y);
+			if (DreamWind::Hlsl::DW_HeightKnown(Height))
+			{
+				return Height;
+			}
+		}
+		if (const FDreamWindTerrainCpuData* Terrain = Wind->GetFrameData().TerrainCpu.Get())
+		{
+			if (Terrain->IsInside(Position.X, Position.Y))
+			{
+				return double(Terrain->HeightBase) + Terrain->HeightBilinear(Position.X, Position.Y, 0);
+			}
+		}
+	}
+	return UDreamWeatherSettings::Get()->BaseHeight;
 }
 
 void UDreamSurfaceSubsystem::MapStepRecord(int64 StepIndex, FVector4f& OutWeather, FVector4f& OutChannels, FVector4f& OutAir, FVector4f& OutKinds) const
@@ -510,18 +546,21 @@ void UDreamSurfaceSubsystem::MapStepRecord(int64 StepIndex, FVector4f& OutWeathe
 		OutAir = FVector4f(15.0f, -1.0f, 0.0f, 0.0f);
 		return;
 	}
-	// The temperature of the hour at the view with no offset and a clear sky, and how much less of the daily swing a
-	// closed cover leaves: a texel takes its own cover's share of that and adds its own offset (a cloudy zone's night is
-	// milder there, as a query has it).
+	// The temperature of the hour at the ground under the view (not at the view: a camera high above must not freeze the
+	// ground) with no offset and a clear sky, and how much less of the daily swing a closed cover leaves: a texel takes its
+	// own cover's share of that, its own height's lapse (AirLapse) and adds its own offset (a cloudy zone's night is milder
+	// there, as a query has it).
 	const FDreamCelestialState Sky = DreamWorld::Celestial::Evaluate(Clock->GetCelestialSettings(), T);
-	const float ClearSky = Weather->GetBaseTemperatureAt(ViewAnchor, 0.0f, 0.0f, T);
-	const float Overcast = Weather->GetBaseTemperatureAt(ViewAnchor, 0.0f, 1.0f, T);
+	const float ClearSky = Weather->GetBaseTemperatureAt(GroundAnchor, 0.0f, 0.0f, T);
+	const float Overcast = Weather->GetBaseTemperatureAt(GroundAnchor, 0.0f, 1.0f, T);
 	OutAir = FVector4f(ClearSky, float(Sky.SunDirection.Z), ClearSky - Overcast, Global.Get(C::FreezingRain));
 }
 
 void UDreamSurfaceSubsystem::BuildMapSteps(int64 StepIndex)
 {
 	MapSteps.Step = StepIndex;
+	// (TemperatureFor: LapseRatePer100m colder each 100 m, 10 000 cm, above the base height.)
+	MapSteps.AirLapse = FVector2f(UDreamWeatherSettings::Get()->LapseRatePer100m / 10000.0f, float(GroundAnchor.Z));
 	MapSteps.Steps.Reset(MemorySteps() * FDreamSurfaceMapSteps::FloatsPerStep);
 	for (int64 k = StepIndex - MemorySteps(); k < StepIndex; ++k)
 	{

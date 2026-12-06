@@ -19,12 +19,18 @@ struct FDreamSurfaceMapSteps
 	int64 Step = TNumericLimits<int64>::Min();
 	/**
 	 * Four float4 per whole step (FloatsPerStep), oldest first: the global weather (coverage, darkness, precipitation,
-	 * snow ratio), the global channels (temperature offset, dust, wind, fog), the air (the view's temperature under a
-	 * clear sky with no offset, the sun's Z, how much of the daily swing a closed cover takes off it, the freezing rain),
-	 * the kinds (hail, sleet, -, -).
+	 * snow ratio), the global channels (temperature offset, dust, wind, fog), the air (the temperature at AirLapse's
+	 * reference height under a clear sky with no offset, the sun's Z, how much of the daily swing a closed cover takes off
+	 * it, the freezing rain), the kinds (hail, sleet, -, -).
 	 */
 	TArray<FVector4f> Steps;
 	static constexpr int32 FloatsPerStep = 4;
+	/**
+	 * How the air cools with height (C per cm) and the height the steps' temperatures are at (world cm: the ground under
+	 * the view). A texel whose ground the wind's runtime map knows takes its own height's temperature, as a query there
+	 * does; one whose ground it does not know takes the reference height's.
+	 */
+	FVector2f AirLapse = FVector2f::ZeroVector;
 	/** The step in progress, and how much of it has gone by. */
 	FVector4f PartialWeather = FVector4f::Zero();
 	FVector4f PartialChannels = FVector4f::Zero();
@@ -97,7 +103,7 @@ public:
 	const FDreamSurfaceState& GetViewState() const { return ViewState; }
 
 	/**
-	 * The region's state in the open at the view this frame: the weather with no zone, no wind lee and no water body over
+	 * The region's state in the open at the ground under the view this frame: the weather with no zone, no wind lee and no water body over
 	 * it -- what the land beyond both surface maps shows (DDW_SurfaceView*), as the far map has it away from the zones.
 	 */
 	UFUNCTION(BlueprintPure, Category = "Dream Surface")
@@ -193,11 +199,19 @@ private:
 	FDreamSurfaceState ViewState;
 	/** The view's open-sky state at the start of ViewStep, at ViewAnchor: a frame inside that step only adds its part. */
 	FDreamSurfaceState ViewStepStart;
-	/** The region's state (GetRegionState) and its start of ViewStep, at ViewAnchor, integrated beside the view's. */
+	/**
+	 * The region's state (GetRegionState) and its start of GroundStep, at GroundAnchor: the ground under the view, not the
+	 * view (a camera high above must not freeze the land beyond the maps).
+	 */
 	FDreamSurfaceState RegionState;
 	FDreamSurfaceState RegionStepStart;
 	int64 ViewStep = TNumericLimits<int64>::Min();
 	FVector ViewAnchor = FVector(1.0e30);
+	/** Where the region's state and the maps' steps are taken (the view's x, y; the ground's height under it), and their step. */
+	int64 GroundStep = TNumericLimits<int64>::Min();
+	FVector GroundAnchor = FVector(1.0e30);
+	/** The ground's height under a point: the wind's runtime terrain grid, else its baked map, else the weather's base height. */
+	double GroundHeightUnder(const FVector& Position) const;
 
 	FDreamSurfaceMapSteps MapSteps;
 	TSharedPtr<FDreamSurfaceMaps> Maps;

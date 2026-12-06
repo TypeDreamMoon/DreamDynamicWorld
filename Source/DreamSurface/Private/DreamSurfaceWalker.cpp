@@ -50,14 +50,27 @@ void ADreamSurfaceWalker::PlaceOnLoop()
 {
 	const double A = Radii.X, B = Radii.Y;
 	FVector At(Center.X + A * FMath::Cos(Angle), Center.Y + B * FMath::Sin(Angle), GetActorLocation().Z);
-	// On the ground below.
+	// On the ground below, traced from a step's height above its feet: higher up (a roof it walks under, a box's top) is
+	// not stood on. A trace starting inside something (a box taller than a step) passes on through it to what lies below.
 	if (const UWorld* World = GetWorld())
 	{
-		FHitResult Hit;
 		FCollisionQueryParams Params(SCENE_QUERY_STAT(DreamSurfaceWalker), false, this);
-		if (World->LineTraceSingleByChannel(Hit, FVector(At.X, At.Y, At.Z + 300.0), FVector(At.X, At.Y, At.Z - 1000.0), ECC_Visibility, Params))
+		const FVector From(At.X, At.Y, At.Z + FMath::Max(StepUp, 0.0f)), To(At.X, At.Y, At.Z - 1000.0);
+		for (int32 Tries = 0; Tries < 4; ++Tries)
 		{
-			At.Z = Hit.ImpactPoint.Z;
+			FHitResult Hit;
+			if (!World->LineTraceSingleByChannel(Hit, From, To, ECC_Visibility, Params))
+			{
+				break;
+			}
+			// (A trace starting inside a simple shape may come back as a hit at no distance, at the start, without
+			// bStartPenetrating: taken as ground it would lift the walker a step every frame until it stood on top.)
+			if (!Hit.bStartPenetrating && Hit.Distance > UE_KINDA_SMALL_NUMBER)
+			{
+				At.Z = Hit.ImpactPoint.Z;
+				break;
+			}
+			Params.AddIgnoredComponent(Hit.GetComponent());
 		}
 	}
 	// Facing the way it goes (the ellipse's tangent, anticlockwise seen from above).

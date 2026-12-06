@@ -85,7 +85,8 @@ surface materials show it under the weather's layers -- the colour toward *Silt 
 the silt), the roughness toward *Silt Roughness*, on what faces up, thinner in patches --, so it is dark wet mud while the
 ground is wet and a pale crust of dried mud after. A query asks at its own point (under the surface, inside a body's
 area, is under its water); the maps ask the ground's height from the wind's runtime terrain map (no flood where it knows
-no surface: keep a water body's own mesh out of collision, or its top hides the ground). `DreamSurface.At x y z` prints
+no surface). The wind passes through whatever carries a water body, so the map holds the bed under the water, not its
+top. `DreamSurface.At x y z` prints
 the state at a point, `DreamSurface.SaveMaps` adds the flood (flooded red, silt green). The forced tour shoots the pond's
 flooded ring a few hours after the water went down (`PondReceded`). `DreamSurface.Flood` checks it under water, out of
 it, drying and the silt staying.
