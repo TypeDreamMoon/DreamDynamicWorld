@@ -232,8 +232,12 @@ ShaderFunction(Name="Surface/MaterialFunctions/MF_DreamSurfaceWeatherTerrain", R
 		float4 NM = DreamSurfaceTerrain_NormalMetal(Mud.xyz, Mud.w, Attributes.Metallic, Attributes.Normal, State, WP, Up, Rain, Seconds, Trail, Wave, Softness, Low, Params.w, LookWet, LookWater, LookSnow, LookDust, LookMore, Ice, LookIce, LookIce2, LookFrost, LookCold, LookCold2, NormalWS, Hail, LookHail, LookHail2);
 
 		// The depth follows the snow smoothly over the ground (no broken edge: a snowfield's surface is continuous), and
-		// sinks where it was trodden.
-		float Depth = saturate(State.z * saturate((Up - 0.3) / 0.5)) * (1.0 - 0.85 * Trail.x);
+		// sinks where it was trodden. The snow's own lift is no roof over the ground: the wind's capture sees the lifted
+		// surface, so the cover map holds it, and asked from the bare ground the snow would shade itself (thinner snow,
+		// a lower capture, thicker snow again...). The depth asks from the top of the deepest snow instead.
+		float LiftExposure = DreamSurfaceTerrain_Exposure(WP + float3(0.0, 0.0, Params.x), NearPlace, Params, CoverMap);
+		float4 StateLift = DreamSurfaceTerrain_Shown(WP, NearPlace, FarPlace, ViewState, Params, NearMap, FarMap, Mask, LiftExposure);
+		float Depth = saturate(StateLift.z * saturate((Up - 0.3) / 0.5)) * (1.0 - 0.85 * Trail.x);
 		float Tessellated = UE.StaticSwitchParameter(Name = "Nanite Tessellation", True = 1.0, False = 0.0, Default = false, Group = "DreamSurface");
 		Result = Attributes;
 		Result.BaseColor = CR.xyz;
