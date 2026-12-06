@@ -338,6 +338,7 @@ void UDreamWeatherFXSubsystem::HandleWeatherFrame(UDreamWorldSubsystem& Clock, U
 	}
 	if (!World || !S->bPrecipitation || (!World->IsGameWorld() && !S->bPrecipitationInEditor))
 	{
+		Weather.NoteWindDebrisDrawn(false);
 		StopPrecipitation();
 		return;
 	}
@@ -365,11 +366,13 @@ void UDreamWeatherFXSubsystem::HandleWeatherFrame(UDreamWorldSubsystem& Clock, U
 	FLinearColor DebrisColor;
 	const bool bSouth = Clock.GetCelestialSettings().Latitude < 0.0;
 	const float Debris = FMath::SmoothStep(float(S->DebrisWindSpeed.X), float(FMath::Max(S->DebrisWindSpeed.Y, S->DebrisWindSpeed.X + 1.0)), float(Wind.Size2D()))
-		* SeasonDebris(Clock.GetDateTime(), bSouth, DebrisColor);
+		* SeasonDebris(Clock.GetDateTime(), bSouth, DebrisColor)
+		* (Weather.IsWindDebrisSuppressed() ? 0.0f : 1.0f);
 	const float Dust = FMath::Clamp(View.Dust, 0.0f, 1.0f);
 	const float Blown = FMath::Max(Dust, FMath::Min(Debris, 1.0f)) * Under;
 	UpdateLayer(DustLayer, S->Dust, Blown, Weather, ViewLocation, Forward, Wind, DeltaTime, Blown > 0.0f ? Dust / Blown : 0.0f);
 	UpdateDebris(Clock, Debris, ViewLocation);
+	Weather.NoteWindDebrisDrawn(DebrisRate > 0.0f && DebrisEffect && DebrisEffect->IsActive());
 	UpdateDiamondDust(Clock, View, ViewLocation, DeltaTime);
 	UpdateFogScattering(FMath::Clamp(View.Fog, 0.0f, 1.0f));
 }

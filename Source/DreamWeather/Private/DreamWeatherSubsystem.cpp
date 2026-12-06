@@ -1059,6 +1059,30 @@ void UDreamWeatherSubsystem::StrikeLightning(FVector Location, float Intensity)
 	StrikeAt(Location, FMath::Clamp(Intensity, 0.0f, 1.0f), Seed() ^ 0x2c1b3c6d, (int64(1) << 40) + int64(++ScriptedStrikes));
 }
 
+void UDreamWeatherSubsystem::SuppressWindDebris(FName Source, bool bSuppress)
+{
+	if (bSuppress)
+	{
+		DebrisSuppressors.Add(Source);
+	}
+	else
+	{
+		DebrisSuppressors.Remove(Source);
+	}
+}
+
+bool UDreamWeatherSubsystem::IsDrawingWindDebris() const
+{
+	// (A frame or two late is still now: the effects update after whoever asks.)
+	return bWindDebrisDrawn && GFrameCounter - WindDebrisFrame <= 2;
+}
+
+void UDreamWeatherSubsystem::NoteWindDebrisDrawn(bool bDrawn)
+{
+	bWindDebrisDrawn = bDrawn;
+	WindDebrisFrame = GFrameCounter;
+}
+
 void UDreamWeatherSubsystem::StrikeAt(const FVector& Location, float Intensity, int32 WorldSeed, int64 Key)
 {
 	const UDreamWeatherSettings* S = UDreamWeatherSettings::Get();
