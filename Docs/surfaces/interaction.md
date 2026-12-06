@@ -60,7 +60,8 @@ is for the look. `DreamSurface.Gpu.PuddleWaves` checks the hole, the ring and th
 ## A walker
 
 `ADreamSurfaceWalker` walks an ellipse round *Center* (*Radii*) at *Speed* (1.2 m/s), on the ground
-(traced) and facing the way it goes, its two feet (surface interaction components) stepping in turn every half
+(traced from *StepUp*, 50 cm, above its feet: it climbs a curb or a step, but under a roof or into a box taller than
+that it walks on through at the ground, never on top) and facing the way it goes, its two feet (surface interaction components) stepping in turn every half
 *Stride*: prints in the snow and the dust, puddles pushed away and ringing, with no character or animation. Its body is
 any mesh standing on its pivot; anything else that moves with a body can be attached to it.
 `DreamSurface.Walker.Frame [behind] [height] [pitch] [side]` puts the view behind it (a shot tour's following view).

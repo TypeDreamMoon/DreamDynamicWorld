@@ -37,7 +37,8 @@ targets at the paths in *Project Settings ▸ DreamPlugin ▸ Dream Wind*, and t
    actor. Each texel column is swept with a texel-sized box, so walls and posts thinner than a texel still register —
    pick a resolution that gives ~0.5–1 m texels where you want wind shadows (512 over 200 m = 39 cm). Actors that carry
    a **`UDreamWindPassThroughComponent`** (or the actor tag `DreamWind.PassThrough`) are left out: fences, foliage, thin
-   props, anything whose collision should not block the wind. Re-bake after changing them.
+   props, anything whose collision should not block the wind. Re-bake after changing them. So are actors that move
+   through the wind themselves (a `UDreamWindMoverComponent`) and, with DreamSurface, whatever carries a water body.
 3. Remove hand-placed `WindDirectionalSource` actors — DreamWind drives one for you.
 
 ## Materials

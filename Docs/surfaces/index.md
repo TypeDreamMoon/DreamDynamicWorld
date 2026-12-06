@@ -119,12 +119,15 @@ memory is integrated when a step goes by, the map moves or the zones change; in 
 part of the current step gone by. The maps hold the state **in the open**; the cover map holds, per texel, the height
 up to which something keeps the sky off (the wind's baked roofs, shelter boxes), and a material lowers the state of a
 surface below it. What differs from a query: under partial cover (the windward edge of the eaves) a query integrates
-the reduced weather while a material scales the open state; the map takes the hour's temperature at the view's height
-(with each texel's own cloud cover, which takes some of the daily swing off, and its zones' offset), not at each
-texel's height; and like the weather map it takes Override zones only, without their height limits. The maps are
+the reduced weather while a material scales the open state; the map takes the hour's temperature at the height of each
+texel's top surface (the wind's runtime terrain map's; where it knows none, the ground's under the view), not at the
+surface asked about (with each texel's own cloud cover, which takes some of the daily swing off, and its zones' offset),
+so a hill is colder toward its top as a query has it and a camera high above changes nothing; and like the weather map
+it takes Override zones only, without their height limits. The maps are
 placed by `DDW_SurfaceNear / Far` in the shared collection; beyond both the land takes the **region's** state
 (`DDW_SurfaceView`, `DDW_SurfaceViewIce`, `DDW_SurfaceViewHail`; `GetRegionState`): the weather with no zone, no wind
-lee and no water body over it, integrated at the view beside its own state (`GetViewState`) -- what the far map holds
+lee and no water body over it, integrated at the ground under the view (not at the view's height) beside the view's own
+state (`GetViewState`) -- what the far map holds
 away from the zones, so the far land meets it without a seam, and a zone or a flood round the camera does not reach
 the horizon. (Steep slopes take no dust and hold no standing water, so on the horizon a far range stands apart from a
 dusty or flooded plain before it: it keeps its own colour while the plain greys -- under the aerial perspective and the
