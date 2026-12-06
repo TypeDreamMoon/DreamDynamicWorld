@@ -39,7 +39,9 @@ ranges work as they do in a details panel.
 
 The lens flare has no switch of its own: it is on with any preset other than *None*. Its **Enabled** row turns it on
 with the preset that style had last (*Natural* if it had none) and off with *None*. The two always agree. The last
-preset is kept in your own editor settings, so a colleague may get *Natural* instead.
+preset is kept in your own editor settings, so a colleague may get *Natural* instead. It goes with the style when the
+style is renamed, and is forgotten when the style is deleted or its file goes (another branch checked out, say) while
+the panel is open: should the style come back, it gets *Natural* again.
 
 ## Where the settings are saved
 

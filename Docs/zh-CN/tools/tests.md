@@ -13,7 +13,7 @@ description: 自动化测试、测试宿主与测量脚本。
 pwsh -NoProfile -File <host>\Plugins\DreamDynamicWorld\Tools\TestHost\Invoke-DreamDynamicWorldTests.ps1
 ```
 
-它会构建编辑器目标并无头运行测试（`-nullrhi`、无窗口、低于正常优先级）：默认运行插件拥有的每个前缀，`DreamWind.`、`DreamWorld.`、`DreamSky.`、`DreamWeather.`、`DreamCloud.`、`DreamSurface.`、`DreamAtmosphere.` 和 `DreamWater.`。`-NoBuild` 跳过构建，`-Filter` 选择其他前缀。报告落在 `<host>/Saved/DreamDynamicWorldTests/<stamp>/`（`index.json`、`editor.log`）。退出码：`0` 全部通过，`1` 构建失败或没有运行任何测试，`2` 有测试失败。在编辑器中，`Automation RunTests DreamWind.`（或任意前缀）会在那里运行它们。需要渲染器的测试（`.Gpu.` 的那些以及少数其他测试）会说明这一点，并在 `-nullrhi` 下不检查任何内容而直接通过；用渲染器运行它们才能让它们真正检查。
+它会构建编辑器目标并无头运行测试（`-nullrhi`、无窗口、低于正常优先级）：默认运行插件拥有的每个前缀，`DreamWind.`、`DreamWorld.`、`DreamSky.`、`DreamWeather.`、`DreamCloud.`、`DreamSurface.`、`DreamAtmosphere.` 和 `DreamWater.`。`-NoBuild` 跳过构建，`-Filter` 选择其他前缀。报告落在 `<host>/Saved/DreamDynamicWorldTests/<stamp>/`（`index.json`、`editor.log`）。退出码：`0` 全部通过，`1` 构建失败或没有运行任何测试，`2` 有测试失败。编辑器用这次运行自己的窗口布局启动（那个文件夹里的一个新文件），所以 Dream World 面板不会打开；加 `-SharedLayout` 则用所有编辑器共用的布局，面板在那里开着时，面板的测试不会开始。结束时会报告有几个测试被开着的面板挡住。在编辑器中，`Automation RunTests DreamWind.`（或任意前缀）会在那里运行它们。需要渲染器的测试（`.Gpu.` 的那些以及少数其他测试）会说明这一点，并在 `-nullrhi` 下不检查任何内容而直接通过；用渲染器运行它们才能让它们真正检查。
 
 <a id="what-they-cover"></a>
 

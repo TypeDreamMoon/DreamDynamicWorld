@@ -473,6 +473,7 @@ namespace DreamWorld::Tuning::PanelTests
 			Settings->FlarePresets.Reset();
 			// The panel itself, open in this editor, would take what the tests do to its sky for its user's doing, and note it
 			// in their own settings: with it open none of them begins.
+			// (Tools/TestHost/Invoke-DreamDynamicWorldTests.ps1 counts the tests that say this: change the two together.)
 			if (FGlobalTabmanager::Get()->FindExistingLiveTab(FTabId(PanelTabName)).IsValid())
 			{
 				Report(TEXT("the Dream World Panel is open in this editor, and would note what the test does in your own settings: close it first"));
@@ -1746,11 +1747,21 @@ namespace DreamWorld::Tuning::PanelTests
 		TestTrue(TEXT("the sky's own style is still the one edited"), Model.GetStyle() == Used && Model.CanEdit());
 
 		// Deleted, the one the sky has: its file goes, the sky has no style, and the panel shows the read-only class defaults.
+		// The preset it had goes from the settings too; the renamed one's stays.
+		const FString UsedPath = Used->GetPathName();
+		const FString RenamedPath = Spare->GetPathName();
+		const FString TestFolder = FPackageName::GetLongPackagePath(Used->GetPackage()->GetName()) + TEXT("/");
+		Scene.Settings->FlarePresets.Add(UsedPath, EDreamSkyLensFlarePreset::Stylized);
 		const FTarget Before = Model.GetTarget();
 		TestEqual(TEXT("the sky's style deleted"), ObjectTools::ForceDeleteObjects({ Used }, false), 1);
 		TestFalse(TEXT("its file is gone"), IFileManager::Get().FileExists(*UsedFile));
 		TestFalse(TEXT("nothing is done with what the panel showed"), Model.SetOn(Before, CardOf(TEXT("LensDirt")), true));
 		TestTrue(TEXT("the class defaults are shown, read-only"), !Sky->Style && Model.GetLock() == ELock::Defaults);
+		TestFalse(TEXT("the deleted style's preset is gone from the settings"), Scene.Settings->FlarePresets.Contains(UsedPath));
+		TestTrue(TEXT("the renamed one's is still there"), Scene.Settings->FlarePresets.FindRef(RenamedPath) == EDreamSkyLensFlarePreset::Anamorphic);
+		TArray<FString> UsersPresets;
+		GetDefault<UDreamTuningSettings>()->FlarePresets.GetKeys(UsersPresets);
+		TestFalse(TEXT("nothing of the test's is in its user's own settings"), UsersPresets.ContainsByPredicate([&TestFolder](const FString& Path) { return Path.StartsWith(TestFolder); }));
 		return true;
 	}
 
