@@ -53,6 +53,13 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Walker")
 	float StartAngle = 0.0f;
 
+	/**
+	 * The highest it steps up, cm: the ground is traced from this far above its feet, so a curb or a step is climbed but
+	 * a roof or a box it walks under or into is not stood on (it walks on through, at the ground).
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Walker", meta = (ClampMin = "0", Units = "cm"))
+	float StepUp = 50.0f;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Walker")
 	bool bWalking = true;
 
