@@ -1,8 +1,10 @@
 // Copyright DreamMoon. All Rights Reserved.
 //
 // The runtime terrain wind map (L1), one level at a time. See FDreamWindTerrainField and DreamWindShared.h.
-//   ScatterCS   a top-down depth capture of a rectangle of cells -> the height ring buffer (cm)
-//   BlurCS      a box blur along one axis (the far level's terrain shapes)
+//   ForgetCS    a rectangle of cells that came into the window -> DW_HEIGHT_NOT_CAPTURED, until its capture
+//   ScatterCS   a top-down depth capture of a rectangle of cells -> the height ring buffer (cm; DW_HEIGHT_UNKNOWN where
+//               nothing is)
+//   BlurCS      a box blur along one axis of the known heights (the far level's terrain shapes)
 //   ShadowCS    one doubling step of the wind shadow's sweep along the wind
 //   FinalizeCS  the derived map: speed multiplier and steering (far level, from the blurred heights) and the shadow height
 //
@@ -28,14 +30,29 @@ int2 CellOfTexel(int2 Texel)
 	return int2(WindowMin.x + PositiveMod(Texel.x - WindowMin.x, Size), WindowMin.y + PositiveMod(Texel.y - WindowMin.y, Size));
 }
 
+// ---- Forget -------------------------------------------------------------------------------------------------------
+
+int2 RectMin;          // the rectangle's first cell (x, y)
+int2 RectSize;         // cells
+RWTexture2D<float> OutHeight;
+
+[numthreads(8, 8, 1)]
+void ForgetCS(uint3 Id : SV_DispatchThreadID)
+{
+	// What these texels hold is another place's (the window's other side, another world's level), not this one's.
+	if (all(int2(Id.xy) < RectSize))
+	{
+		const int2 Cell = RectMin + int2(Id.xy);
+		OutHeight[int2(PositiveMod(Cell.x, Size), PositiveMod(Cell.y, Size))] = DW_HEIGHT_NOT_CAPTURED;
+	}
+}
+
 // ---- Scatter ------------------------------------------------------------------------------------------------------
 
 Texture2D<float4> CaptureDepth;
-int2 CaptureSize;      // pixels: x = cells along world +Y, y = cells along world -X
-int2 RectMin;          // the captured rectangle's first cell (x, y)
+int2 CaptureSize;      // pixels: x = cells along world +Y, y = cells along world -X (of the rectangle from RectMin)
 float CaptureZ;        // world Z of the capture's camera
 float MaxDepth;        // deeper than this is nothing
-RWTexture2D<float> OutHeight;
 
 [numthreads(8, 8, 1)]
 void ScatterCS(uint3 Id : SV_DispatchThreadID)
@@ -48,16 +65,29 @@ void ScatterCS(uint3 Id : SV_DispatchThreadID)
 	const int CellY = RectMin.y + int(Id.x);
 	const int CellX = RectMin.x + (CaptureSize.y - 1 - int(Id.y));
 	const float Depth = CaptureDepth.Load(int3(Id.xy, 0)).r;
-	const float Height = (Depth > 0.0f && Depth < MaxDepth) ? CaptureZ - Depth : CaptureZ - MaxDepth;
+	// (Nothing there is no height at all: one that went with the camera's would make steps between strips captured from
+	// different heights.)
+	const float Height = (Depth > 0.0f && Depth < MaxDepth) ? CaptureZ - Depth : DW_HEIGHT_UNKNOWN;
 	OutHeight[int2(PositiveMod(CellX, Size), PositiveMod(CellY, Size))] = Height;
 }
 
 // ---- Blur ---------------------------------------------------------------------------------------------------------
 
-Texture2D<float> BlurIn;
-int2 BlurAxis;         // (1, 0) or (0, 1)
-int BlurRadius;        // texels
-RWTexture2D<float> BlurOut;
+// The mean of the known heights in the square round a cell, in two passes that carry along how much of their reach was
+// known: without it a row with one known height would count as much in the second pass as one full of them.
+Texture2D<float2> BlurIn;    // the heights (first pass), then the first pass's output
+int bBlurHeights;            // 1: BlurIn holds the heights
+int2 BlurAxis;               // (1, 0) or (0, 1)
+int BlurRadius;              // texels
+RWTexture2D<float2> BlurOut; // (mean, share of the reach that was known 0..1); (DW_HEIGHT_UNKNOWN, 0) where none was
+
+float2 LoadBlurIn(int2 Cell)
+{
+	// Within the window only: past its edge the ring holds other places, the edge texel stands in for them.
+	const int2 C = clamp(Cell, WindowMin, WindowMin + Size - 1);
+	const float2 V = BlurIn.Load(int3(PositiveMod(C.x, Size), PositiveMod(C.y, Size), 0));
+	return bBlurHeights != 0 ? float2(V.x, DW_HeightKnown(V.x) ? 1.0f : 0.0f) : V;
+}
 
 [numthreads(8, 8, 1)]
 void BlurCS(uint3 Id : SV_DispatchThreadID)
@@ -66,15 +96,41 @@ void BlurCS(uint3 Id : SV_DispatchThreadID)
 	{
 		return;
 	}
-	// Within the window only: past its edge the ring holds other places, the edge texel stands in for them.
 	const int2 Cell = CellOfTexel(int2(Id.xy));
+	const float Taps = float(2 * BlurRadius + 1);
 	float Sum = 0.0f;
+	float Weight = 0.0f;
+	float First = 0.0f;
+	float FromFirst = 0.0f;
 	for (int k = -BlurRadius; k <= BlurRadius; ++k)
 	{
-		const int2 C = clamp(Cell + BlurAxis * k, WindowMin, WindowMin + Size - 1);
-		Sum += BlurIn.Load(int3(PositiveMod(C.x, Size), PositiveMod(C.y, Size), 0));
+		const float2 V = LoadBlurIn(Cell + BlurAxis * k);
+		Sum += V.x;
+		if (V.y > 0.0f)
+		{
+			First = Weight > 0.0f ? First : V.x;
+			FromFirst += V.y * (V.x - First);
+			Weight += V.y;
+		}
 	}
-	BlurOut[Id.xy] = Sum / float(2 * BlurRadius + 1);
+	if (Weight <= 0.0f)
+	{
+		BlurOut[Id.xy] = float2(DW_HEIGHT_UNKNOWN, 0.0f);
+		return;
+	}
+	// (Not all known: again, the gaps filled with the known ones' mean. Taken from the first known value on, the mean of
+	// equal heights is that height exactly.)
+	[branch] if (Weight < Taps)
+	{
+		const float KnownMean = First + FromFirst / Weight;
+		Sum = 0.0f;
+		for (int j = -BlurRadius; j <= BlurRadius; ++j)
+		{
+			const float2 V = LoadBlurIn(Cell + BlurAxis * j);
+			Sum += DW_L1BlurTap(V.x, V.y, KnownMean);
+		}
+	}
+	BlurOut[Id.xy] = float2(Sum / Taps, Weight / Taps);
 }
 
 // ---- Shadow -------------------------------------------------------------------------------------------------------
@@ -119,7 +175,7 @@ void ShadowCS(uint3 Id : SV_DispatchThreadID)
 // ---- Finalize -----------------------------------------------------------------------------------------------------
 
 Texture2D<float> FinalHeight;
-Texture2D<float> FinalBlur;
+Texture2D<float2> FinalBlur;   // BlurCS's
 Texture2D<float> FinalShadow;
 int bShape;            // 1: speed multiplier and steering from the blurred heights (far level); 0: neutral (near)
 float ExposureScale;   // cm above / below the blurred terrain that counts as fully exposed / sheltered
@@ -131,7 +187,7 @@ RWTexture2D<float4> OutDerived;
 float LoadBlur(int2 Cell)
 {
 	const int2 C = clamp(Cell, WindowMin, WindowMin + Size - 1);
-	return FinalBlur.Load(int3(PositiveMod(C.x, Size), PositiveMod(C.y, Size), 0));
+	return FinalBlur.Load(int3(PositiveMod(C.x, Size), PositiveMod(C.y, Size), 0)).x;
 }
 
 [numthreads(8, 8, 1)]
@@ -142,10 +198,11 @@ void FinalizeCS(uint3 Id : SV_DispatchThreadID)
 		return;
 	}
 	float4 Out = float4(1.0f, 0.0f, 0.0f, FinalShadow.Load(int3(Id.xy, 0)));
-	if (bShape != 0)
+	// (No shape where no ground is known. Where it is, its cell lies in its neighbours' squares: their blurs are known.)
+	const float H = FinalHeight.Load(int3(Id.xy, 0));
+	if (bShape != 0 && DW_HeightKnown(H))
 	{
 		const int2 Cell = CellOfTexel(int2(Id.xy));
-		const float H = FinalHeight.Load(int3(Id.xy, 0));
 		const float B = LoadBlur(Cell);
 		Out.x = 1.0f + ExposureGain * clamp((H - B) / max(ExposureScale, 1.0f), -1.0f, 1.0f);
 		// Downhill on the blurred terrain: toward the valleys.

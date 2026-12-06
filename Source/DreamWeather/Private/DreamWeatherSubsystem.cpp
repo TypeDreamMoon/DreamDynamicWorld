@@ -217,13 +217,14 @@ float UDreamWeatherSubsystem::ExposureAt(const FVector& Position) const
 	{
 		return Grid ? Grid->HeightAt(X, Y) : FDreamWindTerrainGridData::NotSwept;
 	};
-	const auto Known = [](float Height) { return Height > FDreamWindTerrainGridData::NotSwept * 0.75f; };
-	if (Known(GridHeight(Position.X, Position.Y)) || (Terrain && Terrain->IsInside(Position.X, Position.Y)))
+	// (Swept and nothing there counts: no roof.)
+	const auto Swept = [](float Height) { return DreamWind::Hlsl::DW_HeightCaptured(Height); };
+	if (Swept(GridHeight(Position.X, Position.Y)) || (Terrain && Terrain->IsInside(Position.X, Position.Y)))
 	{
-		const auto CoveredAt = [Terrain, &Position, S, &GridHeight, &Known](double X, double Y)
+		const auto CoveredAt = [Terrain, &Position, S, &GridHeight, &Swept](double X, double Y)
 		{
 			const float FromGrid = GridHeight(X, Y);
-			if (Known(FromGrid))
+			if (Swept(FromGrid))
 			{
 				return double(FromGrid) > Position.Z + S->RoofClearance;
 			}

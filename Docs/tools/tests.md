@@ -21,7 +21,9 @@ every prefix the plugin has, `DreamWind.`, `DreamWorld.`, `DreamSky.`, `DreamWea
 failed or nothing ran, `2` a test failed. In the editor, `Automation RunTests DreamWind.` (or any prefix) runs them
 there. (`DreamQA.*` is not among them: those tests need the editor with a renderer. `DreamQA.Captures.*` watches a
 world beside each kind of capture, in the editor and in play: none may be taken for the view. `DreamQA.Edges.*` fills
-what a frame never writes (`r.RDG.ClobberResources`): no picture may change.) Tests that need a
+what a frame never writes (`r.RDG.ClobberResources`): no picture may change; the clouds' test first makes sure that
+clouds stand along the sides it looks at. `DreamQA.Edges.LookForClouds` tries that look on made-up pictures and,
+unlike the others, needs no renderer.) Tests that need a
 renderer (the `.Gpu.` ones and a few more) say so and pass without checking anything under
 `-nullrhi`; run them with a renderer to have them check.
 
@@ -76,9 +78,19 @@ with a blue zenith, the haze along the ground: its closed-form transmittance, bl
 toward a low sun); `DreamAtmosphere.Gpu.*` (with a renderer) the GPU's tables and aerial perspective volume to the
 CPU's integrals, and that the tables are rebuilt only when the air changes.
 `DreamSurface.Flood` holds a flood to the CPU's state only (under the water, on the bank, beside the pond, the wet mark
-drying, the silt staying). The surface maps' flood has no test of its own: they take the ground's height from the wind's
-runtime terrain map, which the test world does not build, so where they flood is checked on the showcase instead -- the
-forced tour's `PondReceded` shot and `DreamSurface.SaveMaps`' flood map after a flood.
+drying, the silt staying). The surface maps' flood is tested on made-up ground only (`DreamSurface.Gpu.UnknownGroundFlood`,
+below); how far a flood reaches in a level is checked on the showcase instead -- the forced tour's `PondReceded` shot and
+`DreamSurface.SaveMaps`' flood map after a flood.
+Nine tests hold what reads the wind's runtime terrain map to ground it knows, and to the right place:
+`DreamSurface.Gpu.EmptyGroundLow` (no lows on ground that is not known, as the camera moves up and down),
+`DreamSurface.Gpu.GroundEdgeLow` (no hollows at the edges of flat and even sloping ground; a real one stays),
+`DreamSurface.Gpu.UnknownGroundFlood` and `DreamSurface.Gpu.UnknownGroundWindFactor` (no flood and no lee where no ground is
+known), `DreamSurface.Gpu.UnknownGroundFarShapes` (the far level's speed-up and steering beside such cells, against
+means worked out separately), `DreamSurface.Gpu.GroundNotCapturedYet` (areas new to the window, and another
+world's old heights), `DreamSurface.Gpu.GroundFromHighCamera` (no roof and no lee made up from high above),
+`DreamSurface.Gpu.CoverMovesWithNearMap` (the cover and mask maps, read frame by frame where the materials read them, as
+the near map moves or changes its width), and `DreamWind.Terrain.GridUnknown` (the CPU grid beside gaps). The eight
+`DreamSurface.Gpu.` ones need a renderer.
 
 ## Tools
 

@@ -630,6 +630,27 @@ DW_FN FDreamWindSample DW_ApplyOcclusion(FDreamWindSample S, float Shadow, FDrea
 // is computed (mobile, low settings).
 // ---------------------------------------------------------------------------------------------
 
+// What a height map of the level's top surfaces (both levels' here, the CPU grid's) holds where it has no height, cm:
+//   DW_HEIGHT_UNKNOWN       captured (swept), and nothing there
+//   DW_HEIGHT_NOT_CAPTURED  not captured (swept) yet
+// Ask with DW_HeightKnown / DW_HeightCaptured before doing anything with a height, and before blending heights: a blend
+// with one of these is neither. Ground deeper than 10 km below the world's origin is not supported: it reads as unknown.
+#define DW_HEIGHT_UNKNOWN      (-1.0e7f)
+#define DW_HEIGHT_NOT_CAPTURED (-2.0e7f)
+#define DW_HEIGHT_LOWEST_KNOWN (-1.0e6f)
+
+/** Whether a height map's value is a real height. */
+DW_FN bool DW_HeightKnown(float Height)
+{
+	return Height > DW_HEIGHT_LOWEST_KNOWN;
+}
+
+/** Whether a height map's value says what is there: a real height, or that nothing is. */
+DW_FN bool DW_HeightCaptured(float Height)
+{
+	return Height > 1.5f * DW_HEIGHT_UNKNOWN;
+}
+
 struct FDreamWindL1Level
 {
 	float2 Center;     // world XY of the window's middle (ring buffer) or of the baked map
@@ -726,6 +747,17 @@ DW_FN FDreamWindSample DW_ApplyL1(FDreamWindSample S, float3 WorldPos, float4 Ne
 	}
 	S.Velocity = S.Velocity * open;
 	return S;
+}
+
+/**
+ * One tap of a box blur over known values only. A tap stands for Weight (0..1) of its share; what is missing of it is
+ * filled with KnownMean, the weighted mean of the blur's own taps, so the plain mean of all taps is that of the known
+ * values alone. A whole tap is its value unchanged: without gaps the blur is the plain one to the bit, and over level
+ * ground it is the ground's height whatever is missing.
+ */
+DW_FN float DW_L1BlurTap(float Value, float Weight, float KnownMean)
+{
+	return Weight >= 1.0f ? Value : KnownMean + Weight * (Value - KnownMean);
 }
 
 /** One step of the wind shadow's sweep: a texel's S against the S of the texel Dist cm upwind, lowered by the wedge. */

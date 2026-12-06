@@ -355,7 +355,7 @@ bool FDreamWeatherForcedPresetAliveTest::RunTest(const FString& Parameters)
 	return true;
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamWeatherModifierTest, "DreamWeather.Modifiers", DreamWeather::Tests::Flags)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamWeatherModifierTest, "DreamWeather.Modifiers.Basics", DreamWeather::Tests::Flags)
 bool FDreamWeatherModifierTest::RunTest(const FString& Parameters)
 {
 	using namespace DreamWeather::Tests;
@@ -532,7 +532,7 @@ bool FDreamWeatherCloudGatesTest::RunTest(const FString& Parameters)
 	return true;
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamWeatherZoneTest, "DreamWeather.Zones", DreamWeather::Tests::Flags)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamWeatherZoneTest, "DreamWeather.Zones.Basics", DreamWeather::Tests::Flags)
 bool FDreamWeatherZoneTest::RunTest(const FString& Parameters)
 {
 	using namespace DreamWeather::Tests;
@@ -838,7 +838,7 @@ bool FDreamWeatherEventsTest::RunTest(const FString& Parameters)
 	return true;
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamWeatherTemperatureTest, "DreamWeather.Temperature", DreamWeather::Tests::Flags)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamWeatherTemperatureTest, "DreamWeather.Temperature.Basics", DreamWeather::Tests::Flags)
 bool FDreamWeatherTemperatureTest::RunTest(const FString& Parameters)
 {
 	using namespace DreamWeather::Tests;

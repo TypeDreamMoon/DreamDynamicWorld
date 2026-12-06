@@ -339,6 +339,7 @@ void FDreamSurfaceMaps::ForgetDrawn()
 	Near.bLive = false;
 	Far.bLive = false;
 	CoverCenter = FVector2D(1.0e30, 1.0e30);
+	CoverExtent = 0.0f;
 	LastCoverDraw = -1.0e30;
 	TrailCenter = FVector2D(1.0e30, 1.0e30);
 	LastTrailDraw = -1.0e30;
@@ -436,7 +437,12 @@ void FDreamSurfaceMaps::Update(UDreamSurfaceSubsystem& Surface, UDreamWorldSubsy
 	const bool bNearIntegrated = DrawState(0, Near, NearCenter, NearExtent, bZonesChanged, true, Surface, Weather, Now);
 	DrawState(1, Far, FarCenter, FarExtent, bZonesChanged, !bNearIntegrated || DreamSurface::Maps::CVarIntegrateEveryFrame.GetValueOnGameThread() == 1,
 		Surface, Weather, Now);
-	DrawCover(Clock, NearCenter, NearExtent, Now);
+	// The materials read the cover and the mask where the near map lies, so they are drawn there, not where it is going:
+	// it moves (and takes a new width) only with the last slice of its integration, and these in the same frame.
+	if (Near.bLive)
+	{
+		DrawCover(Clock, Near.Center, Near.Extent, Now);
+	}
 
 	using namespace DreamSurface::Maps;
 	DrawTrails(Surface, Clock, Weather.GetViewSample(), Now);
@@ -619,7 +625,7 @@ void FDreamSurfaceMaps::DrawCover(UDreamWorldSubsystem& Clock, const FVector2D& 
 			RoofCaptures += It->GetCaptureCount();
 		}
 	}
-	if (RoofCaptures == LastRoofCaptures && Center == CoverCenter && Now - LastCoverDraw < S->CoverInterval)
+	if (RoofCaptures == LastRoofCaptures && Center == CoverCenter && Extent == CoverExtent && Now - LastCoverDraw < S->CoverInterval)
 	{
 		return;
 	}
@@ -718,6 +724,7 @@ void FDreamSurfaceMaps::DrawCover(UDreamWorldSubsystem& Clock, const FVector2D& 
 	Args.MaskTarget = Mask->GameThread_GetRenderTargetResource();
 	Renderer->EnqueueCover(MoveTemp(Args));
 	CoverCenter = Center;
+	CoverExtent = Extent;
 	LastCoverDraw = Now;
 }
 

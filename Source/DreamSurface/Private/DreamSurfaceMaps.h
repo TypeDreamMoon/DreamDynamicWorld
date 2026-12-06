@@ -103,7 +103,9 @@ private:
 	/** Real time until which the water in the puddles may still be moving (the trail map updates every frame till then). */
 	double WavesUntil = -1.0e30;
 	double LastTrailWorldSeconds = -1.0e30;
+	/** Where the cover and the mask maps were last drawn. */
 	FVector2D CoverCenter = FVector2D(1.0e30, 1.0e30);
+	float CoverExtent = 0.0f;
 	double LastCoverDraw = -1.0e30;
 	int32 LastRoofCaptures = -1;
 	double LastResolve = -1.0e30;

@@ -35,6 +35,20 @@ namespace DreamWindTerrainFieldShaders
 	}
 }
 
+class FDreamWindTerrainForgetCS : public FGlobalShader
+{
+	DECLARE_GLOBAL_SHADER(FDreamWindTerrainForgetCS);
+	SHADER_USE_PARAMETER_STRUCT(FDreamWindTerrainForgetCS, FGlobalShader);
+	BEGIN_SHADER_PARAMETER_STRUCT(FParameters, )
+		SHADER_PARAMETER_STRUCT_INCLUDE(DreamWindTerrainFieldShaders::FWindowParameters, Window)
+		SHADER_PARAMETER(FIntPoint, RectMin)
+		SHADER_PARAMETER(FIntPoint, RectSize)
+		SHADER_PARAMETER_RDG_TEXTURE_UAV(RWTexture2D<float>, OutHeight)
+	END_SHADER_PARAMETER_STRUCT()
+	static bool ShouldCompilePermutation(const FGlobalShaderPermutationParameters& P) { return DreamWindTerrainFieldShaders::ShouldCompile(P); }
+};
+IMPLEMENT_GLOBAL_SHADER(FDreamWindTerrainForgetCS, "/Plugin/DreamDynamicWorld/Private/DreamWindTerrainField.usf", "ForgetCS", SF_Compute);
+
 class FDreamWindTerrainScatterCS : public FGlobalShader
 {
 	DECLARE_GLOBAL_SHADER(FDreamWindTerrainScatterCS);
@@ -58,10 +72,11 @@ class FDreamWindTerrainBlurCS : public FGlobalShader
 	SHADER_USE_PARAMETER_STRUCT(FDreamWindTerrainBlurCS, FGlobalShader);
 	BEGIN_SHADER_PARAMETER_STRUCT(FParameters, )
 		SHADER_PARAMETER_STRUCT_INCLUDE(DreamWindTerrainFieldShaders::FWindowParameters, Window)
-		SHADER_PARAMETER_RDG_TEXTURE(Texture2D<float>, BlurIn)
+		SHADER_PARAMETER_RDG_TEXTURE(Texture2D<float2>, BlurIn)
+		SHADER_PARAMETER(int32, bBlurHeights)
 		SHADER_PARAMETER(FIntPoint, BlurAxis)
 		SHADER_PARAMETER(int32, BlurRadius)
-		SHADER_PARAMETER_RDG_TEXTURE_UAV(RWTexture2D<float>, BlurOut)
+		SHADER_PARAMETER_RDG_TEXTURE_UAV(RWTexture2D<float2>, BlurOut)
 	END_SHADER_PARAMETER_STRUCT()
 	static bool ShouldCompilePermutation(const FGlobalShaderPermutationParameters& P) { return DreamWindTerrainFieldShaders::ShouldCompile(P); }
 };
@@ -90,7 +105,7 @@ class FDreamWindTerrainFinalizeCS : public FGlobalShader
 	BEGIN_SHADER_PARAMETER_STRUCT(FParameters, )
 		SHADER_PARAMETER_STRUCT_INCLUDE(DreamWindTerrainFieldShaders::FWindowParameters, Window)
 		SHADER_PARAMETER_RDG_TEXTURE(Texture2D<float>, FinalHeight)
-		SHADER_PARAMETER_RDG_TEXTURE(Texture2D<float>, FinalBlur)
+		SHADER_PARAMETER_RDG_TEXTURE(Texture2D<float2>, FinalBlur)
 		SHADER_PARAMETER_RDG_TEXTURE(Texture2D<float>, FinalShadow)
 		SHADER_PARAMETER(int32, bShape)
 		SHADER_PARAMETER(float, ExposureScale)
@@ -269,6 +284,35 @@ bool FDreamWindTerrainField::Resolve(FLevel& Level, const FSoftObjectPath& Deriv
 	return true;
 }
 
+void FDreamWindTerrainField::Forget(FLevel& Level, const FIntRect& Rect)
+{
+	FTextureRenderTargetResource* HeightResource = DreamWindTerrainFieldImpl::ResourceOf(Level.Height);
+	if (!HeightResource || Rect.Width() <= 0 || Rect.Height() <= 0)
+	{
+		return;
+	}
+	const int32 Size = Level.Size;
+	const FIntPoint WindowMin = Level.WindowMin;
+	const float TexelSize = Level.TexelSize;
+	ENQUEUE_RENDER_COMMAND(DreamWindTerrainForget)([HeightResource, Size, WindowMin, TexelSize, Rect](FRHICommandListImmediate& RHICmdList)
+	{
+		FRHITexture* HeightRHI = HeightResource->GetRenderTargetTexture();
+		if (!HeightRHI)
+		{
+			return;
+		}
+		FRDGBuilder GraphBuilder(RHICmdList, RDG_EVENT_NAME("DreamWind.TerrainForget"));
+		auto* Params = GraphBuilder.AllocParameters<FDreamWindTerrainForgetCS::FParameters>();
+		DreamWindTerrainFieldImpl::FillWindow(Params->Window, Size, WindowMin, TexelSize);
+		Params->RectMin = Rect.Min;
+		Params->RectSize = Rect.Size();
+		Params->OutHeight = GraphBuilder.CreateUAV(RegisterExternalTexture(GraphBuilder, HeightRHI, TEXT("DreamWind.TerrainHeight")));
+		FComputeShaderUtils::AddPass(GraphBuilder, RDG_EVENT_NAME("Forget %dx%d", Rect.Width(), Rect.Height()),
+			TShaderMapRef<FDreamWindTerrainForgetCS>(GetGlobalShaderMap(GMaxRHIFeatureLevel)), Params, FComputeShaderUtils::GetGroupCount(Rect.Size(), 8));
+		GraphBuilder.Execute();
+	});
+}
+
 void FDreamWindTerrainField::Follow(FLevel& Level, const FVector& ViewLocation)
 {
 	using namespace DreamWindTerrainFieldImpl;
@@ -282,6 +326,7 @@ void FDreamWindTerrainField::Follow(FLevel& Level, const FVector& ViewLocation)
 		Level.WindowMin = Min;
 		Level.Pending.Reset();
 		Level.Pending.Add(FIntRect(Min, Min + FIntPoint(Level.Size)));
+		Forget(Level, Level.Pending.Last());
 		Level.bValid = true;
 		Level.bDerivePending = true;
 		return;
@@ -293,24 +338,30 @@ void FDreamWindTerrainField::Follow(FLevel& Level, const FVector& ViewLocation)
 	}
 	Level.WindowMin = Min;
 	const int32 N = Level.Size;
-	// What has come into the window (first along x over the new window's y, then along y over its x).
+	// What has come into the window (first along x over the new window's y, then along y over its x) is to be captured,
+	// and until then holds nothing of its own: the ring still has what went out on the other side there.
+	const auto ComesIn = [&Level, Step, this](const FIntRect& Rect)
+	{
+		AddStrips(Level.Pending, Rect, Step, true);
+		Forget(Level, Rect);
+	};
 	if (Min.X > Old.X)
 	{
-		AddStrips(Level.Pending, FIntRect(Old.X + N, Min.Y, Min.X + N, Min.Y + N), Step, true);
+		ComesIn(FIntRect(Old.X + N, Min.Y, Min.X + N, Min.Y + N));
 	}
 	else if (Min.X < Old.X)
 	{
-		AddStrips(Level.Pending, FIntRect(Min.X, Min.Y, Old.X, Min.Y + N), Step, true);
+		ComesIn(FIntRect(Min.X, Min.Y, Old.X, Min.Y + N));
 	}
 	const int32 KeepX0 = FMath::Max(Min.X, Old.X);
 	const int32 KeepX1 = FMath::Min(Min.X + N, Old.X + N);
 	if (Min.Y > Old.Y)
 	{
-		AddStrips(Level.Pending, FIntRect(KeepX0, Old.Y + N, KeepX1, Min.Y + N), Step, true);
+		ComesIn(FIntRect(KeepX0, Old.Y + N, KeepX1, Min.Y + N));
 	}
 	else if (Min.Y < Old.Y)
 	{
-		AddStrips(Level.Pending, FIntRect(KeepX0, Min.Y, KeepX1, Old.Y), Step, true);
+		ComesIn(FIntRect(KeepX0, Min.Y, KeepX1, Old.Y));
 	}
 	// (Pending strips that slid out of the window are clipped when they are captured.)
 	Level.bDerivePending = true;
@@ -507,13 +558,16 @@ void FDreamWindTerrainField::Derive(FLevel& Level, const FVector2D& WindDir2)
 		FRDGTextureRef Blur = Height;
 		if (bShape)
 		{
-			FRDGTextureRef Temp = GraphBuilder.CreateTexture(Desc, TEXT("DreamWind.TerrainBlurX"));
-			FRDGTextureRef Out = GraphBuilder.CreateTexture(Desc, TEXT("DreamWind.TerrainBlur"));
+			// (Two channels: the mean, and how much of the blur's reach was known.)
+			const FRDGTextureDesc BlurDesc = FRDGTextureDesc::Create2D(Extent, PF_G32R32F, FClearValueBinding::Black, TexCreate_ShaderResource | TexCreate_UAV);
+			FRDGTextureRef Temp = GraphBuilder.CreateTexture(BlurDesc, TEXT("DreamWind.TerrainBlurX"));
+			FRDGTextureRef Out = GraphBuilder.CreateTexture(BlurDesc, TEXT("DreamWind.TerrainBlur"));
 			for (int32 Axis = 0; Axis < 2; ++Axis)
 			{
 				auto* P = GraphBuilder.AllocParameters<FDreamWindTerrainBlurCS::FParameters>();
 				DreamWindTerrainFieldImpl::FillWindow(P->Window, Size, WindowMin, TexelSize);
 				P->BlurIn = Axis == 0 ? Height : Temp;
+				P->bBlurHeights = Axis == 0 ? 1 : 0;
 				P->BlurAxis = Axis == 0 ? FIntPoint(1, 0) : FIntPoint(0, 1);
 				P->BlurRadius = BlurRadius;
 				P->BlurOut = GraphBuilder.CreateUAV(Axis == 0 ? Temp : Out);
