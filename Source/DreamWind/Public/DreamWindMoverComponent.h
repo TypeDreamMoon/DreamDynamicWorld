@@ -68,6 +68,9 @@ public:
 	/** This frame's records for the fluid (the body, its wake, or the downwash); advances the velocity. */
 	void BuildSources(TArray<FDreamWindSourceDesc>& Out, float DeltaTime);
 
+	/** A capsule body's records for the fluid (the air inside it, its wake), as BuildSources makes them. */
+	static void BuildBodySources(const FDreamWindMoverBody& Body, TArray<FDreamWindSourceDesc>& Out);
+
 	//~ UActorComponent
 	virtual void OnRegister() override;
 	virtual void OnUnregister() override;

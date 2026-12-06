@@ -2072,8 +2072,33 @@ void UDreamWindSubsystem::GatherMovers()
 			Order.Add({ FVector::DistSquared(Mover->GetComponentLocation(), VolumeCenter), First, Descs.Num() - First });
 		}
 	}
+	const UDreamWindSettings* Settings = UDreamWindSettings::Get();
+	const int32 MaxMovers = FMath::Max(Settings->MaxMovers, 0);
+	// What the providers are asked about: the far level's window round the centre (the near one when there is no far one).
+	const FIntVector Res = Tier.bFar ? Tier.FarResolution : Tier.NearResolution;
+	const float ProviderRadius = 0.5f * FMath::Max(Res.X, Res.Y) * (Tier.bFar ? Tier.FarCell : Tier.NearCell) * UE_SQRT_2;
+
+	// The providers' bodies (crowds, traffic) compete with the components for the same places.
+	if (MaxMovers > 0)
+	{
+		TArray<FDreamWindMoverBody> Bodies;
+		for (const TPair<FDelegateHandle, FDreamWindMoverProvider>& Provider : MoverProviders)
+		{
+			Bodies.Reset();
+			Provider.Value.ExecuteIfBound(VolumeCenter, ProviderRadius, MaxMovers, Bodies);
+			for (int32 b = 0; b < FMath::Min(Bodies.Num(), MaxMovers); ++b)
+			{
+				const int32 First = Descs.Num();
+				UDreamWindMoverComponent::BuildBodySources(Bodies[b], Descs);
+				if (Descs.Num() > First)
+				{
+					Order.Add({ FVector::DistSquared(Bodies[b].Location, VolumeCenter), First, Descs.Num() - First });
+				}
+			}
+		}
+	}
+
 	Order.Sort([](const FNear& A, const FNear& B) { return A.Distance2 < B.Distance2; });
-	const int32 MaxMovers = FMath::Max(UDreamWindSettings::Get()->MaxMovers, 0);
 	FrameData.Movers.Reset();
 	for (int32 i = 0; i < FMath::Min(Order.Num(), MaxMovers); ++i)
 	{
@@ -2082,6 +2107,52 @@ void UDreamWindSubsystem::GatherMovers()
 			FrameData.Movers.Add(PackSource(Descs[Order[i].First + k], 1.0f));
 		}
 	}
+
+	// The providers' calm boxes, for the fluid alone, the nearest MaxFluidShelters.
+	const int32 MaxShelters = FMath::Max(Settings->MaxFluidShelters, 0);
+	if (MaxShelters > 0 && FluidShelterProviders.Num() > 0)
+	{
+		TArray<FDreamWindSourceDesc> Boxes;
+		for (const TPair<FDelegateHandle, FDreamWindFluidShelterProvider>& Provider : FluidShelterProviders)
+		{
+			Provider.Value.ExecuteIfBound(VolumeCenter, ProviderRadius, MaxShelters, Boxes);
+		}
+		Boxes.RemoveAll([](const FDreamWindSourceDesc& Box) { return Box.Type != EDreamWindSourceType::Shelter; });
+		Boxes.Sort([this](const FDreamWindSourceDesc& A, const FDreamWindSourceDesc& B)
+		{
+			return FVector::DistSquared(A.Position, VolumeCenter) < FVector::DistSquared(B.Position, VolumeCenter);
+		});
+		for (int32 i = 0; i < FMath::Min(Boxes.Num(), MaxShelters); ++i)
+		{
+			FDreamWindSourceDesc Box = Boxes[i];
+			Box.Radius = Box.GetBoundingRadius();
+			FrameData.Movers.Add(PackSource(Box, 1.0f));
+		}
+	}
+}
+
+FDelegateHandle UDreamWindSubsystem::AddMoverProvider(FDreamWindMoverProvider Provider)
+{
+	const FDelegateHandle Handle(FDelegateHandle::GenerateNewHandle);
+	MoverProviders.Emplace(Handle, MoveTemp(Provider));
+	return Handle;
+}
+
+void UDreamWindSubsystem::RemoveMoverProvider(FDelegateHandle Handle)
+{
+	MoverProviders.RemoveAll([Handle](const TPair<FDelegateHandle, FDreamWindMoverProvider>& P) { return P.Key == Handle; });
+}
+
+FDelegateHandle UDreamWindSubsystem::AddFluidShelterProvider(FDreamWindFluidShelterProvider Provider)
+{
+	const FDelegateHandle Handle(FDelegateHandle::GenerateNewHandle);
+	FluidShelterProviders.Emplace(Handle, MoveTemp(Provider));
+	return Handle;
+}
+
+void UDreamWindSubsystem::RemoveFluidShelterProvider(FDelegateHandle Handle)
+{
+	FluidShelterProviders.RemoveAll([Handle](const TPair<FDelegateHandle, FDreamWindFluidShelterProvider>& P) { return P.Key == Handle; });
 }
 
 FDreamWindImpulseHandle UDreamWindSubsystem::AddExplosion(FVector Position, float Radius, float Strength, float Duration)

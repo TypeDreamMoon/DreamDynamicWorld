@@ -190,3 +190,25 @@ struct DREAMWIND_API FDreamWindImpulseHandle
 
 	bool IsValid() const { return Id > 0; }
 };
+
+/**
+ * A moving body as code reports it rather than a component (UDreamWindSubsystem::AddMoverProvider): the capsule a
+ * UDreamWindMoverComponent stands for, standing along Rotation's Z and heading along its velocity (its X when still).
+ */
+struct FDreamWindMoverBody
+{
+	FVector Location = FVector::ZeroVector;
+	FQuat Rotation = FQuat::Identity;
+	/** cm/s. */
+	FVector Velocity = FVector::ZeroVector;
+	/** cm. */
+	float Radius = 40.0f;
+	/** To the end of the capsule's straight part, cm. */
+	float HalfHeight = 50.0f;
+	/** The air inside moves with it (a lee behind a body standing in the wind). */
+	bool bObstacle = true;
+	/** How hard the wake pulls the air along, as a fraction of the body's speed. */
+	float Push = 0.5f;
+	/** How far behind the wake reaches, in multiples of its width. */
+	float WakeLength = 3.0f;
+};

@@ -127,7 +127,7 @@ struct DREAMWIND_API FDreamWindFrameData
 	FVector4f GpuT2() const { return FVector4f(bGpuBakedShadow ? T2.X : 0.0f, T2.Y, T2.Z, T2.W); }
 	/** Live sources this frame, strongest first, already envelope-scaled. */
 	TArray<DreamWind::Hlsl::FDreamWindSourceData> Sources;
-	/** The moving bodies' records (bodies, wakes, downwash), nearest the camera first: for the fluid only, not the CPU sample. */
+	/** The moving bodies' records (bodies, wakes, downwash), nearest the camera first, then the providers' calm boxes: for the fluid only, not the CPU sample. */
 	TArray<DreamWind::Hlsl::FDreamWindSourceData> Movers;
 	/** Volume render targets (null when a level is disabled or its asset is missing). */
 	TWeakObjectPtr<UTextureRenderTargetVolume> VolumeTexture;
@@ -194,6 +194,12 @@ private:
 	bool bDisabled = true;
 	bool bValid = false;
 };
+
+/** Each frame: the moving bodies nearest Center within Radius cm, at most Max of them, appended to Out (game thread). */
+DECLARE_DELEGATE_FourParams(FDreamWindMoverProvider, const FVector& /*Center*/, float /*Radius*/, int32 /*Max*/, TArray<FDreamWindMoverBody>& /*Out*/);
+
+/** Each frame: calm boxes (Type Shelter) for the fluid alone, nearest Center first within Radius cm, at most Max, appended to Out. */
+DECLARE_DELEGATE_FourParams(FDreamWindFluidShelterProvider, const FVector& /*Center*/, float /*Radius*/, int32 /*Max*/, TArray<FDreamWindSourceDesc>& /*Out*/);
 
 /**
  * The wind field of a world.
@@ -354,6 +360,20 @@ public:
 	void RegisterMover(class UDreamWindMoverComponent* Mover);
 	void UnregisterMover(class UDreamWindMoverComponent* Mover);
 
+	/**
+	 * Moving bodies that are not components (crowds, traffic): asked every frame for the nearest to the volume's centre,
+	 * they compete with the mover components for the MaxMovers the fluid takes. The fluid only, like the components.
+	 */
+	FDelegateHandle AddMoverProvider(FDreamWindMoverProvider Provider);
+	void RemoveMoverProvider(FDelegateHandle Handle);
+
+	/**
+	 * Calm boxes (arcades, the space under a deck) for the fluid alone: asked every frame for the nearest MaxFluidShelters
+	 * to the volume's centre. Not in the CPU sample, which stays the same wherever the camera is.
+	 */
+	FDelegateHandle AddFluidShelterProvider(FDreamWindFluidShelterProvider Provider);
+	void RemoveFluidShelterProvider(FDelegateHandle Handle);
+
 	// ---- GPU / render side --------------------------------------------------------------------
 
 	/** Packed data for this frame (game thread). */
@@ -495,6 +515,8 @@ private:
 	int32 NextImpulseId = 1;
 	TArray<TWeakObjectPtr<UDreamWindSourceComponent>> SourceComponents;
 	TArray<TWeakObjectPtr<class UDreamWindMoverComponent>> MoverComponents;
+	TArray<TPair<FDelegateHandle, FDreamWindMoverProvider>> MoverProviders;
+	TArray<TPair<FDelegateHandle, FDreamWindFluidShelterProvider>> FluidShelterProviders;
 	void GatherMovers();
 	/** The CPU sample, with or without the sources (the fluid's deviation already carries them). */
 	FDreamWindSampleResult SampleWindImpl(FVector WorldPosition, EDreamWindQuality Quality, bool bSources) const;
