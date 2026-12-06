@@ -27,6 +27,15 @@ unlike the others, needs no renderer.) Tests that need a
 renderer (the `.Gpu.` ones and a few more) say so and pass without checking anything under
 `-nullrhi`; run them with a renderer to have them check.
 
+**Save your level before you run tests in your own editor.** Those of the panel (`DreamWorld.Tuning.*`), among others,
+open a new level in place of yours, without asking, and clear the undo history. **Close the Dream World Panel first:**
+open, it would take what they do to the sky for yours and keep it in your settings, so they do not begin while it is
+(an editor started for tests opens it again if your saved layout has it). The panel's make their assets in a new
+folder each time, `DreamWorldPanelTest_` and an id in the project's `Content`. They delete only what they made
+themselves, and a file only if it is still as they wrote it. What they cannot be sure of they leave, and say so. An
+editor that closes or crashes in the middle of one can leave such a folder behind. `DreamWorld.Tuning.OwnAssets` lists
+the folders it finds and never deletes them; look at what is in one, then delete it yourself.
+
 ## What they cover
 
 `DreamWorld.*` covers the clock (run, events, jumps, transitions,
@@ -40,7 +49,8 @@ porch, the open; rays spread over the round, easing, teleports). `DreamWorld.Tun
 (every lens setting on one card, once, and each way of leaving one out found; edits, undo and reset reaching the source
 style and not a level's copy; the plugin's styles read-only, the same files after being copied, and no name ever
 overwritten; several skies, deleted, renamed and empty styles, other levels, play sessions; the flare's switch and
-preset agreeing; console variables found in the way and put back; its rows and filters). `DreamSky.*` checks that a style's
+preset agreeing; console variables found in the way and put back; its rows and filters; and that these tests clean up
+only what they made themselves). `DreamSky.*` checks that a style's
 day is continuous (the main light never jumps, sun and moon never light at once, exposure eases), drives a
 sky actor in a game world (snap on jumps, easing while the clock runs, the night hand-over) and the indoor and
 flash lighting. `DreamWeather.*`

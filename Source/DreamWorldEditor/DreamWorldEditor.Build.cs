@@ -37,6 +37,7 @@ public class DreamWorldEditor : ModuleRules
 			"RenderCore",
 			"InputCore",
 			"DeveloperSettings",
+			"DirectoryWatcher",
 			"Projects",
 			"Slate",
 			"SlateCore",
