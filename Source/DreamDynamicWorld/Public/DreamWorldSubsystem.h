@@ -105,8 +105,17 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Dream World|Clock")
 	void SetPaused(bool bInPaused) { bPaused = bInPaused; }
 
+	/** Paused by SetPaused or by any pause source. */
 	UFUNCTION(BlueprintPure, Category = "Dream World|Clock")
-	bool IsPaused() const { return bPaused; }
+	bool IsPaused() const { return bPaused || PauseSources.Num() > 0; }
+
+	/**
+	 * Holds the clock still while any source does (a menu, a scene, a sleep), apart from SetPaused: each source counts once
+	 * however often it asks, and the clock runs again once every source has let go (and SetPaused is off).
+	 */
+	void AddPauseSource(FName Source) { PauseSources.Add(Source); }
+	void RemovePauseSource(FName Source) { PauseSources.Remove(Source); }
+	bool IsPausedBy(FName Source) const { return PauseSources.Contains(Source); }
 
 	/** Whether the clock runs in this world right now (game worlds: bAnimate; editor worlds: bAnimateInEditor; never while paused). */
 	UFUNCTION(BlueprintPure, Category = "Dream World|Clock")
@@ -338,6 +347,7 @@ private:
 	TMap<int32, FDreamWorldVortex> Vortices;
 	int32 NextVortexId = 1;
 	bool bPaused = false;
+	TSet<FName> PauseSources;
 
 	bool bTransitionActive = false;
 	double TransitionFrom = 0.0;
