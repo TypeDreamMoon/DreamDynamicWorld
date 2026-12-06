@@ -473,6 +473,7 @@ namespace DreamWorld::Tuning::PanelTests
 			Settings->FlarePresets.Reset();
 			// The panel itself, open in this editor, would take what the tests do to its sky for its user's doing, and note it
 			// in their own settings: with it open none of them begins.
+			// (Tools/TestHost/Invoke-DreamDynamicWorldTests.ps1 counts the tests that say this: change the two together.)
 			if (FGlobalTabmanager::Get()->FindExistingLiveTab(FTabId(PanelTabName)).IsValid())
 			{
 				Report(TEXT("the Dream World Panel is open in this editor, and would note what the test does in your own settings: close it first"));

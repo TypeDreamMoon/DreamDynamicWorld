@@ -18,7 +18,10 @@ It builds the editor target and runs the tests headlessly (`-nullrhi`, no window
 every prefix the plugin has, `DreamWind.`, `DreamWorld.`, `DreamSky.`, `DreamWeather.`, `DreamCloud.`, `DreamSurface.`,
 `DreamAtmosphere.` and `DreamWater.`. `-NoBuild` skips the build, `-Filter` picks other prefixes. The report lands in
 `<host>/Saved/DreamDynamicWorldTests/<stamp>/` (`index.json`, `editor.log`). Exit codes: `0` all passed, `1` the build
-failed or nothing ran, `2` a test failed. In the editor, `Automation RunTests DreamWind.` (or any prefix) runs them
+failed or nothing ran, `2` a test failed. The editor starts from a window layout of the run's own, a new file in that
+folder, so the Dream World Panel is not open in it; `-SharedLayout` starts it with the layout every editor shares, and
+with the panel open there the panel's tests do not begin. The summary says how many tests the open panel held back. In
+the editor, `Automation RunTests DreamWind.` (or any prefix) runs them
 there. (`DreamQA.*` is not among them: those tests need the editor with a renderer. `DreamQA.Captures.*` watches a
 world beside each kind of capture, in the editor and in play: none may be taken for the view. `DreamQA.Edges.*` fills
 what a frame never writes (`r.RDG.ClobberResources`): no picture may change; the clouds' test first makes sure that
@@ -30,7 +33,8 @@ renderer (the `.Gpu.` ones and a few more) say so and pass without checking anyt
 **Save your level before you run tests in your own editor.** Those of the panel (`DreamWorld.Tuning.*`), among others,
 open a new level in place of yours, without asking, and clear the undo history. **Close the Dream World Panel first:**
 open, it would take what they do to the sky for yours and keep it in your settings, so they do not begin while it is
-(an editor started for tests opens it again if your saved layout has it). The panel's make their assets in a new
+(an editor started for tests opens it again if your saved layout has it; `Invoke-DreamDynamicWorldTests.ps1` starts
+one with a layout of its own unless `-SharedLayout`). The panel's make their assets in a new
 folder each time, `DreamWorldPanelTest_` and an id in the project's `Content`. They delete only what they made
 themselves, and a file only if it is still as they wrote it. What they cannot be sure of they leave, and say so. An
 editor that closes or crashes in the middle of one can leave such a folder behind. `DreamWorld.Tuning.OwnAssets` lists

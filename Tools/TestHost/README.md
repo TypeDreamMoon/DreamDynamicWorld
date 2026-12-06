@@ -58,7 +58,10 @@ pwsh -NoProfile -File <host>\Plugins\DreamDynamicWorld\Tools\TestHost\Invoke-Dre
 Builds the editor target, then runs `DreamWind.`, `DreamWorld.` and `DreamSky.` tests headlessly (`-nullrhi`, no
 window, below-normal priority). `-NoBuild` skips the build, `-Filter` picks other prefixes. The report lands in
 `<host>/Saved/DreamDynamicWorldTests/<stamp>/` (`index.json`, `editor.log`). Exit codes: `0` all passed, `1` the
-build failed or nothing ran, `2` a test failed.
+build failed or nothing ran, `2` a test failed. The editor starts from a window layout of the run's own (a new
+`DreamDynamicWorldTests-<stamp>.ini` in that folder), so the Dream World Panel is not open in it; `-SharedLayout` uses
+the layout every editor shares, where an open panel holds back the panel's tests. The summary counts the tests held
+back. What the editor leaves of the run's own layout in your user settings (a `.json` of the same name) is deleted.
 
 The shared assets (the parameter collection, the default sky style, the sky test level) come from
 
