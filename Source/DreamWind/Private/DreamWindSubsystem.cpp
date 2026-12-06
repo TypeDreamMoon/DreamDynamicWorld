@@ -488,7 +488,10 @@ void UDreamWindSubsystem::Tick(float DeltaTime)
 		{
 			TerrainGrid = MakeShared<FDreamWindTerrainGrid, ESPMode::ThreadSafe>();
 		}
-		TerrainGrid->Update(*World, FindCameraLocation(), GetGlobalWindDirection());
+		if (!bTerrainGridPinned)
+		{
+			TerrainGrid->Update(*World, FindCameraLocation(), GetGlobalWindDirection());
+		}
 		FrameData.TerrainGrid = TerrainGrid->GetSnapshot();
 	}
 	else
@@ -1561,6 +1564,43 @@ void UDreamWindSubsystem::SetTerrainMap(UDreamWindTerrainMap* Map)
 		TerrainCpu.Reset();
 	}
 	bTerrainTextureDirty = true;
+}
+
+FBox2D UDreamWindSubsystem::PinTerrainGridForTest(const FVector& Center, TFunctionRef<float(const FVector2D& CellCentre)> HeightAt)
+{
+	const UDreamWindSettings* Settings = UDreamWindSettings::Get();
+	const bool bRuntimeTerrain = (DreamWind::GCVarRuntimeTerrain >= 0 ? DreamWind::GCVarRuntimeTerrain != 0 : Settings->bRuntimeTerrain) && Settings->bTerrainEnabled;
+	if (!bRuntimeTerrain)
+	{
+		return FBox2D(ForceInit);
+	}
+	if (!TerrainGrid.IsValid())
+	{
+		TerrainGrid = MakeShared<FDreamWindTerrainGrid, ESPMode::ThreadSafe>();
+	}
+	const int32 N = TerrainGrid->GetSize();
+	const double Cell = TerrainGrid->GetCellSize();
+	const FIntPoint Min(FMath::FloorToInt32(Center.X / Cell) - N / 2, FMath::FloorToInt32(Center.Y / Cell) - N / 2);
+	TArray<float> Heights;
+	Heights.SetNumUninitialized(N * N);
+	for (int32 Y = 0; Y < N; ++Y)
+	{
+		for (int32 X = 0; X < N; ++X)
+		{
+			Heights[Y * N + X] = HeightAt(FVector2D((Min.X + X + 0.5) * Cell, (Min.Y + Y + 0.5) * Cell));
+		}
+	}
+	TerrainGrid->SetHeightsForTest(Min, Heights, GetGlobalWindDirection());
+	bTerrainGridPinned = true;
+	FrameData.TerrainGrid = TerrainGrid->GetSnapshot();
+	return FBox2D(FVector2D(Min.X * Cell, Min.Y * Cell), FVector2D((Min.X + N) * Cell, (Min.Y + N) * Cell));
+}
+
+void UDreamWindSubsystem::UnpinTerrainGridForTest()
+{
+	bTerrainGridPinned = false;
+	TerrainGrid.Reset();
+	FrameData.TerrainGrid.Reset();
 }
 
 namespace DreamWindSubsystemSampling

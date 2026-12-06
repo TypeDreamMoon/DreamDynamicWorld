@@ -349,6 +349,14 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "DreamWind|Terrain")
 	void SetTerrainMap(UDreamWindTerrainMap* Map);
 
+	/**
+	 * Tests: the runtime terrain map's CPU grid holds the heights HeightAt gives each cell's centre (cm, the ground at 0)
+	 * over the window round Center, from this frame on, and stops sweeping the world until UnpinTerrainGridForTest.
+	 * Returns the window (empty while the runtime terrain is off).
+	 */
+	FBox2D PinTerrainGridForTest(const FVector& Center, TFunctionRef<float(const FVector2D& CellCentre)> HeightAt);
+	void UnpinTerrainGridForTest();
+
 	UFUNCTION(BlueprintPure, Category = "DreamWind|Terrain")
 	UDreamWindTerrainMap* GetTerrainMap() const { return TerrainMap; }
 
@@ -580,6 +588,8 @@ private:
 	/** The runtime terrain wind map (null until it first runs), and its CPU grid. */
 	TSharedPtr<class FDreamWindTerrainField> TerrainField;
 	TSharedPtr<class FDreamWindTerrainGrid, ESPMode::ThreadSafe> TerrainGrid;
+	/** Set by PinTerrainGridForTest: the grid keeps its heights and sweeps nothing. */
+	bool bTerrainGridPinned = false;
 	void UpdateRuntimeTerrain();
 	FVector LatestViewOrigin = FVector::ZeroVector;
 	bool bHasViewOrigin = false;

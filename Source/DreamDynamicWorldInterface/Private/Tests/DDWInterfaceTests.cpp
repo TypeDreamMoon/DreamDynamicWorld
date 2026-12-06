@@ -9,6 +9,7 @@
 #include "DreamWeatherSubsystem.h"
 #include "DreamWindSettings.h"
 #include "DreamWindSubsystem.h"
+#include "DreamWindTerrainMap.h"
 #include "DreamWorldConfig.h"
 #include "DreamWorldInterior.h"
 #include "DreamWorldParameters.h"
@@ -18,9 +19,11 @@
 #include "Async/ParallelFor.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "HAL/IConsoleManager.h"
 #include "Materials/MaterialFunction.h"
 #include "Materials/MaterialParameterCollection.h"
 #include "Misc/AutomationTest.h"
+#include "Misc/ScopeExit.h"
 #include "UObject/UObjectIterator.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(DDWInterfaceTestListener)
@@ -300,6 +303,173 @@ bool FDDWInterfaceWindSnapshotTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("the live wind turned"), W.Interface->SampleWind(Points[0]).Velocity != Expected[0].Velocity);
 	TestEqual(TEXT("the snapshot kept its frame"), Snapshot.Sample(Points[0]).Velocity, Expected[0].Velocity);
 	TestTrue(TEXT("a newer snapshot is a newer frame or the same"), W.Interface->CaptureWindSnapshot().GetFrameNumber() >= Snapshot.GetFrameNumber());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDDWInterfaceWindSnapshotTerrainTest, "DDW.Interface.WindSnapshotTerrain", DDWInterfaceTests::Flags)
+bool FDDWInterfaceWindSnapshotTerrainTest::RunTest(const FString& Parameters)
+{
+	DDWInterfaceTests::FTestWorld W;
+	UDreamWindSubsystem* Wind = W.Get<UDreamWindSubsystem>();
+	if (!TestNotNull(TEXT("interface"), W.Interface) || !TestNotNull(TEXT("wind"), Wind))
+	{
+		return false;
+	}
+	if (!TestTrue(TEXT("the terrain is on in the wind's settings"), UDreamWindSettings::Get()->bTerrainEnabled))
+	{
+		return false;
+	}
+	// The runtime terrain on for this test whatever the console says, and back as it was after.
+	IConsoleVariable* RuntimeTerrain = IConsoleManager::Get().FindConsoleVariable(TEXT("DreamWind.RuntimeTerrain"));
+	const int32 RuntimeTerrainWas = RuntimeTerrain ? RuntimeTerrain->GetInt() : -1;
+	if (RuntimeTerrain)
+	{
+		RuntimeTerrain->Set(1, ECVF_SetByCode);
+	}
+	ON_SCOPE_EXIT
+	{
+		if (RuntimeTerrain)
+		{
+			RuntimeTerrain->Set(RuntimeTerrainWas, ECVF_SetByCode);
+		}
+	};
+
+	// A steady wind along +X (no gusts, no turbulence), so a lee shows as a slower wind than the open beside it.
+	FDreamWindGlobalWind G;
+	G.Direction = FVector(1, 0, 0);
+	G.Speed = 800.0f;
+	G.GustStrength = 0.0f;
+	G.TurbulenceStrength = 0.0f;
+	Wind->SetGlobalWind(G, 0.0f);
+	Wind->Tick(1.0f / 60.0f);
+
+	// The near level: the runtime terrain map's CPU grid round the origin, flat ground with four blocks 12 m high.
+	const FBox2D Blocks[] = {
+		FBox2D(FVector2D(-4000, -3000), FVector2D(-3200, -1000)),
+		FBox2D(FVector2D(-500, -500), FVector2D(500, 500)),
+		FBox2D(FVector2D(2000, 1500), FVector2D(2600, 4000)),
+		FBox2D(FVector2D(3500, -4500), FVector2D(5000, -3800)),
+	};
+	const FBox2D Window = Wind->PinTerrainGridForTest(FVector::ZeroVector, [&Blocks](const FVector2D& C)
+	{
+		for (const FBox2D& B : Blocks)
+		{
+			if (B.IsInside(C))
+			{
+				return 1200.0f;
+			}
+		}
+		return 0.0f;
+	});
+	if (!TestTrue(TEXT("the grid is pinned round the origin"), Window.bIsValid && Window.IsInside(FVector2D(6000, 6000)) && Window.IsInside(FVector2D(-6000, -6000))))
+	{
+		return false;
+	}
+
+	// The far level: a baked map well beyond the grid's window, 64 x 64 texels of 1 m, with steering, speed-up and two
+	// blocks 9 m high (one a wall across the wind).
+	UDreamWindTerrainMap* Map = NewObject<UDreamWindTerrainMap>(GetTransientPackage());
+	Map->AddToRoot();
+	ON_SCOPE_EXIT
+	{
+		Map->RemoveFromRoot();
+	};
+	const FVector2D MapMin(Window.Max.X + 20000.0, -3200.0);
+	Map->Version = UDreamWindTerrainMap::CurrentVersion;
+	Map->Bounds = FBox2D(MapMin, MapMin + FVector2D(6400, 6400));
+	Map->Width = Map->Height = 64;
+	Map->HeightRange = FVector2D(0, 900);
+	Map->Texels.SetNum(64 * 64);
+	for (int32 y = 0; y < 64; ++y)
+	{
+		for (int32 x = 0; x < 64; ++x)
+		{
+			const bool bWall = x >= 30 && x <= 32 && y >= 10 && y <= 54;
+			const bool bBlock = x >= 8 && x <= 14 && y >= 40 && y <= 47;
+			Map->Texels[y * 64 + x] = FVector4f(1.0f + 0.3f * FMath::Sin(y * 0.2f), 0.25f * FMath::Cos(y * 0.15f), 0.2f * FMath::Sin(y * 0.1f), (bWall || bBlock) ? 900.0f : 0.0f);
+		}
+	}
+	Wind->SetTerrainMap(Map);
+	Wind->Tick(1.0f / 60.0f);
+	Wind->Tick(1.0f / 60.0f);
+	if (!TestTrue(TEXT("the frame holds the grid and the baked map"), Wind->GetFrameData().TerrainGrid.IsValid() && Wind->GetFrameData().TerrainCpu.IsValid() && Wind->GetFrameData().T1.X > 0.0f))
+	{
+		return false;
+	}
+
+	TArray<FVector> Near;
+	TArray<FVector> Far;
+	for (int32 i = 0; i < 256; ++i)
+	{
+		Near.Add(FVector(-6000.0 + 46.9 * i, 5500.0 * FMath::Sin(i * 0.41), 30.0 + 61.0 * (i % 23)));
+		Far.Add(FVector(MapMin.X + 200.0 + 23.1 * i, MapMin.Y + 3200.0 + 2900.0 * FMath::Sin(i * 0.29), 30.0 + 47.0 * (i % 23)));
+	}
+
+	// The paths are the ones meant: the grid has the near points (and shelters some), the baked map the far ones.
+	int32 OnGrid = 0;
+	int32 Sheltered = 0;
+	for (const FVector& P : Near)
+	{
+		OnGrid += Wind->GetFrameData().TerrainGrid->Weight(P.X, P.Y) > 0.0f ? 1 : 0;
+		Sheltered += Wind->GetTerrainWindFactor(P) < 0.95f ? 1 : 0;
+	}
+	TestEqual(TEXT("every near point is on the grid"), OnGrid, Near.Num());
+	TestTrue(FString::Printf(TEXT("the grid's blocks shelter some near points (%d)"), Sheltered), Sheltered >= 8);
+	int32 OffGrid = 0;
+	for (const FVector& P : Far)
+	{
+		OffGrid += Wind->GetFrameData().TerrainGrid->Weight(P.X, P.Y) <= 0.0f && Map->Bounds.IsInside(FVector2D(P)) ? 1 : 0;
+	}
+	TestEqual(TEXT("every far point is off the grid and on the baked map"), OffGrid, Far.Num());
+	// The baked wall's lee (2 m behind it, 1 m up) against the open 10 m before it.
+	const double WallBack = MapMin.X + 33.0 * 100.0;
+	const float Open = W.Interface->SampleWind(FVector(WallBack - 1300.0, MapMin.Y + 3200.0, 100.0)).Speed;
+	const float Lee = W.Interface->SampleWind(FVector(WallBack + 200.0, MapMin.Y + 3200.0, 100.0)).Speed;
+	TestTrue(FString::Printf(TEXT("the baked wall shelters its lee (open %.1f, lee %.1f cm/s)"), Open, Lee), Lee < Open * 0.9f);
+
+	const FDDWWindSnapshot Snapshot = W.Interface->CaptureWindSnapshot();
+	auto Check = [this, &W, &Snapshot](const TCHAR* Level, const TArray<FVector>& Points)
+	{
+		TArray<FDDWWindSample> Expected;
+		for (const FVector& P : Points)
+		{
+			Expected.Add(W.Interface->SampleWind(P));
+		}
+		auto Same = [](const FDDWWindSample& A, const FDDWWindSample& B)
+		{
+			return A.Velocity == B.Velocity && A.Direction == B.Direction && A.Gust == B.Gust && A.Speed == B.Speed;
+		};
+		int32 SameGame = 0;
+		for (int32 i = 0; i < Points.Num(); ++i)
+		{
+			SameGame += Same(Snapshot.Sample(Points[i]), Expected[i]) ? 1 : 0;
+		}
+		TArray<FDDWWindSample> Worker;
+		Worker.SetNum(Points.Num());
+		ParallelFor(Points.Num(), [&Snapshot, &Points, &Worker](int32 i) { Worker[i] = Snapshot.Sample(Points[i]); });
+		TArray<FDDWWindSample> Many;
+		Many.SetNum(Points.Num());
+		ParallelFor(4, [&Snapshot, &Points, &Many](int32 Part)
+		{
+			const int32 Count = Points.Num() / 4;
+			Snapshot.SampleMany(TConstArrayView<FVector>(Points).Slice(Part * Count, Count), TArrayView<FDDWWindSample>(Many).Slice(Part * Count, Count));
+		});
+		int32 SameWorker = 0;
+		int32 SameMany = 0;
+		for (int32 i = 0; i < Points.Num(); ++i)
+		{
+			SameWorker += Same(Worker[i], Expected[i]) ? 1 : 0;
+			SameMany += Same(Many[i], Expected[i]) ? 1 : 0;
+		}
+		TestEqual(FString::Printf(TEXT("%s: the snapshot answers exactly as SampleWind"), Level), SameGame, Points.Num());
+		TestEqual(FString::Printf(TEXT("%s: on worker threads too"), Level), SameWorker, Points.Num());
+		TestEqual(FString::Printf(TEXT("%s: SampleMany on worker threads too"), Level), SameMany, Points.Num());
+	};
+	Check(TEXT("the near level's grid"), Near);
+	Check(TEXT("the far level's baked map"), Far);
+
+	Wind->UnpinTerrainGridForTest();
+	Wind->SetTerrainMap(nullptr);
 	return true;
 }
 
