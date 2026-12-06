@@ -1339,6 +1339,9 @@ namespace DreamWorld::ShowcaseSetup
 		if (AStaticMeshActor* Far = SurfaceSetup::AddMesh(*World, Kit.FarLand, Kit.Terrain, FVector(Setup::ShowcaseFarCenter, 0.0), FVector(1.0), FRotator::ZeroRotator, TEXT("FarLand")))
 		{
 			Far->GetStaticMeshComponent()->SetCollisionProfileName(UCollisionProfile::NoCollision_ProfileName);
+			// The far land casts no shadow: under a sun a few degrees up, its own shadow map took the flat ground by the road in
+			// and out of shadow all at once from one minute to the next. The set's shadows still fall on it.
+			Far->GetStaticMeshComponent()->SetCastShadow(false);
 			PassThrough(Far);
 		}
 
