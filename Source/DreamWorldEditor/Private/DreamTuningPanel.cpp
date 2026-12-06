@@ -639,6 +639,45 @@ namespace DreamWorld::Tuning
 			];
 	}
 
+	FUIAction SDreamTuningPanel::MakeCategoryAction(ECategory InCategory)
+	{
+		const TWeakPtr<SDreamTuningPanel> WeakPanel = SharedThis(this);
+		return FUIAction(
+			FExecuteAction::CreateLambda([WeakPanel, InCategory]
+			{
+				if (const TSharedPtr<SDreamTuningPanel> Panel = WeakPanel.Pin())
+				{
+					Panel->ShowCategory(InCategory);
+				}
+			}),
+			FCanExecuteAction(),
+			FIsActionChecked::CreateLambda([WeakPanel, InCategory]
+			{
+				const TSharedPtr<SDreamTuningPanel> Panel = WeakPanel.Pin();
+				return Panel && !Panel->Filter.IsActive() && Panel->Category == InCategory;
+			}));
+	}
+
+	FUIAction SDreamTuningPanel::MakeSkyAction(ADreamSky* Sky)
+	{
+		const TWeakPtr<SDreamTuningPanel> WeakPanel = SharedThis(this);
+		const TWeakObjectPtr<ADreamSky> Weak(Sky);
+		return FUIAction(
+			FExecuteAction::CreateLambda([WeakPanel, Weak]
+			{
+				if (const TSharedPtr<SDreamTuningPanel> Panel = WeakPanel.Pin())
+				{
+					Panel->ChooseSky(Weak.Get());
+				}
+			}),
+			FCanExecuteAction(),
+			FIsActionChecked::CreateLambda([WeakPanel, Weak]
+			{
+				const TSharedPtr<SDreamTuningPanel> Panel = WeakPanel.Pin();
+				return Panel && Weak.IsValid() && Panel->Model->GetSky() == Weak.Get();
+			}));
+	}
+
 	TSharedRef<SWidget> SDreamTuningPanel::MakeCategoryMenu()
 	{
 		FMenuBuilder Menu(true, nullptr);
@@ -646,8 +685,7 @@ namespace DreamWorld::Tuning
 		{
 			const ECategory Shown = *Item;
 			Menu.AddMenuEntry(CategoryName(Shown), IsConnected(Shown) ? FText::GetEmpty() : LOCTEXT("NotConnectedTip", "Not connected yet"), FSlateIcon(),
-				FUIAction(FExecuteAction::CreateSP(this, &SDreamTuningPanel::ShowCategory, Shown), FCanExecuteAction(), FIsActionChecked::CreateLambda([this, Shown] { return !Filter.IsActive() && Category == Shown; })),
-				NAME_None, EUserInterfaceActionType::RadioButton);
+				MakeCategoryAction(Shown), NAME_None, EUserInterfaceActionType::RadioButton);
 		}
 		return Menu.MakeWidget();
 	}
@@ -657,14 +695,9 @@ namespace DreamWorld::Tuning
 		FMenuBuilder Menu(true, nullptr);
 		for (ADreamSky* Sky : Model->GetSkies())
 		{
-			const TWeakObjectPtr<ADreamSky> Weak(Sky);
 			const FText Label = FText::FromString(Sky->GetActorLabel());
 			Menu.AddMenuEntry(Sky == Model->GetSkyInCharge() ? FText::Format(LOCTEXT("InCharge", "{0} (in use)"), Label) : Label, FText::FromString(Sky->GetPathName()), FSlateIcon(),
-				FUIAction(
-					FExecuteAction::CreateLambda([this, Weak] { ChooseSky(Weak.Get()); }),
-					FCanExecuteAction(),
-					FIsActionChecked::CreateLambda([this, Weak] { return Weak.IsValid() && Model->GetSky() == Weak.Get(); })),
-				NAME_None, EUserInterfaceActionType::RadioButton);
+				MakeSkyAction(Sky), NAME_None, EUserInterfaceActionType::RadioButton);
 		}
 		return Menu.MakeWidget();
 	}

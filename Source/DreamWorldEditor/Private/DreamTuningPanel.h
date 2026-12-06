@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "DreamTuningModel.h"
+#include "Framework/Commands/UIAction.h"
 #include "Widgets/SCompoundWidget.h"
 
 class IDetailsView;
@@ -53,6 +54,10 @@ namespace DreamWorld::Tuning
 
 		/** Whether a setting can be edited right now: the panel shows what it would edit, and that is not locked. */
 		bool IsEditingEnabled() const;
+
+		/** What the entries of its menus do. A menu can outlast the panel: they then do nothing, and are not checked. */
+		FUIAction MakeCategoryAction(ECategory InCategory);
+		FUIAction MakeSkyAction(ADreamSky* Sky);
 
 		/** A card's details view and the settings in it; null and none while it is not shown. */
 		TSharedPtr<IDetailsView> FindView(FName Member) const;

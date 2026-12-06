@@ -1671,6 +1671,50 @@ namespace DreamWorld::Tuning::PanelTests
 		return true;
 	}
 
+	// What the menus' entries do, with the panel and after it. (A check of how they are now. It does not show that what
+	// reaches into a panel that is gone goes wrong: that need not be seen.)
+	IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamTuningMenusTest, "DreamWorld.Tuning.Menus", Flags)
+	bool FDreamTuningMenusTest::RunTest(const FString& Parameters)
+	{
+		FTestLevel Scene(*this);
+		if (!Scene.HasBegun())
+		{
+			return false;
+		}
+		AddExpectedMessage(TEXT("more than one Dream Sky"), ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Contains, 0);
+		ADreamSky* A = Scene.AddSky();
+		ADreamSky* B = Scene.AddSky();
+		const TSharedRef<FModel> Model = MakeShared<FModel>(Scene.Settings.Get());
+		TSharedPtr<SDreamTuningPanel> Panel = SNew(SDreamTuningPanel).Model(Model);
+		const FUIAction SkyA = Panel->MakeSkyAction(A);
+		const FUIAction SkyB = Panel->MakeSkyAction(B);
+		const FUIAction Lens = Panel->MakeCategoryAction(ECategory::Lens);
+		const FUIAction Wind = Panel->MakeCategoryAction(ECategory::Wind);
+		auto Checked = [](const FUIAction& Action) { return Action.GetCheckState() == ECheckBoxState::Checked; };
+
+		TestTrue(TEXT("another sky is chosen, and checked"), SkyB.Execute() && Model->GetSky() == B && Panel->GetTarget().Sky == B && Checked(SkyB) && !Checked(SkyA));
+		TestTrue(TEXT("then the first again"), SkyA.Execute() && Model->GetSky() == A && Panel->GetTarget().Sky == A && Checked(SkyA) && !Checked(SkyB));
+		TestTrue(TEXT("a category is shown, and checked"), Wind.Execute() && Panel->GetCategory() == ECategory::Wind && Checked(Wind) && !Checked(Lens));
+		TestTrue(TEXT("then another"), Lens.Execute() && Panel->GetCategory() == ECategory::Lens && Checked(Lens) && !Checked(Wind));
+		FFilter Filter;
+		Filter.Search = TEXT("dirt");
+		Panel->SetFilter(Filter);
+		TestTrue(TEXT("while a filter is on none is checked"), !Checked(Lens) && !Checked(Wind));
+		TestTrue(TEXT("choosing one clears it"), Lens.Execute() && !Panel->GetFilter().IsActive() && Checked(Lens));
+
+		const TWeakPtr<SDreamTuningPanel> Gone = Panel;
+		Panel.Reset();
+		if (!TestFalse(TEXT("the panel is gone, its menus' entries are not"), Gone.IsValid()))
+		{
+			return false;
+		}
+		TestTrue(TEXT("none of them is checked any longer"), !Checked(SkyA) && !Checked(SkyB) && !Checked(Lens) && !Checked(Wind));
+		SkyB.Execute();
+		Wind.Execute();
+		TestTrue(TEXT("and they do nothing"), Model->GetSky() == A && !Checked(SkyB) && !Checked(Wind));
+		return true;
+	}
+
 	IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamTuningVariablesTest, "DreamWorld.Tuning.Variables", Flags)
 	bool FDreamTuningVariablesTest::RunTest(const FString& Parameters)
 	{

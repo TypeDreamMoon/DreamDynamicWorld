@@ -49,8 +49,8 @@ porch, the open; rays spread over the round, easing, teleports). `DreamWorld.Tun
 (every lens setting on one card, once, and each way of leaving one out found; edits, undo and reset reaching the source
 style and not a level's copy; the plugin's styles read-only, the same files after being copied, and no name ever
 overwritten; several skies, deleted, renamed and empty styles, other levels, play sessions; the flare's switch and
-preset agreeing; console variables found in the way and put back; its rows and filters; and that these tests clean up
-only what they made themselves). `DreamSky.*` checks that a style's
+preset agreeing; console variables found in the way and put back; its rows and filters; its menus, also once it is
+closed; and that these tests clean up only what they made themselves). `DreamSky.*` checks that a style's
 day is continuous (the main light never jumps, sun and moon never light at once, exposure eases), drives a
 sky actor in a game world (snap on jumps, easing while the clock runs, the night hand-over) and the indoor and
 flash lighting. `DreamWeather.*`
