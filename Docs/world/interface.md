@@ -58,7 +58,7 @@ worlds): ask for it from `BeginPlay` on, or from a world subsystem's `Initialize
 | Time | `GetDateTime`, `GetTimeOfDay` (hours), `GetTimeScale`, `IsClockRunning`, `GetDate` (the calendar's year, month, day, week day and their names), `SetTimeOfDay`, `SetDateTime` (jumps), `SetTimeScale`, `PauseClock(Source)`, `ResumeClock(Source)` |
 | An outside clock (C++) | `BeginExternalDrive(Driver)`, `DriveWorldSeconds(Seconds)`, `EndExternalDrive(Driver)`, `GetWorldSeconds`: a cinematic or a game's own clock drives the time while any driver is on |
 | Sun and season | `GetSunDirection` (toward the sun), `GetSunElevation` (degrees), `IsDaytime`, `GetDayPhase` (day, twilight, night adding to 1), `GetSeason`, `SetSeasonOverride(Source, Season)`, `ClearSeasonOverride(Source)` |
-| Weather | `SampleWeather(Position)` (cover, rain, snow, hail, sleet, fog, dust, lightning, temperature, wetness, exposure…), `GetTemperatureAt`, `GetExposureAt` (1 open sky, 0 covered), `IsSheltered`, `GetWeatherName`, `GetWeatherDisplayName`, `IsWeatherActive`, `StrikeLightning(Location, Intensity)`, `IsDrawingLeaves`, `SuppressLeaves(Source, bSuppress)` |
+| Weather | `SampleWeather(Position)` (cover, rain, snow, hail, sleet, fog, dust, lightning, temperature, wetness, exposure…), `GetTemperatureAt`, `GetExposureAt` (1 open sky, 0 covered), `IsSheltered`, `GetWeatherName`, `GetWeatherDisplayName`, `IsWeatherActive`, `StrikeLightning(Location, Intensity)` (a strike a script or a story beat calls for, whatever the weather), `IsDrawingLeaves`, `SuppressLeaves(Source, bSuppress)` |
 | Ground | `SampleSurface(Position)` (wetness, water, snow, dust, ice, frost, rime, hail, flooding), `GetSnowDepthAt` (cm), `GetGripAt` (0 ice .. 1 dry) |
 | Wind | `SampleWind(Position)`, `SampleWindVisual(Key, Position)`, `GetGlobalWind`, `CaptureWindSnapshot` |
 | All at once | `GetWorldState()`: the time, season, sun, the weather and the ground at the view, the global wind, how far the view is indoors; worked out on the first call of a frame and kept for the rest of it |
@@ -80,8 +80,10 @@ numbers: holding a season over its middle, or any other shape of the turns, is t
 
 `SetSeasonOverride(Source, Season)` has `GetSeason` (and `GetWorldState`) give a season whatever the date, wrapped into
 [0, 4); of several sources the one set last wins, and setting one again makes it the last. `ClearSeasonOverride(Source)`
-takes it away: the one set before it, or the date's season, again. The override is what the interface reports; the
-plugin's own seasonal looks (the colour and amount of the blown leaves) follow the date.
+takes it away: the one set before it, or the date's season, again. **The override changes only what the interface
+reports**: the plugin's own sky (the sun's path), its blown leaves and its other seasonal looks follow the date. A game
+that holds the season with an override will see the two disagree; to keep them together, set the date as well
+(`SetDateTime`) or hold back what does not fit (`SuppressLeaves`, for one).
 
 **Leaves.** In a strong wind the plugin's weather effects blow leaves round the view, more in autumn.
 `IsDrawingLeaves()` says whether they are being drawn now; `SuppressLeaves(Source, true)` keeps them away while any

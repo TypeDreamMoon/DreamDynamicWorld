@@ -54,7 +54,7 @@ PrivateDependencyModuleNames.Add("DreamDynamicWorldInterface");
 | 时间 | `GetDateTime`、`GetTimeOfDay`（小时）、`GetTimeScale`、`IsClockRunning`、`GetDate`（历法的年、月、日、星期及其名称）、`SetTimeOfDay`、`SetDateTime`（跳变）、`SetTimeScale`、`PauseClock(Source)`、`ResumeClock(Source)` |
 | 外部时钟（C++） | `BeginExternalDrive(Driver)`、`DriveWorldSeconds(Seconds)`、`EndExternalDrive(Driver)`、`GetWorldSeconds`：只要有驱动者在，过场或游戏自己的时钟就接管时间 |
 | 太阳与季节 | `GetSunDirection`（指向太阳）、`GetSunElevation`（度）、`IsDaytime`、`GetDayPhase`（白天、黄昏、夜晚，三者和为 1）、`GetSeason`、`SetSeasonOverride(Source, Season)`、`ClearSeasonOverride(Source)` |
-| 天气 | `SampleWeather(Position)`（云量、雨、雪、冰雹、雨夹雪、雾、沙尘、闪电、温度、湿度、露天程度等）、`GetTemperatureAt`、`GetExposureAt`（1 露天，0 有遮盖）、`IsSheltered`、`GetWeatherName`、`GetWeatherDisplayName`、`IsWeatherActive`、`StrikeLightning(Location, Intensity)`、`IsDrawingLeaves`、`SuppressLeaves(Source, bSuppress)` |
+| 天气 | `SampleWeather(Position)`（云量、雨、雪、冰雹、雨夹雪、雾、沙尘、闪电、温度、湿度、露天程度等）、`GetTemperatureAt`、`GetExposureAt`（1 露天，0 有遮盖）、`IsSheltered`、`GetWeatherName`、`GetWeatherDisplayName`、`IsWeatherActive`、`StrikeLightning(Location, Intensity)`（脚本或剧情要的雷击，不论天气）、`IsDrawingLeaves`、`SuppressLeaves(Source, bSuppress)` |
 | 地面 | `SampleSurface(Position)`（湿度、积水、积雪、沙尘、冰、霜、雾凇、冰雹、淹水）、`GetSnowDepthAt`（厘米）、`GetGripAt`（0 冰面 .. 1 干地） |
 | 风 | `SampleWind(Position)`、`SampleWindVisual(Key, Position)`、`GetGlobalWind`、`CaptureWindSnapshot` |
 | 一次全取 | `GetWorldState()`：时间、季节、太阳、视角处的天气与地面、全局风、视角在室内的程度；每帧第一次调用时算出，本帧内复用 |
@@ -72,7 +72,8 @@ PrivateDependencyModuleNames.Add("DreamDynamicWorldInterface");
 
 `SetSeasonOverride(Source, Season)` 让 `GetSeason`（以及 `GetWorldState`）不论日期都给出指定季节，取值绕进 [0, 4)；
 多个来源同时覆盖时取最后设置的那个，同一来源再设一次就成为最后一个。`ClearSeasonOverride(Source)` 撤销它：恢复之前设置的那个，
-或回到按日期的季节。覆盖只影响接口报告的值；插件自己随季节变化的效果（吹起的落叶的颜色和数量）仍跟随日期。
+或回到按日期的季节。**覆盖只改接口报告的值**：插件自己的天空（太阳的轨迹）、落叶等随季节变化的外观仍跟随日期。
+用方用覆盖把季节固定住时，两边会对不上；要一致，就连日期一起定（`SetDateTime`），或者把对不上的部分压住（例如 `SuppressLeaves`）。
 
 **落叶。** 风大时插件的天气效果会在视角周围吹起落叶，秋天更多。`IsDrawingLeaves()` 表示现在是否正在画；
 `SuppressLeaves(Source, true)` 在任一来源要求时不画（同一来源只算一次），供自己画落叶的游戏使用，`SuppressLeaves(Source, false)` 撤销。
