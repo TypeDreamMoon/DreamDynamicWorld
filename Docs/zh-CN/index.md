@@ -28,6 +28,7 @@ DreamDynamicWorld 是一组让世界充满生机的系统，适用于 Unreal Eng
 | 水 | `DreamWater` | `/DreamDynamicWorld/Water/**` | [水](water.md) |
 | 风 | `DreamWind`, `DreamWindNiagara`, `DreamWindEditor` | `/DreamDynamicWorld/Wind/**` | [风](wind/index.md)，[地形与流体](wind/terrain-and-fluid.md)，[旋风](wind/whirlwinds.md) |
 | Sequencer 与玩法展示关卡 | `DreamWorldSequencer`, `DreamWorldPlayEditor` | `/DreamDynamicWorld/Play/**`, `/DreamDynamicWorld/Showcase/**` | [Sequencer](sequencer.md)，[展示关卡](tools/showcase.md) |
+| 供其他插件和项目使用 | `DreamDynamicWorldInterface` | — | [接口](world/interface.md) |
 
 每个子系统都保留自己的模块、内容文件夹、设置分区（*Project Settings ▸ DreamPlugin*）和控制台前缀。它们共享核心模块：世界时钟及其调度器与快照，以及共享参数集合。[质量级别](quality.md) 说明了每个子系统如何遵循引擎的可扩展性。
 

@@ -34,6 +34,7 @@ They share one set of conventions:
 | Water | `DreamWater` | `/DreamDynamicWorld/Water/**` | [water](water.md) |
 | Wind | `DreamWind`, `DreamWindNiagara`, `DreamWindEditor` | `/DreamDynamicWorld/Wind/**` | [wind](wind/index.md), [terrain and fluid](wind/terrain-and-fluid.md), [whirlwinds](wind/whirlwinds.md) |
 | Sequencer and the gameplay showcase | `DreamWorldSequencer`, `DreamWorldPlayEditor` | `/DreamDynamicWorld/Play/**`, `/DreamDynamicWorld/Showcase/**` | [sequencer](sequencer.md), [showcase](tools/showcase.md) |
+| Use from other plugins and projects | `DreamDynamicWorldInterface` | — | [interface](world/interface.md) |
 
 Each subsystem keeps its own modules, content folder, settings section (*Project Settings ▸ DreamPlugin*) and console
 prefix. They share the core module: the world clock, its scheduler and snapshots, and the shared parameter collection.
