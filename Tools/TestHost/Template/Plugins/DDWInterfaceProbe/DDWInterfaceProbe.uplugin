@@ -1,0 +1,25 @@
+{
+	"FileVersion": 3,
+	"Version": 1,
+	"VersionName": "1.0",
+	"FriendlyName": "DDW Interface Probe",
+	"Description": "Test host only: a plugin that uses DreamDynamicWorld through DreamDynamicWorldInterface alone, as another plugin or a project would, so the interface is proven to build and work without the rest of DreamDynamicWorld's headers.",
+	"Category": "Testing",
+	"CreatedBy": "DreamMoon",
+	"EnabledByDefault": true,
+	"CanContainContent": false,
+	"Installed": false,
+	"Modules": [
+		{
+			"Name": "DDWInterfaceProbe",
+			"Type": "Runtime",
+			"LoadingPhase": "Default"
+		}
+	],
+	"Plugins": [
+		{
+			"Name": "DreamDynamicWorld",
+			"Enabled": true
+		}
+	]
+}

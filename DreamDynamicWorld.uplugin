@@ -76,6 +76,11 @@
 			"LoadingPhase": "Default"
 		},
 		{
+			"Name": "DreamDynamicWorldInterface",
+			"Type": "Runtime",
+			"LoadingPhase": "PreDefault"
+		},
+		{
 			"Name": "DreamWindEditor",
 			"Type": "Editor",
 			"LoadingPhase": "Default"
