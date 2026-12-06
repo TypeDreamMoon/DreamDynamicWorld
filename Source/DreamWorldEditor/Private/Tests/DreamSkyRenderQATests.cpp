@@ -19,6 +19,7 @@
 // Every picture is saved under <project>/Saved/DreamQA/.
 
 #include "CoreMinimal.h"
+#include "DreamQATestShared.h"
 #include "DreamSkyCloudTrace.h"
 #include "DreamSurfaceSubsystem.h"
 #include "DreamWeatherPreset.h"
@@ -79,9 +80,6 @@
 
 namespace DreamQA
 {
-	constexpr EAutomationTestFlags Flags = EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter;
-	static const TCHAR* SkyTestMap = TEXT("/DreamDynamicWorld/Sky/Maps/Lvl_DreamSkyTest");
-	static const FVector CameraAt(600.0, 600.0, 260.0);
 	static const FRotator CameraLooks(8.0, 220.0, 0.0);
 
 	/** A way of drawing the clouds: DreamSky.CloudRender.Look, and a short name for the pictures. */
@@ -253,151 +251,6 @@ namespace DreamQA
 		}
 	}
 
-	/**
-	 * The global state the tests here change, as a test found it, put back when the test is over. A test makes one before it
-	 * changes anything and hands it to its steps (Finish is the last). Finish puts everything back; a test that returns
-	 * early, or whose steps are dropped unrun (a stopped run), puts it back as the last step holding this goes.
-	 */
-	class FRestore
-	{
-	public:
-		FRestore()
-		{
-			StrikesPerMinute = GetDefault<UDreamWeatherSettings>()->StrikesPerMinute;
-			bThrottle = GetDefault<UEditorPerformanceSettings>()->bThrottleCPUWhenNotForeground;
-			for (const TCHAR* Name : { TEXT("DreamSky.CloudRender.Look"), TEXT("DreamWorld.SharedTargets") })
-			{
-				if (IConsoleVariable* V = IConsoleManager::Get().FindConsoleVariable(Name))
-				{
-					Variables.Emplace(V, V->GetString());
-				}
-			}
-			if (GEditor)
-			{
-				for (FLevelEditorViewportClient* C : GEditor->GetLevelViewportClients())
-				{
-					if (C)
-					{
-						Viewports.Add({ C, IsOwnRealtime(*C), C->GetViewLocation(), C->GetViewRotation() });
-					}
-				}
-			}
-		}
-
-		~FRestore()
-		{
-			Restore();
-		}
-
-		FRestore(const FRestore&) = delete;
-		FRestore& operator=(const FRestore&) = delete;
-
-		/** A world whose clock and weather are about to change. */
-		void Hold(UWorld* World)
-		{
-			const UDreamWorldSubsystem* Clock = World ? World->GetSubsystem<UDreamWorldSubsystem>() : nullptr;
-			const UDreamWeatherSubsystem* Weather = World ? World->GetSubsystem<UDreamWeatherSubsystem>() : nullptr;
-			if (!Clock || Worlds.ContainsByPredicate([World](const FWorld& W) { return W.World == World; }))
-			{
-				return;
-			}
-			Worlds.Add({ World, Clock->IsPaused(), Clock->GetWorldSeconds(), TStrongObjectPtr<UDreamWeatherPreset>(Weather ? Weather->GetForcedWeather() : nullptr) });
-		}
-
-		void Restore()
-		{
-			if (bRestored)
-			{
-				return;
-			}
-			bRestored = true;
-			if (!UObjectInitialized() || IsEngineExitRequested())
-			{
-				return;
-			}
-			GetMutableDefault<UDreamWeatherSettings>()->StrikesPerMinute = StrikesPerMinute;
-			GetMutableDefault<UEditorPerformanceSettings>()->bThrottleCPUWhenNotForeground = bThrottle;
-			for (const TPair<IConsoleVariable*, FString>& V : Variables)
-			{
-				if (V.Key->GetString() != V.Value)
-				{
-					V.Key->Set(*V.Value, ECVF_SetByCode);
-				}
-			}
-			// (A world gone with its session or its map took its clock and weather with it.)
-			for (const FWorld& W : Worlds)
-			{
-				UWorld* World = W.World.Get();
-				if (UDreamWorldSubsystem* Clock = World ? World->GetSubsystem<UDreamWorldSubsystem>() : nullptr)
-				{
-					Clock->SetPaused(W.bPaused);
-					Clock->SetWorldSeconds(W.Seconds);
-				}
-				UDreamWeatherSubsystem* Weather = World ? World->GetSubsystem<UDreamWeatherSubsystem>() : nullptr;
-				if (Weather && Weather->GetForcedWeather() != W.Forced.Get())
-				{
-					if (W.Forced)
-					{
-						Weather->ForceWeather(W.Forced.Get(), 0.0f);
-					}
-					else
-					{
-						Weather->ClearForcedWeather(0.0f);
-					}
-				}
-			}
-			for (const FViewport& V : Viewports)
-			{
-				if (GEditor && GEditor->GetLevelViewportClients().Contains(V.Client))
-				{
-					V.Client->SetRealtime(V.bRealtime);
-					V.Client->SetViewLocation(V.Location);
-					V.Client->SetViewRotation(V.Rotation);
-					V.Client->Invalidate();
-				}
-			}
-		}
-
-	private:
-		struct FWorld
-		{
-			TWeakObjectPtr<UWorld> World;
-			bool bPaused = false;
-			double Seconds = 0.0;
-			TStrongObjectPtr<UDreamWeatherPreset> Forced;
-		};
-
-		struct FViewport
-		{
-			FLevelEditorViewportClient* Client = nullptr;
-			bool bRealtime = false;
-			FVector Location = FVector::ZeroVector;
-			FRotator Rotation = FRotator::ZeroRotator;
-		};
-
-		/** Its own realtime setting, the one SetRealtime changes: IsRealtime says what a temporary override makes of it. */
-		static bool IsOwnRealtime(const FLevelEditorViewportClient& C)
-		{
-			if (C.DoRealtimeAndOverridesMatch(true))
-			{
-				return true;
-			}
-			if (!C.IsRealtimeOverrideSet() || C.DoRealtimeAndOverridesMatch(false))
-			{
-				return false;
-			}
-			// An override that says the other thing.
-			return !C.IsRealtime();
-		}
-
-		float StrikesPerMinute = 0.0f;
-		bool bThrottle = false;
-		TArray<TPair<IConsoleVariable*, FString>> Variables;
-		TArray<FWorld> Worlds;
-		TArray<FViewport> Viewports;
-		bool bRestored = false;
-	};
-
 	/** 15:00 under a cloudy sky, the clock stopped; no lightning (a flash brightens whatever frame it lands in). */
 	void SetWorld(FRestore& Restore, UWorld* World)
 	{
@@ -441,36 +294,6 @@ namespace DreamQA
 		M->GetEditorOnlyData()->BaseColor.Expression = Base;
 		M->PostEditChange();
 		return M;
-	}
-
-	/** Waits Frames engine frames. */
-	void WaitFrames(int32 Frames)
-	{
-		TSharedRef<uint64> Start = MakeShared<uint64>(0);
-		ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Start, Frames]()
-		{
-			if (*Start == 0)
-			{
-				*Start = GFrameCounter;
-			}
-			return GFrameCounter - *Start >= uint64(Frames);
-		}));
-	}
-
-	void Then(TFunction<void()> Step)
-	{
-		ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Step]() { Step(); return true; }));
-	}
-
-	/** The last step: the play session over and the test's map closed, then everything as the test found it. */
-	void Finish(const TSharedRef<FRestore>& Restore)
-	{
-		ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([]() { return !GEditor || GEditor->PlayWorld == nullptr; }));
-		Then([Restore]()
-		{
-			FAutomationEditorCommonUtils::CreateNewMap();
-			Restore->Restore();
-		});
 	}
 
 	/** The sky part of a view: its upper 40 % (the cameras look a little up, the horizon is lower). */
@@ -1127,17 +950,6 @@ bool FDreamQASharedTargetsFramesTest::RunTest(const FString& Parameters)
 // must not be taken for it (DreamWorld::IsWatchingView).
 namespace DreamQA
 {
-	/** Runs Step once a frame for Frames frames. */
-	void EachFrame(int32 Frames, TFunction<void()> Step)
-	{
-		TSharedRef<int32> Done = MakeShared<int32>(0);
-		ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Done, Frames, Step]()
-		{
-			Step();
-			return ++(*Done) >= Frames;
-		}));
-	}
-
 	/** What kind of capture draws a view (null: none of them, or an orthographic one). */
 	const TCHAR* CaptureKind(const FSceneView& View)
 	{
@@ -2287,85 +2099,6 @@ bool FDreamQACapturesCloudViewsTest::RunTest(const FString& Parameters)
 // whatever the fill.
 namespace DreamQA
 {
-	/**
-	 * Console variables held at a test's values over whatever else set them. As it goes (or Restore is called) each is as
-	 * it was found, its value and who had set it: left set by code, the quality levels would no longer change it.
-	 */
-	class FVariableOverrides
-	{
-	public:
-		FVariableOverrides() = default;
-		~FVariableOverrides() { Restore(); }
-		FVariableOverrides(const FVariableOverrides&) = delete;
-		FVariableOverrides& operator=(const FVariableOverrides&) = delete;
-
-		/** False when there is none, or it does not take the value. */
-		bool Set(const TCHAR* Name, int32 Value)
-		{
-			IConsoleVariable* V = IConsoleManager::Get().FindConsoleVariable(Name);
-			if (!V)
-			{
-				return false;
-			}
-			if (!Held.ContainsByPredicate([V](const FHeld& H) { return H.Variable == V; }))
-			{
-				Held.Add({ V, V->GetString(), SetBy(V) });
-			}
-			V->Set(Value, ECVF_SetByConsole);
-			return V->GetInt() == Value;
-		}
-
-		void Restore()
-		{
-			if (!IsEngineExitRequested())
-			{
-				for (const FHeld& H : Held)
-				{
-					if (H.SetBy != ECVF_SetByConsole)
-					{
-						H.Variable->Unset(ECVF_SetByConsole);
-					}
-					if (H.Variable->GetString() != H.Value)
-					{
-						H.Variable->Set(*H.Value, ECVF_SetByConsole);
-					}
-				}
-			}
-			Restored = MoveTemp(Held);
-			Held.Reset();
-		}
-
-		/** After Restore: the names of those that are not as they were found (none, then empty). */
-		FString NotRestored() const
-		{
-			TArray<FString> Names;
-			for (const FHeld& H : Restored)
-			{
-				if (H.Variable->GetString() != H.Value || SetBy(H.Variable) != H.SetBy)
-				{
-					Names.Add(IConsoleManager::Get().FindConsoleObjectName(H.Variable));
-				}
-			}
-			return FString::Join(Names, TEXT(", "));
-		}
-
-	private:
-		struct FHeld
-		{
-			IConsoleVariable* Variable = nullptr;
-			FString Value;
-			EConsoleVariableFlags SetBy = ECVF_SetByConstructor;
-		};
-
-		static EConsoleVariableFlags SetBy(const IConsoleVariable* V)
-		{
-			return EConsoleVariableFlags(V->GetFlags() & ECVF_SetByMask);
-		}
-
-		TArray<FHeld> Held;
-		TArray<FHeld> Restored;
-	};
-
 	/** What a graph's texture no pass wrote anything to reads as: the fill, where the textures are filled. */
 	float ReadUnwritten()
 	{
@@ -2404,70 +2137,6 @@ namespace DreamQA
 			// (Nothing to compare without it.)
 			Test->AddError(FString::Printf(TEXT("the graphs' textures are not filled (r.RDG.ClobberResources %d, r.RDG.Validation 1 needed): one never written reads %f"), Fill, Read));
 		}
-	}
-
-	/** A picture read back in floating point. */
-	struct FHdrPicture
-	{
-		FIntPoint Size = FIntPoint::ZeroValue;
-		TArray<FLinearColor> Pixels;
-
-		bool IsValid() const { return Size.X > 0 && Pixels.Num() == Size.X * Size.Y; }
-		int32 NotFinite() const
-		{
-			return int32(Algo::CountIf(Pixels, [](const FLinearColor& C) { return !FMath::IsFinite(C.R) || !FMath::IsFinite(C.G) || !FMath::IsFinite(C.B); }));
-		}
-	};
-
-	FHdrPicture ReadHdr(UTextureRenderTarget2D* Target)
-	{
-		FHdrPicture P;
-		FTextureRenderTargetResource* Resource = Target ? Target->GameThread_GetRenderTargetResource() : nullptr;
-		if (Resource && Resource->ReadLinearColorPixels(P.Pixels))
-		{
-			P.Size = FIntPoint(Target->SizeX, Target->SizeY);
-		}
-		return P;
-	}
-
-	/** How many pixels of two pictures differ, if only in a bit (-1: not of one size, or not read). */
-	int32 CountChanged(const FHdrPicture& A, const FHdrPicture& B)
-	{
-		if (!A.IsValid() || !B.IsValid() || A.Size != B.Size)
-		{
-			return -1;
-		}
-		int32 Count = 0;
-		for (int32 i = 0; i < A.Pixels.Num(); ++i)
-		{
-			Count += FMemory::Memcmp(&A.Pixels[i], &B.Pixels[i], 3 * sizeof(float)) != 0 ? 1 : 0;
-		}
-		return Count;
-	}
-
-	/** A 2D capture that looks up at the sky, clear of everything on the ground, drawn when told to. */
-	ASceneCapture2D* SpawnSkyCapture(UWorld* World, UTextureRenderTarget2D* Target, ESceneCaptureSource Source,
-		const FRotator& Looks = FRotator(42.0, 220.0, 0.0), float Fov = 60.0f)
-	{
-		FActorSpawnParameters Params;
-		Params.ObjectFlags |= RF_Transient;
-		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-		ASceneCapture2D* Capture = World->SpawnActor<ASceneCapture2D>(CameraAt, Looks, Params);
-		USceneCaptureComponent2D* Component = Capture->GetCaptureComponent2D();
-		Component->TextureTarget = Target;
-		Component->CaptureSource = Source;
-		Component->FOVAngle = Fov;
-		Component->bCaptureEveryFrame = false;
-		Component->bCaptureOnMovement = false;
-		return Capture;
-	}
-
-	UTextureRenderTarget2D* MakeHdrTarget(FIntPoint Size)
-	{
-		UTextureRenderTarget2D* Target = NewObject<UTextureRenderTarget2D>();
-		Target->InitCustomFormat(Size.X, Size.Y, PF_A32B32G32R32F, true);
-		Target->UpdateResourceImmediate(true);
-		return Target;
 	}
 
 	/** How much cloud a part of a picture shows, by its rays. */
@@ -3064,51 +2733,6 @@ bool FDreamQAEdgesLookTest::RunTest(const FString& Parameters)
 		}
 	}
 	return true;
-}
-
-namespace DreamQA
-{
-	/** A small bright lamp three metres in front of SpawnSkyCapture's captures. */
-	AActor* SpawnLamp(UWorld* World)
-	{
-		UMaterial* Material = NewObject<UMaterial>(GetTransientPackage(), NAME_None, RF_Transient);
-		Material->SetShadingModel(MSM_Unlit);
-		UMaterialExpressionConstant3Vector* Light = NewObject<UMaterialExpressionConstant3Vector>(Material);
-		Light->Constant = FLinearColor(2000.0f, 1900.0f, 1700.0f);
-		Material->GetExpressionCollection().AddExpression(Light);
-		Material->GetEditorOnlyData()->EmissiveColor.Expression = Light;
-		Material->PostEditChange();
-		FActorSpawnParameters Params;
-		Params.ObjectFlags |= RF_Transient;
-		AStaticMeshActor* Lamp = World->SpawnActor<AStaticMeshActor>(CameraAt + FRotator(42.0, 220.0, 0.0).Vector() * 300.0, FRotator::ZeroRotator, Params);
-		Lamp->SetMobility(EComponentMobility::Movable);
-		Lamp->GetStaticMeshComponent()->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Sphere.Sphere")));
-		Lamp->GetStaticMeshComponent()->SetMaterial(0, Material);
-		Lamp->SetActorScale3D(FVector(0.15));
-		return Lamp;
-	}
-
-	/**
-	 * A capture of the lamp against the sky with its post processing, but for what changes from frame to frame and the
-	 * anti-aliasing (the engine's reads past the view as well: pixels of the last row and column change with the fill, if
-	 * with none of the plugin's passes).
-	 */
-	void StartLampCapture(TWeakObjectPtr<ASceneCapture2D>& OutCapture, TStrongObjectPtr<UTextureRenderTarget2D>& OutTarget, UWorld* World, FIntPoint Size, bool bDepthOfField)
-	{
-		OutTarget.Reset(MakeHdrTarget(Size));
-		OutCapture = SpawnSkyCapture(World, OutTarget.Get(), SCS_FinalColorHDR);
-		USceneCaptureComponent2D* Component = OutCapture->GetCaptureComponent2D();
-		Component->ShowFlags.SetEyeAdaptation(false);
-		Component->ShowFlags.SetBloom(false);
-		Component->ShowFlags.SetMotionBlur(false);
-		Component->ShowFlags.SetAntiAliasing(false);
-		Component->ShowFlags.SetDepthOfField(bDepthOfField);
-		Component->PostProcessSettings.bOverride_DepthOfFieldFstop = true;
-		Component->PostProcessSettings.DepthOfFieldFstop = 1.4f;
-		Component->PostProcessSettings.bOverride_DepthOfFieldFocalDistance = true;
-		Component->PostProcessSettings.DepthOfFieldFocalDistance = 300.0f;
-		Component->PostProcessBlendWeight = 1.0f;
-	}
 }
 
 // The lens glare, from a quarter of the resolution, with the depth of field on: nothing ever writes its output past the
