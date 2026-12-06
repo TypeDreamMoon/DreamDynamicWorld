@@ -1563,19 +1563,62 @@ void UDreamWindSubsystem::SetTerrainMap(UDreamWindTerrainMap* Map)
 	bTerrainTextureDirty = true;
 }
 
+namespace DreamWindSubsystemSampling
+{
+	/** What a frame's terrain maps do to an analytic sample: the runtime map's CPU grid where it reaches, the level's baked map beyond it. */
+	static DreamWind::Hlsl::FDreamWindSample ApplyTerrain(const FDreamWindFrameData& Frame, DreamWind::Hlsl::FDreamWindSample S, DreamWind::Hlsl::float3 Pos)
+	{
+		using namespace DreamWind::Hlsl;
+		if (Frame.TerrainGrid.IsValid() && Frame.TerrainGrid->Weight(Pos.x, Pos.y) > 0.0f)
+		{
+			return Frame.TerrainGrid->Apply(S, Pos);
+		}
+		if (!Frame.TerrainCpu.IsValid() || Frame.T1.X <= 0.0f)
+		{
+			return S;
+		}
+		return Frame.TerrainCpu->ApplyAll(S, Frame.GetTerrainParams(), Pos);
+	}
+
+	/** The CPU sample of a frame (SampleWind, and a snapshot of it on any thread). */
+	static FDreamWindSampleResult Sample(const FDreamWindFrameData& Frame, const FVector& GlobalDirection, bool bDisabled,
+		const FVector& WorldPosition, EDreamWindQuality Quality, bool bSources)
+	{
+		using namespace DreamWind::Hlsl;
+		FDreamWindSampleResult Result;
+		Result.Direction = GlobalDirection;
+		if (bDisabled)
+		{
+			return Result;
+		}
+
+		const FDreamWindParams P = Frame.GetParams();
+		const float3 Pos = ToHlsl(WorldPosition);
+		const FDreamWindSample S = ApplyTerrain(Frame, (Quality == EDreamWindQuality::Full) ? DW_SampleAnalytic(P, Pos) : DW_SampleAnalyticCheap(P, Pos), Pos);
+
+		float3 V = S.Velocity;
+		if (bSources)
+		{
+			for (const FDreamWindSourceData& Source : Frame.Sources)
+			{
+				V = DW_ApplySource(V, Source, Pos, 1.0f);
+			}
+		}
+
+		Result.Velocity = ToVector(V);
+		Result.Gust = S.Gust;
+		Result.Speed = static_cast<float>(Result.Velocity.Size());
+		if (Result.Speed > KINDA_SMALL_NUMBER)
+		{
+			Result.Direction = Result.Velocity / Result.Speed;
+		}
+		return Result;
+	}
+}
+
 DreamWind::Hlsl::FDreamWindSample UDreamWindSubsystem::ApplyTerrain(DreamWind::Hlsl::FDreamWindSample S, DreamWind::Hlsl::float3 Pos) const
 {
-	using namespace DreamWind::Hlsl;
-	// The runtime map's CPU grid where it reaches, the level's baked map beyond it.
-	if (FrameData.TerrainGrid.IsValid() && FrameData.TerrainGrid->Weight(Pos.x, Pos.y) > 0.0f)
-	{
-		return FrameData.TerrainGrid->Apply(S, Pos);
-	}
-	if (!FrameData.TerrainCpu.IsValid() || FrameData.T1.X <= 0.0f)
-	{
-		return S;
-	}
-	return FrameData.TerrainCpu->ApplyAll(S, FrameData.GetTerrainParams(), Pos);
+	return DreamWindSubsystemSampling::ApplyTerrain(FrameData, S, Pos);
 }
 
 float UDreamWindSubsystem::GetTerrainWindFactor(const FVector& Position) const
@@ -1899,36 +1942,31 @@ FDreamWindSampleResult UDreamWindSubsystem::SampleWindVisual(FName Key, FVector 
 FDreamWindSampleResult UDreamWindSubsystem::SampleWindImpl(FVector WorldPosition, EDreamWindQuality Quality, bool bSources) const
 {
 	SCOPE_CYCLE_COUNTER(STAT_DreamWindSample);
-	using namespace DreamWind::Hlsl;
+	return DreamWindSubsystemSampling::Sample(FrameData, GetGlobalWindDirection(), !bEnabledThisFrame && TickCounter > 0, WorldPosition, Quality, bSources);
+}
 
-	FDreamWindSampleResult Result;
-	Result.Direction = GetGlobalWindDirection();
-	if (!bEnabledThisFrame && TickCounter > 0)
-	{
-		return Result;
-	}
+FDreamWindSampleSnapshot UDreamWindSubsystem::CaptureSampleSnapshot() const
+{
+	FDreamWindSampleSnapshot Snapshot;
+	Snapshot.Frame.P0 = FrameData.P0;
+	Snapshot.Frame.P1 = FrameData.P1;
+	Snapshot.Frame.P2 = FrameData.P2;
+	Snapshot.Frame.T0 = FrameData.T0;
+	Snapshot.Frame.T1 = FrameData.T1;
+	Snapshot.Frame.T2 = FrameData.T2;
+	Snapshot.Frame.Sources = FrameData.Sources;
+	Snapshot.Frame.TerrainCpu = FrameData.TerrainCpu;
+	Snapshot.Frame.TerrainGrid = FrameData.TerrainGrid;
+	Snapshot.Frame.FrameNumber = FrameData.FrameNumber;
+	Snapshot.GlobalDirection = GetGlobalWindDirection();
+	Snapshot.bDisabled = !bEnabledThisFrame && TickCounter > 0;
+	Snapshot.bValid = true;
+	return Snapshot;
+}
 
-	const FDreamWindParams P = FrameData.GetParams();
-	const float3 Pos = ToHlsl(WorldPosition);
-	const FDreamWindSample S = ApplyTerrain((Quality == EDreamWindQuality::Full) ? DW_SampleAnalytic(P, Pos) : DW_SampleAnalyticCheap(P, Pos), Pos);
-
-	float3 V = S.Velocity;
-	if (bSources)
-	{
-		for (const FDreamWindSourceData& Source : FrameData.Sources)
-		{
-			V = DW_ApplySource(V, Source, Pos, 1.0f);
-		}
-	}
-
-	Result.Velocity = ToVector(V);
-	Result.Gust = S.Gust;
-	Result.Speed = static_cast<float>(Result.Velocity.Size());
-	if (Result.Speed > KINDA_SMALL_NUMBER)
-	{
-		Result.Direction = Result.Velocity / Result.Speed;
-	}
-	return Result;
+FDreamWindSampleResult FDreamWindSampleSnapshot::Sample(const FVector& WorldPosition, EDreamWindQuality Quality) const
+{
+	return DreamWindSubsystemSampling::Sample(Frame, GlobalDirection, bDisabled, WorldPosition, Quality, true);
 }
 
 FVector UDreamWindSubsystem::SampleWindVelocity(FVector WorldPosition) const

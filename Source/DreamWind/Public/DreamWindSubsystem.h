@@ -172,6 +172,30 @@ struct DREAMWIND_API FDreamWindFrameData
 };
 
 /**
+ * What SampleWind reads, taken on the game thread (UDreamWindSubsystem::CaptureSampleSnapshot): the global wind, the live
+ * sources and the terrain maps of that frame. Sample runs on any thread and answers exactly what SampleWind did that
+ * frame; many snapshots may be alive at once (the terrain maps are shared, immutable).
+ */
+struct DREAMWIND_API FDreamWindSampleSnapshot
+{
+	FDreamWindSampleResult Sample(const FVector& WorldPosition, EDreamWindQuality Quality = EDreamWindQuality::Cheap) const;
+
+	/** Taken from a wind subsystem (a default one answers no wind, heading along +X). */
+	bool IsValid() const { return bValid; }
+
+	/** The game-thread frame it was taken on. */
+	uint64 GetFrameNumber() const { return Frame.FrameNumber; }
+
+private:
+	friend class UDreamWindSubsystem;
+	/** Only the global wind (P), the terrain (T, the CPU maps) and the sources are filled. */
+	FDreamWindFrameData Frame;
+	FVector GlobalDirection = FVector(1.0, 0.0, 0.0);
+	bool bDisabled = true;
+	bool bValid = false;
+};
+
+/**
  * The wind field of a world.
  *
  *  L0  analytic global wind (direction, speed, travelling gust fronts, curl turbulence) - a pure
@@ -276,6 +300,9 @@ public:
 	 */
 	UFUNCTION(BlueprintPure, Category = "DreamWind")
 	FDreamWindSampleResult SampleWindVisual(FName Key, FVector WorldPosition, EDreamWindQuality Quality = EDreamWindQuality::Cheap) const;
+
+	/** What SampleWind reads this frame, to sample on other threads (see FDreamWindSampleSnapshot). */
+	FDreamWindSampleSnapshot CaptureSampleSnapshot() const;
 
 	// ---- Sources / impulses (L3) -----------------------------------------------------------------
 
