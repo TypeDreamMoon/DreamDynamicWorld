@@ -15,10 +15,15 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/StaticMeshActor.h"
 #include "Engine/World.h"
+#include "HAL/FileManager.h"
 #include "HAL/IConsoleManager.h"
 #include "Materials/MaterialParameterCollection.h"
 #include "Materials/MaterialParameterCollectionInstance.h"
 #include "Misc/AutomationTest.h"
+#include "Misc/CommandLine.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Parse.h"
+#include "Misc/Paths.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -661,6 +666,238 @@ bool FDreamSkyOpticsDaysTest::RunTest(const FString& Parameters)
 	FDreamSkyOpticsDays Off;
 	Off.bEnabled = false;
 	TestEqual(TEXT("the draw off: each in full"), Off.Draw(7, 20000, EWhich::Halo46), 1.0f);
+	return true;
+}
+
+namespace DreamSky::LensSameSettings
+{
+	/** Console variables held at the test's values, each as it was found once it goes (its value and who had set it). */
+	class FHeldVariables
+	{
+	public:
+		~FHeldVariables()
+		{
+			for (const FHeld& H : Held)
+			{
+				if (H.SetBy != ECVF_SetByConsole)
+				{
+					H.Variable->Unset(ECVF_SetByConsole);
+				}
+				if (H.Variable->GetString() != H.Value)
+				{
+					H.Variable->Set(*H.Value, ECVF_SetByConsole);
+				}
+			}
+		}
+
+		bool Set(const TCHAR* Name, int32 Value)
+		{
+			IConsoleVariable* V = IConsoleManager::Get().FindConsoleVariable(Name);
+			if (!V)
+			{
+				return false;
+			}
+			if (!Held.ContainsByPredicate([V](const FHeld& H) { return H.Variable == V; }))
+			{
+				Held.Add({ V, V->GetString(), EConsoleVariableFlags(V->GetFlags() & ECVF_SetByMask) });
+			}
+			V->Set(Value, ECVF_SetByConsole);
+			return V->GetInt() == Value;
+		}
+
+	private:
+		struct FHeld
+		{
+			IConsoleVariable* Variable = nullptr;
+			FString Value;
+			EConsoleVariableFlags SetBy = ECVF_SetByConstructor;
+		};
+		TArray<FHeld> Held;
+	};
+
+	/** The bits of a float. */
+	FString Bits(float V)
+	{
+		uint32 U = 0;
+		FMemory::Memcpy(&U, &V, sizeof(U));
+		return FString::Printf(TEXT("%08x"), U);
+	}
+
+	FString Bits(const FVector4f& V)
+	{
+		return FString::Printf(TEXT("%s %s %s %s"), *Bits(V.X), *Bits(V.Y), *Bits(V.Z), *Bits(V.W));
+	}
+
+	/** Every field of the settings, to the bit (the textures: whether there is one). */
+	FString Fields(const DreamSky::LensFlare::FSettings& S)
+	{
+		return FString::Printf(TEXT("enabled %d sun %s squash %s flare %s tint %s look %s sunstar %s sunstarshape %s leak %s leakfield %s leaksun %s dirt %s dirttint %s textures %d %d %d shadow %s base %s debug %d"),
+			S.bEnabled ? 1 : 0, *Bits(S.SunDirection), *Bits(S.SunSquash), *Bits(S.Flare), *Bits(S.Tint), *Bits(S.Look), *Bits(S.SunStar), *Bits(S.SunStarShape),
+			*Bits(S.Leak), *Bits(S.LeakField), *Bits(S.LeakSun), *Bits(S.Dirt), *Bits(S.DirtTint), S.DirtTexture ? 1 : 0, S.WetTexture ? 1 : 0,
+			S.CloudShadow ? 1 : 0, *Bits(S.CloudShadowPlacement), *Bits(S.CloudBase), S.Debug);
+	}
+
+	const TCHAR* const PresetNames[4] = { TEXT("None"), TEXT("Natural"), TEXT("Anamorphic"), TEXT("Stylized") };
+	const TCHAR* const ParamNames[4] = { TEXT("Default"), TEXT("Dispersion0"), TEXT("Dispersion16"), TEXT("Others") };
+
+	/** The style's flare as DreamQA.Lens.Same's pictures set it (keep the two the same). */
+	void Edit(UDreamSkyStyle& S, int32 Preset, int32 Param, bool bLeak)
+	{
+		S.LensFlare.Preset = EDreamSkyLensFlarePreset(Preset);
+		S.LensLeak.bEnabled = bLeak;
+		switch (Param)
+		{
+		case 1:
+			S.LensFlare.Dispersion = 0.0f;
+			break;
+		case 2:
+			S.LensFlare.Dispersion = 1.6f;
+			S.OpticsSaturation = 1.0f;
+			break;
+		case 3:
+			S.LensFlare.Ghosts = 1.7f;
+			S.LensFlare.Halo = 0.6f;
+			S.LensFlare.HaloRadius = 1.4f;
+			S.LensFlare.Intensity = 1.6f;
+			S.LensFlare.Threshold = 0.6f;
+			S.LensFlare.Tint = FLinearColor(1.0f, 0.85f, 0.7f);
+			break;
+		default:
+			break;
+		}
+	}
+}
+
+/**
+ * For DreamQA.Lens.Same (DreamWorldEditor's render checks): what the game thread decides for the flare in this module's
+ * noon world, for each of the pictures' settings (settings.txt), and where the lens sees the sun for the cameras the trial
+ * kept (leak.txt, from -DreamQALensSameSetup=<setup.txt>): those are private to this module. It writes to the folder
+ * -DreamQALensSameOut=<folder>, as the pictures do.
+ */
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamQALensSameSettingsTest, "DreamQA.Lens.Same.Settings", DreamSky::LensTests::Flags)
+bool FDreamQALensSameSettingsTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::LensTests;
+	using namespace DreamSky::LensSameSettings;
+	FString Out;
+	FString SetupFile;
+	TArray<FString> Setup;
+	if (!FParse::Value(FCommandLine::Get(), TEXT("DreamQALensSameOut="), Out) || Out.IsEmpty())
+	{
+		AddError(TEXT("Give the folder for what it writes: -DreamQALensSameOut=<folder>."));
+		return true;
+	}
+	if (!FParse::Value(FCommandLine::Get(), TEXT("DreamQALensSameSetup="), SetupFile) || !FFileHelper::LoadFileToStringArray(Setup, *SetupFile))
+	{
+		AddError(TEXT("Give the cameras the trial kept: -DreamQALensSameSetup=<setup.txt>."));
+		return true;
+	}
+	const FString SettingsFile = FPaths::Combine(Out, TEXT("settings.txt"));
+	const FString LeakFile = FPaths::Combine(Out, TEXT("leak.txt"));
+	if (IFileManager::Get().FileExists(*SettingsFile) || IFileManager::Get().FileExists(*LeakFile))
+	{
+		AddError(FString::Printf(TEXT("%s has settings.txt or leak.txt already: give a new folder."), *Out));
+		return true;
+	}
+
+	FLensWorld W;
+	if (!TestTrue(TEXT("noon world"), W.IsValid()))
+	{
+		return true;
+	}
+	UDreamSkyStyle* Style = NewObject<UDreamSkyStyle>(GetTransientPackage());
+	const FDreamSkyLensFlare Flare = Style->LensFlare;
+	const FDreamSkyLensLeak Leak = Style->LensLeak;
+	const float OpticsSaturation = Style->OpticsSaturation;
+	FHeldVariables Variables;
+	const TPair<const TCHAR*, int32> Neutral[] = {
+		{ TEXT("DreamSky.LensFlare"), 1 },
+		{ TEXT("DreamSky.LensFlare.Preset"), -1 },
+		{ TEXT("DreamSky.LensFlare.Debug"), 0 },
+		{ TEXT("DreamSky.LensLeak"), -1 },
+		{ TEXT("DreamSky.LensLeak.Fringe"), -1 },
+		{ TEXT("DreamSky.LensDirt"), -1 },
+		{ TEXT("DreamSky.LensGlare"), -1 },
+		{ TEXT("DreamSky.LightPillars"), -1 },
+		{ TEXT("DreamSky.LightPillars.Ice"), -1 },
+	};
+
+	TArray<FString> Lines;
+	const FVector Sun = DreamSky::LensFlare::SeenSunDirection(*W.Clock);
+	Lines.Add(FString::Printf(TEXT("world sun %s %s %s disk %s"), *Bits(float(Sun.X)), *Bits(float(Sun.Y)), *Bits(float(Sun.Z)), *Bits(W.SkySubsystem->GetLook().SunDiskScale)));
+	// Name, the style's preset and parameters, the console's preset (-1: the style's) and whether the flare is drawn.
+	auto Record = [&](const FString& Name, int32 Preset, int32 Param, int32 Forced, int32 FlareOn)
+	{
+		for (int32 bLeak = 0; bLeak < 2; ++bLeak)
+		{
+			for (const TPair<const TCHAR*, int32>& V : Neutral)
+			{
+				const int32 Value = FCString::Strcmp(V.Key, TEXT("DreamSky.LensFlare.Preset")) == 0 ? Forced
+					: FCString::Strcmp(V.Key, TEXT("DreamSky.LensFlare")) == 0 ? FlareOn : V.Value;
+				if (!Variables.Set(V.Key, Value))
+				{
+					AddError(FString::Printf(TEXT("%s: %s not set"), *Name, V.Key));
+				}
+			}
+			Style->LensFlare = Flare;
+			Style->LensLeak = Leak;
+			Style->OpticsSaturation = OpticsSaturation;
+			Style->LensDirt.bEnabled = false;
+			Style->LensGlare.bEnabled = false;
+			Style->LightPillars.bEnabled = false;
+			Edit(*Style, Preset, Param, bLeak != 0);
+			DreamSky::LensFlare::FSettings S;
+			DreamSky::LensFlare::MakeSettings(S, *Style, *W.SkySubsystem, *W.Clock);
+			Lines.Add(FString::Printf(TEXT("%s/%s\t%s"), *Name, bLeak ? TEXT("Leak") : TEXT("NoLeak"), *Fields(S)));
+		}
+	};
+	for (int32 Preset = 0; Preset < 4; ++Preset)
+	{
+		for (int32 Param = 0; Param < 4; ++Param)
+		{
+			Record(FString::Printf(TEXT("A/%s/%s"), PresetNames[Preset], ParamNames[Param]), Preset, Param, -1, 1);
+		}
+	}
+	for (int32 Forced = 1; Forced <= 4; ++Forced)
+	{
+		Record(FString::Printf(TEXT("B/%d"), Forced), 0, 0, Forced, 1);
+	}
+	Record(TEXT("Z"), 1, 0, -1, 0);
+	FFileHelper::SaveStringArrayToFile(Lines, *SettingsFile, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
+
+	// Where the lens sees the sun for each camera kept, against where the editor's test worked it out.
+	TArray<FString> Leaks;
+	int32 Cameras = 0;
+	for (const FString& Line : Setup)
+	{
+		TArray<FString> F;
+		Line.ParseIntoArrayWS(F);
+		if (F.Num() == 0 || F[0] != TEXT("leak"))
+		{
+			continue;
+		}
+		if (!TestEqual(FString::Printf(TEXT("a leak line of 15 fields: %s"), *Line), F.Num(), 15))
+		{
+			continue;
+		}
+		++Cameras;
+		auto At = [&F](int32 i) { return FCString::Atod(*F[i]); };
+		const DreamSky::LensFlare::FLeakGeometry G = DreamSky::LensFlare::EvaluateLeak(FVector3f(At(3), At(4), At(5)), FVector3f(1, 0, 0), FVector3f(0, 1, 0),
+			FVector3f(0, 0, 1), float(At(6)), float(At(7)), float(At(8)), float(At(9)), float(At(10)), float(At(11)), float(At(12)), float(At(13)));
+		const double OutsideDeg = FMath::RadiansToDegrees(double(G.Outside));
+		const double EditorDeg = At(14);
+		const FString Where = F[1] + TEXT("/") + F[2];
+		Leaks.Add(FString::Printf(TEXT("%s\toutside %.6f (editor %.6f) handover %.6f ghosts %.6f veil %.6f arc %.6f dirt %.6f\t%s %s %s %s %s %s"), *Where, OutsideDeg, EditorDeg,
+			G.Handover, G.Ghosts, G.Veil, G.Arc, G.Dirt, *Bits(G.Outside), *Bits(G.Handover), *Bits(G.Ghosts), *Bits(G.Veil), *Bits(G.Arc), *Bits(G.Dirt)));
+		TestTrue(FString::Printf(TEXT("%s: the editor's test puts the sun where the lens sees it (%.6f, %.6f degrees off the edge; under 0.01 apart wanted)"), *Where, OutsideDeg, EditorDeg),
+			FMath::Abs(OutsideDeg - EditorDeg) < 0.01);
+		if (F[1] == TEXT("P3"))
+		{
+			TestTrue(FString::Printf(TEXT("%s: in the handover (%.6f; 0.1 to 0.9 wanted)"), *Where, G.Handover), G.Handover >= 0.1f && G.Handover <= 0.9f);
+		}
+	}
+	TestEqual(TEXT("cameras in the setup"), Cameras, 10);
+	FFileHelper::SaveStringArrayToFile(Leaks, *LeakFile, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
 	return true;
 }
 
