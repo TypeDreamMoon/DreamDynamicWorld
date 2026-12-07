@@ -142,7 +142,7 @@ void UDreamWorldSubsystem::Tick(float DeltaTime)
 
 bool UDreamWorldSubsystem::IsClockRunning() const
 {
-	if (bPaused || ExternalDrivers.Num() > 0)
+	if (IsPaused() || ExternalDrivers.Num() > 0)
 	{
 		return false;
 	}

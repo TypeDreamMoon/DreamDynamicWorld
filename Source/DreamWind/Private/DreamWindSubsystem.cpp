@@ -488,7 +488,10 @@ void UDreamWindSubsystem::Tick(float DeltaTime)
 		{
 			TerrainGrid = MakeShared<FDreamWindTerrainGrid, ESPMode::ThreadSafe>();
 		}
-		TerrainGrid->Update(*World, FindCameraLocation(), GetGlobalWindDirection());
+		if (!bTerrainGridPinned)
+		{
+			TerrainGrid->Update(*World, FindCameraLocation(), GetGlobalWindDirection());
+		}
 		FrameData.TerrainGrid = TerrainGrid->GetSnapshot();
 	}
 	else
@@ -1563,19 +1566,99 @@ void UDreamWindSubsystem::SetTerrainMap(UDreamWindTerrainMap* Map)
 	bTerrainTextureDirty = true;
 }
 
+FBox2D UDreamWindSubsystem::PinTerrainGridForTest(const FVector& Center, TFunctionRef<float(const FVector2D& CellCentre)> HeightAt)
+{
+	const UDreamWindSettings* Settings = UDreamWindSettings::Get();
+	const bool bRuntimeTerrain = (DreamWind::GCVarRuntimeTerrain >= 0 ? DreamWind::GCVarRuntimeTerrain != 0 : Settings->bRuntimeTerrain) && Settings->bTerrainEnabled;
+	if (!bRuntimeTerrain)
+	{
+		return FBox2D(ForceInit);
+	}
+	if (!TerrainGrid.IsValid())
+	{
+		TerrainGrid = MakeShared<FDreamWindTerrainGrid, ESPMode::ThreadSafe>();
+	}
+	const int32 N = TerrainGrid->GetSize();
+	const double Cell = TerrainGrid->GetCellSize();
+	const FIntPoint Min(FMath::FloorToInt32(Center.X / Cell) - N / 2, FMath::FloorToInt32(Center.Y / Cell) - N / 2);
+	TArray<float> Heights;
+	Heights.SetNumUninitialized(N * N);
+	for (int32 Y = 0; Y < N; ++Y)
+	{
+		for (int32 X = 0; X < N; ++X)
+		{
+			Heights[Y * N + X] = HeightAt(FVector2D((Min.X + X + 0.5) * Cell, (Min.Y + Y + 0.5) * Cell));
+		}
+	}
+	TerrainGrid->SetHeightsForTest(Min, Heights, GetGlobalWindDirection());
+	bTerrainGridPinned = true;
+	FrameData.TerrainGrid = TerrainGrid->GetSnapshot();
+	return FBox2D(FVector2D(Min.X * Cell, Min.Y * Cell), FVector2D((Min.X + N) * Cell, (Min.Y + N) * Cell));
+}
+
+void UDreamWindSubsystem::UnpinTerrainGridForTest()
+{
+	bTerrainGridPinned = false;
+	TerrainGrid.Reset();
+	FrameData.TerrainGrid.Reset();
+}
+
+namespace DreamWindSubsystemSampling
+{
+	/** What a frame's terrain maps do to an analytic sample: the runtime map's CPU grid where it reaches, the level's baked map beyond it. */
+	static DreamWind::Hlsl::FDreamWindSample ApplyTerrain(const FDreamWindFrameData& Frame, DreamWind::Hlsl::FDreamWindSample S, DreamWind::Hlsl::float3 Pos)
+	{
+		using namespace DreamWind::Hlsl;
+		if (Frame.TerrainGrid.IsValid() && Frame.TerrainGrid->Weight(Pos.x, Pos.y) > 0.0f)
+		{
+			return Frame.TerrainGrid->Apply(S, Pos);
+		}
+		if (!Frame.TerrainCpu.IsValid() || Frame.T1.X <= 0.0f)
+		{
+			return S;
+		}
+		return Frame.TerrainCpu->ApplyAll(S, Frame.GetTerrainParams(), Pos);
+	}
+
+	/** The CPU sample of a frame (SampleWind, and a snapshot of it on any thread). */
+	static FDreamWindSampleResult Sample(const FDreamWindFrameData& Frame, const FVector& GlobalDirection, bool bDisabled,
+		const FVector& WorldPosition, EDreamWindQuality Quality, bool bSources)
+	{
+		using namespace DreamWind::Hlsl;
+		FDreamWindSampleResult Result;
+		Result.Direction = GlobalDirection;
+		if (bDisabled)
+		{
+			return Result;
+		}
+
+		const FDreamWindParams P = Frame.GetParams();
+		const float3 Pos = ToHlsl(WorldPosition);
+		const FDreamWindSample S = ApplyTerrain(Frame, (Quality == EDreamWindQuality::Full) ? DW_SampleAnalytic(P, Pos) : DW_SampleAnalyticCheap(P, Pos), Pos);
+
+		float3 V = S.Velocity;
+		if (bSources)
+		{
+			for (const FDreamWindSourceData& Source : Frame.Sources)
+			{
+				V = DW_ApplySource(V, Source, Pos, 1.0f);
+			}
+		}
+
+		Result.Velocity = ToVector(V);
+		Result.Gust = S.Gust;
+		Result.Speed = static_cast<float>(Result.Velocity.Size());
+		if (Result.Speed > KINDA_SMALL_NUMBER)
+		{
+			Result.Direction = Result.Velocity / Result.Speed;
+		}
+		return Result;
+	}
+}
+
 DreamWind::Hlsl::FDreamWindSample UDreamWindSubsystem::ApplyTerrain(DreamWind::Hlsl::FDreamWindSample S, DreamWind::Hlsl::float3 Pos) const
 {
-	using namespace DreamWind::Hlsl;
-	// The runtime map's CPU grid where it reaches, the level's baked map beyond it.
-	if (FrameData.TerrainGrid.IsValid() && FrameData.TerrainGrid->Weight(Pos.x, Pos.y) > 0.0f)
-	{
-		return FrameData.TerrainGrid->Apply(S, Pos);
-	}
-	if (!FrameData.TerrainCpu.IsValid() || FrameData.T1.X <= 0.0f)
-	{
-		return S;
-	}
-	return FrameData.TerrainCpu->ApplyAll(S, FrameData.GetTerrainParams(), Pos);
+	return DreamWindSubsystemSampling::ApplyTerrain(FrameData, S, Pos);
 }
 
 float UDreamWindSubsystem::GetTerrainWindFactor(const FVector& Position) const
@@ -1899,36 +1982,31 @@ FDreamWindSampleResult UDreamWindSubsystem::SampleWindVisual(FName Key, FVector 
 FDreamWindSampleResult UDreamWindSubsystem::SampleWindImpl(FVector WorldPosition, EDreamWindQuality Quality, bool bSources) const
 {
 	SCOPE_CYCLE_COUNTER(STAT_DreamWindSample);
-	using namespace DreamWind::Hlsl;
+	return DreamWindSubsystemSampling::Sample(FrameData, GetGlobalWindDirection(), !bEnabledThisFrame && TickCounter > 0, WorldPosition, Quality, bSources);
+}
 
-	FDreamWindSampleResult Result;
-	Result.Direction = GetGlobalWindDirection();
-	if (!bEnabledThisFrame && TickCounter > 0)
-	{
-		return Result;
-	}
+FDreamWindSampleSnapshot UDreamWindSubsystem::CaptureSampleSnapshot() const
+{
+	FDreamWindSampleSnapshot Snapshot;
+	Snapshot.Frame.P0 = FrameData.P0;
+	Snapshot.Frame.P1 = FrameData.P1;
+	Snapshot.Frame.P2 = FrameData.P2;
+	Snapshot.Frame.T0 = FrameData.T0;
+	Snapshot.Frame.T1 = FrameData.T1;
+	Snapshot.Frame.T2 = FrameData.T2;
+	Snapshot.Frame.Sources = FrameData.Sources;
+	Snapshot.Frame.TerrainCpu = FrameData.TerrainCpu;
+	Snapshot.Frame.TerrainGrid = FrameData.TerrainGrid;
+	Snapshot.Frame.FrameNumber = FrameData.FrameNumber;
+	Snapshot.GlobalDirection = GetGlobalWindDirection();
+	Snapshot.bDisabled = !bEnabledThisFrame && TickCounter > 0;
+	Snapshot.bValid = true;
+	return Snapshot;
+}
 
-	const FDreamWindParams P = FrameData.GetParams();
-	const float3 Pos = ToHlsl(WorldPosition);
-	const FDreamWindSample S = ApplyTerrain((Quality == EDreamWindQuality::Full) ? DW_SampleAnalytic(P, Pos) : DW_SampleAnalyticCheap(P, Pos), Pos);
-
-	float3 V = S.Velocity;
-	if (bSources)
-	{
-		for (const FDreamWindSourceData& Source : FrameData.Sources)
-		{
-			V = DW_ApplySource(V, Source, Pos, 1.0f);
-		}
-	}
-
-	Result.Velocity = ToVector(V);
-	Result.Gust = S.Gust;
-	Result.Speed = static_cast<float>(Result.Velocity.Size());
-	if (Result.Speed > KINDA_SMALL_NUMBER)
-	{
-		Result.Direction = Result.Velocity / Result.Speed;
-	}
-	return Result;
+FDreamWindSampleResult FDreamWindSampleSnapshot::Sample(const FVector& WorldPosition, EDreamWindQuality Quality) const
+{
+	return DreamWindSubsystemSampling::Sample(Frame, GlobalDirection, bDisabled, WorldPosition, Quality, true);
 }
 
 FVector UDreamWindSubsystem::SampleWindVelocity(FVector WorldPosition) const
@@ -2034,8 +2112,33 @@ void UDreamWindSubsystem::GatherMovers()
 			Order.Add({ FVector::DistSquared(Mover->GetComponentLocation(), VolumeCenter), First, Descs.Num() - First });
 		}
 	}
+	const UDreamWindSettings* Settings = UDreamWindSettings::Get();
+	const int32 MaxMovers = FMath::Max(Settings->MaxMovers, 0);
+	// What the providers are asked about: the far level's window round the centre (the near one when there is no far one).
+	const FIntVector Res = Tier.bFar ? Tier.FarResolution : Tier.NearResolution;
+	const float ProviderRadius = 0.5f * FMath::Max(Res.X, Res.Y) * (Tier.bFar ? Tier.FarCell : Tier.NearCell) * UE_SQRT_2;
+
+	// The providers' bodies (crowds, traffic) compete with the components for the same places.
+	if (MaxMovers > 0)
+	{
+		TArray<FDreamWindMoverBody> Bodies;
+		for (const TPair<FDelegateHandle, FDreamWindMoverProvider>& Provider : MoverProviders)
+		{
+			Bodies.Reset();
+			Provider.Value.ExecuteIfBound(VolumeCenter, ProviderRadius, MaxMovers, Bodies);
+			for (int32 b = 0; b < FMath::Min(Bodies.Num(), MaxMovers); ++b)
+			{
+				const int32 First = Descs.Num();
+				UDreamWindMoverComponent::BuildBodySources(Bodies[b], Descs);
+				if (Descs.Num() > First)
+				{
+					Order.Add({ FVector::DistSquared(Bodies[b].Location, VolumeCenter), First, Descs.Num() - First });
+				}
+			}
+		}
+	}
+
 	Order.Sort([](const FNear& A, const FNear& B) { return A.Distance2 < B.Distance2; });
-	const int32 MaxMovers = FMath::Max(UDreamWindSettings::Get()->MaxMovers, 0);
 	FrameData.Movers.Reset();
 	for (int32 i = 0; i < FMath::Min(Order.Num(), MaxMovers); ++i)
 	{
@@ -2044,6 +2147,52 @@ void UDreamWindSubsystem::GatherMovers()
 			FrameData.Movers.Add(PackSource(Descs[Order[i].First + k], 1.0f));
 		}
 	}
+
+	// The providers' calm boxes, for the fluid alone, the nearest MaxFluidShelters.
+	const int32 MaxShelters = FMath::Max(Settings->MaxFluidShelters, 0);
+	if (MaxShelters > 0 && FluidShelterProviders.Num() > 0)
+	{
+		TArray<FDreamWindSourceDesc> Boxes;
+		for (const TPair<FDelegateHandle, FDreamWindFluidShelterProvider>& Provider : FluidShelterProviders)
+		{
+			Provider.Value.ExecuteIfBound(VolumeCenter, ProviderRadius, MaxShelters, Boxes);
+		}
+		Boxes.RemoveAll([](const FDreamWindSourceDesc& Box) { return Box.Type != EDreamWindSourceType::Shelter; });
+		Boxes.Sort([this](const FDreamWindSourceDesc& A, const FDreamWindSourceDesc& B)
+		{
+			return FVector::DistSquared(A.Position, VolumeCenter) < FVector::DistSquared(B.Position, VolumeCenter);
+		});
+		for (int32 i = 0; i < FMath::Min(Boxes.Num(), MaxShelters); ++i)
+		{
+			FDreamWindSourceDesc Box = Boxes[i];
+			Box.Radius = Box.GetBoundingRadius();
+			FrameData.Movers.Add(PackSource(Box, 1.0f));
+		}
+	}
+}
+
+FDelegateHandle UDreamWindSubsystem::AddMoverProvider(FDreamWindMoverProvider Provider)
+{
+	const FDelegateHandle Handle(FDelegateHandle::GenerateNewHandle);
+	MoverProviders.Emplace(Handle, MoveTemp(Provider));
+	return Handle;
+}
+
+void UDreamWindSubsystem::RemoveMoverProvider(FDelegateHandle Handle)
+{
+	MoverProviders.RemoveAll([Handle](const TPair<FDelegateHandle, FDreamWindMoverProvider>& P) { return P.Key == Handle; });
+}
+
+FDelegateHandle UDreamWindSubsystem::AddFluidShelterProvider(FDreamWindFluidShelterProvider Provider)
+{
+	const FDelegateHandle Handle(FDelegateHandle::GenerateNewHandle);
+	FluidShelterProviders.Emplace(Handle, MoveTemp(Provider));
+	return Handle;
+}
+
+void UDreamWindSubsystem::RemoveFluidShelterProvider(FDelegateHandle Handle)
+{
+	FluidShelterProviders.RemoveAll([Handle](const TPair<FDelegateHandle, FDreamWindFluidShelterProvider>& P) { return P.Key == Handle; });
 }
 
 FDreamWindImpulseHandle UDreamWindSubsystem::AddExplosion(FVector Position, float Radius, float Strength, float Duration)

@@ -119,33 +119,47 @@ void UDreamWindMoverComponent::BuildSources(TArray<FDreamWindSourceDesc>& Out, f
 		return;
 	}
 
-	const float Speed = float(Velocity.Size());
-	const FVector Heading = Speed > 1.0f ? Velocity / Speed : Xf.GetUnitAxis(EAxis::X);
-	if (bObstacle)
+	FDreamWindMoverBody Body;
+	Body.Location = Location;
+	Body.Rotation = Xf.GetRotation();
+	Body.Velocity = Velocity;
+	Body.Radius = Radius;
+	Body.HalfHeight = HalfHeight;
+	Body.bObstacle = bObstacle;
+	Body.Push = Push;
+	Body.WakeLength = WakeLength;
+	BuildBodySources(Body, Out);
+}
+
+void UDreamWindMoverComponent::BuildBodySources(const FDreamWindMoverBody& Body, TArray<FDreamWindSourceDesc>& Out)
+{
+	const float Speed = float(Body.Velocity.Size());
+	const FVector Heading = Speed > 1.0f ? Body.Velocity / Speed : Body.Rotation.GetAxisX();
+	if (Body.bObstacle)
 	{
-		// the air inside the body moves with it (a box round the capsule, in the component's frame)
-		FDreamWindSourceDesc Body;
-		Body.Type = EDreamWindSourceType::Shelter;
-		Body.Position = Location;
-		Body.BoxExtent = FVector(Radius, Radius, HalfHeight + Radius);
-		Body.BoxRotation = Xf.GetRotation().Rotator();
-		Body.Radius = Body.GetBoundingRadius();
-		Body.Direction = Heading;
-		Body.Strength = Speed;
-		Body.InjectRate = 30.0f;
-		Body.InnerRadiusFraction = 0.5f;
-		Out.Add(Body);
+		// the air inside the body moves with it (a box round the capsule, in the body's frame)
+		FDreamWindSourceDesc Inside;
+		Inside.Type = EDreamWindSourceType::Shelter;
+		Inside.Position = Body.Location;
+		Inside.BoxExtent = FVector(Body.Radius, Body.Radius, Body.HalfHeight + Body.Radius);
+		Inside.BoxRotation = Body.Rotation.Rotator();
+		Inside.Radius = Inside.GetBoundingRadius();
+		Inside.Direction = Heading;
+		Inside.Strength = Speed;
+		Inside.InjectRate = 30.0f;
+		Inside.InnerRadiusFraction = 0.5f;
+		Out.Add(Inside);
 	}
-	if (Push > 0.0f && Speed > 10.0f)
+	if (Body.Push > 0.0f && Speed > 10.0f)
 	{
 		// behind it, the air pulled along: an egg reaching from far behind up to the body
 		FDreamWindSourceDesc Wake;
 		Wake.Type = EDreamWindSourceType::Directional;
-		Wake.Radius = FMath::Max(Radius * 2.0f, HalfHeight + Radius);
-		Wake.Stretch = FMath::Max(WakeLength, 1.0f);
-		Wake.Position = Location - Heading * (Wake.Radius * Wake.Stretch);
+		Wake.Radius = FMath::Max(Body.Radius * 2.0f, Body.HalfHeight + Body.Radius);
+		Wake.Stretch = FMath::Max(Body.WakeLength, 1.0f);
+		Wake.Position = Body.Location - Heading * (Wake.Radius * Wake.Stretch);
 		Wake.Direction = Heading;
-		Wake.Strength = Speed * Push;
+		Wake.Strength = Speed * Body.Push;
 		Wake.InjectRate = 10.0f;
 		Wake.InnerRadiusFraction = 0.2f;
 		Out.Add(Wake);

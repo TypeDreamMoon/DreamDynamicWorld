@@ -127,7 +127,7 @@ struct DREAMWIND_API FDreamWindFrameData
 	FVector4f GpuT2() const { return FVector4f(bGpuBakedShadow ? T2.X : 0.0f, T2.Y, T2.Z, T2.W); }
 	/** Live sources this frame, strongest first, already envelope-scaled. */
 	TArray<DreamWind::Hlsl::FDreamWindSourceData> Sources;
-	/** The moving bodies' records (bodies, wakes, downwash), nearest the camera first: for the fluid only, not the CPU sample. */
+	/** The moving bodies' records (bodies, wakes, downwash), nearest the camera first, then the providers' calm boxes: for the fluid only, not the CPU sample. */
 	TArray<DreamWind::Hlsl::FDreamWindSourceData> Movers;
 	/** Volume render targets (null when a level is disabled or its asset is missing). */
 	TWeakObjectPtr<UTextureRenderTargetVolume> VolumeTexture;
@@ -170,6 +170,36 @@ struct DREAMWIND_API FDreamWindFrameData
 		return DW_UnpackTerrain(ToHlsl(T0), ToHlsl(T1), ToHlsl(T2));
 	}
 };
+
+/**
+ * What SampleWind reads, taken on the game thread (UDreamWindSubsystem::CaptureSampleSnapshot): the global wind, the live
+ * sources and the terrain maps of that frame. Sample runs on any thread and answers exactly what SampleWind did that
+ * frame; many snapshots may be alive at once (the terrain maps are shared, immutable).
+ */
+struct DREAMWIND_API FDreamWindSampleSnapshot
+{
+	FDreamWindSampleResult Sample(const FVector& WorldPosition, EDreamWindQuality Quality = EDreamWindQuality::Cheap) const;
+
+	/** Taken from a wind subsystem (a default one answers no wind, heading along +X). */
+	bool IsValid() const { return bValid; }
+
+	/** The game-thread frame it was taken on. */
+	uint64 GetFrameNumber() const { return Frame.FrameNumber; }
+
+private:
+	friend class UDreamWindSubsystem;
+	/** Only the global wind (P), the terrain (T, the CPU maps) and the sources are filled. */
+	FDreamWindFrameData Frame;
+	FVector GlobalDirection = FVector(1.0, 0.0, 0.0);
+	bool bDisabled = true;
+	bool bValid = false;
+};
+
+/** Each frame: the moving bodies nearest Center within Radius cm, at most Max of them, appended to Out (game thread). */
+DECLARE_DELEGATE_FourParams(FDreamWindMoverProvider, const FVector& /*Center*/, float /*Radius*/, int32 /*Max*/, TArray<FDreamWindMoverBody>& /*Out*/);
+
+/** Each frame: calm boxes (Type Shelter) for the fluid alone, nearest Center first within Radius cm, at most Max, appended to Out. */
+DECLARE_DELEGATE_FourParams(FDreamWindFluidShelterProvider, const FVector& /*Center*/, float /*Radius*/, int32 /*Max*/, TArray<FDreamWindSourceDesc>& /*Out*/);
 
 /**
  * The wind field of a world.
@@ -277,6 +307,9 @@ public:
 	UFUNCTION(BlueprintPure, Category = "DreamWind")
 	FDreamWindSampleResult SampleWindVisual(FName Key, FVector WorldPosition, EDreamWindQuality Quality = EDreamWindQuality::Cheap) const;
 
+	/** What SampleWind reads this frame, to sample on other threads (see FDreamWindSampleSnapshot). */
+	FDreamWindSampleSnapshot CaptureSampleSnapshot() const;
+
 	// ---- Sources / impulses (L3) -----------------------------------------------------------------
 
 	/**
@@ -316,6 +349,14 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "DreamWind|Terrain")
 	void SetTerrainMap(UDreamWindTerrainMap* Map);
 
+	/**
+	 * Tests: the runtime terrain map's CPU grid holds the heights HeightAt gives each cell's centre (cm, the ground at 0)
+	 * over the window round Center, from this frame on, and stops sweeping the world until UnpinTerrainGridForTest.
+	 * Returns the window (empty while the runtime terrain is off).
+	 */
+	FBox2D PinTerrainGridForTest(const FVector& Center, TFunctionRef<float(const FVector2D& CellCentre)> HeightAt);
+	void UnpinTerrainGridForTest();
+
 	UFUNCTION(BlueprintPure, Category = "DreamWind|Terrain")
 	UDreamWindTerrainMap* GetTerrainMap() const { return TerrainMap; }
 
@@ -326,6 +367,20 @@ public:
 	/** Moving bodies register themselves here (see UDreamWindMoverComponent). */
 	void RegisterMover(class UDreamWindMoverComponent* Mover);
 	void UnregisterMover(class UDreamWindMoverComponent* Mover);
+
+	/**
+	 * Moving bodies that are not components (crowds, traffic): asked every frame for the nearest to the volume's centre,
+	 * they compete with the mover components for the MaxMovers the fluid takes. The fluid only, like the components.
+	 */
+	FDelegateHandle AddMoverProvider(FDreamWindMoverProvider Provider);
+	void RemoveMoverProvider(FDelegateHandle Handle);
+
+	/**
+	 * Calm boxes (arcades, the space under a deck) for the fluid alone: asked every frame for the nearest MaxFluidShelters
+	 * to the volume's centre. Not in the CPU sample, which stays the same wherever the camera is.
+	 */
+	FDelegateHandle AddFluidShelterProvider(FDreamWindFluidShelterProvider Provider);
+	void RemoveFluidShelterProvider(FDelegateHandle Handle);
 
 	// ---- GPU / render side --------------------------------------------------------------------
 
@@ -468,6 +523,8 @@ private:
 	int32 NextImpulseId = 1;
 	TArray<TWeakObjectPtr<UDreamWindSourceComponent>> SourceComponents;
 	TArray<TWeakObjectPtr<class UDreamWindMoverComponent>> MoverComponents;
+	TArray<TPair<FDelegateHandle, FDreamWindMoverProvider>> MoverProviders;
+	TArray<TPair<FDelegateHandle, FDreamWindFluidShelterProvider>> FluidShelterProviders;
 	void GatherMovers();
 	/** The CPU sample, with or without the sources (the fluid's deviation already carries them). */
 	FDreamWindSampleResult SampleWindImpl(FVector WorldPosition, EDreamWindQuality Quality, bool bSources) const;
@@ -531,6 +588,8 @@ private:
 	/** The runtime terrain wind map (null until it first runs), and its CPU grid. */
 	TSharedPtr<class FDreamWindTerrainField> TerrainField;
 	TSharedPtr<class FDreamWindTerrainGrid, ESPMode::ThreadSafe> TerrainGrid;
+	/** Set by PinTerrainGridForTest: the grid keeps its heights and sweeps nothing. */
+	bool bTerrainGridPinned = false;
 	void UpdateRuntimeTerrain();
 	FVector LatestViewOrigin = FVector::ZeroVector;
 	bool bHasViewOrigin = false;

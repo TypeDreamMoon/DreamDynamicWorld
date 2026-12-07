@@ -262,6 +262,17 @@ public:
 	void StrikeLightning(FVector Location, float Intensity = 1.0f);
 
 	/**
+	 * Keeps the leaves a strong wind blows round the view (DreamWeatherFX's debris) away while any source asks (a game
+	 * that draws its own): each source counts once however often it asks, and they come back once every source let go.
+	 */
+	void SuppressWindDebris(FName Source, bool bSuppress);
+	bool IsWindDebrisSuppressed() const { return DebrisSuppressors.Num() > 0; }
+
+	/** Whether the blown leaves are being drawn now (told every frame by what draws them; false when nothing has lately). */
+	bool IsDrawingWindDebris() const;
+	void NoteWindDebrisDrawn(bool bDrawn);
+
+	/**
 	 * Brightness of a flash Seconds after its first stroke, 0..1, for a flash with these strokes and duration.
 	 * StrokeTimes / StrokeLevels hold up to four strokes (the first at 0 and 1). Pure, for tests and previews.
 	 */
@@ -350,6 +361,9 @@ private:
 	int32 StrikeCount = 0;
 	int32 ScriptedStrikes = 0;
 	FDreamLightningStrike LastStrike;
+	TSet<FName> DebrisSuppressors;
+	bool bWindDebrisDrawn = false;
+	uint64 WindDebrisFrame = 0;
 	TArray<FModifier> Modifiers;
 	int32 NextModifierId = 1;
 	int32 ForcedModifierId = 0;

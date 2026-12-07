@@ -9,7 +9,7 @@ merged.
 ## Pages
 
 - [Overview](index.md) and [setup](getting-started/setup.md)
-- [World clock](world/clock.md), [indoors, rooms and portals](world/interiors.md)
+- [World clock](world/clock.md), [indoors, rooms and portals](world/interiors.md), [using it from other code](world/interface.md)
 - [Sky](sky/index.md): [clouds](sky/clouds.md), [cloud volumes](sky/cloud-volumes.md), [night sky](sky/night.md),
   [light and optics](sky/optics.md), [modifiers and conditions](sky/modifiers.md); [atmosphere](atmosphere.md)
 - [Weather](weather/index.md): [fog](weather/fog.md), [precipitation, dust and debris](weather/precipitation.md),

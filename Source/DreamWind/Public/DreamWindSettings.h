@@ -218,6 +218,10 @@ public:
 	UPROPERTY(Config, EditAnywhere, Category = "Volume|Fluid", meta = (ClampMin = "0", ClampMax = "256", EditCondition = "bFluid"))
 	int32 MaxMovers = 32;
 
+	/** Calm boxes the fluid takes each frame from the shelter providers (UDreamWindSubsystem::AddFluidShelterProvider), the nearest to the camera. */
+	UPROPERTY(Config, EditAnywhere, Category = "Volume|Fluid", meta = (ClampMin = "0", ClampMax = "256", EditCondition = "bFluid"))
+	int32 MaxFluidShelters = 32;
+
 	/** Cells of each level below the ground under the camera (the grids sit on the ground, rising with a camera high above it). */
 	UPROPERTY(Config, EditAnywhere, Category = "Volume|Fluid", meta = (ClampMin = "1", ClampMax = "16", EditCondition = "bFluid"))
 	int32 FluidCellsBelowGround = 4;
