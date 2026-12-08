@@ -127,7 +127,7 @@ holds, in its fourth channel, the cover averaged over the point and a ring some 
 stands as a cluster of towering cumulus, not a slab with flat walls; an overcast over the whole region closes as
 before. Painted clouds keep their own cover unless painted *Convective* (see the editor's cloud painting).
 
-`CloudShowerTowers` (0; 0 to 1) makes such a shower a cluster of towers of their own heights: its formation changes a
+`CloudShowerTowers` (1, on by default; 0 to 1) makes such a shower a cluster of towers of their own heights: its formation changes a
 third as fast with height, so each cell stands whole from its base to its top, and its tops go from about half to a
 little over the full height of its type by how strong its cell is. At 0 the cells merge up the cluster into one round
 heap the shape of the shower's patch. It reaches only where the cover stands well over the region's (some 0.2 and more);

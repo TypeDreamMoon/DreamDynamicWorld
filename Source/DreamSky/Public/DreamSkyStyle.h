@@ -2086,7 +2086,7 @@ public:
 	 * shower's patch. Even weather, sheets, decks and storms are the same whatever it is.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Clouds", meta = (ClampMin = "0", ClampMax = "1"))
-	float CloudShowerTowers = 0.0f;
+	float CloudShowerTowers = 1.0f;
 
 	/**
 	 * How far a storm's tower is heaped in turrets up its side: 1 = turrets on turrets that change as it climbs, its tiers
