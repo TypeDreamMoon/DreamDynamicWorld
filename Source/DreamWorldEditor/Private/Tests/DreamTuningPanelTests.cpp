@@ -483,6 +483,7 @@ namespace DreamWorld::Tuning::PanelTests
 			Settings->Favourites.Reset();
 			Settings->FlarePresets.Reset();
 			Settings->CollapsedCards.Reset();
+			Settings->ShownOverrides.Reset();
 			// The panel itself, open in this editor, would take what the tests do to its sky for its user's doing, and note it
 			// in their own settings: with it open none of them begins.
 			// (Tools/TestHost/Invoke-DreamDynamicWorldTests.ps1 counts the tests that say this: change the two together.)
@@ -1241,30 +1242,37 @@ namespace DreamWorld::Tuning::PanelTests
 		const UClass* Style = UDreamSkyStyle::StaticClass();
 		const TArray<FCard>& Cards = GetCards();
 
-		// Every setting of the lens' is on one card, once.
+		// Every setting of the style is on one card, once (but the weather page's, still to come).
 		for (const FString& Fault : FindFaults(Cards, Style))
 		{
 			AddError(Fault);
 		}
 		int32 Settings = 0;
+		TMap<ELayer, int32> ByLayer;
 		for (const FCard& Card : Cards)
 		{
-			Settings += Card.Common.Num() + Card.Advanced.Num();
-			TestTrue(FString::Printf(TEXT("%s is on the lens page"), *Card.Member.ToString()), Card.Category == ECategory::Lens);
+			for (const FPart& Part : Card.Parts)
+			{
+				const int32 Count = Part.All().Num();
+				Settings += Count;
+				ByLayer.FindOrAdd(Part.bOverrides ? ELayer(255) : Part.Layer) += Count;
+			}
 		}
-		TestEqual(TEXT("the lens' cards"), Cards.Num(), 9);
+		TestEqual(TEXT("the lens' cards"), int32(Algo::CountIf(Cards, [](const FCard& Card) { return Card.Category == ECategory::Lens; })), 9);
 		const TArray<FName> Unconnected = FindUnconnected(Cards, Style);
-		AddInfo(FString::Printf(TEXT("connected: %d settings on %d cards; not connected, and not counted as covered: %d members of the style"),
-			Settings, Cards.Num(), Unconnected.Num()));
-		TestTrue(TEXT("what is not connected is told apart from what is"), Unconnected.Contains(FName(TEXT("Rainbow"))) && Unconnected.Contains(FName(TEXT("LightShafts")))
-			&& Unconnected.Contains(FName(TEXT("HeatHaze"))) && !Unconnected.Contains(FName(TEXT("LensFlare"))) && !Unconnected.Contains(FName(TEXT("LightPillars"))));
+		AddInfo(FString::Printf(TEXT("connected: %d settings on %d cards (style %d, project %d, level %d, the level's overrides %d); not connected: %s"),
+			Settings, Cards.Num(), ByLayer.FindRef(ELayer::Style), ByLayer.FindRef(ELayer::Project), ByLayer.FindRef(ELayer::Level), ByLayer.FindRef(ELayer(255)),
+			*FString::JoinBy(Unconnected, TEXT(" "), [](const FName& Name) { return Name.ToString(); })));
+		TestTrue(TEXT("what is not connected is the weather page's alone"), TSet<FName>(Unconnected).Difference(TSet<FName>(GetLaterMembers())).IsEmpty());
+		TestTrue(TEXT("and none of it is connected after all (the baked sky is no setting to show)"), TSet<FName>(GetLaterMembers()).Difference(TSet<FName>(Unconnected)).Difference(TSet<FName>({ FName(TEXT("BakedSky")) })).IsEmpty());
 
 		TestEqual(TEXT("the categories"), int32(ECategory::Count), 13);
+		const TSet<ECategory> Connected = { ECategory::Time, ECategory::Sky, ECategory::Clouds, ECategory::Fog, ECategory::Optics, ECategory::Lens, ECategory::NightSky };
 		for (int32 Index = 0; Index < int32(ECategory::Count); ++Index)
 		{
 			const ECategory Category = ECategory(Index);
 			TestFalse(FString::Printf(TEXT("category %d has a name"), Index), CategoryName(Category).IsEmpty());
-			TestEqual(FString::Printf(TEXT("category %d is connected"), Index), IsConnected(Category), Category == ECategory::Lens);
+			TestEqual(FString::Printf(TEXT("category %d is connected"), Index), IsConnected(Category), Connected.Contains(Category));
 		}
 
 		// Each way of getting it wrong is found, and as what it is.
@@ -1275,29 +1283,64 @@ namespace DreamWorld::Tuning::PanelTests
 			const TArray<FString> Faults = FindFaults(Broken, Style);
 			TestTrue(FString::Printf(TEXT("%s: \"%s\" is found (%s)"), What, Fault, *FString::Join(Faults, TEXT("; "))), Faults.Contains(Fault));
 		};
-		Finds(TEXT("a setting left out"), TEXT("LensFlare.Halo is not sorted"), [](TArray<FCard>& C) { C[0].Advanced.Remove(FName(TEXT("Halo"))); });
-		Finds(TEXT("a setting twice"), TEXT("LensFlare.Intensity is on its card twice"), [](TArray<FCard>& C) { C[0].Advanced.Add(FName(TEXT("Intensity"))); });
-		Finds(TEXT("a wrong name"), TEXT("LensFlare.Glow is no setting"), [](TArray<FCard>& C) { C[0].Common.Add(FName(TEXT("Glow"))); });
+		auto Card = [](TArray<FCard>& C, const TCHAR* Member) -> FCard&
+		{
+			return *C.FindByPredicate([Member](const FCard& Each) { return Each.Member == FName(Member); });
+		};
+		Finds(TEXT("a setting left out"), TEXT("LensFlare.Halo is not sorted"), [&Card](TArray<FCard>& C) { Card(C, TEXT("LensFlare")).Parts[0].Advanced.Remove(FName(TEXT("Halo"))); });
+		Finds(TEXT("a setting twice"), TEXT("LensFlare.Intensity is on its card twice"), [&Card](TArray<FCard>& C) { Card(C, TEXT("LensFlare")).Parts[0].Advanced.Add(FName(TEXT("Intensity"))); });
+		Finds(TEXT("a wrong name"), TEXT("LensFlare.Glow is no setting"), [&Card](TArray<FCard>& C) { Card(C, TEXT("LensFlare")).Parts[0].Common.Add(FName(TEXT("Glow"))); });
 		Finds(TEXT("a card left out"), TEXT("ScreenFrost has no card"), [](TArray<FCard>& C)
 		{
-			C.RemoveAll([](const FCard& Card) { return Card.Member == FName(TEXT("ScreenFrost")); });
+			C.RemoveAll([](const FCard& Each) { return Each.Member == FName(TEXT("ScreenFrost")); });
 		});
 		Finds(TEXT("light pillars left out"), TEXT("LightPillars has no card"), [](TArray<FCard>& C)
 		{
-			C.RemoveAll([](const FCard& Card) { return Card.Member == FName(TEXT("LightPillars")); });
+			C.RemoveAll([](const FCard& Each) { return Each.Member == FName(TEXT("LightPillars")); });
 		});
-		Finds(TEXT("a card twice"), TEXT("LensFlare has two cards"), [](TArray<FCard>& C) { const FCard First = C[0]; C.Add(First); });
-		Finds(TEXT("a card of nothing"), TEXT("LensGlow is no struct of the style"), [](TArray<FCard>& C) { C[0].Member = TEXT("LensGlow"); });
-		Finds(TEXT("a wrong switch"), TEXT("LensDirt.Intensity does not turn its effect on, or is not among its common settings"), [](TArray<FCard>& C)
+		Finds(TEXT("a setting of the style's own left out"), TEXT("MoonFace has no card"), [&Card](TArray<FCard>& C) { Card(C, TEXT("Moon")).Parts[0].Advanced.Remove(FName(TEXT("MoonFace"))); });
+		Finds(TEXT("a setting of the style's own on two cards"), TEXT("FogDensity is on two cards"), [&Card](TArray<FCard>& C) { Card(C, TEXT("Dome")).Parts[0].Advanced.Add(FName(TEXT("FogDensity"))); });
+		Finds(TEXT("a card twice"), TEXT("LensFlare has two cards"), [&Card](TArray<FCard>& C) { const FCard First = Card(C, TEXT("LensFlare")); C.Add(First); });
+		Finds(TEXT("a card of nothing"), TEXT("LensGlow is no struct of the style"), [&Card](TArray<FCard>& C) { Card(C, TEXT("LensFlare")).Parts[0].Struct = TEXT("LensGlow"); });
+		Finds(TEXT("a wrong switch"), TEXT("LensDirt.Intensity does not turn its effect on, or is not among its common settings"), [&Card](TArray<FCard>& C)
 		{
-			C.FindByPredicate([](const FCard& Card) { return Card.Member == FName(TEXT("LensDirt")); })->Switch = TEXT("Intensity");
+			Card(C, TEXT("LensDirt")).Switch = TEXT("Intensity");
 		});
+		Finds(TEXT("a wrong setting of the sky"), TEXT("DreamSky:Clock.DayLength is no setting"), [&Card](TArray<FCard>& C) { Card(C, TEXT("Clock")).Parts[1].Common.Add(FName(TEXT("DayLength"))); });
+		Finds(TEXT("a wrong settings class"), TEXT("AtmosphereLights: /Script/DreamAtmosphere.NoSuchSettings is no settings class"), [&Card](TArray<FCard>& C)
+		{
+			Card(C, TEXT("AtmosphereLights")).Parts[0].Settings = TEXT("/Script/DreamAtmosphere.NoSuchSettings");
+		});
+		Finds(TEXT("an override with no switch"), TEXT("DreamSky:CloudOverrides.bOverride_Coverage has no switch of its own"), [&Card](TArray<FCard>& C)
+		{
+			Card(C, TEXT("Clouds")).Parts[1].Common.Add(FName(TEXT("bOverride_Coverage")));
+		});
+		Finds(TEXT("looks without their menu"), TEXT("CloudLook has a Cloud Look menu only with settings of a look"), [&Card](TArray<FCard>& C) { Card(C, TEXT("CloudLook")).bLookMenu = false; });
+
+		// What is kept where: each card's tags, and the stars' keys of each place.
+		TestTrue(TEXT("the lens' are the style's alone"), CardOf(TEXT("LensFlare")).GetLayers() == TArray<ELayer>{ ELayer::Style });
+		TestTrue(TEXT("the clock is the level's"), CardOf(TEXT("Clock")).GetLayers() == TArray<ELayer>{ ELayer::Level });
+		TestTrue(TEXT("the sun is the style's, with the level's overrides"), CardOf(TEXT("Sun")).GetLayers() == TArray<ELayer>{ ELayer::Style } && CardOf(TEXT("Sun")).HasOverrides());
+		TestTrue(TEXT("the fog by the weather is the style's and the project's"), CardOf(TEXT("WeatherFog")).GetLayers() == (TArray<ELayer>{ ELayer::Style, ELayer::Project }));
+		TestEqual(TEXT("a style's star"), CardOf(TEXT("LensFlare")).Parts[0].KeyOf(TEXT("Intensity")), FString(TEXT("LensFlare.Intensity")));
+		TestEqual(TEXT("a sky's star"), CardOf(TEXT("Celestial")).Parts[0].KeyOf(TEXT("Latitude")), FString(TEXT("DreamSky:Clock.Celestial.Latitude")));
+		TestEqual(TEXT("a project's star"), CardOf(TEXT("AtmosphereLights")).Parts[0].KeyOf(TEXT("SunIlluminance")), FString(TEXT("DreamAtmosphereSettings:SunIlluminance")));
+		for (const FCard& Each : Cards)
+		{
+			for (const FPart& Part : Each.Parts)
+			{
+				if (Part.bOverrides)
+				{
+					TestTrue(FString::Printf(TEXT("%s: the overrides are the level's"), *Each.Member.ToString()), Part.Layer == ELayer::Level);
+				}
+			}
+		}
 
 		// The variables that can be in their way: all of them, and each one's default leaves the settings alone.
 		TSet<FString> Listed;
-		for (const FCard& Card : Cards)
+		for (const FCard& Each : Cards)
 		{
-			for (const FVariable& Variable : Card.Variables)
+			for (const FVariable& Variable : Each.Variables)
 			{
 				Listed.Add(Variable.Name);
 				IConsoleVariable* Found = IConsoleManager::Get().FindConsoleVariable(Variable.Name);
@@ -2132,12 +2175,25 @@ namespace DreamWorld::Tuning::PanelTests
 		FTestLevel::Use(*Sky, Style);
 		const TSharedRef<FModel> Model = MakeShared<FModel>(Scene.Settings.Get());
 		const TSharedRef<SDreamTuningPanel> Panel = SNew(SDreamTuningPanel).Model(Model);
+		// (The lens' settings: the other cards have words of theirs too.)
 		auto CountShown = [&Panel]
 		{
 			int32 Count = 0;
 			for (const FCard& Card : GetCards())
 			{
-				Count += Panel->GetShown(Card.Member).Num();
+				Count += Card.Category == ECategory::Lens ? Panel->GetShown(Card.Member).Num() : 0;
+			}
+			return Count;
+		};
+		auto CountAll = [&Panel]
+		{
+			int32 Count = 0;
+			for (const FCard& Card : GetCards())
+			{
+				for (int32 Part = 0; Part < Card.Parts.Num(); ++Part)
+				{
+					Count += Panel->GetShown(Card.Member, Part).Num();
+				}
 			}
 			return Count;
 		};
@@ -2146,17 +2202,22 @@ namespace DreamWorld::Tuning::PanelTests
 		TestTrue(TEXT("it opens on the lens"), Panel->GetCategory() == ECategory::Lens && !Panel->GetFilter().IsActive());
 		for (const FCard& Card : GetCards())
 		{
+			if (Card.Category != ECategory::Lens)
+			{
+				continue;
+			}
 			const TSharedPtr<IDetailsView> View = Panel->FindView(Card.Member);
 			if (!TestTrue(FString::Printf(TEXT("%s has its card"), *Card.Member.ToString()), View.IsValid()))
 			{
 				continue;
 			}
-			TArray<FName> All = Card.Common;
-			All.Append(Card.Advanced);
+			const TArray<FName>& Common = Card.Parts[0].Common;
+			TArray<FName> All = Common;
+			All.Append(Card.Parts[0].Advanced);
 			TestTrue(FString::Printf(TEXT("%s: the card has all its settings"), *Card.Member.ToString()), Panel->GetShown(Card.Member) == All);
 			TArray<FName> Rows = Displayed(*View, Card.Member);
-			Rows.SetNum(FMath::Min(Rows.Num(), Card.Common.Num()));
-			TestTrue(FString::Printf(TEXT("%s: its rows begin with the common settings (%s)"), *Card.Member.ToString(), *Join(Displayed(*View, Card.Member))), Rows == Card.Common);
+			Rows.SetNum(FMath::Min(Rows.Num(), Common.Num()));
+			TestTrue(FString::Printf(TEXT("%s: its rows begin with the common settings (%s)"), *Card.Member.ToString(), *Join(Displayed(*View, Card.Member))), Rows == Common);
 			const bool bOwn = !View->GetPropertiesInOrderDisplayed().ContainsByPredicate([&Card](const FPropertyPath& Path)
 			{
 				return Path.IsValid() && Path.GetRootProperty().Property.IsValid() && Path.GetRootProperty().Property->GetFName() != Card.Member;
@@ -2165,14 +2226,14 @@ namespace DreamWorld::Tuning::PanelTests
 			TestTrue(FString::Printf(TEXT("%s: it can be edited"), *Card.Member.ToString()), View->IsPropertyEditingEnabled());
 		}
 
-		// The other categories have no cards: nothing in them that does nothing.
+		// The other categories: the connected ones their own cards, the others none (nothing in them that does nothing).
 		for (int32 Index = 0; Index < int32(ECategory::Count); ++Index)
 		{
 			if (ECategory(Index) != ECategory::Lens)
 			{
 				Panel->ShowCategory(ECategory(Index));
-				TestEqual(FString::Printf(TEXT("category %d shows no setting"), Index), CountShown(), 0);
-				TestFalse(FString::Printf(TEXT("category %d shows no card"), Index), Panel->FindView(TEXT("LensFlare")).IsValid());
+				TestEqual(FString::Printf(TEXT("category %d shows settings while it is connected"), Index), CountAll() > 0, IsConnected(ECategory(Index)));
+				TestFalse(FString::Printf(TEXT("category %d shows no lens card"), Index), Panel->FindView(TEXT("LensFlare")).IsValid());
 			}
 		}
 
@@ -2193,16 +2254,16 @@ namespace DreamWorld::Tuning::PanelTests
 		TestEqual(TEXT("lens flare: all of its card"), Panel->GetShown(TEXT("LensFlare")).Num(), 8);
 		Search(TEXT("flare halo radius"));
 		TestTrue(TEXT("every word has to be found"), CountShown() == 1 && Join(Panel->GetShown(TEXT("LensFlare"))) == TEXT("HaloRadius"));
-		Search(TEXT("rainbow"));
-		TestEqual(TEXT("rainbow is not connected"), CountShown(), 0);
+		Search(TEXT("thunder"));
+		TestEqual(TEXT("thunder is not connected"), CountAll(), 0);
 		Search(TEXT("   "));
-		TestTrue(TEXT("nothing to search: the category again"), !Panel->GetFilter().IsActive() && CountShown() == 0);
+		TestTrue(TEXT("nothing to search: the category again"), !Panel->GetFilter().IsActive() && CountAll() == 0);
 
 		// A category picked while searching ends the search: it is shown, not more results.
 		Search(TEXT("halo"));
-		Panel->ShowCategory(ECategory::Clouds);
-		TestTrue(TEXT("searching, then a category that is not connected: it, and no results"), Panel->GetCategory() == ECategory::Clouds
-			&& !Panel->GetFilter().IsActive() && Panel->GetFilter().Search.IsEmpty() && CountShown() == 0);
+		Panel->ShowCategory(ECategory::Weather);
+		TestTrue(TEXT("searching, then a category that is not connected: it, and no results"), Panel->GetCategory() == ECategory::Weather
+			&& !Panel->GetFilter().IsActive() && Panel->GetFilter().Search.IsEmpty() && CountAll() == 0);
 		Search(TEXT("halo"));
 		Panel->ShowCategory(ECategory::Lens);
 		TestEqual(TEXT("searching, then the lens: all of its settings"), Panel->GetShown(TEXT("LensFlare")).Num(), 8);
@@ -2243,6 +2304,10 @@ namespace DreamWorld::Tuning::PanelTests
 		Panel->Refresh();
 		for (const FCard& Card : GetCards())
 		{
+			if (Card.Category != ECategory::Lens)
+			{
+				continue;
+			}
 			const TSharedPtr<IDetailsView> View = Panel->FindView(Card.Member);
 			TestTrue(FString::Printf(TEXT("%s: shown, and read-only"), *Card.Member.ToString()),
 				View && !Panel->GetShown(Card.Member).IsEmpty() && !Displayed(*View, Card.Member).IsEmpty() && !View->IsPropertyEditingEnabled());
@@ -2380,7 +2445,7 @@ namespace DreamWorld::Tuning::PanelTests
 	bool FDreamTuningTextsTest::RunTest(const FString& Parameters)
 	{
 		// The English the translations are made from is what the engine reads from the code now.
-		const TArray<FFieldText> Texts = GatherFieldTexts(GetCards(), UDreamSkyStyle::StaticClass());
+		const TArray<FFieldText> Texts = GatherFieldTexts(GetCards());
 		const FString Fresh = FieldTextsJson(Texts);
 		FString Kept;
 		FFileHelper::LoadFileToString(Kept, *FieldTextsFile());
@@ -2476,13 +2541,14 @@ namespace DreamWorld::Tuning::PanelTests
 		const TSharedRef<FModel> Model = MakeShared<FModel>(Scene.Settings.Get());
 		const TSharedRef<SDreamTuningPanel> Panel = SNew(SDreamTuningPanel).Model(Model);
 
-		TestTrue(TEXT("every card opens open"), Algo::AllOf(GetCards(), [&Panel](const FCard& Card) { return Panel->IsCardOpen(Card.Member); }));
+		// (The cards of the category it shows: the others have nothing shown, and are not open.)
+		TestTrue(TEXT("every card of the lens opens open"), Algo::AllOf(GetCards(), [&Panel](const FCard& Card) { return Card.Category != ECategory::Lens || Panel->IsCardOpen(Card.Member); }));
 		Panel->SetCardCollapsed(TEXT("LensDirt"), true);
 		Panel->SetCardCollapsed(TEXT("ScreenFrost"), true);
 		Panel->SetCardCollapsed(TEXT("ScreenFrost"), true);
 		TestTrue(TEXT("two folded, the others open"), !Panel->IsCardOpen(TEXT("LensDirt")) && !Panel->IsCardOpen(TEXT("ScreenFrost")) && Panel->IsCardOpen(TEXT("LensFlare")));
 		TestEqual(TEXT("kept in the settings, once each"), FString::Join(Scene.Settings->CollapsedCards, TEXT(" ")), FString(TEXT("LensDirt ScreenFrost")));
-		TestTrue(TEXT("a folded card keeps its settings"), Panel->GetShown(TEXT("LensDirt")).Num() == CardOf(TEXT("LensDirt")).Common.Num() + CardOf(TEXT("LensDirt")).Advanced.Num());
+		TestTrue(TEXT("a folded card keeps its settings"), Panel->GetShown(TEXT("LensDirt")).Num() == CardOf(TEXT("LensDirt")).Parts[0].Common.Num() + CardOf(TEXT("LensDirt")).Parts[0].Advanced.Num());
 
 		// A search shows what it finds, folded or not; folded again after it.
 		FFilter Filter;
@@ -2498,6 +2564,90 @@ namespace DreamWorld::Tuning::PanelTests
 		Again->SetCardCollapsed(TEXT("LensDirt"), false);
 		TestTrue(TEXT("opened again"), Panel->IsCardOpen(TEXT("LensDirt")) && FString::Join(Scene.Settings->CollapsedCards, TEXT(" ")) == TEXT("ScreenFrost"));
 		TestTrue(TEXT("the user's own have not changed"), GetDefault<UDreamTuningSettings>()->CollapsedCards == UsersFolded);
+		return true;
+	}
+
+	IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamTuningLayersTest, "DreamWorld.Tuning.Layers", Flags)
+	bool FDreamTuningLayersTest::RunTest(const FString& Parameters)
+	{
+		FTestLevel Scene(*this);
+		if (!Scene.HasBegun())
+		{
+			return false;
+		}
+		FPlainVariable PlainLook(TEXT("DreamSky.CloudRender.Look"));
+		ADreamSky* Sky = Scene.AddSky();
+		// (No style of its own: the style is locked, the level's settings are not.)
+		FTestLevel::Use(*Sky, nullptr);
+		const TSharedRef<FModel> Model = MakeShared<FModel>(Scene.Settings.Get());
+		int32 Saved = 0;
+		Model->SaveSettings = [&Saved](UObject&) { ++Saved; };
+		const TSharedRef<SDreamTuningPanel> Panel = SNew(SDreamTuningPanel).Model(Model);
+
+		const FCard& Clock = CardOf(TEXT("Clock"));
+		const FCard& Lights = CardOf(TEXT("AtmosphereLights"));
+		const FCard& Clouds = CardOf(TEXT("Clouds"));
+		const FCard& Look = CardOf(TEXT("CloudLook"));
+		TestTrue(TEXT("the style is locked"), Model->GetLock() == ELock::Defaults && !Model->CanEdit(Clouds.Parts[0]));
+		TestTrue(TEXT("the level's part is not"), Clock.Parts[0].Layer == ELayer::Level && Model->CanEdit(Clock.Parts[0]) && Model->GetOwner(Clock.Parts[0]) == Sky);
+		TestTrue(TEXT("nor the project's"), Lights.Parts[0].Layer == ELayer::Project && Model->CanEdit(Lights.Parts[0]));
+		const UObject* Defaults = Model->GetOwner(Lights.Parts[0]);
+		TestTrue(TEXT("the project's part edits its settings' class defaults"), Defaults && Defaults->HasAnyFlags(RF_ClassDefaultObject) && Defaults->GetClass() == Lights.Parts[0].OwnerClass());
+		TestEqual(TEXT("nothing is written to the project's config by looking"), Saved, 0);
+		TestFalse(TEXT("project settings are never modified here"), Model->IsModified(Lights.Parts[0], TEXT("SunIlluminance")));
+		Panel->ShowCategory(ECategory::Time);
+		const TSharedPtr<IDetailsView> ClockView = Panel->FindView(TEXT("Clock"));
+		const TSharedPtr<IDetailsView> SunView = Panel->FindView(TEXT("Sun"));
+		TestTrue(TEXT("the clock's view can be edited"), ClockView.IsValid() && ClockView->IsPropertyEditingEnabled());
+		TestTrue(TEXT("the sun's style view cannot"), SunView.IsValid() && !SunView->IsPropertyEditingEnabled());
+		TestTrue(TEXT("a level setting is shown"), Panel->GetShown(TEXT("Clock")).Contains(TEXT("TimeOfDay")));
+		TestEqual(TEXT("a level setting's favourite key"), Clock.Parts[1].KeyOf(TEXT("DayLengthMinutes")), FString(TEXT("DreamSky:Clock.DayLengthMinutes")));
+		TestEqual(TEXT("a project setting's favourite key"), Lights.Parts[0].KeyOf(TEXT("SunIlluminance")), FString(TEXT("DreamAtmosphereSettings:SunIlluminance")));
+
+		// The level's overrides: off the card until it shows them, and counted when they are on.
+		const int32 OverridePart = Clouds.Parts.IndexOfByPredicate([](const FPart& Part) { return Part.bOverrides; });
+		if (TestTrue(TEXT("the clouds' card has overrides"), OverridePart != INDEX_NONE))
+		{
+			Model->SetOverridesShown(Clouds, false);
+			TestEqual(TEXT("no overrides shown"), Model->GetShown(Clouds, FFilter(), OverridePart).Num(), 0);
+			Model->SetOverridesShown(Clouds, true);
+			TestTrue(TEXT("overrides shown"), Model->AreOverridesShown(Clouds) && Model->GetShown(Clouds, FFilter(), OverridePart).Contains(TEXT("Coverage")));
+			TestEqual(TEXT("none on"), Model->CountOverrides(Clouds), 0);
+			Sky->CloudOverrides.bOverride_Coverage = true;
+			Sky->CloudOverrides.bOverride_Speed = true;
+			TestEqual(TEXT("two on"), Model->CountOverrides(Clouds), 2);
+			TestTrue(TEXT("kept in the user's settings"), !Scene.Settings->ShownOverrides.IsEmpty());
+			Model->SetOverridesShown(Clouds, false);
+		}
+
+		// The Cloud Look: the card shows the parts of the sky's look alone, and changes it.
+		TestTrue(TEXT("the look card has its menu"), Look.bLookMenu);
+		auto CountLookParts = [&]
+		{
+			int32 Shown = 0;
+			for (const FPart& Part : Look.Parts)
+			{
+				Shown += Model->IsLookShown(Part) ? 1 : 0;
+			}
+			return Shown;
+		};
+		TestTrue(TEXT("Set the look to Toon"), Model->SetCloudLook(Model->GetTarget(), EDreamSkyCloudLook::Toon));
+		TestTrue(TEXT("Toon shown"), Model->GetShownCloudLook() == EDreamSkyCloudLook::Toon && Model->IsLookShown(Look.Parts[4]) && !Model->IsLookShown(Look.Parts[0]));
+		TestEqual(TEXT("Toon's two parts"), CountLookParts(), 2);
+		Panel->ShowCategory(ECategory::Clouds);
+		TestTrue(TEXT("Toon's settings shown on the panel"), Panel->GetShown(TEXT("CloudLook"), 5).Contains(TEXT("Bands")) && Panel->GetShown(TEXT("CloudLook"), 2).IsEmpty());
+		TestTrue(TEXT("Set the look to Painted"), Model->SetCloudLook(Model->GetTarget(), EDreamSkyCloudLook::Painted));
+		TestTrue(TEXT("the sky's look changed"), Sky->CloudLook == EDreamSkyCloudLook::Painted && Model->GetCloudLook() == EDreamSkyCloudLook::Painted);
+		TestTrue(TEXT("Painted shown"), Model->IsLookShown(Look.Parts[2]) && !Model->IsLookShown(Look.Parts[4]));
+		// (Changed elsewhere than its menu: the panel lays the card out again when it looks next.)
+		Panel->Refresh();
+		TestTrue(TEXT("Painted's settings shown on the panel"), Panel->GetShown(TEXT("CloudLook"), 2).Contains(TEXT("PaintGain")) && Panel->GetShown(TEXT("CloudLook"), 5).IsEmpty());
+		PlainLook.Variable->Set(int32(EDreamSkyCloudLook::Realistic), ECVF_SetByConsole);
+		TestTrue(TEXT("a session's look is shown over the sky's"), Model->GetShownCloudLook() == EDreamSkyCloudLook::Realistic && Model->GetCloudLook() == EDreamSkyCloudLook::Painted);
+		Panel->Refresh();
+		TestTrue(TEXT("and its settings on the panel"), Panel->GetShown(TEXT("CloudLook"), 0).Contains(TEXT("Albedo")) && Panel->GetShown(TEXT("CloudLook"), 2).IsEmpty());
+		PlainLook.Clear();
+		TestTrue(TEXT("no look is changed while it cannot be"), !Model->SetCloudLook(FTarget(), EDreamSkyCloudLook::Toon) && Sky->CloudLook == EDreamSkyCloudLook::Painted);
 		return true;
 	}
 }
