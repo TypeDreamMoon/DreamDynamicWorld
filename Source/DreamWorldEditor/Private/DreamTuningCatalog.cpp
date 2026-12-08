@@ -203,7 +203,7 @@ namespace DreamWorld::Tuning::CatalogImpl
 		Add(ECategory::Clouds, "CloudColours", LOCTEXT("CloudColoursCard", "Cloud Colours"), NAME_None,
 			{
 				StyleOwn({ "CloudLitColor", "CloudShadowColor", "CloudSkyTint", "CloudSunGlow" },
-					{ "CloudRim", "CloudOpacity", "StormCloudDarkening", "bCloudColorsAbsolute", "bCloudMatchStyleBrightness", "CloudLitScale", "CloudShadeScale",
+					{ "CloudRim", "CloudAfterglow", "CloudOpacity", "StormCloudDarkening", "bCloudColorsAbsolute", "bCloudMatchStyleBrightness", "CloudLitScale", "CloudShadeScale",
 						"CloudLitToStyle", "CloudShadeToStyle", "PaintedCloudLitToStyle", "PaintedCloudShadeToStyle", "PaintedCloudLitScale", "PaintedCloudShadeScale" }),
 				Overrides(TEXT("CloudOverrides"), { "StormDarkening" }),
 			});
