@@ -4,6 +4,10 @@
 // (DreamSkyShapeTests.cpp); nothing else uses it. What is compared is the field itself: no exposure, no history, no march.
 
 #include "/Engine/Private/Common.ush"
+
+// The weather off the map (DDW_WeatherFar), as the cloud renderer passes it.
+float4 WeatherFar;
+#define DCS_WEATHER_FAR WeatherFar
 #include "/Plugin/DreamDynamicWorld/Private/DreamSkyCloudShape.ush"
 
 float4 Cloud0;

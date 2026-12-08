@@ -53,6 +53,7 @@ namespace DreamSky::ShapeTests
 			SHADER_PARAMETER(FVector4f, CloudShape)
 			SHADER_PARAMETER(FVector4f, CloudLayer)
 			SHADER_PARAMETER(FVector4f, MapParams)
+			SHADER_PARAMETER(FVector4f, WeatherFar)
 			SHADER_PARAMETER(uint32, NumPoints)
 			SHADER_PARAMETER_TEXTURE(Texture2D, WeatherMap)
 			SHADER_PARAMETER_SAMPLER(SamplerState, WeatherMapSampler)
@@ -105,6 +106,8 @@ namespace DreamSky::ShapeTests
 		FVector4f Cloud2 = FVector4f(1.0f, 0.6f, 0.12f, 2.0f);
 		FVector4f CloudShape = FVector4f(0.0f, 0.0f, 0.0f, 0.0f);
 		FVector4f CloudLayer = FVector4f(150000.0f, 0.0f, 0.6f, 1.0f);
+		/** The weather off the map (DDW_WeatherFar): unwritten, the view's own there. */
+		FVector4f WeatherFar = FVector4f(0.0f, 0.0f, 0.0f, 0.0f);
 
 		/** One weather everywhere. */
 		static FShapeScene Even(float Cover, float Darkness)
@@ -201,6 +204,7 @@ namespace DreamSky::ShapeTests
 					P->CloudShape = Scene.CloudShape;
 					P->CloudLayer = Scene.CloudLayer;
 					P->MapParams = FVector4f(0.0f, 0.0f, 1.0f / FShapeScene::MapExtent, 1.0f);
+					P->WeatherFar = Scene.WeatherFar;
 					P->NumPoints = uint32(Batch.Num());
 					P->WeatherMap = Map;
 					P->WeatherMapSampler = TStaticSamplerState<SF_Bilinear, AM_Clamp, AM_Clamp, AM_Clamp>::GetRHI();
@@ -1116,6 +1120,52 @@ bool FDreamSkyShapeEveningTest::RunTest(const FString& Parameters)
 		TestTrue(FString::Printf(TEXT("cover %.2f: about as much cloud (%d points, %d before)"), Cover, After, Before), Before > 0 && FMath::Abs(After - Before) <= Before / 4);
 		AddInfo(FString::Printf(TEXT("cover %.2f, pressed to 0.7: %d of %d points changed; cloud at %d with the evening whole, %d without"), Cover, Changed, Points.Num(), After, Before));
 	}
+	return true;
+}
+
+// The clouds off the weather map (DDW_WeatherFar): where the weather writes the region's, the points off the map take it
+// and not the view's -- under a storm, the same to the bit as the view's being the region's; nothing on the map moves.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyShapeOffMapTest, "DreamSky.Shape.OffMap", DreamSky::ShapeTests::Flags)
+bool FDreamSkyShapeOffMapTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::ShapeTests;
+	if (!CanSample(*this))
+	{
+		return true;
+	}
+	// Off the map (it reaches 60 km from the origin) and on it, well inside.
+	FRandomStream Random(20261208);
+	TArray<FVector4f> Off, On;
+	for (int32 i = 0; i < (1 << 17); ++i)
+	{
+		const float Side = Random.FRand() < 0.5f ? -1.0f : 1.0f;
+		Off.Emplace(Side * Random.FRandRange(8000000.0f, 12000000.0f), Random.FRandRange(-6000000.0f, 6000000.0f), Random.FRandRange(1000.0f, 399000.0f), 0.0f);
+		On.Emplace(Random.FRandRange(-2000000.0f, 2000000.0f), Random.FRandRange(-2000000.0f, 2000000.0f), Random.FRandRange(1000.0f, 399000.0f), 0.0f);
+	}
+	// A storm at the view and over the whole map; the region's a thin cover.
+	const FShapeScene Storm = FShapeScene::Even(0.9f, 0.6f);
+	FShapeScene Far = Storm;
+	Far.WeatherFar = FVector4f(0.3f, 0.1f, 0.0f, 1.0f);
+	FShapeScene Region = Storm;
+	Region.Cloud0.X = 0.3f;
+	Region.CloudLayer.Y = 0.1f;
+	const FSamples A = Sample(Storm, Off), B = Sample(Far, Off), C = Sample(Region, Off);
+	if (!TestTrue(TEXT("every point sampled"), A.Shapes.Num() == Off.Num() && B.Shapes.Num() == Off.Num() && C.Shapes.Num() == Off.Num()))
+	{
+		return false;
+	}
+	const FDifference Same(B, C);
+	TestTrue(TEXT("off the map, the region's weather as if it were the view's -- ") + Same.ToString(), Same.IsNone());
+	int32 Before = 0, After = 0;
+	for (int32 i = 0; i < Off.Num(); ++i)
+	{
+		Before += A.Shapes[i].X > 0.0f ? 1 : 0;
+		After += B.Shapes[i].X > 0.0f ? 1 : 0;
+	}
+	TestTrue(FString::Printf(TEXT("the storm's thick cloud gone off the map (%d points of cloud, %d with the view's)"), After, Before), After < Before);
+	const FDifference Inside(Sample(Storm, On), Sample(Far, On));
+	TestTrue(TEXT("on the map, nothing moves -- ") + Inside.ToString(), Inside.IsNone());
+	AddInfo(FString::Printf(TEXT("%d points off the map: cloud at %d with the region's weather, %d with the view's storm"), Off.Num(), After, Before));
 	return true;
 }
 
