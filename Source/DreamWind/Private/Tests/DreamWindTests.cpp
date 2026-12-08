@@ -567,6 +567,41 @@ bool FDreamWindSubsystemTickTest::RunTest(const FString& Parameters)
 		AddInfo(TEXT("DWP_Storm not found - preset check skipped"));
 	}
 
+	// speed and gusts set halfway through a blend of the direction (what the weather does): the blend goes on turning
+	// the wind round, at the new speed; with no blend, as SetGlobalWind would set them
+	{
+		FDreamWindGlobalWind From = UDreamWindSettings::Get()->DefaultWind;
+		From.Direction = FVector(1, 0, 0);
+		From.Speed = 500.0f;
+		From.GustStrength = 0.2f;
+		Wind->SetGlobalWind(From, 0.0f);
+		FDreamWindGlobalWind To = From;
+		To.Direction = FVector(0, 1, 0);
+		Wind->SetGlobalWind(To, 2.0f);
+		for (int32 i = 0; i < 30; ++i)
+		{
+			Wind->Tick(1.0f / 60.0f);
+		}
+		const FVector Halfway = Wind->GetGlobalWindDirection();
+		TestTrue(TEXT("the blend under way"), Halfway.X > 0.05 && Halfway.Y > 0.05);
+		Wind->SetGlobalWindSpeedAndGust(800.0f, 0.5f);
+		TestEqual(TEXT("the new speed at once"), Wind->GetBaseGlobalWind().Speed, 800.0f);
+		for (int32 i = 0; i < 120; ++i)
+		{
+			Wind->Tick(1.0f / 60.0f);
+		}
+		TestTrue(TEXT("the blend still turned the wind round"), Wind->GetGlobalWindDirection().Y > 0.99);
+		TestEqual(TEXT("at the new speed"), Wind->GetBaseGlobalWind().Speed, 800.0f);
+		TestEqual(TEXT("with the new gusts"), Wind->GetBaseGlobalWind().GustStrength, 0.5f);
+		FDreamWindGlobalWind Expected = Wind->GetBaseGlobalWind();
+		Expected.Speed = 300.0f;
+		Expected.GustStrength = 0.1f;
+		Wind->SetGlobalWindSpeedAndGust(300.0f, 0.1f);
+		const FDreamWindGlobalWind Now = Wind->GetBaseGlobalWind();
+		TestTrue(TEXT("no blend: the wind SetGlobalWind would have set"), Now.Speed == Expected.Speed && Now.GustStrength == Expected.GustStrength
+			&& Now.Direction == Expected.Direction && Now.TurbulenceStrength == Expected.TurbulenceStrength);
+	}
+
 	// restore the project default so the session is not left with the test wind
 	Wind->SetGlobalWind(UDreamWindSettings::Get()->DefaultWind, 0.0f);
 	return true;

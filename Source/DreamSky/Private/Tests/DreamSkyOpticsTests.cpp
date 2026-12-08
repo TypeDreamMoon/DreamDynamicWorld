@@ -536,6 +536,7 @@ bool FDreamSkyIridescenceTest::RunTest(const FString& Parameters)
 		// (The cloud renderer reads it after the funnels, as DreamSkyCloudRender.usf's P_Iridescence has it.)
 		const TArray<FName>& Names = FDreamSkyCloudViewExtension::GetParameterNames();
 		TestTrue(TEXT("the cloud renderer reads it at 40"), Names.Num() == FDreamSkyCloudViewExtension::NumParameters && Names.Num() >= 41 && Names[40] == DreamSky::Names::MPC_Iridescence);
+		TestTrue(TEXT("and the flash's colour after it, at 41 (P_FlashColor)"), Names.Num() >= 42 && Names[41] == DreamSky::Names::MPC_FlashColor);
 	}
 	{
 		FOpticsWorld W(FDateTime(2026, 7, 20, 23, 0, 0), 35.68, 139.69, 9.0f);

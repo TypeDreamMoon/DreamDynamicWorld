@@ -206,6 +206,7 @@ struct DREAMWEATHERAUDIO_API FDreamWeatherAudioInputs
 struct DREAMWEATHERAUDIO_API FDreamWeatherAudioTuning
 {
 	float WindLoudSpeed = 1800.0f;
+	float FullGust = 0.8f;
 	float InteriorMinVolume = 0.2f;
 	float MinCutoffHz = 600.0f;
 	float ThunderNearDistance = 300000.0f;

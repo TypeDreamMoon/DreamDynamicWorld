@@ -77,6 +77,7 @@ FDreamWeatherAudioTuning UDreamWeatherAudioSettings::MakeTuning(const FDreamWeat
 {
 	FDreamWeatherAudioTuning T;
 	T.WindLoudSpeed = WindLoudSpeed;
+	T.FullGust = FullGust;
 	T.InteriorMinVolume = InteriorMinVolume;
 	T.MinCutoffHz = MinCutoffHz;
 	T.ThunderNearDistance = ThunderNearDistance;

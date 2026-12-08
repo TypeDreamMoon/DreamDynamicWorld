@@ -82,13 +82,18 @@ namespace DreamWeatherAudio
 		return FMath::Clamp(WindSpeed / FMath::Max(WindLoudSpeed, 1.0f), 0.0f, 1.0f);
 	}
 
+	float GustAmount(float WindGust, float FullGust)
+	{
+		return FMath::Clamp((WindGust - 1.0f) / FMath::Max(FullGust, 0.05f), 0.0f, 1.0f);
+	}
+
 	void Mix(const FDreamWeatherAudioInputs& In, const FDreamWeatherAudioTuning& Tuning, FDreamWeatherVoiceMix OutVoices[(int32)EDreamWeatherVoice::Num])
 	{
 		const FDreamOutdoorOcclusion Outdoor = Occlude(In.Occlusion, In.ListenerRight, Tuning.InteriorMinVolume, Tuning.MinCutoffHz);
 
 		float Intensity[(int32)EDreamWeatherVoice::Num] = {};
 		const float Wind = WindAmount(In.WindSpeed, Tuning.WindLoudSpeed);
-		const float Gust = FMath::Clamp((In.WindGust - 1.0f) / 0.8f, 0.0f, 1.0f);
+		const float Gust = GustAmount(In.WindGust, Tuning.FullGust);
 		const float Rain = FMath::Clamp(In.Rain, 0.0f, 1.0f);
 		const float Roof = FMath::Clamp(In.Surfaces[2], 0.0f, 1.0f);
 		const float Leaves = FMath::Clamp(In.Surfaces[3], 0.0f, 1.0f);

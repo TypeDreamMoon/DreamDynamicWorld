@@ -251,6 +251,23 @@ bool FDreamWeatherAudioMixTest::RunTest(const FString& Parameters)
 	Mix(Breeze, Tuning, Mixes);
 	TestTrue(TEXT("a breeze: soft wind, no whistle"), Voice(Mixes, EDreamWeatherVoice::Wind).Loudest() < 0.4f && Voice(Mixes, EDreamWeatherVoice::WindGust).Loudest() == 0.0f);
 
+	// How strong a gust is full (FullGust): the default the 0.8 over 1 it was, to the bit; the gust whistle by it.
+	TestEqual(TEXT("FullGust's default"), GetDefault<UDreamWeatherAudioSettings>()->FullGust, 0.8f);
+	TestEqual(TEXT("and the tuning's"), FDreamWeatherAudioTuning().FullGust, 0.8f);
+	bool bAsItWas = true;
+	for (float G = 0.5f; G <= 2.5f; G += 0.0371f)
+	{
+		bAsItWas &= GustAmount(G, 0.8f) == FMath::Clamp((G - 1.0f) / 0.8f, 0.0f, 1.0f);
+	}
+	TestTrue(TEXT("the default's gust as it was, to the bit"), bAsItWas);
+	TestNearlyEqual(TEXT("a gust half as strong as full, half"), GustAmount(1.4f, 0.8f), 0.5f, 1.0e-6f);
+	FDreamWeatherAudioTuning Gusty = Tuning;
+	Gusty.FullGust = 1.2f;
+	Mix(Gale, Tuning, Mixes);
+	const float Whistle = Voice(Mixes, EDreamWeatherVoice::WindGust).Loudest();
+	Mix(Gale, Gusty, Mixes);
+	TestTrue(TEXT("the same gust whistles less when a full gust is stronger"), Voice(Mixes, EDreamWeatherVoice::WindGust).Loudest() < Whistle);
+
 	// A slot's volume scales its voice.
 	FDreamWeatherAudioTuning Quiet = Tuning;
 	Quiet.SlotVolume[(int32)EDreamWeatherVoice::Wind] = 0.5f;

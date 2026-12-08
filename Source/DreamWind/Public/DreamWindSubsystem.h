@@ -243,6 +243,14 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "DreamWind")
 	void SetGlobalWind(const FDreamWindGlobalWind& Wind, float BlendTime = 0.0f);
 
+	/**
+	 * The global wind's speed and gusts at once, its direction and turbulence as they are. A blend under way (a preset's,
+	 * say) is not cut short: it goes on to its direction with this speed and these gusts. What the weather drives the
+	 * wind with.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "DreamWind")
+	void SetGlobalWindSpeedAndGust(float Speed, float GustStrength);
+
 	/** Convenience: change only direction and speed, keeping gust/turbulence settings. */
 	UFUNCTION(BlueprintCallable, Category = "DreamWind")
 	void SetGlobalWindDirectionAndSpeed(FVector Direction, float Speed, float BlendTime = 0.0f);

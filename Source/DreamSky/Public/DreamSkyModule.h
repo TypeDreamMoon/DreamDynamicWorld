@@ -46,6 +46,7 @@ namespace DreamSky::Names
 	inline const FName MPC_SunPillar(TEXT("DDW_SunPillar"));      // the sun pillar: brightness (times how far it shows), its height, depth, width (degrees)
 	inline const FName MPC_GreenFlash(TEXT("DDW_GreenFlash"));    // the green flash: rgb its green, as bright as the disk on the horizon, times how far it shows (0 none); a how far down the showing part (of its height)
 	inline const FName MPC_GreenFlashBase(TEXT("DDW_GreenFlashBase")); // the disk's own colour under it (on the horizon, times how far it shows); a how strongly the top turns green
+	inline const FName MPC_FlashColor(TEXT("DDW_FlashColor"));    // the lightning flash's colour in the sky and the clouds (the style's LightningColor); a -
 	inline const FName MPC_DiskRefraction(TEXT("DDW_DiskRefraction")); // the sun's disk drawn higher (degrees) and as tall (of its width) by the air's refraction; the moon's
 	inline const FName MPC_AuroraShape(TEXT("DDW_AuroraShape"));  // the aurora's ribbons: length, width (km), sharpness; ray spacing (km)
 	inline const FName MPC_AuroraShape2(TEXT("DDW_AuroraShape2")); // ray contrast, upward fade, the banded tones' first two levels
@@ -80,6 +81,7 @@ namespace DreamSky::Names
 	// much of the moon the umbra covers, its centre on the moon (moon radii), its radius (moon radii).
 	inline const FName MPC_Eclipse(TEXT("DDW_Eclipse"));
 	inline const FName MPC_LunarEclipse(TEXT("DDW_LunarEclipse"));          // rgb = height fog colour, a = how much of the dome weather fog hides
+	inline const FName MPC_BloodMoon(TEXT("DDW_BloodMoon"));                // rgb = the eclipsed moon's copper in the umbra (the style's BloodMoonColor, taken to the disk); a -
 
 	// lighting, for every material
 	inline const FName MPC_MainLight(TEXT("DDW_MainLight"));            // direction toward the light, a = illuminance (lux)

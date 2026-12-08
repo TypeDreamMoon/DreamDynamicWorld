@@ -921,6 +921,8 @@ void UDreamSkySubsystem::WriteParameters(UDreamWorldSubsystem& Clock, const UDre
 		Clock.SetVectorParameter(MPC_GreenFlash, FLinearColor(Tint.R, Tint.G, Tint.B, FMath::Clamp(G.Band, 0.05f, 1.0f)));
 		Clock.SetVectorParameter(MPC_GreenFlashBase, FLinearColor(Base.R, Base.G, Base.B, FMath::Clamp(G.Intensity, 0.0f, 1.0f)));
 	}
+	// The lightning's colour where it lights the sky and the clouds, as in the flash light and the ambient light.
+	Clock.SetVectorParameter(MPC_FlashColor, FLinearColor(Style.LightningColor.R, Style.LightningColor.G, Style.LightningColor.B, 1.0f));
 	Clock.SetVectorParameter(MPC_MoonLook, FLinearColor(FMath::Max(Style.MoonTerminatorSoftness, 0.002f), FMath::Max(Style.MoonEarthshine, 0.0f),
 		FMath::Clamp(Style.MoonMaria, 0.0f, 1.0f), FMath::Clamp(Style.MoonFace, 0.0f, 1.0f)));
 	Clock.SetVectorParameter(MPC_Stars, FLinearColor(Look.StarIntensity * NightThrough, Style.StarDensity, Style.StarTwinkle, FMath::Clamp(Look.StarsHidden, 0.0f, 1.0f)));
@@ -979,6 +981,11 @@ void UDreamSkySubsystem::WriteParameters(UDreamWorldSubsystem& Clock, const UDre
 		Clock.SetVectorParameter(MPC_Eclipse, FLinearColor(Look.SolarEclipse, float(Look.SolarEclipseOffset.X), float(Look.SolarEclipseOffset.Y), Corona));
 		Clock.SetVectorParameter(MPC_LunarEclipse, FLinearColor(Look.LunarEclipse, float(Look.LunarEclipseOffset.X), float(Look.LunarEclipseOffset.Y),
 			float(DreamSky::Eclipse::UmbraRadius / DreamSky::Eclipse::MoonRadius)));
+		// The disk in the umbra in BloodMoonColor, darker and redder than the light it sends down (the eye sees the
+		// deepest of the copper): the default's disk copper times the colour against the default's, channel by channel,
+		// so the default style's moon is as it was to the bit.
+		const FLinearColor& Blood = Style.Eclipse.BloodMoonColor;
+		Clock.SetVectorParameter(MPC_BloodMoon, FLinearColor(0.42f * (Blood.R / 1.0f), 0.12f * (Blood.G / 0.42f), 0.06f * (Blood.B / 0.25f), 1.0f));
 	}
 	// The night's own glow, and a city's light from the horizon (weather haze spreading it further up and brighter).
 	{

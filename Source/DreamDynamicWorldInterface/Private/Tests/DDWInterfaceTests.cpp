@@ -31,6 +31,7 @@
 #include "Misc/AutomationTest.h"
 #include "Misc/ScopeExit.h"
 #include "UObject/UObjectIterator.h"
+#include "UObject/UnrealType.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(DDWInterfaceTestListener)
 
@@ -536,6 +537,31 @@ bool FDDWInterfaceThunderTest::RunTest(const FString& Parameters)
 		W.Clock->Tick(0.25f);
 	}
 	TestFalse(TEXT("no thunder from 20 km"), Listener->Thunders.ContainsByPredicate([&](const FDDWThunder& T) { return Mine(T, TooFar); }));
+
+	// The sound's ThunderMaxDistance moved to 25 km: the interface hears as far, and fades over the new reach.
+	const UClass* AudioSettings = FindObject<UClass>(FTopLevelAssetPath(TEXT("/Script/DreamWeatherAudio"), TEXT("DreamWeatherAudioSettings")));
+	const FFloatProperty* MaxDistance = AudioSettings ? FindFProperty<FFloatProperty>(AudioSettings, TEXT("ThunderMaxDistance")) : nullptr;
+	if (!TestNotNull(TEXT("the sound's ThunderMaxDistance"), MaxDistance))
+	{
+		return false;
+	}
+	float* Setting = MaxDistance->ContainerPtrToValuePtr<float>(AudioSettings->GetDefaultObject());
+	const float Saved = *Setting;
+	ON_SCOPE_EXIT { *Setting = Saved; };
+	TestNearlyEqual(TEXT("the setting's default is the old 15 km"), Saved, 1500000.0f, 1.0f);
+	*Setting = 2500000.0f;
+	Listener->Thunders.Reset();
+	W.Interface->StrikeLightning(TooFar, 1.0f);
+	for (int32 i = 0; i < 260 && !Listener->Thunders.ContainsByPredicate([&](const FDDWThunder& T) { return Mine(T, TooFar); }); ++i)
+	{
+		W.Clock->Tick(0.25f);
+	}
+	const FDDWThunder* Heard20 = Listener->Thunders.FindByPredicate([&](const FDDWThunder& T) { return Mine(T, TooFar); });
+	if (TestNotNull(TEXT("thunder from 20 km once the sound hears to 25 km"), Heard20))
+	{
+		const float Expected = 1.0f - 0.85f * FMath::SmoothStep(0.0f, 1.0f, 2000000.0f / 2500000.0f);
+		TestNearlyEqual(TEXT("as loud as 20 of 25 km has it"), Heard20->Loudness, Expected, 1e-4f);
+	}
 	return true;
 }
 

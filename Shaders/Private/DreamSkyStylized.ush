@@ -174,7 +174,7 @@ void DSky_Refracted(float3 V, float3 Dir, float LiftDeg, float Squash, out float
 // much as Look.w says; else its maria Look.z darker than its highlands, large dark patches over the near side. Lunar =
 // (how much the earth's umbra covers it, the umbra's centre on it and its radius, in moon radii): the umbra turns it a
 // dark copper, with a soft edge.
-float3 DSky_Moon(float3 V, float3 MoonDir, float3 SunDir, float Phase, float RadiusDeg, float3 Color, float4 Lunar, float4 Look,
+float3 DSky_Moon(float3 V, float3 MoonDir, float3 SunDir, float Phase, float RadiusDeg, float3 Color, float4 Lunar, float3 Blood, float4 Look,
 	Texture2D Face, SamplerState FaceSampler, float3 Pole)
 {
 	float Facing = dot(V, MoonDir);
@@ -227,7 +227,7 @@ float3 DSky_Moon(float3 V, float3 MoonDir, float3 SunDir, float Phase, float Rad
 	if (Lunar.x > 0.0)
 	{
 		float Umbra = 1.0 - smoothstep(Lunar.w - 0.3, Lunar.w + 0.4, length(UV - Lunar.yz));
-		float3 Copper = float3(0.42, 0.12, 0.06) * dot(Color, float3(0.33, 0.33, 0.33)) * 0.1 * Inside * Mare;
+		float3 Copper = Blood * dot(Color, float3(0.33, 0.33, 0.33)) * 0.1 * Inside * Mare;
 		Shown = lerp(Shown, Copper, Umbra);
 	}
 	return Shown;
@@ -2065,7 +2065,7 @@ float3 DSky_Shade(float3 V, float4 SunDir, float4 MoonDir, float4 Time, float4 Z
 	float4 MilkyWayDust, Texture2D Galaxy, SamplerState GalaxySampler, Texture2D MoonFace, SamplerState MoonFaceSampler, float3 Camera,
 	float2 ScreenUV, float Seconds, float Capture,
 	float4 SkyGrade0, float4 SkyGrade1, float4 SkyGrade2, float4 SkyGrade3, float4 AtmosphereSun, float4 AtmosphereMoon,
-	Texture3D SkyTable, SamplerState SkyTableSampler)
+	Texture3D SkyTable, SamplerState SkyTableSampler, float4 FlashColor, float4 BloodMoon)
 {
 	V = normalize(V);
 	float3 Sun = normalize(SunDir.xyz);
@@ -2142,7 +2142,7 @@ float3 DSky_Shade(float3 V, float4 SunDir, float4 MoonDir, float4 Time, float4 Z
 	float3 MoonSeen, VMoon, SunSeen, VSun;
 	DSky_Refracted(V, Moon, DiskRefraction.z, DiskRefraction.w, MoonSeen, VMoon);
 	DSky_Refracted(V, Sun, DiskRefraction.x, DiskRefraction.y, SunSeen, VSun);
-	float3 MoonColor = DSky_Moon(VMoon, MoonSeen, Sun, MoonDir.w, MoonDisk.a, MoonDisk.rgb, LunarEclipse, MoonLook, MoonFace, MoonFaceSampler,
+	float3 MoonColor = DSky_Moon(VMoon, MoonSeen, Sun, MoonDir.w, MoonDisk.a, MoonDisk.rgb, LunarEclipse, BloodMoon.rgb, MoonLook, MoonFace, MoonFaceSampler,
 		StarPole.xyz);
 	float MoonCover = saturate(dot(MoonColor, float3(1, 1, 1)) * 4.0);
 	// The sky light sees no stars.
@@ -2235,7 +2235,7 @@ float3 DSky_Shade(float3 V, float4 SunDir, float4 MoonDir, float4 Time, float4 Z
 		float Level = saturate(0.3 + SkyLevel * 3.0);
 		float Body = lerp(0.6, 1.4, saturate(CloudCore));
 		float Cloudy = max(VC.a, Flat.a);
-		Sky += float3(0.75, 0.8, 1.0) * FlashNow * Level * (0.15 + 0.85 * Toward) * (0.3 + 1.7 * Cloudy) * Body;
+		Sky += FlashColor.rgb * FlashNow * Level * (0.15 + 0.85 * Toward) * (0.3 + 1.7 * Cloudy) * Body;
 	}
 	return max(Sky, 0.0);
 }

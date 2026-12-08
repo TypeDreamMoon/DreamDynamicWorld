@@ -29,6 +29,9 @@ namespace DreamWeatherAudio
 	/** The wind speed as 0..1 of a loud wind. */
 	DREAMWEATHERAUDIO_API float WindAmount(float WindSpeed, float WindLoudSpeed);
 
+	/** The gusts as 0..1 of a full gust, from the wind's gust multiplier (1 none) and how far over 1 is full. */
+	DREAMWEATHERAUDIO_API float GustAmount(float WindGust, float FullGust);
+
 	/**
 	 * Gain of the wind and the rain Seconds after a near thunder clap: down by DuckDb at once, back to 1 over
 	 * DuckSeconds (held for the first third, then easing back). 1 before the clap and after.
