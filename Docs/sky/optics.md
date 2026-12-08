@@ -213,8 +213,12 @@ first bow violet inside at 40.6 degrees to red outside at 42.3, a glow inside it
 its colours turned about -- much the fainter and broader (`SecondBow`, 0.22 of the first) -- and Alexander's dark band
 between the two (`AlexanderBand`, the sky there up to 0.2 darker -- as far as the bows stand out against it, so a
 faint bow leaves no dark patch). It stands where there is rain to show it: in the air at the view -- as it falls, and for `LingerSeconds` (90) after -- and, with `bFollowRain` (on), wherever the weather map has rain
-the way the bow stands (looked for from 1.5 to 30 km along each of its directions), so a shower drifting off draws its
-bow over itself and its rain curtain, only that part of the arc, while a clear horizon shows none. The light has to be
+the view's ray itself goes through (looked for from 0.5 to 30 km out along each of its directions, only where the ray
+is still under the cloud base -- the rain falls from it -- and in front of what the pixel shows, and, from a view over
+the base, not behind a cloud the ray goes down through), so a shower drifting off draws its bow over its rain curtain
+and up to its cloud base, only that part of the arc, while a clear horizon shows none -- nor the clear sky over a
+shower far off: under a base 600 m up, the top of a bow 40 degrees up stands in rain no more than some 700 m off, so a
+whole bow wants a shower close by. The light has to be
 lower than 42 degrees and not behind the clouds at the view (a full overcast hides it); each distance is read a few
 degrees either side too, so a shower's edge thins the bow out rather than cutting it; the rain shows it from
 `NearDistance` (20 m) to fully at `FullDistance` (250 m): so mostly as a shower clears in the low sun of the morning or
@@ -223,11 +227,13 @@ default; `Intensity` sets how bright, `Width` how far its colours spread, `Patch
 `OpticsSaturation` how much colour it keeps (*How much colour the optics keep*). How strongly the rain at the view shows
 it is `UDreamSkySubsystem::GetRainbow` (`GetRainbowLight`, the light's share); `DreamSky.Rainbow <intensity>` draws it
 whatever the style says (-1 = the style's), still only where there is rain. The showcase's `PassingShower` drifts out
-over the sea in the late afternoon of its day (4 km off the shore at four, drifting east along the line the evening bow stands on, gone by six): the look walkthrough's
-`LOOK_AfterRain` stands its bow over it. The rain each way round the view is read off the weather map once a frame
-into a small table (64 directions, a compute pass of one group); the bow's pixels read it once each. Forced on after
+over the sea in the late afternoon of its day (4 km across, over the shore's edge at four, drifting slowly east along
+the line the evening bow stands on, its near edge some 200 m off the shore by a quarter to five, gone by six): the look
+walkthrough's `LOOK_AfterRain` stands its whole bow before it. The rain (and the cloud cover) each way round the view
+and at eight distances out is read off the weather map once a frame into a small table (64 directions by 8 distances,
+a compute pass of eight groups); the bow's pixels read its eight rows. Forced on after
 a shower it costs less than the whole frame on against off can tell (-0.02 ms at 1080p; 0.18 when each pixel read the
-map itself): its pass is the fogbow's below, 0.03 ms.
+map itself; measured with a table of one row): its pass is the fogbow's below, 0.03 ms.
 
 ## Fogbow
 
