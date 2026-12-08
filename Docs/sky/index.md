@@ -46,6 +46,12 @@ ambient light and as bright as it (a plain white cube Setup makes, `T_DreamSkyWh
 takes the tint best), the ground below it the sky's ambient ground; `SkyLightCubemapScale` scales either.
 `DreamSky.SkyLightSource 0..3` overrides it (a device profile or a quality setting).
 
+Reflection captures (sphere and box) built in a level with this sky keep its sky black. With a sky light in the
+scene that is not static, the engine leaves out of a capture whatever lies farther than the sky light's
+`SkyDistanceThreshold` (1.5 km by default), and the dome is far beyond it; at run time the sky light fills those parts
+in, so a reflection shows the sky as it should. Keep the sky's own sky light: a static one put in its place captures
+only what is static, the dome left out, and its light and the reflections would then hold a black sky.
+
 ## Per level
 
 The actor's panel shows only what is worth setting: the style, the clock, the clouds, and this
