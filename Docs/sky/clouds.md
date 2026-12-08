@@ -185,7 +185,7 @@ point of it: a narrow domed tower climbs out of the deck, flattens as it nears t
 downwind, holds, then its column erodes away under the anvil, which thins and goes, and another grows in its place
 (`DreamSky.StormCellStage 0..1` holds every one at a point of its life, to look at it). `CloudTowerBillow` (1, on by default; 0 to 1) heaps
 a tower's side in turrets that change as it climbs, its tiers a third as deep; at 0 it bulges in a few deep tiers with
-ribs running up its whole height, a smooth vase from afar. Only the storms' towers change; `DreamSky.TowerBillow` forces it. `CloudDeckRelief` (0; 0 to 1) heaves a
+ribs running up its whole height, a smooth vase from afar. Only the storms' towers change; `DreamSky.TowerBillow` forces it. `CloudDeckRelief` (1, on by default; 0 to 1) heaves a
 stratocumulus deck's top in swells some 7 km across, its cells taller and the top some 300 m higher over them, the top between
 them where it was (only raised, never lowered, so an overcast seen from below is no paler); at 0 its cells are all one size, a snowfield from above. Its base, rain decks and storms stay as
 they are; `DreamSky.DeckRelief` forces it. The storm's base hangs low in

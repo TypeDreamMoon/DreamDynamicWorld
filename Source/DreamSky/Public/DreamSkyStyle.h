@@ -2103,7 +2103,7 @@ public:
 	 * top changes; its base, cumulus, rain decks and storms stay as they are.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Clouds", meta = (ClampMin = "0", ClampMax = "1"))
-	float CloudDeckRelief = 0.0f;
+	float CloudDeckRelief = 1.0f;
 
 	/** How deep the billows carve into the clouds: 0 = smooth blobs .. 1 = deeply billowed, broken up. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Clouds", meta = (ClampMin = "0", UIMax = "1.5"))
