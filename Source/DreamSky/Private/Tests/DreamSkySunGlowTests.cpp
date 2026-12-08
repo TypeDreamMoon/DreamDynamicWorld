@@ -339,7 +339,7 @@ bool FDreamSkySunGlowValuesTest::RunTest(const FString& Parameters)
 		return false;
 	}
 
-	// By the sun's height, turned on at 0.4 (the style's own is off): none from 6 degrees under, none from 45 up; its
+	// By the sun's height, forced to 0.4 (whatever the style's own): none from 6 degrees under, none from 45 up; its
 	// radius and falloff with it, all three 0 where there is none.
 	Glow.Set(TEXT("0.4"));
 	int32 Seen[7] = {};
@@ -422,10 +422,11 @@ bool FDreamSkySunGlowValuesTest::RunTest(const FString& Parameters)
 	return true;
 }
 
-// Off unless a style turns it on: the three values are exactly 0 -- as they were before there was a glow --, from the
-// class defaults, the default style's asset and the parameter collection's own defaults.
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkySunGlowDefaultOffTest, "DreamSky.SunGlow.DefaultOff", DreamSky::SunGlowTests::Flags)
-bool FDreamSkySunGlowDefaultOffTest::RunTest(const FString& Parameters)
+// On by default, lightly: 0.25 from the class defaults and the default style's asset (which stores none of its own), by
+// the sun's height; at strength 0 -- a style's or the switch's -- the three values are exactly 0, as they were before there
+// was a glow, all day and in any weather; the parameter collection's own defaults are 0.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkySunGlowDefaultTest, "DreamSky.SunGlow.Default", DreamSky::SunGlowTests::Flags)
+bool FDreamSkySunGlowDefaultTest::RunTest(const FString& Parameters)
 {
 	using namespace DreamSky::SunGlowTests;
 	DreamSkyTests::FKeptSetting Glow(TEXT("DreamSky.SunGlow"));
@@ -435,7 +436,11 @@ bool FDreamSkySunGlowDefaultOffTest::RunTest(const FString& Parameters)
 	{
 		return false;
 	}
-	for (UDreamSkyStyle* Style : { static_cast<UDreamSkyStyle*>(nullptr), Asset })
+	TestEqual(TEXT("the class default"), FDreamSkySunGlow().Strength, 0.25f);
+	TestEqual(TEXT("the default style's asset"), Asset->SunGlow.Strength, 0.25f);
+	UDreamSkyStyle* None = NewObject<UDreamSkyStyle>(GetTransientPackage());
+	None->SunGlow.Strength = 0.0f;
+	for (UDreamSkyStyle* Style : { static_cast<UDreamSkyStyle*>(nullptr), Asset, None })
 	{
 		FGlowWorld W(FDateTime(2026, 6, 21, 3, 0, 0), Style);
 		if (!TestTrue(TEXT("world"), W.IsValid()))
@@ -443,13 +448,35 @@ bool FDreamSkySunGlowDefaultOffTest::RunTest(const FString& Parameters)
 			return false;
 		}
 		TestTrue(TEXT("the style meant"), W.Sky->GetEffectiveStyle() == (Style ? Style : UDreamSkySubsystem::GetDefaultStyle()));
-		for (int32 Minutes = 3 * 60; Minutes <= 12 * 60; Minutes += 30)
+		TestTrue(TEXT("clear weather held"), W.SetWeather(0.0f, 0.0f, 0.0f, 0.0f));
+		const float Strength = Style == None ? 0.0f : 0.25f;
+		for (const TCHAR* Switch : { TEXT("-1"), TEXT("0") })
 		{
-			W.GoTo(FDateTime(2026, 6, 21, Minutes / 60, Minutes % 60, 0));
-			TestTrue(FString::Printf(TEXT("off, the sun at %.1f"), W.Clock->GetCelestial().SunElevation), W.Glow() == FVector3f::ZeroVector);
+			Glow.Set(Switch);
+			const float Meant = FCString::Atof(Switch) < 0.0f ? Strength : 0.0f;
+			int32 Lit = 0;
+			for (int32 Minutes = 3 * 60; Minutes <= 12 * 60; Minutes += 30)
+			{
+				W.GoTo(FDateTime(2026, 6, 21, Minutes / 60, Minutes % 60, 0));
+				const float Elevation = W.Clock->GetCelestial().SunElevation;
+				const float Expected = Meant * OverElevation(Elevation);
+				const FVector3f Now = W.Glow();
+				Lit += Expected > 0.0f ? 1 : 0;
+				if (Expected > 0.0f)
+				{
+					TestNearlyEqual(FString::Printf(TEXT("switch %s: strength, the sun at %.1f"), Switch, Elevation), Now.X, Expected, 1.0e-4f);
+				}
+				else
+				{
+					TestTrue(FString::Printf(TEXT("switch %s: none, all three exactly 0, the sun at %.1f"), Switch, Elevation), Now == FVector3f::ZeroVector);
+				}
+			}
+			TestTrue(FString::Printf(TEXT("switch %s: lit as meant (%d times)"), Switch, Lit), Meant > 0.0f ? Lit > 0 : Lit == 0);
 		}
+		Glow.Set(TEXT("-1"));
 		TestTrue(TEXT("dust held"), W.SetWeather(0.5f, 0.2f, 0.2f, 0.5f));
-		TestTrue(TEXT("off in the weather"), W.Glow() == FVector3f::ZeroVector);
+		W.GoTo(FDateTime(2026, 6, 21, 5, 20, 0));
+		TestTrue(TEXT("strength 0 in the weather: all three exactly 0; on otherwise"), Strength > 0.0f ? W.Glow().X > 0.0f : W.Glow() == FVector3f::ZeroVector);
 		for (const FName Name : { GlowStrength, GlowRadius, GlowFalloff })
 		{
 			const FCollectionVectorParameter* Stored = W.Collection->GetVectorParameterByName(Name);

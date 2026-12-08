@@ -1233,7 +1233,7 @@ struct DREAMSKY_API FDreamSkySunPillar
 
 /**
  * A round glow in the sky beside the sun, over the physical sky (the style's gradient has its own halo instead): the
- * colour of SunHaloColor, as far from the sun every way. Off until Strength is above 0. The cover, an eclipse and the sky
+ * colour of SunHaloColor, as far from the sun every way. On by default, lightly (Strength 0.25); 0 turns it off. The cover, an eclipse and the sky
  * modifiers dim and tint it as they do SunHaloColor, dust as it does the sun's disk. The sky light sees only as much of it
  * as of the disk (SunDiskInSkyLight); one that captures only when the sky changes does not capture again for a change to
  * the glow alone. The sun's only: the moon has none.
@@ -1245,7 +1245,7 @@ struct DREAMSKY_API FDreamSkySunGlow
 
 	/** How bright it is at its middle, of SunHaloColor (0 = none), before OverSunElevation. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sun", meta = (ClampMin = "0", UIMin = "0", UIMax = "1"))
-	float Strength = 0.0f;
+	float Strength = 0.25f;
 
 	/** How far from the sun (degrees) it has faded to a third (37%). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sun", meta = (ClampMin = "2", ClampMax = "90", UIMin = "4", UIMax = "40"))
