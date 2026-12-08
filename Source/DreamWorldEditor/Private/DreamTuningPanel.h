@@ -63,6 +63,9 @@ namespace DreamWorld::Tuning
 		TSharedPtr<IDetailsView> FindView(FName Member) const;
 		TArray<FName> GetShown(FName Member) const;
 
+		/** The narrowest a number's box is drawn: it takes the whole value column, however wide that is. */
+		static constexpr float ValueMinWidth = 140.0f;
+
 	private:
 		friend class FCardLayout;
 

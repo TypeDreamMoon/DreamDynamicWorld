@@ -188,10 +188,43 @@ namespace DreamWorld::Tuning
 				{
 					Row.DisplayName(FText::Format(LOCTEXT("UnsortedName", "{0} (not sorted)"), Handle->GetPropertyDisplayName()));
 				}
+				else if (IsNumber(*Handle))
+				{
+					Widen(Row, Handle);
+				}
 			}
 		}
 
 	private:
+		static bool IsNumber(const IPropertyHandle& Handle)
+		{
+			const FNumericProperty* Number = CastField<FNumericProperty>(Handle.GetProperty());
+			return Number && !Number->IsEnum();
+		}
+
+		/**
+		 * Gives a number's box more room than a details view's own, which never draws it wider than 125: the whole value
+		 * column, never narrower than ValueMinWidth. The row stays the property's, with its reset, copy and paste.
+		 */
+		static void Widen(IDetailPropertyRow& Row, const TSharedRef<IPropertyHandle>& Handle)
+		{
+			TSharedPtr<SWidget> NameWidget;
+			TSharedPtr<SWidget> ValueWidget;
+			Row.GetDefaultWidgets(NameWidget, ValueWidget);
+			Row.CustomWidget()
+				.PropertyHandleList({ Handle })
+				.NameContent()
+				[
+					NameWidget.ToSharedRef()
+				]
+				.ValueContent()
+				.HAlign(HAlign_Fill)
+				.MinDesiredWidth(SDreamTuningPanel::ValueMinWidth)
+				[
+					ValueWidget.ToSharedRef()
+				];
+		}
+
 		void AddFlareSwitch(IDetailCategoryBuilder& Rows, const FCard& Card) const
 		{
 			const FCard* Flare = &Card;
