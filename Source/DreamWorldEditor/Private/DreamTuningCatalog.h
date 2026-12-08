@@ -95,4 +95,21 @@ namespace DreamWorld::Tuning
 
 	/** The style's editable members that are on no card (the other categories', not connected yet). */
 	TArray<FName> FindUnconnected(TConstArrayView<FCard> Cards, const UStruct* Style);
+
+	/**
+	 * A text the engine shows for a setting on a card, under the namespace and key it looks a translation up by: the
+	 * setting's name (UObjectDisplayNames, "Struct:Property"), its tooltip (UObjectToolTips), or the name or tooltip of a
+	 * value of its enum ("Enum.Value"). Source is its English as the engine reads it, which a translation has to have been
+	 * made from. The plugin's own translations of them are in Content/Localization/DreamDynamicWorldPropertyNames and
+	 * ...ToolTips, the engine's own keys, so a localization tool that gathers the engine's metadata finds the same ones.
+	 */
+	struct FFieldText
+	{
+		FString Namespace;
+		FString Key;
+		FString Source;
+	};
+
+	/** Those of every setting on the cards, sorted by namespace and key. */
+	TArray<FFieldText> GatherFieldTexts(TConstArrayView<FCard> Cards, const UStruct* Style);
 }

@@ -63,6 +63,14 @@ namespace DreamWorld::Tuning
 		TSharedPtr<IDetailsView> FindView(FName Member) const;
 		TArray<FName> GetShown(FName Member) const;
 
+		/** Whether a card shows its settings, not folded down to its title; false while it is not shown. */
+		bool IsCardOpen(FName Member) const;
+		/** Folds a card down to its title or opens it, as its arrow does (kept in the user's settings). */
+		void SetCardCollapsed(FName Member, bool bCollapsed);
+
+		/** The narrowest a number's box is drawn: it takes the whole value column, however wide that is. */
+		static constexpr float ValueMinWidth = 140.0f;
+
 	private:
 		friend class FCardLayout;
 

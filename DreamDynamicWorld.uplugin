@@ -110,6 +110,14 @@
 		{
 			"Name": "DreamDynamicWorld",
 			"LoadingPolicy": "Editor"
+		},
+		{
+			"Name": "DreamDynamicWorldPropertyNames",
+			"LoadingPolicy": "PropertyNames"
+		},
+		{
+			"Name": "DreamDynamicWorldToolTips",
+			"LoadingPolicy": "ToolTips"
 		}
 	]
 }

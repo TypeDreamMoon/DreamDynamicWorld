@@ -2,6 +2,7 @@
 
 #include "DreamTuningCatalog.h"
 
+#include "UObject/EnumProperty.h"
 #include "UObject/UnrealType.h"
 
 #define LOCTEXT_NAMESPACE "DreamTuning"
@@ -239,6 +240,80 @@ TArray<FName> DreamWorld::Tuning::FindUnconnected(TConstArrayView<FCard> Cards, 
 			Out.Add(Name);
 		}
 	}
+	return Out;
+}
+
+TArray<DreamWorld::Tuning::FFieldText> DreamWorld::Tuning::GatherFieldTexts(TConstArrayView<FCard> Cards, const UStruct* Style)
+{
+	static const FString Names = TEXT("UObjectDisplayNames");
+	static const FString ToolTips = TEXT("UObjectToolTips");
+	static const FName NAME_ToolTip(TEXT("ToolTip"));
+	static const FName NAME_Hidden(TEXT("Hidden"));
+	auto SourceOf = [](const FText& Text)
+	{
+		const FString* Source = FTextInspector::GetSourceString(Text);
+		return Source ? *Source : Text.ToString();
+	};
+
+	TMap<TPair<FString, FString>, FString> Found;
+	TSet<const UEnum*> Enums;
+	for (const FCard& Card : Cards)
+	{
+		const UScriptStruct* Struct = StructOf(Card, Style);
+		if (!Struct)
+		{
+			continue;
+		}
+		for (TFieldIterator<FProperty> It(Struct); It; ++It)
+		{
+			const FProperty& Property = **It;
+			if (!IsEditable(Property))
+			{
+				continue;
+			}
+			// (As FField::GetDisplayNameText and GetToolTipText look them up.)
+			const FString Key = Property.GetFullGroupName(false);
+			Found.Add({ Names, Key }, SourceOf(Property.GetDisplayNameText()));
+			if (const FString ToolTip = Property.GetMetaData(NAME_ToolTip); !ToolTip.IsEmpty())
+			{
+				Found.Add({ ToolTips, Key }, ToolTip);
+			}
+			const FEnumProperty* EnumProperty = CastField<FEnumProperty>(&Property);
+			const FByteProperty* ByteProperty = CastField<FByteProperty>(&Property);
+			const UEnum* Enum = EnumProperty ? EnumProperty->GetEnum() : ByteProperty ? ByteProperty->Enum.Get() : nullptr;
+			if (!Enum || Enums.Contains(Enum))
+			{
+				continue;
+			}
+			Enums.Add(Enum);
+			const int32 Count = Enum->ContainsExistingMax() ? Enum->NumEnums() - 1 : Enum->NumEnums();
+			for (int32 Index = 0; Index < Count; ++Index)
+			{
+				if (Enum->HasMetaData(*NAME_Hidden.ToString(), Index))
+				{
+					continue;
+				}
+				// (As UEnum::GetDisplayNameTextByIndex and GetToolTipTextByIndex look them up.)
+				const FString ValueKey = Enum->GetFullGroupName(false) + TEXT(".") + Enum->GetNameStringByIndex(Index);
+				Found.Add({ Names, ValueKey }, SourceOf(Enum->GetDisplayNameTextByIndex(Index)));
+				if (const FString ToolTip = Enum->GetMetaData(*NAME_ToolTip.ToString(), Index); !ToolTip.IsEmpty())
+				{
+					Found.Add({ ToolTips, ValueKey }, ToolTip);
+				}
+			}
+		}
+	}
+
+	TArray<FFieldText> Out;
+	for (const TPair<TPair<FString, FString>, FString>& Entry : Found)
+	{
+		Out.Add({ Entry.Key.Key, Entry.Key.Value, Entry.Value });
+	}
+	Out.Sort([](const FFieldText& A, const FFieldText& B)
+	{
+		const int32 Namespace = A.Namespace.Compare(B.Namespace, ESearchCase::CaseSensitive);
+		return Namespace != 0 ? Namespace < 0 : A.Key.Compare(B.Key, ESearchCase::CaseSensitive) < 0;
+	});
 	return Out;
 }
 

@@ -151,7 +151,14 @@ namespace DreamWorld::Tuning
 		bool IsFavourite(const FString& Path) const;
 		void SetFavourite(const FString& Path, bool bFavourite);
 
-		/** The card's settings the filter leaves, in their order on the card. */
+		/** Whether a card is folded down to its title (kept in the user's settings). A filter shows it open all the same. */
+		bool IsCollapsed(const FCard& Card) const;
+		void SetCollapsed(const FCard& Card, bool bCollapsed);
+
+		/**
+		 * The card's settings the filter leaves, in their order on the card. Its words are looked for in the names of the
+		 * settings and the card both as the editor shows them and in English, and in the settings' names in the code.
+		 */
 		TArray<FName> GetShown(const FCard& Card, const FFilter& Filter) const;
 
 		/** A name for a copy of the style in /Game that nothing is called yet. */
