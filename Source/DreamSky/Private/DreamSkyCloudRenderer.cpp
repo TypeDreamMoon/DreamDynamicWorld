@@ -744,7 +744,7 @@ void FDreamSkyCloudViewExtension::PackLookParameters(const FDreamSkyCloudLookPar
 	Out[159] = FVector4f(L.PaintedCloudLitScale.R, L.PaintedCloudLitScale.G, L.PaintedCloudLitScale.B, 0.0f);
 	Out[160] = FVector4f(L.PaintedCloudShadeScale.R, L.PaintedCloudShadeScale.G, L.PaintedCloudShadeScale.B, 0.0f);
 	Out[161] = L.CloudToStyle;
-	Out[162] = FVector4f(L.MoonlightCloudSaturation, 0.0f, 0.0f, 0.0f);
+	Out[162] = FVector4f(L.MoonlightCloudSaturation, L.CloudAfterglow, 0.0f, 0.0f);
 	// The realistic look's multiple scattering (DreamSkyCloudRender.usf's LP_Ms*).
 	Out[163] = FVector4f(L.ShortTail, L.ShortTailFalloff, L.LongTail, L.LongTailFalloff);
 	Out[164] = FVector4f(L.ShortTailOcclusion, L.LongTailOcclusion, L.BuildUp, float(uint8(L.MultipleScattering)));

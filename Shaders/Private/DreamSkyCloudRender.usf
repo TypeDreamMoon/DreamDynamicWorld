@@ -683,6 +683,21 @@ float3 DSkyR_LightAt(float3 Light, float Height, float LightZ)
 	return dot(Light, Luma) * Here / max(dot(Here, Luma), 1.0e-4);
 }
 
+// The sun's light on a cloud at a height (cm over the ground) round sunset, as much as the style asks
+// (CloudAfterglow, LookParameters[162].y): the sun above the air (DDW_AtmosphereSun) through the air to that height,
+// from some 2 degrees up until the sun is under the cloud's own horizon -- what lights a cloud's base orange, then red,
+// after the ground has lost the sun. Black when the style has none or the sky's tables are not built.
+float3 DSkyR_Afterglow(float Height)
+{
+	float SunZ = normalize(P_SunDir.xyz).z;
+	float Strength = LookParameters[162].y * (1.0 - smoothstep(-0.005, 0.035, SunZ));
+	if (Strength <= 0.0 || P_AtmosphereSun.w < 0.5)
+	{
+		return 0.0;
+	}
+	return P_AtmosphereSun.rgb * DSkyR_AirTransmittance(Height, SunZ) * Strength;
+}
+
 // A colour's hue taken a share (Toward) of the way to another's, its luminance kept.
 float3 DSkyR_TowardHue(float3 C, float3 Other, float Toward)
 {
@@ -878,6 +893,10 @@ float4 DSkyR_Toon(float3 V, int2 Ray, float SceneT, out float SurfaceDepth)
 	SurfaceDepth = VC.a > 0.0 ? W.SurfaceT : -1.0;
 	// A city's light from below on the cloud's base (DSkyR_UnderLight).
 	VC.rgb += DSkyR_UnderLight(W.Here.Height) * VC.a;
+	// The sun round sunset on the base and the lower side (DSkyR_Afterglow): a band of the lit tone's scale, its colour the
+	// air's.
+	float3 After = DSkyR_Afterglow(CameraWorld.z + V.z * W.SurfaceT);
+	VC.rgb += After * LookParameters[157].rgb * smoothstep(0.45, 0.6, 1.0 - saturate(W.Here.Height)) * VC.a;
 	return VC * P_CloudShadow.a;
 }
 
@@ -1214,6 +1233,8 @@ float4 DSkyR_Realistic(float3 V, int2 Ray, float SceneT, out float SurfaceDepth)
 			float FromBase = 1.0 - saturate(C.Height);
 			Paint = max(Paint, Shade * LookParameters[17].y * lerp(1.0, PA3.y, FromBase * FromBase * FromBase) * (1.0 - PA3.z * Storm));
 			Paint += DSkyR_UnderLight(C.Height);
+			// The sun round sunset on the base and the lower side (DSkyR_Afterglow), in the lit tone's tint.
+			Paint += DSkyR_Afterglow(World.z) * LP_PaintLitTint * LookParameters[159].rgb * FromBase * FromBase;
 			// (A funnel, its wall cloud and its dust in the shade tone, darker than the cloud over them -- rain, dust and the
 			// storm's shade -- the side toward the light a little lighter, the foot darkest.)
 			Paint = lerp(Paint, Shade * lerp(0.34, 0.52, saturate(Key)) * lerp(0.85, 1.0, saturate(C.Height)), max(C.Funnel, FunnelHere));
@@ -1254,6 +1275,10 @@ float4 DSkyR_Realistic(float3 V, int2 Ray, float SceneT, out float SurfaceDepth)
 				Shade01 *= 1.0 + (Patch - 0.5) * 2.0 * LP_DeckMottle * C.Deck;
 			}
 			float3 Glow = P_CloudShadow.rgb * LP_ShadeTint * LP_Glow * Shade01 * (1.0 - 0.8 * Storm) + DSkyR_UnderLight(C.Height);
+			// The sun round sunset on the base and the lower side (DSkyR_Afterglow), by its own lobes; unshadowed: the
+			// cloud's depth in front of it hides the inside.
+			Sun += DSkyR_Afterglow(World.z) * LP_SunScattering * DCL_DualHG(dot(V, normalize(P_SunDir.xyz)), L.G1, L.G2, L.Blend)
+				* FromBase * FromBase;
 			// A funnel, its wall cloud and its dust: a grey to dark grey column under the storm's shade, lit by the sky as a
 			// cloud's base is (whatever its height), darkest low down; the light catches only the side toward it, a little.
 			// (By where the column is, its extinction's smooth inside, as well as by the sample's weight, which depends on where

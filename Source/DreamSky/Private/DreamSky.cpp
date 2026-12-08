@@ -52,6 +52,12 @@ static TAutoConsoleVariable<int32> CVarDreamSkySkyLightSource(
 	TEXT(" cubemap, 3 a cubemap tinted by the sky (for low end and mobile); -1 = the sky's SkyLightSource."),
 	ECVF_Scalability);
 
+static TAutoConsoleVariable<float> CVarDreamSkyCloudAfterglow(
+	TEXT("DreamSky.CloudAfterglow"), -1.0f,
+	TEXT("How much of the sun's light the clouds catch round sunset whatever the style says (0 = none, 1 = the air's);")
+	TEXT(" -1 = the style's CloudAfterglow."),
+	ECVF_Default);
+
 static TAutoConsoleVariable<int32> CVarDreamSkyCloudsFlat(
 	TEXT("DreamSky.Clouds.Flat"), -1,
 	TEXT("The flat clouds (a cheap sheet the dome draws, with its shadow): -1 wherever the sky cloud renderer does not draw")
@@ -519,6 +525,8 @@ void ADreamSky::GetCloudLookParameters(FDreamSkyCloudLookParameters& Out) const
 			return Rich && Rich->GetNumKeys() > 0 ? FMath::Clamp(Rich->Eval(Elevation), 0.0f, 1.0f) : 0.0f;
 		};
 		Out.MoonlightCloudSaturation = FMath::Clamp(Effective->MoonlightCloudSaturation, 0.0f, 1.0f);
+		const float ForcedAfterglow = CVarDreamSkyCloudAfterglow.GetValueOnGameThread();
+		Out.CloudAfterglow = FMath::Clamp(ForcedAfterglow >= 0.0f ? ForcedAfterglow : Effective->CloudAfterglow, 0.0f, 2.0f);
 		Out.CloudToStyle = FVector4f(ToStyle(Effective->CloudLitToStyle), ToStyle(Effective->CloudShadeToStyle),
 			ToStyle(Effective->PaintedCloudLitToStyle), ToStyle(Effective->PaintedCloudShadeToStyle));
 		Out.ShadowReach = Effective->CloudShadowReach;
