@@ -11,6 +11,7 @@
 #include "DreamSkySubsystem.h"
 #include "DreamWeatherCloudPaint.h"
 
+#include "Algo/AllOf.h"
 #include "Algo/Count.h"
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "AssetRegistry/IAssetRegistry.h"
@@ -481,6 +482,7 @@ namespace DreamWorld::Tuning::PanelTests
 			// (Its user's own are in a new object too: they are the class' defaults.)
 			Settings->Favourites.Reset();
 			Settings->FlarePresets.Reset();
+			Settings->CollapsedCards.Reset();
 			// The panel itself, open in this editor, would take what the tests do to its sky for its user's doing, and note it
 			// in their own settings: with it open none of them begins.
 			// (Tools/TestHost/Invoke-DreamDynamicWorldTests.ps1 counts the tests that say this: change the two together.)
@@ -2457,6 +2459,45 @@ namespace DreamWorld::Tuning::PanelTests
 		FInternationalization::Get().SetCurrentLanguage(TEXT("en"));
 		TestEqual(TEXT("en: the English name"), Intensity->GetDisplayNameText().ToString(), FString(TEXT("Intensity")));
 		TestTrue(TEXT("en: found by it"), Finds(TEXT("intensity")));
+		return true;
+	}
+
+	IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamTuningFoldTest, "DreamWorld.Tuning.Fold", Flags)
+	bool FDreamTuningFoldTest::RunTest(const FString& Parameters)
+	{
+		FTestLevel Scene(*this);
+		if (!Scene.HasBegun())
+		{
+			return false;
+		}
+		ADreamSky* Sky = Scene.AddSky();
+		FTestLevel::Use(*Sky, Scene.AddStyle(TEXT("DS_Fold")));
+		const TArray<FString> UsersFolded = GetDefault<UDreamTuningSettings>()->CollapsedCards;
+		const TSharedRef<FModel> Model = MakeShared<FModel>(Scene.Settings.Get());
+		const TSharedRef<SDreamTuningPanel> Panel = SNew(SDreamTuningPanel).Model(Model);
+
+		TestTrue(TEXT("every card opens open"), Algo::AllOf(GetCards(), [&Panel](const FCard& Card) { return Panel->IsCardOpen(Card.Member); }));
+		Panel->SetCardCollapsed(TEXT("LensDirt"), true);
+		Panel->SetCardCollapsed(TEXT("ScreenFrost"), true);
+		Panel->SetCardCollapsed(TEXT("ScreenFrost"), true);
+		TestTrue(TEXT("two folded, the others open"), !Panel->IsCardOpen(TEXT("LensDirt")) && !Panel->IsCardOpen(TEXT("ScreenFrost")) && Panel->IsCardOpen(TEXT("LensFlare")));
+		TestEqual(TEXT("kept in the settings, once each"), FString::Join(Scene.Settings->CollapsedCards, TEXT(" ")), FString(TEXT("LensDirt ScreenFrost")));
+		TestTrue(TEXT("a folded card keeps its settings"), Panel->GetShown(TEXT("LensDirt")).Num() == CardOf(TEXT("LensDirt")).Common.Num() + CardOf(TEXT("LensDirt")).Advanced.Num());
+
+		// A search shows what it finds, folded or not; folded again after it.
+		FFilter Filter;
+		Filter.Search = TEXT("scale");
+		Panel->SetFilter(Filter);
+		TestTrue(TEXT("searching: the folded card's setting is shown"), Panel->IsCardOpen(TEXT("LensDirt")) && Panel->GetShown(TEXT("LensDirt")).Contains(FName(TEXT("Scale"))));
+		Panel->SetFilter(FFilter());
+		TestFalse(TEXT("the search over: folded again"), Panel->IsCardOpen(TEXT("LensDirt")));
+
+		// The panel opened again folds them as they were.
+		const TSharedRef<SDreamTuningPanel> Again = SNew(SDreamTuningPanel).Model(Model);
+		TestTrue(TEXT("a new panel: the same two folded"), !Again->IsCardOpen(TEXT("LensDirt")) && !Again->IsCardOpen(TEXT("ScreenFrost")) && Again->IsCardOpen(TEXT("LensGlare")));
+		Again->SetCardCollapsed(TEXT("LensDirt"), false);
+		TestTrue(TEXT("opened again"), Panel->IsCardOpen(TEXT("LensDirt")) && FString::Join(Scene.Settings->CollapsedCards, TEXT(" ")) == TEXT("ScreenFrost"));
+		TestTrue(TEXT("the user's own have not changed"), GetDefault<UDreamTuningSettings>()->CollapsedCards == UsersFolded);
 		return true;
 	}
 }

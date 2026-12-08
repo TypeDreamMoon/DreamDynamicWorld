@@ -25,6 +25,10 @@ public:
 	UPROPERTY(config)
 	TMap<FString, EDreamSkyLensFlarePreset> FlarePresets;
 
+	/** The cards folded down to their title, by the style's member that holds their settings. */
+	UPROPERTY(config)
+	TArray<FString> CollapsedCards;
+
 	/** Writes them to the user's editor settings (only the class defaults are those; a test's own object stays in memory). */
 	void Save()
 	{

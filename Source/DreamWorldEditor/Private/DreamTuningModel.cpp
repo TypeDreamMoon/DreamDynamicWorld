@@ -419,6 +419,28 @@ namespace DreamWorld::Tuning
 		Settings->Save();
 	}
 
+	bool FModel::IsCollapsed(const FCard& Card) const
+	{
+		return Settings->CollapsedCards.Contains(Card.Member.ToString());
+	}
+
+	void FModel::SetCollapsed(const FCard& Card, bool bCollapsed)
+	{
+		if (bCollapsed == IsCollapsed(Card))
+		{
+			return;
+		}
+		if (bCollapsed)
+		{
+			Settings->CollapsedCards.Add(Card.Member.ToString());
+		}
+		else
+		{
+			Settings->CollapsedCards.Remove(Card.Member.ToString());
+		}
+		Settings->Save();
+	}
+
 	TArray<FName> FModel::GetShown(const FCard& Card, const FFilter& Filter) const
 	{
 		using namespace ModelImpl;

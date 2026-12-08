@@ -823,12 +823,37 @@ namespace DreamWorld::Tuning
 			.Padding(FMargin(1.0f, 1.0f, 1.0f, 5.0f))
 			[
 				SNew(SVerticalBox)
-				+ SVerticalBox::Slot().AutoHeight().Padding(10.0f, 7.0f, 8.0f, 7.0f)
+				+ SVerticalBox::Slot().AutoHeight().Padding(4.0f, 4.0f, 8.0f, 4.0f)
 				[
 					SNew(SHorizontalBox)
 					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
 					[
-						SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold", 11)).Text(Shown->Title)
+						SNew(SButton)
+						.ButtonStyle(FAppStyle::Get(), "SimpleButton")
+						.ContentPadding(FMargin(4.0f, 3.0f))
+						.IsEnabled_Lambda([this] { return !Filter.IsActive(); })
+						.ToolTipText(LOCTEXT("FoldTip", "Folds the card down to its title, or opens it again. While a search or a filter is on, every card is open."))
+						.OnClicked_Lambda([this, Shown]
+						{
+							SetCardCollapsed(Shown->Member, !Model->IsCollapsed(*Shown));
+							return FReply::Handled();
+						})
+						[
+							SNew(SHorizontalBox)
+							+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 6.0f, 0.0f)
+							[
+								SNew(SImage)
+								.ColorAndOpacity(FSlateColor::UseForeground())
+								.Image_Lambda([this, Member]
+								{
+									return FAppStyle::Get().GetBrush(IsCardOpen(Member) ? "TreeArrow_Expanded" : "TreeArrow_Collapsed");
+								})
+							]
+							+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+							[
+								SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold", 11)).Text(Shown->Title)
+							]
+						]
 					]
 					+ SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center).Padding(8.0f, 0.0f)
 					[
@@ -866,11 +891,16 @@ namespace DreamWorld::Tuning
 				]
 				+ SVerticalBox::Slot().AutoHeight()
 				[
-					Notices
-				]
-				+ SVerticalBox::Slot().AutoHeight()
-				[
-					Card->View.ToSharedRef()
+					SNew(SVerticalBox)
+					.Visibility_Lambda([this, Member] { return IsCardOpen(Member) ? EVisibility::Visible : EVisibility::Collapsed; })
+					+ SVerticalBox::Slot().AutoHeight()
+					[
+						Notices
+					]
+					+ SVerticalBox::Slot().AutoHeight()
+					[
+						Card->View.ToSharedRef()
+					]
 				]
 			];
 	}
@@ -1029,6 +1059,20 @@ namespace DreamWorld::Tuning
 	{
 		const TSharedRef<FCardView>* Card = Cards.FindByPredicate([Member](const TSharedRef<FCardView>& C) { return C->Card->Member == Member; });
 		return Card ? (*Card)->Shown : TArray<FName>();
+	}
+
+	bool SDreamTuningPanel::IsCardOpen(FName Member) const
+	{
+		const TSharedRef<FCardView>* Card = Cards.FindByPredicate([Member](const TSharedRef<FCardView>& C) { return C->Card->Member == Member; });
+		return Card && !(*Card)->Shown.IsEmpty() && (Filter.IsActive() || !Model->IsCollapsed(*(*Card)->Card));
+	}
+
+	void SDreamTuningPanel::SetCardCollapsed(FName Member, bool bCollapsed)
+	{
+		if (const TSharedRef<FCardView>* Card = Cards.FindByPredicate([Member](const TSharedRef<FCardView>& C) { return C->Card->Member == Member; }))
+		{
+			Model->SetCollapsed(*(*Card)->Card, bCollapsed);
+		}
 	}
 
 	void SDreamTuningPanel::AddRowButtons(const FOnGenerateGlobalRowExtensionArgs& Args, TArray<FPropertyRowExtensionButton>& OutButtons)
