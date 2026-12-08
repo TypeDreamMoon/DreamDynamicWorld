@@ -1310,7 +1310,10 @@
     "EDreamKoppenClimate.EF": "EF - 冰原气候",
     "EDreamKoppenClimate.ET": "ET - 苔原气候",
     "DreamSkyStyle:CloudDeckRelief": "云幕顶的起伏",
-    "DreamSkyStyle:CloudTowerBillow": "风暴云塔的翻涌"
+    "DreamSkyStyle:CloudTowerBillow": "风暴云塔的翻涌",
+    "DreamSkyStyle:CloudRainCurtains": "云下雨幕的浓度",
+    "DreamSkyStyle:CloudRainLean": "雨幕随风的斜度",
+    "DreamSkyStyle:CloudRainSheets": "雨幕的分帘程度"
   },
   "UObjectToolTips": {
     "DreamSkyLensFlare:Intensity": "太阳亮度超过阈值的部分，光晕画多亮。",
@@ -2092,6 +2095,9 @@
     "DreamWeatherSelector_Sequence": "固定循环的一串天气（写好的一周、一个总在黄昏下暴雨的关卡……）。从日历的起点开始重复。",
     "DreamWeatherSequenceEntry:Hours": "持续多少游戏小时。",
     "DreamSkyStyle:CloudDeckRelief": "层积云幕的顶部按两种大小起伏多少：1 = 起伏约 7 公里宽，上面的云团更高，顶部比原来高出约 300 米，起伏之间的顶部保持原样（只抬高、从不压低，所以从下面看阴天不会更淡）.. 0 = 完全不，整片都是一种大小的云团（从上面看像一片雪原）。只有云幕的顶部会变；它的底部、积云、雨云幕和风暴都不变。",
-    "DreamSkyStyle:CloudTowerBillow": "风暴云塔侧面堆起多少层叠的小塔：1 = 小塔叠小塔，随着往上长不断变化，每一层都很浅 .. 0 = 完全不，侧面只鼓出几层很深的台阶，肋纹贯穿整个高度（远看是一只光滑的花瓶）。只有风暴单体的高耸云会变；晴天积云、阵雨和云幕都不变。"
+    "DreamSkyStyle:CloudTowerBillow": "风暴云塔侧面堆起多少层叠的小塔：1 = 小塔叠小塔，随着往上长不断变化，每一层都很浅 .. 0 = 完全不，侧面只鼓出几层很深的台阶，肋纹贯穿整个高度（远看是一只光滑的花瓶）。只有风暴单体的高耸云会变；晴天积云、阵雨和云幕都不变。",
+    "DreamSkyStyle:CloudRainCurtains": "视野约 12 公里内下雨的云下面，雨像灰色的帘子从云底一直垂到地面，挂得多浓（只在天气有雨、头顶有云的地方，所以阵雨的雨柱挂在它自己的云塔下面）：1 = 一场大阵雨的样子，雨帘约 300 米厚，挡住后面约三分之一的景物，顺着雨帘看过去，阵雨大半被遮住 .. 0 = 没有，只有天空画的远处雨幕。",
+    "DreamSkyStyle:CloudRainLean": "近处的雨下落时顺风斜多少，按每下落 1 米横向偏几米算（0 = 竖直落下；0.3 是清劲风吹出的斜度）。",
+    "DreamSkyStyle:CloudRainSheets": "近处的雨分成一道道帘子、带上下条纹的程度：1 = 一片片雨帘，中间隔着透亮的空气，边缘参差 .. 0 = 整场阵雨是一片均匀的雨雾。"
   }
 }

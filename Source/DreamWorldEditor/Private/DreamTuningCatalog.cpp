@@ -195,7 +195,8 @@ namespace DreamWorld::Tuning::CatalogImpl
 		Add(ECategory::Clouds, "Clouds", LOCTEXT("CloudsCard", "Cloud Cover and Shape"), NAME_None,
 			{
 				StyleOwn({ "CloudCoverage", "CloudScale", "CloudHighCover", "CloudLayerHeight", "CloudSpeed", "CloudDirection" },
-					{ "CloudDiurnal", "CloudEveningFrom", "CloudEveningGrowth", "CloudEveningCoherence", "CloudEdgeWander", "CloudSheetEdge", "CloudShowerTowers", "CloudTowerBillow", "CloudDeckRelief", "CloudErosion",
+					{ "CloudDiurnal", "CloudEveningFrom", "CloudEveningGrowth", "CloudEveningCoherence", "CloudEdgeWander", "CloudSheetEdge", "CloudShowerTowers", "CloudTowerBillow", "CloudDeckRelief",
+						"CloudRainCurtains", "CloudRainLean", "CloudRainSheets", "CloudErosion",
 						"CloudDetail", "CloudHighAltitude", "CloudHighScale", "CloudHighOpacity", "CloudFormationSpeed", "StormCellLife" }),
 				Overrides(TEXT("CloudOverrides"), { "Coverage", "Scale", "BaseAltitude", "Speed", "FormationSpeed", "Direction", "Diurnal", "Erosion", "Detail", "HighCover" }),
 			});
