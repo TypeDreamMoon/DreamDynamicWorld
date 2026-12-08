@@ -20,6 +20,7 @@
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
 #include "UObject/UObjectIterator.h"
+#include "UObject/UnrealType.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(DDWInterfaceSubsystem)
 
@@ -31,8 +32,23 @@ struct FDDWWindSnapshotData
 
 namespace DDWInterfaceSubsystemPrivate
 {
-	/** Where a thunder falls silent, cm (the plugin's sound hears it to the same distance by default). */
-	constexpr float ThunderSilentDistance = 1500000.0f;
+	/**
+	 * Where a thunder falls silent, cm: the plugin's sound's ThunderMaxDistance (Project Settings > Dream Weather
+	 * Audio), so the two hear it to the same distance. Read by name, as the interface does not link the sound module;
+	 * 15 km, that setting's default, without it.
+	 */
+	float ThunderSilentDistance()
+	{
+		static const FTopLevelAssetPath SettingsPath(TEXT("/Script/DreamWeatherAudio"), TEXT("DreamWeatherAudioSettings"));
+		if (const UClass* Settings = FindObject<UClass>(SettingsPath))
+		{
+			if (const FFloatProperty* MaxDistance = FindFProperty<FFloatProperty>(Settings, TEXT("ThunderMaxDistance")))
+			{
+				return FMath::Max(MaxDistance->GetPropertyValue_InContainer(Settings->GetDefaultObject()), 1.0f);
+			}
+		}
+		return 1500000.0f;
+	}
 	/** How far round the view footprints count, cm (the footprint map's reach). */
 	constexpr double DisturbanceReach = 5120.0;
 	/** Footprints the ground takes a frame. */
@@ -803,7 +819,8 @@ void UDDWInterfaceSubsystem::UnregisterTimeEvent(FName Name)
 void UDDWInterfaceSubsystem::QueueThunder(const FDDWLightning& Strike)
 {
 	using namespace DDWInterfaceSubsystemPrivate;
-	if (Strike.Distance > ThunderSilentDistance || Strike.Intensity <= 0.0f)
+	const float SilentDistance = ThunderSilentDistance();
+	if (Strike.Distance > SilentDistance || Strike.Intensity <= 0.0f)
 	{
 		return;
 	}
@@ -811,7 +828,7 @@ void UDDWInterfaceSubsystem::QueueThunder(const FDDWLightning& Strike)
 	FDDWThunder Thunder;
 	Thunder.Location = Strike.Location;
 	Thunder.Distance = Strike.Distance;
-	Thunder.Loudness = FMath::Clamp(Strike.Intensity, 0.0f, 1.0f) * (1.0f - 0.85f * FMath::SmoothStep(0.0f, 1.0f, Strike.Distance / ThunderSilentDistance));
+	Thunder.Loudness = FMath::Clamp(Strike.Intensity, 0.0f, 1.0f) * (1.0f - 0.85f * FMath::SmoothStep(0.0f, 1.0f, Strike.Distance / SilentDistance));
 	if (Strike.ThunderDelay <= 0.0f)
 	{
 		OnThunder.Broadcast(Thunder);
