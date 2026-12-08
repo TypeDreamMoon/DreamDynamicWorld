@@ -42,7 +42,7 @@ SamplerState SkyTableSampler;
 
 // The shared parameter collection's vectors (FDreamSkyCloudViewExtension::GetParameterNames). (Before the cloud shape:
 // its every read of the weather map takes the sky modifiers' change to it, DCS_MAP_ADJUST.)
-float4 Parameters[44];
+float4 Parameters[45];
 #define P_SunDir       Parameters[0]
 #define P_Zenith       Parameters[1]
 #define P_Horizon      Parameters[2]
@@ -82,6 +82,7 @@ float4 Parameters[44];
 #define P_FlashColor   Parameters[41]
 #define P_WeatherFar   Parameters[42]
 #define P_CloudShape   Parameters[43]
+#define P_RainCurtain  Parameters[44]   // the rain near the view: how thick (0: none), its lean (m per m down), how far it breaks into curtains, the world clock (s)
 #define DCS_MAP_ADJUST P_SkyModClouds
 #define DCS_WEATHER_FAR P_WeatherFar
 
@@ -206,6 +207,16 @@ Texture2D<float2> InSeed;
 RWTexture2D<float2> OutSeed;
 RWTexture2D<float> OutProximity;
 Texture2D<float> StormProximity;
+
+// Where the rain near the view hangs (RainMaskCS writes it, the march reads it): over a square round the view, how much
+// rain falls from the cloud standing over each place (0..1).
+Texture2D<float> RainMask;
+SamplerState RainMaskSampler;
+float4 RainMaskPlace;            // its middle (cm, world x, y), how far it reaches out from it (cm), 1 while drawn
+RWTexture2D<float> OutRainMask;
+#ifndef RAIN_MASK_SIZE
+#define RAIN_MASK_SIZE 256       // (FDreamSkyCloudRainMaskCS::Size; set for RainMaskCS)
+#endif
 
 // Notes whether no sample anywhere searches for storms (GDSkyR_NoStorms): the jump flood carries the nearest marked cell
 // to every cell, so where one cell has none, none is marked anywhere; off the map (and with no map) a sample reads the
@@ -1270,6 +1281,210 @@ float4 DSkyR_Realistic(float3 V, int2 Ray, float SceneT, out float SurfaceDepth)
 
 #endif
 
+// The rain near the view (DDW_RainCurtain): grey curtains hanging from the cloud base to the ground wherever the weather
+// has rain and a cloud stands over it -- a shower's shafts under its own towers, a rain deck's everywhere under it --
+// out to some 12 km, where the sky's far curtains take over. Leaning downwind as it falls (each height reads the cloud
+// that far upwind), broken into curtains some 1.5 km long across the wind with clear air between, streaked up and down
+// in streaks some 400 m and some 40 m wide that fall with the world's clock; thickest under the base, thin within the
+// last few hundred metres of the view (the falling drops round it are the weather's own). Lit as the clouds' bases are,
+// by the sky round it, and by the sun where the clouds over it let it through (strongly forward, a backlit shaft
+// glowing); a toon one in its shade tone, darker, not stepped (the sky's effects keep their gradation under the toon
+// look). Through the air between and the height fog as the clouds are. Returns its light (premultiplied) and
+// cover; Depth its mean depth (cm; -1 none).
+float4 DSkyR_Rain(float3 V, int2 Ray, float MaxT, out float Depth)
+{
+	Depth = -1.0;
+	float Strength = P_RainCurtain.x;
+	if (Strength <= 0.0 || RainMaskPlace.w < 0.5)
+	{
+		return float4(0, 0, 0, 0);
+	}
+	float Base = max(P_CloudLayer.x, 10000.0);
+	float Reach = RainMaskPlace.z;
+	float Cz = CameraWorld.z;
+	// (Within 12 km the base sinks no more than 12 m over the planet's curve: left level.)
+	float T0 = 0.0;
+	float T1 = min(MaxT, Reach);
+	if (Cz > Base)
+	{
+		if (V.z > -1.0e-4)
+		{
+			return float4(0, 0, 0, 0);
+		}
+		T0 = (Base - Cz) / V.z;
+	}
+	else if (V.z > 1.0e-4)
+	{
+		T1 = min(T1, (Base - Cz) / V.z);
+	}
+	if (T1 <= T0)
+	{
+		return float4(0, 0, 0, 0);
+	}
+	float2 Down = dot(P_Cloud1.xy, P_Cloud1.xy) > 1.0e-6 ? normalize(P_Cloud1.xy) : float2(0.866, 0.5);
+	float2 Side = float2(-Down.y, Down.x);
+	float Lean = P_RainCurtain.y;
+	// (Looking up through it, even: from under a shower its curtains are not told apart, and the noise there would lie
+	// flat, in blocks.)
+	float Sheets = P_RainCurtain.z * (1.0 - smoothstep(0.12, 0.35, V.z));
+	float Fall = P_RainCurtain.w * 600.0;
+	float InvSpan = 0.5 / Reach;
+
+	// Where along the ray it rains at all: a dozen looks at the mask, the stretch widened by a look's spacing either side.
+	const int Looks = 12;
+	float Look = (T1 - T0) / float(Looks);
+	float A = T1;
+	float B = T0;
+	UNROLL
+	for (int i = 0; i < Looks; ++i)
+	{
+		float T = T0 + (float(i) + 0.5) * Look;
+		float3 P = CameraWorld + V * T;
+		float2 Src = P.xy - Down * (Lean * max(Base - P.z, 0.0));
+		float M = RainMask.SampleLevel(RainMaskSampler, (Src - RainMaskPlace.xy) * InvSpan + 0.5, 0);
+		if (M > 0.003)
+		{
+			A = min(A, T - Look);
+			B = max(B, T + Look);
+		}
+	}
+	A = max(A, T0);
+	B = min(B, T1);
+	if (B <= A)
+	{
+		return float4(0, 0, 0, 0);
+	}
+
+	// Fine streaks some 40 m wide and 300 m tall, the same all along a ray (finer ones in the rain itself would average
+	// away along it): read where it crosses the middle of the rain, leaning and falling as the rest.
+	float FineK;
+	{
+		float3 Pm = CameraWorld + V * (0.5 * (A + B));
+		float Bm = max(Base - Pm.z, 0.0);
+		float2 Sm = Pm.xy - Down * (Lean * Bm);
+		float Fine = CloudNoise.SampleLevel(CloudNoiseSampler, float3(dot(Sm, Side) / 64000.0, dot(Sm, Down) / 64000.0, (Bm + Fall) / 480000.0 + 0.21), 0).b;
+		FineK = lerp(1.0, lerp(0.4, 1.4, smoothstep(0.2, 0.8, Fine)), Sheets);
+	}
+
+	float3 LightDir = normalize(P_MainLight.xyz);
+	float Cos = dot(V, LightDir);
+	float Day = smoothstep(-0.12, -0.02, normalize(P_SunDir.xyz).z);
+#if DSKY_LOOK != 0
+	// (The light as the clouds take it; the sky's light as their bases', a little darker: rain is grey under them.)
+	float3 SunColor = LP_LightIlluminance * LP_SunScattering;
+	float3 Ambient = P_CloudShadow.rgb * LP_ShadeTint * LP_Glow * LP_BaseGlow * 0.8;
+	float Phase = 0.7 * DCL_HG(Cos, 0.6) + 0.3 * DCL_HG(Cos, -0.15);
+#else
+	float4 ToonLit, ToonShade;
+	DSkyR_CloudColours(ToonLit, ToonShade);
+#endif
+	// (Its own offset within a step, turned each frame: the history averages the steps into the whole stretch.)
+	float Jitter = frac(DCM_InterleavedGradientNoise(float2(Ray), 0) + 0.618034 * float(View.StateFrameIndex % 97u) + 0.25);
+	const int Steps = 20;
+	float Dt = (B - A) / float(Steps);
+	float Through = 1.0;
+	float3 Light = 0.0;
+	float DepthSum = 0.0;
+	LOOP
+	for (int s = 0; s < Steps; ++s)
+	{
+		float T = A + (float(s) + Jitter) * Dt;
+		float3 P = CameraWorld + V * T;
+		float Below = Base - P.z;
+		if (Below <= 0.0)
+		{
+			continue;
+		}
+		float2 Src = P.xy - Down * (Lean * Below);
+		float M = RainMask.SampleLevel(RainMaskSampler, (Src - RainMaskPlace.xy) * InvSpan + 0.5, 0);
+		if (M <= 0.003)
+		{
+			continue;
+		}
+		// Curtains some 1.5 km long across the wind and 500 m through, clear air between (a ray through a shower crosses
+		// only a few: finer ones would average away along it), and streaks some 400 m wide and 2 km tall, falling.
+		float2 Q = float2(dot(Src, Side), dot(Src, Down));
+		float Curtain = CloudNoise.SampleLevel(CloudNoiseSampler, float3(Q.x / 600000.0, Q.y / 200000.0, 0.13), 0).r;
+		float Streak = CloudNoise.SampleLevel(CloudNoiseSampler, float3(Q / 320000.0, (Below + Fall) / 1600000.0 + 0.47), 0).g;
+		float Broken = smoothstep(0.4, 0.72, Curtain) * lerp(0.15, 1.0, smoothstep(0.3, 0.7, Streak)) * 2.2;
+		// (Edges drawn in: the curtains stand out against clear air, a shower's side ragged.)
+		float Rain = saturate((M * lerp(1.0, Broken, Sheets) - 0.12 * Sheets) / (1.0 - 0.12 * Sheets));
+		// (It sets in under the base, thin within the last few hundred metres of the view, gone toward the mask's edge.)
+		float2 Off = P.xy - CameraWorld.xy;
+		Rain *= smoothstep(0.0, 20000.0, Below) * smoothstep(5000.0, 40000.0, T)
+			* (1.0 - smoothstep(0.75 * Reach, 0.95 * Reach, sqrt(dot(Off, Off))));
+		if (Rain <= 0.0)
+		{
+			continue;
+		}
+		// (A curtain some 300 m through takes a third of what lies behind; a heavy shower seen along its curtains, most.)
+		float Sigma = Rain * FineK * Strength * 1.2e-5;
+		float Alpha = 1.0 - exp(-Sigma * Dt);
+#if DSKY_LOOK != 0
+		// (The sun where the clouds over it let it through: their depth toward it from the base straight above toward it.)
+		float3 AtBase = P + LightDir * (Below / max(LightDir.z, 0.05));
+		float Sun = exp(-DSkyR_SunTauOr(AtBase, 0.0, 0.0)) * Day;
+		float3 Here = 0.9 * SunColor * DSkyR_AirTransmittance(P.z, LightDir.z) * (Sun * Phase) + Ambient;
+#else
+		float3 Here = ToonShade.rgb * 0.35;
+#endif
+		Light += Through * Alpha * Here;
+		DepthSum += Through * Alpha * T;
+		Through *= 1.0 - Alpha;
+		if (Through < 0.01)
+		{
+			break;
+		}
+	}
+	float Cover = 1.0 - Through;
+	if (Cover <= 1.0e-3)
+	{
+		return float4(0, 0, 0, 0);
+	}
+	Depth = DepthSum / Cover;
+	float3 Halo;
+	float3 Tone;
+	float3 SkyBehind;
+	DSkyR_Sky(V, V, Halo, Tone, SkyBehind);
+	// (Rain keeps more of its grey through the haze than a cloud does.)
+	Light = lerp(Light, SkyBehind * Cover, 0.7 * DCS_AirVeil(Depth, V.z, Cz, P_Cloud0.x, P_Cloud3));
+	float4 Fog = DSkyR_HeightFog(V, Depth);
+	Light = Light * Fog.a + Fog.rgb * Cover;
+	return float4(Light, Cover) * P_CloudShadow.a;
+}
+
+// The rain mask: for each of its texels round the view, the weather's rain there times whether a cloud stands over it
+// (the cloud field itself, some 250 and 700 m over the layer's base, read as the march reads it) -- so the near rain hangs
+// under the clouds that are drawn, a shower's under its towers.
+[numthreads(THREADGROUP_SIZE, THREADGROUP_SIZE, 1)]
+void RainMaskCS(uint3 Id : SV_DispatchThreadID)
+{
+	DSkyR_NoteStorms();
+	if (any(Id.xy >= uint2(RAIN_MASK_SIZE, RAIN_MASK_SIZE)))
+	{
+		return;
+	}
+	float2 World = RainMaskPlace.xy + ((float2(Id.xy) + 0.5) / float(RAIN_MASK_SIZE) * 2.0 - 1.0) * RainMaskPlace.z;
+	float3 ViewWeather = DCS_ViewWeather(P_Cloud0, P_CloudLayer);
+	float Rain = saturate(DCS_MapAt(World, ViewWeather, P_MapParams, WeatherMap, WeatherMapSampler).z * 1.5);
+	float Over = 0.0;
+	if (Rain > 0.0)
+	{
+		FDSkyCloudField F = DSkyR_Field();
+		FDCloudAnchor Anchor = (FDCloudAnchor)0;
+		float Sink = dot(World, World) / (2.0 * DSky_PlanetRadius);
+		UNROLL
+		for (int i = 0; i < 2; ++i)
+		{
+			float3 P = float3(World, F.Base + (i == 0 ? 25000.0 : 70000.0) - Sink) - CameraWorld;
+			FDSkyCloudSample S = DSky_CloudAt(P, F, false, Anchor, P_MapParams, WeatherMap, WeatherMapSampler, CloudNoise,
+				CloudNoiseSampler, 0.0);
+			Over = max(Over, smoothstep(F.Iso - 0.02, F.Iso + 0.3, S.Solid));
+		}
+	}
+	OutRainMask[Id.xy] = Rain * Over;
+}
+
 [numthreads(THREADGROUP_SIZE, THREADGROUP_SIZE, 1)]
 void MarchCS(uint3 Id : SV_DispatchThreadID)
 {
@@ -1300,7 +1515,9 @@ void MarchCS(uint3 Id : SV_DispatchThreadID)
 		}
 	}
 	FDSkyCloudField F0 = DSkyR_Field();
-	if (!bSky && DSkyR_HeightAt(CameraWorld, F0) < 0.0)
+	// (With the view under the base, the near rain still hangs between it and the scene: those rays take the rain alone.)
+	bool bRainOnly = !bSky && DSkyR_HeightAt(CameraWorld, F0) < 0.0;
+	if (bRainOnly && P_RainCurtain.x <= 0.0)
 	{
 		OutColor[Ray] = float4(0, 0, 0, 1);
 		OutDepth[Ray] = -2.0;
@@ -1308,12 +1525,33 @@ void MarchCS(uint3 Id : SV_DispatchThreadID)
 	}
 	SceneT = bSky ? 1.0e10 : SceneT;
 
-	float Depth;
+	float Depth = -1.0;
+	float4 VC = float4(0, 0, 0, 0);
+	if (!bRainOnly)
+	{
 #if DSKY_LOOK != 0
-	float4 VC = DSkyR_Realistic(V, Ray, SceneT, Depth);
+		VC = DSkyR_Realistic(V, Ray, SceneT, Depth);
 #else
-	float4 VC = DSkyR_Toon(V, Ray, SceneT, Depth);
+		VC = DSkyR_Toon(V, Ray, SceneT, Depth);
 #endif
+	}
+	// The rain near the view, in front of the clouds or (seen from over the base) behind them, by its depth.
+	float RainDepth;
+	float4 Rain = DSkyR_Rain(V, Ray, SceneT, RainDepth);
+	if (Rain.a > 0.0)
+	{
+		bool bFront = Depth < 0.0 || RainDepth < Depth;
+		float4 Near = bFront ? Rain : VC;
+		float4 Far = bFront ? VC : Rain;
+		VC = float4(Near.rgb + (1.0 - Near.a) * Far.rgb, 1.0 - (1.0 - Near.a) * (1.0 - Far.a));
+		Depth = Depth < 0.0 ? RainDepth : min(Depth, RainDepth);
+	}
+	else if (bRainOnly)
+	{
+		OutColor[Ray] = float4(0, 0, 0, 1);
+		OutDepth[Ray] = -2.0;
+		return;
+	}
 	// The dome's weather haze, from the horizon up (it hazes the sky behind; the clouds take it here).
 	float4 Haze = P_Haze;
 	if (Haze.a > 0.0 && VC.a > 0.0)

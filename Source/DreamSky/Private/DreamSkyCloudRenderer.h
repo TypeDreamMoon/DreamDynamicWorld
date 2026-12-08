@@ -42,7 +42,7 @@ public:
 
 	/** The shared parameter collection's vectors the march reads, in this order (DreamSkyCloudRender.usf's DSKY_V_*). */
 	static const TArray<FName>& GetParameterNames();
-	static constexpr int32 NumParameters = 44;
+	static constexpr int32 NumParameters = 45;
 	/** The realistic and painted looks' settings (FDreamSkyCloudLookParameters), packed for the shaders. */
 	static constexpr int32 NumLookParameters = 18 + 128 + 7 + 4 + 5 + 1 + 3; // (the toon ramps: FDreamSkyToonBaked::RampSize / 2; its finer settings; the painted look's; the clouds' colour scales; the realistic look's multiple scattering)
 	static void PackLookParameters(const FDreamSkyCloudLookParameters& Look, FVector4f Out[NumLookParameters]);
@@ -144,6 +144,8 @@ private:
 
 	/** True when the view stands over the cloud layer's base: clouds may stand between it and the scene. */
 	bool IsOverCloudBase(const FSceneView& InView) const;
+	/** Whether the rain near the view is drawn (DDW_RainCurtain.x > 0): the march then reaches the scene too, the clouds over it composited before the post processing. */
+	bool HasNearRain() const;
 
 	FScreenPassTexture CompositeBelow(FRDGBuilder& GraphBuilder, const FSceneView& InView, const FPostProcessMaterialInputs& Inputs);
 	/** The light shafts below the clouds, over the scene before the post processing (and before the clouds below). */

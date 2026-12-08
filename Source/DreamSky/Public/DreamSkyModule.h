@@ -58,6 +58,7 @@ namespace DreamSky::Names
 	inline const FName MPC_Cloud0(TEXT("DDW_Cloud0"));            // coverage, how far the clouds' weather read wanders (cm; 0 none, less than 1000 otherwise never written), scale, bands
 	inline const FName MPC_Cloud1(TEXT("DDW_Cloud1"));            // drift x, drift y (in 2.2 km x scale), formation phase 0..1 (DreamSky::CloudFormation), storm cells' clock (DreamSky::StormCellClock)
 	inline const FName MPC_CloudShape(TEXT("DDW_CloudShape"));    // the clouds' shape, what the style asks of it (0..1 each; all 0: the shape as it always was): x the evening's cumulus whole from base to top, y a shower's cells as towers of their own heights, z a tower's side heaped, w a deck's top in swells of several sizes
+	inline const FName MPC_RainCurtain(TEXT("DDW_RainCurtain"));  // the rain near the view (UDreamSkyStyle::CloudRainCurtains..): x how thick (0: none), y its lean downwind (m per m down), z how far it breaks into curtains, w the world clock (s, wrapped) its streaks fall by
 	inline const FName MPC_Cloud2(TEXT("DDW_Cloud2"));            // cumulus grown by the hour (0..1), erosion, detail near the view, 1 + how far a sheet's steep edge is kept low (1..2; less than 1 never written)
 	inline const FName MPC_Cloud3(TEXT("DDW_Cloud3"));            // visibility (cm), haze height (cm), high cloud cover, high cloud altitude (cm)
 	inline const FName MPC_CloudLit(TEXT("DDW_CloudLit"));        // rgb, a = rim strength

@@ -194,6 +194,9 @@ class FDreamSkyCloudMarchCS : public FGlobalShader
 		SHADER_PARAMETER(FVector4f, FarCenterExtent)
 		SHADER_PARAMETER_RDG_TEXTURE(Texture2D<float>, StormProximity)
 		SHADER_PARAMETER(int32, ProximityResolution)
+		SHADER_PARAMETER_RDG_TEXTURE(Texture2D<float>, RainMask)
+		SHADER_PARAMETER_SAMPLER(SamplerState, RainMaskSampler)
+		SHADER_PARAMETER(FVector4f, RainMaskPlace)
 		SHADER_PARAMETER_RDG_TEXTURE_UAV(RWTexture2D<float4>, OutColor)
 		SHADER_PARAMETER_RDG_TEXTURE_UAV(RWTexture2D<float>, OutDepth)
 	END_SHADER_PARAMETER_STRUCT()
@@ -209,6 +212,43 @@ class FDreamSkyCloudMarchCS : public FGlobalShader
 	{
 		FGlobalShader::ModifyCompilationEnvironment(Parameters, OutEnvironment);
 		OutEnvironment.SetDefine(TEXT("THREADGROUP_SIZE"), GroupSize);
+	}
+};
+
+// Where the rain hangs round the view (DDW_RainCurtain), once a frame before the march.
+class FDreamSkyCloudRainMaskCS : public FGlobalShader
+{
+	DECLARE_GLOBAL_SHADER(FDreamSkyCloudRainMaskCS);
+	SHADER_USE_PARAMETER_STRUCT(FDreamSkyCloudRainMaskCS, FGlobalShader);
+
+	BEGIN_SHADER_PARAMETER_STRUCT(FParameters, )
+		SHADER_PARAMETER_STRUCT_INCLUDE(DreamSkyCloudRender::FCommonParameters, Common)
+		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, WeatherMap)
+		SHADER_PARAMETER_SAMPLER(SamplerState, WeatherMapSampler)
+		SHADER_PARAMETER_RDG_TEXTURE(Texture3D, CloudNoise)
+		SHADER_PARAMETER_SAMPLER(SamplerState, CloudNoiseSampler)
+		SHADER_PARAMETER_RDG_TEXTURE(Texture2D<float>, StormProximity)
+		SHADER_PARAMETER(int32, ProximityResolution)
+		SHADER_PARAMETER(FVector4f, RainMaskPlace)
+		SHADER_PARAMETER_RDG_TEXTURE_UAV(RWTexture2D<float>, OutRainMask)
+	END_SHADER_PARAMETER_STRUCT()
+
+	static constexpr int32 GroupSize = 8;
+	/** Its texels across: some 94 m each over its 24 km. */
+	static constexpr int32 Size = 256;
+	/** How far out from the view it reaches (cm). */
+	static constexpr float Reach = 1200000.0f;
+
+	static bool ShouldCompilePermutation(const FGlobalShaderPermutationParameters& Parameters)
+	{
+		return DreamSkyCloudRender::Supported(Parameters);
+	}
+
+	static void ModifyCompilationEnvironment(const FGlobalShaderPermutationParameters& Parameters, FShaderCompilerEnvironment& OutEnvironment)
+	{
+		FGlobalShader::ModifyCompilationEnvironment(Parameters, OutEnvironment);
+		OutEnvironment.SetDefine(TEXT("THREADGROUP_SIZE"), GroupSize);
+		OutEnvironment.SetDefine(TEXT("RAIN_MASK_SIZE"), Size);
 	}
 };
 
@@ -520,6 +560,7 @@ IMPLEMENT_GLOBAL_SHADER(FDreamSkyLightShaftsCS, "/Plugin/DreamDynamicWorld/Priva
 IMPLEMENT_GLOBAL_SHADER(FDreamSkyLightShaftsCompositePS, "/Plugin/DreamDynamicWorld/Private/DreamSkyCloudRender.usf", "LightShaftsCompositePS", SF_Pixel);
 IMPLEMENT_GLOBAL_SHADER(FDreamSkyCloudCompositeBelowPS, "/Plugin/DreamDynamicWorld/Private/DreamSkyCloudRender.usf", "CompositeBelowPS", SF_Pixel);
 IMPLEMENT_GLOBAL_SHADER(FDreamSkyCloudMarchCS, "/Plugin/DreamDynamicWorld/Private/DreamSkyCloudRender.usf", "MarchCS", SF_Compute);
+IMPLEMENT_GLOBAL_SHADER(FDreamSkyCloudRainMaskCS, "/Plugin/DreamDynamicWorld/Private/DreamSkyCloudRender.usf", "RainMaskCS", SF_Compute);
 IMPLEMENT_GLOBAL_SHADER(FDreamSkyCloudSunMapCS, "/Plugin/DreamDynamicWorld/Private/DreamSkyCloudRender.usf", "SunMapCS", SF_Compute);
 IMPLEMENT_GLOBAL_SHADER(FDreamSkyCloudShadowCS, "/Plugin/DreamDynamicWorld/Private/DreamSkyCloudRender.usf", "ShadowCS", SF_Compute);
 IMPLEMENT_GLOBAL_SHADER(FDreamSkyStormSeedCS, "/Plugin/DreamDynamicWorld/Private/DreamSkyCloudRender.usf", "StormSeedCS", SF_Compute);
@@ -635,6 +676,7 @@ const TArray<FName>& FDreamSkyCloudViewExtension::GetParameterNames()
 		TEXT("DDW_FlashColor"),
 		TEXT("DDW_WeatherFar"),
 		TEXT("DDW_CloudShape"),
+		TEXT("DDW_RainCurtain"),
 	};
 	check(Names.Num() == NumParameters);
 	return Names;
@@ -1063,6 +1105,34 @@ void FDreamSkyCloudViewExtension::RenderClouds(FRDGBuilder& GraphBuilder, FScene
 		FRDGTextureRef CloudNoise = RegisterExternalTexture(GraphBuilder, Settings.Noise->TextureRHI, TEXT("DreamSky.CloudNoise"));
 		UpdateSunMaps(GraphBuilder, InView, ShaderMap, WeatherMap, CloudNoise, FillCommon);
 
+		// Where the rain hangs round the view (DDW_RainCurtain.x > 0): its middle kept on the texels' grid, so the curtains
+		// do not crawl as the view moves.
+		FRDGTextureRef RainMask = nullptr;
+		FVector4f RainPlace(0.0f, 0.0f, FDreamSkyCloudRainMaskCS::Reach, 0.0f);
+		if (HasNearRain())
+		{
+			const double Texel = 2.0 * FDreamSkyCloudRainMaskCS::Reach / FDreamSkyCloudRainMaskCS::Size;
+			const FVector From = DreamSkyCloudRender::RaysFrom(InView);
+			RainPlace = FVector4f(float(FMath::RoundToDouble(From.X / Texel) * Texel), float(FMath::RoundToDouble(From.Y / Texel) * Texel),
+				FDreamSkyCloudRainMaskCS::Reach, 1.0f);
+			RainMask = GraphBuilder.CreateTexture(FRDGTextureDesc::Create2D(FIntPoint(FDreamSkyCloudRainMaskCS::Size), PF_R16F, FClearValueBinding::None,
+				TexCreate_ShaderResource | TexCreate_UAV), TEXT("DreamSky.RainMask"));
+			FDreamSkyCloudRainMaskCS::FParameters* Params = GraphBuilder.AllocParameters<FDreamSkyCloudRainMaskCS::FParameters>();
+			FillCommon(Params->Common);
+			Params->WeatherMap = WeatherMap;
+			Params->WeatherMapSampler = TStaticSamplerState<SF_Bilinear, AM_Clamp, AM_Clamp, AM_Clamp>::GetRHI();
+			Params->CloudNoise = CloudNoise;
+			Params->CloudNoiseSampler = TStaticSamplerState<SF_Trilinear, AM_Wrap, AM_Wrap, AM_Wrap>::GetRHI();
+			const DreamSkyCloudRender::FGraphClouds& Graph = GraphBuilder.Blackboard.GetChecked<DreamSkyCloudRender::FGraphClouds>();
+			Params->StormProximity = Graph.StormProximity;
+			Params->ProximityResolution = DreamSkyCloudRender::ProximityResolution;
+			Params->RainMaskPlace = RainPlace;
+			Params->OutRainMask = GraphBuilder.CreateUAV(RainMask);
+			TShaderMapRef<FDreamSkyCloudRainMaskCS> Shader(ShaderMap);
+			FComputeShaderUtils::AddPass(GraphBuilder, RDG_EVENT_NAME("RainMask %d", FDreamSkyCloudRainMaskCS::Size), Shader, Params,
+				FComputeShaderUtils::GetGroupCount(FIntPoint(FDreamSkyCloudRainMaskCS::Size), FDreamSkyCloudRainMaskCS::GroupSize));
+		}
+
 		{
 			FDreamSkyCloudMarchCS::FParameters* Params = GraphBuilder.AllocParameters<FDreamSkyCloudMarchCS::FParameters>();
 			FillCommon(Params->Common);
@@ -1084,6 +1154,9 @@ void FDreamSkyCloudViewExtension::RenderClouds(FRDGBuilder& GraphBuilder, FScene
 			Params->FarCenterExtent = SunMaps[1].CenterExtent;
 			Params->StormProximity = Graph.StormProximity;
 			Params->ProximityResolution = DreamSkyCloudRender::ProximityResolution;
+			Params->RainMask = RainMask ? RainMask : GSystemTextures.GetBlackDummy(GraphBuilder);
+			Params->RainMaskSampler = TStaticSamplerState<SF_Bilinear, AM_Clamp, AM_Clamp, AM_Clamp>::GetRHI();
+			Params->RainMaskPlace = RainPlace;
 			Params->OutColor = GraphBuilder.CreateUAV(MarchColor);
 			Params->OutDepth = GraphBuilder.CreateUAV(MarchDepth);
 			FDreamSkyCloudMarchCS::FPermutationDomain Permutation;
@@ -1179,7 +1252,7 @@ void FDreamSkyCloudViewExtension::RenderClouds(FRDGBuilder& GraphBuilder, FScene
 
 		// Kept for the composite over the scene before the post processing, when the view looks down on clouds, and for
 		// the light shafts.
-		if (IsOverCloudBase(InView) || Settings.bShafts)
+		if (IsOverCloudBase(InView) || HasNearRain() || Settings.bShafts)
 		{
 			DreamSkyCloudRender::FBelow& Entry = GraphBuilder.Blackboard.GetOrCreate<DreamSkyCloudRender::FGraphClouds>().Below.FindOrAdd(&InView);
 			Entry.Color = OutColor;
@@ -1481,6 +1554,12 @@ bool FDreamSkyCloudViewExtension::IsOverCloudBase(const FSceneView& InView) cons
 	return RenderSettings.bClouds && DreamSkyCloudRender::RaysFrom(InView).Z > RenderSettings.Parameters[13].X - 20000.0f;
 }
 
+bool FDreamSkyCloudViewExtension::HasNearRain() const
+{
+	// (DDW_RainCurtain.x: how thick the rain near the view hangs.)
+	return RenderSettings.bClouds && RenderSettings.Parameters[NumParameters - 1].X > 0.0f;
+}
+
 void FDreamSkyCloudViewExtension::SubscribeToPostProcessingPass(EPostProcessingPass Pass, const FSceneView& InView, FPostProcessingPassDelegateArray& InOutPassCallbacks, bool bIsPassEnabled)
 {
 	if (Pass == EPostProcessingPass::MotionBlur && RenderSettings.Screen.bEnabled)
@@ -1512,7 +1591,7 @@ void FDreamSkyCloudViewExtension::SubscribeToPostProcessingPass(EPostProcessingP
 	{
 		InOutPassCallbacks.Add(FPostProcessingPassDelegate::CreateRaw(this, &FDreamSkyCloudViewExtension::DrawLightShafts));
 	}
-	if (IsOverCloudBase(InView))
+	if (IsOverCloudBase(InView) || HasNearRain())
 	{
 		InOutPassCallbacks.Add(FPostProcessingPassDelegate::CreateRaw(this, &FDreamSkyCloudViewExtension::CompositeBelow));
 	}

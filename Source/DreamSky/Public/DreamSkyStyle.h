@@ -2105,6 +2105,29 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Clouds", meta = (ClampMin = "0", ClampMax = "1"))
 	float CloudDeckRelief = 1.0f;
 
+	/**
+	 * How thick the rain hangs under a raining cloud within some 12 km of the view, as grey curtains from its base to the
+	 * ground (where the weather has rain and a cloud stands over it, so a shower's shafts hang under its own towers): 1 =
+	 * a heavy shower's, a curtain some 300 m through taking a third of what lies behind and the shower seen along its
+	 * curtains most of it .. 0 = none, only the far curtains the sky draws.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Clouds", meta = (ClampMin = "0", ClampMax = "2"))
+	float CloudRainCurtains = 0.0f;
+
+	/**
+	 * How far the near rain leans downwind as it falls, in metres sideways for every metre down (0 = straight down; 0.3
+	 * a fresh breeze's slant).
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Clouds", meta = (ClampMin = "0", ClampMax = "1.5"))
+	float CloudRainLean = 0.3f;
+
+	/**
+	 * How far the near rain breaks into separate curtains, streaked up and down: 1 = sheets with clear air between them
+	 * and ragged edges .. 0 = an even haze over the whole shower.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Clouds", meta = (ClampMin = "0", ClampMax = "1"))
+	float CloudRainSheets = 0.7f;
+
 	/** How deep the billows carve into the clouds: 0 = smooth blobs .. 1 = deeply billowed, broken up. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Clouds", meta = (ClampMin = "0", UIMax = "1.5"))
 	float CloudErosion = 0.6f;
