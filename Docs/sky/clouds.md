@@ -183,7 +183,9 @@ forces it. Under storm darkness the strongest cells climb out of the deck into c
 spread into anvils there. Each lives `StormCellLife` game minutes (60; 0 keeps them fully grown), each at its own
 point of it: a narrow domed tower climbs out of the deck, flattens as it nears the tropopause and spreads its anvil
 downwind, holds, then its column erodes away under the anvil, which thins and goes, and another grows in its place
-(`DreamSky.StormCellStage 0..1` holds every one at a point of its life, to look at it). The storm's base hangs low in
+(`DreamSky.StormCellStage 0..1` holds every one at a point of its life, to look at it). `CloudTowerBillow` (0; 0 to 1) heaps
+a tower's side in turrets that change as it climbs, its tiers a third as deep; at 0 it bulges in a few deep tiers with
+ribs running up its whole height, a smooth vase from afar. Only the storms' towers change; `DreamSky.TowerBillow` forces it. The storm's base hangs low in
 broken rolls with ragged scud beneath; rain hangs
 under a distant storm in grey curtains. The air between veils far clouds in
 the sky's own colour behind them, thicker low down (`CloudVisibility`, `CloudHazeHeight`): a tower's base sinks into

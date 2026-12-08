@@ -2088,6 +2088,14 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Clouds", meta = (ClampMin = "0", ClampMax = "1"))
 	float CloudShowerTowers = 0.0f;
 
+	/**
+	 * How far a storm's tower is heaped in turrets up its side: 1 = turrets on turrets that change as it climbs, its tiers
+	 * shallow .. 0 = not at all, its side bulging in a few deep tiers with ribs running up its whole height (a smooth vase
+	 * from afar). Only a storm cell's towering cloud changes; fair-weather cumulus, showers and decks stay as they are.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Clouds", meta = (ClampMin = "0", ClampMax = "1"))
+	float CloudTowerBillow = 0.0f;
+
 	/** How deep the billows carve into the clouds: 0 = smooth blobs .. 1 = deeply billowed, broken up. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Clouds", meta = (ClampMin = "0", UIMax = "1.5"))
 	float CloudErosion = 0.6f;
