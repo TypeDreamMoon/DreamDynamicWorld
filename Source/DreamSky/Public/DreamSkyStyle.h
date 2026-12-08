@@ -2094,7 +2094,7 @@ public:
 	 * from afar). Only a storm cell's towering cloud changes; fair-weather cumulus, showers and decks stay as they are.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Clouds", meta = (ClampMin = "0", ClampMax = "1"))
-	float CloudTowerBillow = 0.0f;
+	float CloudTowerBillow = 1.0f;
 
 	/**
 	 * How far a stratocumulus deck's top heaves in swells of two sizes: 1 = swells some 7 km across, their cells taller and

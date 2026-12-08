@@ -955,6 +955,7 @@ bool FDreamSkyShapeValuesTest::RunTest(const FString& Parameters)
 			UDreamSkyStyle* Style = NewObject<UDreamSkyStyle>();
 			Style->CloudShowerTowers = Tower.Key;
 			Style->CloudEveningCoherence = 0.0f;
+			Style->CloudTowerBillow = 0.0f;
 			Sky->Style = Style;
 			FLinearColor Value;
 			TestTrue(TEXT("the clouds' shape is written"), Written(MPC_CloudShape, Value));

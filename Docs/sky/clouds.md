@@ -183,7 +183,7 @@ forces it. Under storm darkness the strongest cells climb out of the deck into c
 spread into anvils there. Each lives `StormCellLife` game minutes (60; 0 keeps them fully grown), each at its own
 point of it: a narrow domed tower climbs out of the deck, flattens as it nears the tropopause and spreads its anvil
 downwind, holds, then its column erodes away under the anvil, which thins and goes, and another grows in its place
-(`DreamSky.StormCellStage 0..1` holds every one at a point of its life, to look at it). `CloudTowerBillow` (0; 0 to 1) heaps
+(`DreamSky.StormCellStage 0..1` holds every one at a point of its life, to look at it). `CloudTowerBillow` (1, on by default; 0 to 1) heaps
 a tower's side in turrets that change as it climbs, its tiers a third as deep; at 0 it bulges in a few deep tiers with
 ribs running up its whole height, a smooth vase from afar. Only the storms' towers change; `DreamSky.TowerBillow` forces it. `CloudDeckRelief` (0; 0 to 1) heaves a
 stratocumulus deck's top in swells some 7 km across, its cells taller and the top some 300 m higher over them, the top between
