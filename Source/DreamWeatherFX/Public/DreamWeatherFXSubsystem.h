@@ -104,6 +104,12 @@ public:
 	/** How much debris the season brings now (spring .. winter blended), and its colour. */
 	static float SeasonDebris(const FDateTime& Date, bool bSouthernHemisphere, FLinearColor& OutColor);
 
+	/** The same for a season in quarters of the year from 1 March (spring whole at 0.5; a south half a year on, 2 more). */
+	static float SeasonDebrisAt(double Quarter, FLinearColor& OutColor);
+
+	/** The quarters the clock's season stands at: the date's, or its season override's (DreamWorld season + 0.5). */
+	static double SeasonQuarter(const UDreamWorldSubsystem& Clock);
+
 	/** Stop spawning; what is falling finishes. */
 	void StopPrecipitation();
 

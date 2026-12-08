@@ -477,6 +477,13 @@ void UDreamWeatherAudioSubsystem::UpdateAmbience(UDreamWorldSubsystem& Clock, co
 	P.TimeOfDay = Clock.GetTimeOfDay() / 24.0f;
 	P.Phase = Clock.GetDayPhase();
 	FDreamAmbienceParams::SeasonWeights(Clock.GetDateTime(), Clock.GetCelestialSettings().Latitude < 0.0, P.Seasons, P.Year);
+	if (Clock.HasSeasonOverride())
+	{
+		// The season the clock is held at (its year position as if in the north).
+		const double Quarter = double(Clock.GetSeason()) + 0.5;
+		FDreamAmbienceParams::SeasonWeightsAt(Quarter, P.Seasons);
+		P.Year = float(FMath::Fmod(Quarter, 4.0) / 4.0);
+	}
 	P.Cloud = View.CloudCoverage;
 	P.Rain = View.Rain;
 	P.Snow = View.Snow;

@@ -89,4 +89,7 @@ struct DREAMWEATHERAUDIO_API FDreamAmbienceParams
 	 * the next over the month around the turn (spring March-May in the north; the south is six months on).
 	 */
 	static void SeasonWeights(const FDateTime& Date, bool bSouthernHemisphere, float OutWeights[4], float& OutYear);
+
+	/** The weights for a season in quarters of the year from 1 March (spring whole at 0.5; a south half a year on, 2 more). */
+	static void SeasonWeightsAt(double Quarter, float OutWeights[4]);
 };
