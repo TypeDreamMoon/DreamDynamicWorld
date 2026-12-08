@@ -116,4 +116,41 @@ bool FDreamWeatherDustTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamWeatherDebrisSeasonTest, "DreamWeather.FX.DebrisSeason", DreamWeatherFX::DustTests::Flags)
+bool FDreamWeatherDebrisSeasonTest::RunTest(const FString& Parameters)
+{
+	using FX = UDreamWeatherFXSubsystem;
+	UWorld* World = UWorld::CreateWorld(EWorldType::Game, false);
+	if (!TestNotNull(TEXT("world"), World))
+	{
+		return false;
+	}
+	ON_SCOPE_EXIT { World->DestroyWorld(false); };
+	UDreamWorldSubsystem* Clock = World->GetSubsystem<UDreamWorldSubsystem>();
+	if (!TestNotNull(TEXT("clock"), Clock))
+	{
+		return false;
+	}
+	FDreamWorldClockConfig Config;
+	Config.StartTime = FDateTime(2026, 7, 15, 12, 0, 0);
+	Clock->ApplyClockConfig(Config, true);
+
+	// By the date: what SeasonDebris gives for it.
+	FLinearColor ByDate, ByClock;
+	const float DateAmount = FX::SeasonDebris(Clock->GetDateTime(), Clock->GetCelestialSettings().Latitude < 0.0, ByDate);
+	TestEqual(TEXT("the date's amount"), FX::SeasonDebrisAt(FX::SeasonQuarter(*Clock), ByClock), DateAmount);
+	TestTrue(TEXT("and colour"), ByClock.Equals(ByDate, 1.0e-6f));
+
+	// The clock held at a season: the leaves are that season's (mid autumn is mid October's).
+	FLinearColor Autumn, Held;
+	const float AutumnAmount = FX::SeasonDebris(FDateTime(2026, 10, 15), false, Autumn);
+	Clock->SetSeasonOverride(2.0f);
+	TestNearlyEqual(TEXT("held at autumn: a quarter of 2.5 from 1 March"), FX::SeasonQuarter(*Clock), 2.5, 1.0e-6);
+	TestNearlyEqual(TEXT("autumn's amount"), FX::SeasonDebrisAt(FX::SeasonQuarter(*Clock), Held), AutumnAmount, 0.02f);
+	TestTrue(TEXT("autumn's colour"), Held.Equals(Autumn, 0.02f));
+	Clock->ClearSeasonOverride();
+	TestNearlyEqual(TEXT("let go: the date's again"), FX::SeasonDebrisAt(FX::SeasonQuarter(*Clock), ByClock), DateAmount, 1.0e-6f);
+	return true;
+}
+
 #endif
