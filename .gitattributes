@@ -2,3 +2,13 @@
 *.umap binary
 *.locres binary
 *.locmeta binary
+
+# DreamShader sources are checked out with LF on every machine. DreamShader's build key hashes a source's text as it
+# reads it from disk, carriage returns included, so a CRLF checkout and an LF one disagree about whether a generated
+# asset is still current, and opening the editor would rebuild and save it.
+*.dss text eol=lf
+*.dsi text eol=lf
+*.dsp text eol=lf
+*.dsh text eol=lf
+*.dsm text eol=lf
+*.dsf text eol=lf
