@@ -117,6 +117,17 @@ public:
 	void RemovePauseSource(FName Source) { PauseSources.Remove(Source); }
 	bool IsPausedBy(FName Source) const { return PauseSources.Contains(Source); }
 
+	/**
+	 * The season the plugin's own seasonal looks go by (the blown leaves' amount and colour, the ambience's seasons):
+	 * the date's (DreamWorld::Season::At), or the one SetSeasonOverride holds. 0..4, never 4.
+	 */
+	float GetSeason() const;
+
+	/** Has the seasonal looks go by this season whatever the date (wrapped into [0, 4)), until ClearSeasonOverride. */
+	void SetSeasonOverride(float Season);
+	void ClearSeasonOverride() { bSeasonOverride = false; }
+	bool HasSeasonOverride() const { return bSeasonOverride; }
+
 	/** Whether the clock runs in this world right now (game worlds: bAnimate; editor worlds: bAnimateInEditor; never while paused). */
 	UFUNCTION(BlueprintPure, Category = "Dream World|Clock")
 	bool IsClockRunning() const;
@@ -348,6 +359,8 @@ private:
 	int32 NextVortexId = 1;
 	bool bPaused = false;
 	TSet<FName> PauseSources;
+	bool bSeasonOverride = false;
+	float SeasonOverride = 0.0f;
 
 	bool bTransitionActive = false;
 	double TransitionFrom = 0.0;
