@@ -677,7 +677,10 @@ bool FDreamQASkyCrashSceneCaptureTest::RunTest(const FString& Parameters)
 		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 		ASceneCapture2D* Capture = W->SpawnActor<ASceneCapture2D>(CameraAt, FRotator(30.0, 220.0, 0.0), Params);
 		State->Target.Reset(NewObject<UTextureRenderTarget2D>());
-		State->Target->InitCustomFormat(640, 320, PF_B8G8R8A8, false);
+		// (A linear target with the display gamma: what FinalColorLDR writes, as the game shows it; an sRGB target would
+		// take the gamma twice and wash the picture out.)
+		State->Target->TargetGamma = 2.2f;
+		State->Target->InitCustomFormat(640, 320, PF_B8G8R8A8, true);
 		State->Target->UpdateResourceImmediate(true);
 		USceneCaptureComponent2D* C = Capture->GetCaptureComponent2D();
 		C->TextureTarget = State->Target.Get();
