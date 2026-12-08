@@ -5,9 +5,14 @@
     python build_locres.py --check           write nothing; fail when a translation or a file is out of date
     python build_locres.py --verify FILE     work out the hashes in any .locres again (the engine's own, say) and compare
 
-The English is in the code: LOCTEXT("Key", "Text") in the files of SOURCES. Every one of them needs a translation in each
-<culture>.json here, {namespace: {key: text}}, with the same {0} ... in it. A text that is no longer in the code is an
-error too. Give a text a new key when its meaning changes: a translation cannot tell that its English has.
+The English is in the code: LOCTEXT("Key", "Text") in the files of SOURCES, for the target DreamDynamicWorld. The names
+and tooltips of the Dream World Panel's settings are the engine's own texts, under its own namespaces and keys
+(UObjectDisplayNames / UObjectToolTips, "Struct:Property"); their English, as the engine reads it from the code, is in
+settings-en.json, which the test DreamWorld.Tuning.Texts writes anew when the code has changed. They go into the targets
+DreamDynamicWorldPropertyNames and DreamDynamicWorldToolTips, which the editor loads as it does its own (the names only
+while it shows properties' names translated). Every text needs a translation in each <culture>.json here,
+{namespace: {key: text}}, with the same {0} ... in it. A text that is no longer in the code is an error too. Give a text
+a new key when its meaning changes: a translation cannot tell that its English has.
 
 The format is the engine's (TextLocalizationResource.cpp, version 3; TextKey.cpp for the keys' hashes). The engine looks a
 text up by the hashes in the file and drops a translation whose English has another CRC, without a word, so both are worked
@@ -23,8 +28,11 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 PLUGIN = HERE.parents[1]
-TARGET = 'DreamDynamicWorld'
-OUT = PLUGIN / 'Content' / 'Localization' / TARGET
+OUT = PLUGIN / 'Content' / 'Localization'
+CODE_TARGET = 'DreamDynamicWorld'
+FIELDS = HERE / 'settings-en.json'
+# The targets the fields' namespaces go into.
+FIELD_TARGETS = {'UObjectDisplayNames': 'DreamDynamicWorldPropertyNames', 'UObjectToolTips': 'DreamDynamicWorldToolTips'}
 NATIVE = 'en'
 CULTURES = ['zh-Hans']
 EDITOR = 'Source/DreamWorldEditor/Private/'
@@ -171,8 +179,8 @@ def locres_bytes(texts):
     return head + body + struct.pack('<I', len(table)) + strings
 
 
-def locmeta_bytes(cultures):
-    out = LOCMETA_MAGIC + struct.pack('<B', 2) + string_bytes(NATIVE) + string_bytes('%s/%s.locres' % (NATIVE, TARGET))
+def locmeta_bytes(target, cultures):
+    out = LOCMETA_MAGIC + struct.pack('<B', 2) + string_bytes(NATIVE) + string_bytes('%s/%s.locres' % (NATIVE, target))
     return out + struct.pack('<i', len(cultures)) + b''.join(string_bytes(c) for c in cultures) + struct.pack('<I', 0)
 
 
@@ -256,22 +264,47 @@ def translated(culture, english):
     return entries, faults
 
 
+def field_texts():
+    """The settings' names and tooltips: {(namespace, key): English}, as DreamWorld.Tuning.Texts wrote them."""
+    texts, faults = {}, []
+    if not FIELDS.is_file():
+        return texts, ['%s is not there: run the test DreamWorld.Tuning.Texts' % FIELDS.name]
+    for namespace, keys in json.loads(FIELDS.read_text(encoding='utf-8')).items():
+        if namespace not in FIELD_TARGETS:
+            faults.append('%s: %s is no namespace of the settings' % (FIELDS.name, namespace))
+            continue
+        for key, english in keys.items():
+            texts[namespace, key] = english
+    return texts, faults
+
+
+def target_of(namespace):
+    return FIELD_TARGETS.get(namespace, CODE_TARGET)
+
+
 def build():
     english, faults = english_texts()
+    fields, more = field_texts()
+    faults += more
+    faults += ['%s, %s is in the code and in %s' % (*k, FIELDS.name) for k in english if k in fields]
+    english.update(fields)
+    translations = {NATIVE: english}
+    for culture in CULTURES:
+        translations[culture], more = translated(culture, english)
+        faults += more
     files = {}
-    for culture in [NATIVE] + CULTURES:
-        texts = english
-        if culture != NATIVE:
-            texts, more = translated(culture, english)
-            faults += more
-        if faults:
-            continue
-        data = locres_bytes({k: (english[k], texts[k]) for k in english})
-        for namespace, namespace_hash, key, row_hash, crc, text in read_locres(data):
-            k = (namespace, key)
-            assert (namespace_hash, row_hash, crc, text) == (key_hash(namespace), key_hash(key), text_crc(english[k]), texts[k]), k
-        files['%s/%s.locres' % (culture, TARGET)] = data
-    files[TARGET + '.locmeta'] = locmeta_bytes([NATIVE] + CULTURES)
+    if faults:
+        return english, files, faults
+    for target in sorted({CODE_TARGET, *FIELD_TARGETS.values()}):
+        mine = {k: v for k, v in english.items() if target_of(k[0]) == target}
+        for culture in [NATIVE] + CULTURES:
+            texts = translations[culture]
+            data = locres_bytes({k: (mine[k], texts[k]) for k in mine})
+            for namespace, namespace_hash, key, row_hash, crc, text in read_locres(data):
+                k = (namespace, key)
+                assert (namespace_hash, row_hash, crc, text) == (key_hash(namespace), key_hash(key), text_crc(english[k]), texts[k]), k
+            files['%s/%s/%s.locres' % (target, culture, target)] = data
+        files['%s/%s.locmeta' % (target, target)] = locmeta_bytes(target, [NATIVE] + CULTURES)
     return english, files, faults
 
 
@@ -302,7 +335,7 @@ def main():
         for name, data in files.items():
             (OUT / name).parent.mkdir(parents=True, exist_ok=True)
             (OUT / name).write_bytes(data)
-    print('%d texts in %d languages: %s' % (len(english), 1 + len(CULTURES), 'up to date' if args.check else 'written'))
+    print("%d texts in %d languages, %d targets: %s" % (len(english), 1 + len(CULTURES), 1 + len(FIELD_TARGETS), 'up to date' if args.check else 'written'))
     return 0
 
 

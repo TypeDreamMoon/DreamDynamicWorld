@@ -11,10 +11,12 @@
 #include "DreamSkySubsystem.h"
 #include "DreamWeatherCloudPaint.h"
 
+#include "Algo/Count.h"
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "AssetRegistry/IAssetRegistry.h"
 #include "AssetToolsModule.h"
 #include "DirectoryWatcherModule.h"
+#include "Dom/JsonObject.h"
 #include "Editor.h"
 #include "Framework/Docking/TabManager.h"
 #include "Engine/World.h"
@@ -25,16 +27,21 @@
 #include "IDetailsView.h"
 #include "IDirectoryWatcher.h"
 #include "IAssetTools.h"
+#include "Interfaces/IPluginManager.h"
+#include "Internationalization/Culture.h"
+#include "Internationalization/Internationalization.h"
 #include "IPropertyRowGenerator.h"
 #include "Engine/Blueprint.h"
 #include "Kismet2/KismetEditorUtilities.h"
 #include "Misc/AutomationTest.h"
+#include "Misc/ConfigCacheIni.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Guid.h"
 #include "Misc/OutputDevice.h"
 #include "Misc/OutputDeviceRedirector.h"
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
+#include "Misc/ScopeExit.h"
 #include "Misc/ScopeLock.h"
 #include "Misc/SecureHash.h"
 #include "Modules/ModuleManager.h"
@@ -42,6 +49,9 @@
 #include "PropertyEditorModule.h"
 #include "PropertyHandle.h"
 #include "PropertyPath.h"
+#include "Policies/PrettyJsonPrintPolicy.h"
+#include "Serialization/JsonSerializer.h"
+#include "Serialization/JsonWriter.h"
 #include "Serialization/MemoryWriter.h"
 #include "Serialization/ObjectAndNameAsStringProxyArchive.h"
 #include "Serialization/StructuredArchive.h"
@@ -2334,6 +2344,119 @@ namespace DreamWorld::Tuning::PanelTests
 			State->Panel.Reset();
 			State->Scene.Reset();
 		});
+		return true;
+	}
+
+	/** Where the English of the settings' names and tooltips is kept for Tools/Localization/build_locres.py. */
+	static FString FieldTextsFile()
+	{
+		const TSharedPtr<IPlugin> Plugin = IPluginManager::Get().FindPlugin(TEXT("DreamDynamicWorld"));
+		return Plugin ? FPaths::Combine(Plugin->GetBaseDir(), TEXT("Tools/Localization/settings-en.json")) : FString();
+	}
+
+	/** Them as that file has them: {namespace: {key: English}}, sorted, tabs and LF. */
+	static FString FieldTextsJson(TConstArrayView<FFieldText> Texts)
+	{
+		const TSharedRef<FJsonObject> Root = MakeShared<FJsonObject>();
+		for (const FFieldText& Text : Texts)
+		{
+			const TSharedPtr<FJsonObject>* Found = nullptr;
+			if (!Root->TryGetObjectField(Text.Namespace, Found))
+			{
+				Root->SetObjectField(Text.Namespace, MakeShared<FJsonObject>());
+				Root->TryGetObjectField(Text.Namespace, Found);
+			}
+			(*Found)->SetStringField(Text.Key, Text.Source);
+		}
+		FString Out;
+		const TSharedRef<TJsonWriter<TCHAR, TPrettyJsonPrintPolicy<TCHAR>>> Writer = TJsonWriterFactory<TCHAR, TPrettyJsonPrintPolicy<TCHAR>>::Create(&Out);
+		FJsonSerializer::Serialize(Root, Writer);
+		return Out.Replace(TEXT("\r\n"), TEXT("\n")) + TEXT("\n");
+	}
+
+	IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamTuningTextsTest, "DreamWorld.Tuning.Texts", Flags)
+	bool FDreamTuningTextsTest::RunTest(const FString& Parameters)
+	{
+		// The English the translations are made from is what the engine reads from the code now.
+		const TArray<FFieldText> Texts = GatherFieldTexts(GetCards(), UDreamSkyStyle::StaticClass());
+		const FString Fresh = FieldTextsJson(Texts);
+		FString Kept;
+		FFileHelper::LoadFileToString(Kept, *FieldTextsFile());
+		if (Kept.Replace(TEXT("\r\n"), TEXT("\n")) != Fresh)
+		{
+			const FString Written = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("DreamWorld/settings-en.json"));
+			FFileHelper::SaveStringToFile(Fresh, *Written, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
+			AddError(FString::Printf(TEXT("%s is not the settings' English as the code has it now: it is written to %s; copy it over, translate what is new or changed in zh-Hans.json and run build_locres.py"),
+				*FieldTextsFile(), *Written));
+		}
+		const int32 Names = Algo::CountIf(Texts, [](const FFieldText& Text) { return Text.Namespace == TEXT("UObjectDisplayNames"); });
+		TestTrue(TEXT("names and tooltips of every setting on the cards"), Names > 85 && Texts.Num() - Names > 50);
+
+		bool bLocalizedNames = true;
+		GConfig->GetBool(TEXT("Internationalization"), TEXT("ShouldUseLocalizedPropertyNames"), bLocalizedNames, GEditorSettingsIni);
+		if (!bLocalizedNames)
+		{
+			AddWarning(TEXT("this editor shows the properties' names in English (Editor Preferences, Region & Language): their translations are not checked"));
+		}
+
+		FTestLevel Scene(*this);
+		if (!Scene.HasBegun())
+		{
+			return false;
+		}
+		ADreamSky* Sky = Scene.AddSky();
+		FTestLevel::Use(*Sky, Scene.AddStyle(TEXT("DS_Texts")));
+		const TSharedRef<FModel> Model = MakeShared<FModel>(Scene.Settings.Get());
+		const FCard& Flare = CardOf(TEXT("LensFlare"));
+		const FProperty* Intensity = FDreamSkyLensFlare::StaticStruct()->FindPropertyByName(TEXT("Intensity"));
+		auto Finds = [&Model, &Flare](const FString& Search)
+		{
+			FFilter Filter;
+			Filter.Search = Search;
+			return Model->GetShown(Flare, Filter).Contains(FName(TEXT("Intensity")));
+		};
+
+		const FString Language = FInternationalization::Get().GetCurrentLanguage()->GetName();
+		ON_SCOPE_EXIT
+		{
+			FInternationalization::Get().SetCurrentLanguage(Language);
+		};
+		FInternationalization::Get().SetCurrentLanguage(TEXT("zh-Hans"));
+
+		// In Chinese every one of them has its translation, as the engine looks it up: the plugin's files are loaded, and
+		// their hashes and English are the engine's.
+		int32 Untranslated = 0;
+		for (const FFieldText& Text : Texts)
+		{
+			if (Text.Namespace == TEXT("UObjectDisplayNames") && !bLocalizedNames)
+			{
+				continue;
+			}
+			FText Found;
+			if (!FText::FindTextInLiveTable_Advanced(Text.Namespace, Text.Key, Found, &Text.Source) || Found.ToString() == Text.Source)
+			{
+				if (++Untranslated <= 5)
+				{
+					AddError(FString::Printf(TEXT("zh-Hans: %s, %s is not translated"), *Text.Namespace, *Text.Key));
+				}
+			}
+		}
+		TestEqual(TEXT("zh-Hans: none left untranslated"), Untranslated, 0);
+
+		// Searching finds a setting by its Chinese name, its English one and its name in the code.
+		if (bLocalizedNames)
+		{
+			const FString Chinese = Intensity->GetDisplayNameText().ToString();
+			TestTrue(FString::Printf(TEXT("zh-Hans: the name is Chinese (%s)"), *Chinese), Chinese != TEXT("Intensity") && !Chinese.IsEmpty());
+			TestTrue(TEXT("zh-Hans: found by its Chinese name"), Finds(Chinese));
+			TestFalse(TEXT("zh-Hans: and not by any word"), Finds(Chinese + TEXT("x")));
+		}
+		TestTrue(TEXT("zh-Hans: found by its English name"), Finds(TEXT("intensity")));
+		TestTrue(TEXT("zh-Hans: found by the card's English name and its own"), Finds(TEXT("lens flare intensity")));
+
+		FInternationalization::Get().SetCurrentLanguage(TEXT("en"));
+		TestEqual(TEXT("en: the English name"), Intensity->GetDisplayNameText().ToString(), FString(TEXT("Intensity")));
+		TestTrue(TEXT("en: found by it"), Finds(TEXT("intensity")));
 		return true;
 	}
 }

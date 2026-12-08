@@ -36,6 +36,7 @@ public class DreamWorldEditor : ModuleRules
 			"UMG",
 			"RenderCore",
 			"InputCore",
+			"Json",
 			"DeveloperSettings",
 			"DirectoryWatcher",
 			"Projects",

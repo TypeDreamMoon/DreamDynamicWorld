@@ -442,7 +442,8 @@ namespace DreamWorld::Tuning
 			{
 				continue;
 			}
-			FString Text = Title + TEXT("\n") + Setting.Property->GetDisplayNameText().ToString() + TEXT("\n") + Name.ToString();
+			const FText DisplayName = Setting.Property->GetDisplayNameText();
+			FString Text = Title + TEXT("\n") + DisplayName.ToString() + TEXT("\n") + SourceOf(DisplayName) + TEXT("\n") + Name.ToString();
 			if (Card.Switch.IsNone() && Name == FlarePreset)
 			{
 				// The row that turns the flare on is this one's.
