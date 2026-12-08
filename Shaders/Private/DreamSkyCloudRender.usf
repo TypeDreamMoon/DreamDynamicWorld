@@ -526,8 +526,11 @@ FDSkyCloudSample DSkyR_Sample(float3 V, float T, FDSkyCloudField F, FDCloudAncho
 }
 
 // The sky along V the way the dome sees it: Base (the gradient), its sun halo, Tone (the gradient against its mean: what
-// tints the clouds) and SkyBehind (the colour the air between takes; looking down, the low sky's).
-void DSkyR_Sky(float3 V, out float3 Halo, out float3 Tone, out float3 SkyBehind)
+// tints the clouds) and SkyBehind (the colour the air between takes; looking down, the low sky's). GlowV is the true
+// view's direction where V is a level one: the round glow beside the sun goes by the true angle to the sun (on a level
+// direction it would stand up in a column), and only into SkyBehind -- the far clouds fade into it, as they fade into
+// the dome; the clouds' own light (Halo, Tone) has none of it.
+void DSkyR_Sky(float3 V, float3 GlowV, out float3 Halo, out float3 Tone, out float3 SkyBehind)
 {
 	// (The dome's own sky: the physical one through the style's grade, the style's gradient as far as it says.)
 	float3 Sun = normalize(P_SunDir.xyz);
@@ -550,7 +553,7 @@ void DSkyR_Sky(float3 V, out float3 Halo, out float3 Tone, out float3 SkyBehind)
 	float3 HazeV = CameraWorld.z > P_CloudLayer.x - 20000.0 ? normalize(float3(V.xy, 1.0e-4)) : DSky_HazeDirection(V);
 	float3 Haze = V.z >= 0.0 ? Base : DSky_SkyBackdrop(HazeV, Sun, Moon, P_Zenith, P_Horizon, P_Ground, P_SunHalo,
 		P_SkyGrade0, P_SkyGrade1, P_SkyGrade2, P_SkyGrade3, P_AtmosphereSun, P_AtmosphereMoon, SkyTable, SkyTableSampler, HazeHalo, Share);
-	SkyBehind = Haze + HazeHalo;
+	SkyBehind = Haze + HazeHalo + DSky_SunGlow(GlowV, Sun, P_Zenith, P_Ground, P_SunHalo, P_SkyGrade3, Share);
 }
 
 
@@ -754,7 +757,7 @@ float4 DSkyR_Toon(float3 V, int2 Ray, float SceneT, out float SurfaceDepth)
 				float3 FarSky;
 				// (The sky at the horizon on this bearing: under it the haze of a far deck meets the sky over it without
 				// an edge.)
-				DSkyR_Sky(normalize(float3(V.xy, 0.0) + float3(0.0, 0.0, 1.0e-4)), FarHalo, FarTone, FarSky);
+				DSkyR_Sky(normalize(float3(V.xy, 0.0) + float3(0.0, 0.0, 1.0e-4)), V, FarHalo, FarTone, FarSky);
 				SurfaceDepth = T1;
 				return float4(FarSky, 1.0) * Fill * P_CloudShadow.a;
 			}
@@ -765,7 +768,7 @@ float4 DSkyR_Toon(float3 V, int2 Ray, float SceneT, out float SurfaceDepth)
 	float3 Halo;
 	float3 Tone;
 	float3 SkyBehind;
-	DSkyR_Sky(V, Halo, Tone, SkyBehind);
+	DSkyR_Sky(V, V, Halo, Tone, SkyBehind);
 	float3 Sun = normalize(P_SunDir.xyz);
 	float3 LightDir = normalize(P_MainLight.xyz);
 	float3 Ld = normalize(LightDir + float3(0.0, 0.0, 0.08));
@@ -893,7 +896,7 @@ float4 DSkyR_Realistic(float3 V, int2 Ray, float SceneT, out float SurfaceDepth)
 	float3 Halo;
 	float3 Tone;
 	float3 SkyBehind;
-	DSkyR_Sky(V, Halo, Tone, SkyBehind);
+	DSkyR_Sky(V, V, Halo, Tone, SkyBehind);
 	float3 LightDir = normalize(P_MainLight.xyz);
 	float Cos = dot(V, LightDir);
 	float Day = smoothstep(-0.12, -0.02, normalize(P_SunDir.xyz).z);
@@ -1655,7 +1658,7 @@ void CompositePS(float4 SvPosition : SV_POSITION, out float4 Out : SV_Target0)
 			float3 Halo;
 			float3 Tone;
 			float3 SkyBehind;
-			DSkyR_Sky(normalize(float3(Vd.xy, 1.0e-4)), Halo, Tone, SkyBehind);
+			DSkyR_Sky(normalize(float3(Vd.xy, 1.0e-4)), Vd, Halo, Tone, SkyBehind);
 			// (Where the ray meets the round ground, h + d Vz + d^2 / 2R = 0, its nearer root; past the planet's horizon it
 			// meets none. The ground shows through the haze by the visibility: 3 / visibility the extinction.)
 			float Root = Vd.z * Vd.z - Dip * Dip;
