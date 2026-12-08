@@ -395,7 +395,9 @@ void UDreamSkySubsystem::UpdateScreen(const UDreamWorldSubsystem& Clock, const U
 	const float LightZ = float(Applied.MainLightDirection.Z);
 	const float FadesAbove = FMath::Sin(FMath::DegreesToRadians(FMath::Clamp(Rb.FadesAboveElevation, 0.0f, 89.0f)));
 	const float GoneAbove = FMath::Max(FMath::Sin(FMath::DegreesToRadians(FMath::Clamp(Rb.GoneAboveElevation, 0.0f, 90.0f))), FadesAbove + 0.01f);
-	const float Low = (1.0f - FMath::SmoothStep(FadesAbove, GoneAbove, LightZ)) * FMath::SmoothStep(-0.02f, 0.03f, LightZ);
+	// (How high the light stands goes by the centre the bow is drawn round: LowestCentre may hold it up.)
+	const float CentreZ = float(Rb.Centre(-Applied.MainLightDirection).Z);
+	const float Low = (1.0f - FMath::SmoothStep(FadesAbove, GoneAbove, -CentreZ)) * FMath::SmoothStep(-0.02f, 0.03f, LightZ);
 	const float CloudFull = FMath::Max(Rb.CloudCoverFull, Rb.CloudCoverFrom + 0.01f);
 	const float LightOut = (1.0f - FMath::SmoothStep(Rb.CloudCoverFrom, CloudFull, Env.bActive ? Env.CloudCoverage : 0.0f)) * (Applied.bMainLightIsMoon ? 1.0f : Applied.SunOvercastScale);
 	// (And the fog's: its drops are too small to part the colours -- a broad white fogbow; a drizzle's in between.)
@@ -403,7 +405,8 @@ void UDreamSkySubsystem::UpdateScreen(const UDreamWorldSubsystem& Clock, const U
 	const float FogAir = Env.bActive ? Rb.FogInAir(Env.Fog) : 0.0f;
 	RainbowFineness = Rb.Fineness(FogAir, RainAir, Rain);
 	RainbowLight = Low * LightOut;
-	RainbowRainHere = FMath::Max(RainAir, FogAir);
+	// (ShowWithoutRain: as much rain in the air as the style asks, whatever falls.)
+	RainbowRainHere = FMath::Max(FMath::Max(RainAir, FogAir), FMath::Clamp(Rb.ShowWithoutRain, 0.0f, 1.0f));
 	Rainbow = RainbowRainHere * RainbowLight;
 
 	// The glory: the light up, round the point away from it -- on the fog it lights, or on the clouds' tops with the view

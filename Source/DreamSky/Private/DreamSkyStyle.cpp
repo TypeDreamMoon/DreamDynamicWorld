@@ -463,6 +463,19 @@ float FDreamSkyRainbow::Fineness(float FogAir, float RainAir, float Rain) const
 	return Sum > 1.0e-4f ? FMath::Clamp((FogAir + RainAir * RainFine) / Sum, 0.0f, 1.0f) : 0.0f;
 }
 
+FVector FDreamSkyRainbow::Centre(const FVector& Away) const
+{
+	const FVector A = Away.GetSafeNormal();
+	const double Lowest = FMath::Sin(FMath::DegreesToRadians(double(FMath::Clamp(LowestCentre, -90.0f, 0.0f))));
+	if (A.Z >= Lowest || Lowest <= -1.0 + 1.0e-6)
+	{
+		return A;
+	}
+	// (Straight down there is no bearing to keep: any will do, the bow only lifts.)
+	const FVector Flat = FVector(A.X, A.Y, 0.0).GetSafeNormal(1.0e-8, FVector::ForwardVector);
+	return Flat * FMath::Sqrt(FMath::Max(1.0 - Lowest * Lowest, 0.0)) + FVector(0.0, 0.0, Lowest);
+}
+
 float UDreamSkyStyle::AuroraNight(float SunElevation)
 {
 	// (It shows once the sky is dark enough: from the end of the civil twilight, in full by the nautical's end.)
