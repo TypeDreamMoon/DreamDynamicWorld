@@ -954,7 +954,7 @@ bool FDreamSkyShapeValuesTest::RunTest(const FString& Parameters)
 			FLinearColor Value;
 			TestTrue(TEXT("the clouds' shape is written"), Written(MPC_CloudShape, Value));
 			TestEqual(*FString::Printf(TEXT("%.1f of a shower's towers is written as %.1f"), Tower.Key, Tower.Value), Value.G, Tower.Value);
-			TestTrue(TEXT("and nothing else in it yet"), Value.R == 0.0f && Value.B == 0.0f && Value.A == 0.0f);
+			TestTrue(TEXT("and nothing else in it (the evening's off by default)"), Value.R == 0.0f && Value.B == 0.0f && Value.A == 0.0f);
 		}
 		if (IConsoleVariable* Forced = IConsoleManager::Get().FindConsoleVariable(TEXT("DreamSky.ShowerTowers")); TestNotNull(TEXT("the switch"), Forced))
 		{
@@ -968,6 +968,32 @@ bool FDreamSkyShapeValuesTest::RunTest(const FString& Parameters)
 			TestTrue(TEXT("off by the switch"), Written(MPC_CloudShape, Value) && Value.G == 0.0f);
 			Forced->Set(-1.0f, ECVF_SetByCode);
 			TestTrue(TEXT("the style's again"), Written(MPC_CloudShape, Value) && Value.G == 1.0f);
+		}
+		// The evening's cumulus whole (x): the style's strength by how far into its evening the hour is -- nothing in the
+		// morning however strong, at 22:00 (half faded out toward midnight, the sun down) in proportion to it.
+		auto Evening = [&](float Strength, float Hour)
+		{
+			UDreamSkyStyle* Style = NewObject<UDreamSkyStyle>();
+			Style->CloudEveningCoherence = Strength;
+			Sky->Style = Style;
+			Clock->SetTimeOfDay(Hour);
+			FLinearColor Value;
+			return Written(MPC_CloudShape, Value) ? Value.R : -1.0f;
+		};
+		TestEqual(TEXT("the morning's cumulus untouched"), Evening(1.0f, 9.0f), 0.0f);
+		const float Full = Evening(1.0f, 22.0f);
+		TestTrue(FString::Printf(TEXT("the late evening's (%.3f)"), Full), Full > 0.0f && Full <= 0.5f + 1e-6f);
+		TestNearlyEqual(TEXT("in proportion to the style's strength"), Evening(0.5f, 22.0f), 0.5f * Full, 1e-5f);
+		TestEqual(TEXT("none at 0"), Evening(0.0f, 22.0f), 0.0f);
+		TestNearlyEqual(TEXT("clamped to 1"), Evening(4.0f, 22.0f), Full, 1e-6f);
+		if (IConsoleVariable* Forced = IConsoleManager::Get().FindConsoleVariable(TEXT("DreamSky.EveningCoherence")); TestNotNull(TEXT("the evening's switch"), Forced))
+		{
+			Forced->Set(1.0f, ECVF_SetByCode);
+			TestNearlyEqual(TEXT("forced on by the switch"), Evening(0.0f, 22.0f), Full, 1e-6f);
+			Forced->Set(0.0f, ECVF_SetByCode);
+			TestEqual(TEXT("forced off by the switch"), Evening(1.0f, 22.0f), 0.0f);
+			Forced->Set(-1.0f, ECVF_SetByCode);
+			TestNearlyEqual(TEXT("the style's again"), Evening(1.0f, 22.0f), Full, 1e-6f);
 		}
 	}
 	World->DestroyWorld(false);
@@ -1054,6 +1080,42 @@ bool FDreamSkyShapeShowerTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("and nothing more than 4.5 km from its middle"), Outside, 0);
 	TestTrue(FString::Printf(TEXT("still cloud there (%d points, %d without the towers)"), After, Before), After > 0);
 	AddInfo(FString::Printf(TEXT("near the shower: %d of %d points changed; cloud at %d of them with the towers, %d without"), Inside, Shower, After, Before));
+	return true;
+}
+
+// The evening's cumulus whole (UDreamSkyStyle::CloudEveningCoherence, DDW_CloudShape.x): scattered cumulus pressed down as
+// at golden hour change, about as much cloud as before.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyShapeEveningTest, "DreamSky.Shape.Evening", DreamSky::ShapeTests::Flags)
+bool FDreamSkyShapeEveningTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::ShapeTests;
+	if (!CanSample(*this))
+	{
+		return true;
+	}
+	const TArray<FVector4f> Points = Scattered(1 << 18, 1200000.0f);
+	for (const float Cover : { 0.3f, 0.55f })
+	{
+		FShapeScene Off = FShapeScene::Even(Cover, 0.0f);
+		Off.Cloud2.X = 0.7f;
+		FShapeScene On = Off;
+		On.CloudShape.X = 1.0f;
+		const FSamples A = Sample(Off, Points), B = Sample(On, Points);
+		if (!TestTrue(TEXT("every point sampled"), A.Shapes.Num() == Points.Num() && B.Shapes.Num() == Points.Num()))
+		{
+			return false;
+		}
+		int32 Changed = 0, Before = 0, After = 0;
+		for (int32 i = 0; i < Points.Num(); ++i)
+		{
+			Changed += FMemory::Memcmp(&A.Shapes[i], &B.Shapes[i], sizeof(FVector4f)) != 0 ? 1 : 0;
+			Before += A.Shapes[i].X > 0.0f ? 1 : 0;
+			After += B.Shapes[i].X > 0.0f ? 1 : 0;
+		}
+		TestTrue(FString::Printf(TEXT("cover %.2f: the evening's cumulus change (%d of %d points)"), Cover, Changed, Points.Num()), Changed > Before / 10);
+		TestTrue(FString::Printf(TEXT("cover %.2f: about as much cloud (%d points, %d before)"), Cover, After, Before), Before > 0 && FMath::Abs(After - Before) <= Before / 4);
+		AddInfo(FString::Printf(TEXT("cover %.2f, pressed to 0.7: %d of %d points changed; cloud at %d with the evening whole, %d without"), Cover, Changed, Points.Num(), After, Before));
+	}
 	return true;
 }
 

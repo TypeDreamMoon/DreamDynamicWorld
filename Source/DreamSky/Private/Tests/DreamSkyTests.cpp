@@ -124,6 +124,39 @@ bool FDreamSkyCumulusEveningTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+// How far into its evening the afternoon's convection is (UDreamSkyStyle::CloudEveningCoherence's hour): exactly 0 in the
+// morning, at a summer's midday and with the sun over CloudEveningFrom; with a winter's sun at 60 degrees north (some 6.6
+// degrees at noon) it rises past noon and falls off before midnight a little a minute, never all at once.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyCumulusEveningAmountTest, "DreamSky.Style.CumulusEveningAmount", DreamSky::Tests::Flags)
+bool FDreamSkyCumulusEveningAmountTest::RunTest(const FString& Parameters)
+{
+	using DreamSky::CumulusEveningAt;
+	TestEqual(TEXT("a summer's 13:00"), CumulusEveningAt(13.0f, 62.0f), 0.0f);
+	TestEqual(TEXT("the sun at the evening's start"), CumulusEveningAt(17.5f, 20.0f), 0.0f);
+	TestEqual(TEXT("the sun over it"), CumulusEveningAt(18.0f, 35.0f), 0.0f);
+	for (float Hour = 0.0f; Hour <= 12.0f; Hour += 0.25f)
+	{
+		TestEqual(*FString::Printf(TEXT("the morning, %.2f h, a low sun"), Hour), CumulusEveningAt(Hour, 2.0f), 0.0f);
+	}
+	TestTrue(TEXT("a low afternoon sun: well into its evening"), CumulusEveningAt(16.5f, 5.0f) > 0.8f);
+	TestEqual(TEXT("midnight"), CumulusEveningAt(24.0f, -40.0f), 0.0f);
+	// A winter's day at 60 degrees north, minute by minute.
+	const float Lat = FMath::DegreesToRadians(60.0f), Dec = FMath::DegreesToRadians(-23.44f);
+	auto SunAt = [&](float Hours) { return FMath::RadiansToDegrees(FMath::Asin(FMath::Sin(Lat) * FMath::Sin(Dec) + FMath::Cos(Lat) * FMath::Cos(Dec) * FMath::Cos(FMath::DegreesToRadians(15.0f * (Hours - 12.0f))))); };
+	float Worst = 0.0f;
+	for (const FVector2f& Span : { FVector2f(11.5f, 14.5f), FVector2f(23.5f, 24.5f) })
+	{
+		for (float Minute = 0.0f; Span.X + (Minute + 1.0f) / 60.0f <= Span.Y + 1e-4f; Minute += 1.0f)
+		{
+			const float A = Span.X + Minute / 60.0f, B = Span.X + (Minute + 1.0f) / 60.0f;
+			Worst = FMath::Max(Worst, FMath::Abs(CumulusEveningAt(B, SunAt(B)) - CumulusEveningAt(A, SunAt(A))));
+		}
+	}
+	TestTrue(FString::Printf(TEXT("a winter's day at 60 N changes it at most 0.02 a minute (%.4f)"), Worst), Worst <= 0.02f);
+	TestTrue(TEXT("and it is well into its evening there in the afternoon"), CumulusEveningAt(14.5f, SunAt(14.5f)) > 0.8f);
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyCumulusGrowthTest, "DreamSky.Style.CumulusFollowTheHour", DreamSky::Tests::Flags)
 bool FDreamSkyCumulusGrowthTest::RunTest(const FString& Parameters)
 {
