@@ -1687,6 +1687,10 @@ void CompositePS(float4 SvPosition : SV_POSITION, out float4 Out : SV_Target0)
 		return;
 	}
 	Out = CloudColor.SampleLevel(CloudSampler, (Local / float(Downsample)) * CloudInvExtent, 0);
+	// (How much of the pixel the clouds cover, taken before the fill below: the fill closes the rest, and the lightning
+	// further down, lighting what it took for cloud, lit the whole stretch under the planet's horizon alike -- a band the
+	// frame's width, sharp along its top, flashing over the deck whenever a strike fell.)
+	float Cover = 1.0 - Out.a;
 	// Seen from over the clouds, a round planet's horizon falls away under the eye's level by sqrt(2 h / R) -- some 2.3
 	// degrees from 5 km up -- and between the two a ray passes over the clouds and the planet's curve into the sky's haze;
 	// the dome below its horizon is painted as ground, and it showed there, a dark seam between the clouds and the sky.
@@ -1724,14 +1728,30 @@ void CompositePS(float4 SvPosition : SV_POSITION, out float4 Out : SV_Target0)
 	// own brightness so a night storm keeps its shapes. Here, after the frames are blended: a flash lasts a frame or two,
 	// and through the history it came out speckled.
 	float FlashNow = P_Flash.w * P_Extra.w;
-	float Cover = 1.0 - Out.a;
 	if (FlashNow > 0.0 && Cover > 0.0)
 	{
 		float3 V = DSkyR_ViewDir(Pixel);
 		float Toward = pow(saturate(dot(V, normalize(P_Flash.xyz))), 3.0);
 		float3 Mean = max(0.5 * (P_Zenith.rgb + P_Horizon.rgb), 1.0e-4);
 		float Level = saturate(0.3 + dot(Mean, float3(0.2126, 0.7152, 0.0722)) * 3.0);
-		Out.rgb += P_FlashColor.rgb * FlashNow * Level * (0.15 + 0.85 * Toward) * 1.7 * Cover * lerp(0.6, 1.4, Cover)
+		// (Seen through the air between, as the clouds' own light is: a deck some 30 km off, sunk into the haze, flashed
+		// as bright as the tower beside the strike, and from over the clouds the whole far deck lit up at once, a band
+		// the frame's width along the horizon. The four rays round the pixel, as the bilinear read weighs them.)
+		float2 H = Local / float(Downsample) - 0.5;
+		int2 Base = int2(floor(H));
+		float2 Fr = H - float2(Base);
+		int2 Size = DSkyR_RaySize();
+		float Seen = 0.0;
+		float Weight = 0.0;
+		for (int k = 0; k < 4; ++k)
+		{
+			float D = CloudDepth.Load(int3(clamp(Base + int2(k & 1, k >> 1), 0, Size - 1), 0));
+			float W = ((k & 1) ? Fr.x : 1.0 - Fr.x) * ((k >> 1) ? Fr.y : 1.0 - Fr.y) * (D >= 0.0 ? 1.0 : 0.0);
+			Seen += W * (1.0 - DCS_AirVeil(D, V.z, CameraWorld.z, P_Cloud0.x, P_Cloud3));
+			Weight += W;
+		}
+		Seen = Weight > 1.0e-3 ? Seen / Weight : 1.0;
+		Out.rgb += P_FlashColor.rgb * FlashNow * Level * (0.15 + 0.85 * Toward) * 1.7 * Cover * lerp(0.6, 1.4, Cover) * Seen
 			* View.PreExposure * P_CloudShadow.a;
 	}
 }
