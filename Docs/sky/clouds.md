@@ -176,7 +176,7 @@ fraying toward evening -- by the sun, not the clock: as it sinks under `CloudEve
 they thin toward `CloudEveningGrowth` (0.45 of the day's growth) by sunset, fewer and flatter, the sky round a low sun
 left open, a winter's early sunset as well as a summer's late one. Pressed down as the sun sinks they are pieced
 together from slices of the formation that do not line up, their tops off their bases, and fray more than the day's;
-`CloudEveningCoherence` (0; 0 to 1) stands each whole from its base to its top instead (its formation changing a third
+`CloudEveningCoherence` (1, on by default; 0 to 1) stands each whole from its base to its top instead (its formation changing a third
 as fast with height) and wears it no more than the day's. It does nothing in the morning, at midday or with the sun
 over `CloudEveningFrom`, fades in from noon to 14:00 and out from 20:00 to midnight; `DreamSky.EveningCoherence`
 forces it. Under storm darkness the strongest cells climb out of the deck into cumulonimbus, up to 10 km, and

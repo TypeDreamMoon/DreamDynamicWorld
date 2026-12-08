@@ -2057,7 +2057,7 @@ public:
 	 * sun over CloudEveningFrom; it fades in from noon to 14:00 and out from 20:00 to midnight.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Clouds", meta = (ClampMin = "0", ClampMax = "1"))
-	float CloudEveningCoherence = 0.0f;
+	float CloudEveningCoherence = 1.0f;
 
 	/** Size of the cloud shapes; larger = bigger clouds. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Clouds", meta = (ClampMin = "0.05", UIMax = "8"))
