@@ -2050,6 +2050,15 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Clouds", meta = (ClampMin = "0", ClampMax = "1"))
 	float CloudEveningGrowth = 0.45f;
 
+	/**
+	 * How whole the evening's cumulus stand from base to top as the sun sinks under CloudEveningFrom: 1 = each one
+	 * whole (its formation changing a third as fast with height, and worn no more than the day's) .. 0 = not at all,
+	 * pieced together from slices that do not line up, frayed. Nothing changes in the morning, at midday or with the
+	 * sun over CloudEveningFrom; it fades in from noon to 14:00 and out from 20:00 to midnight.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Clouds", meta = (ClampMin = "0", ClampMax = "1"))
+	float CloudEveningCoherence = 0.0f;
+
 	/** Size of the cloud shapes; larger = bigger clouds. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Clouds", meta = (ClampMin = "0.05", UIMax = "8"))
 	float CloudScale = 1.0f;
@@ -2426,6 +2435,14 @@ namespace DreamSky
 	 * under it (UDreamSkyStyle::CloudEveningFrom, CloudEveningGrowth).
 	 */
 	DREAMSKY_API float CumulusGrowthAt(float Hours, float SunElevation, float EveningFrom = 20.0f, float EveningGrowth = 0.45f);
+
+	/**
+	 * How far into its evening the afternoon's convection is at this hour with the sun at this elevation (degrees), 0..1:
+	 * 0 before noon and with the sun over EveningFrom, toward 1 as the sun sinks to the horizon; faded in from noon to
+	 * 14:00 and out from 20:00 to midnight, so it changes smoothly through the day and night
+	 * (UDreamSkyStyle::CloudEveningCoherence).
+	 */
+	DREAMSKY_API float CumulusEveningAt(float Hours, float SunElevation, float EveningFrom = 20.0f);
 
 	/**
 	 * How far the clouds have changed their shapes by this moment of the world clock (game seconds) at a formation
