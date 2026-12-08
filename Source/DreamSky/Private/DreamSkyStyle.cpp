@@ -713,6 +713,13 @@ float DreamSky::CumulusGrowthAt(float Hours, float SunElevation, float EveningFr
 	return FMath::Lerp(ByHour, FMath::Min(ByHour, EveningGrowth), Evening);
 }
 
+float DreamSky::CumulusEveningAt(float Hours, float SunElevation, float EveningFrom)
+{
+	const float H = FMath::Fmod(FMath::Fmod(Hours, 24.0f) + 24.0f, 24.0f);
+	const float SunLow = 1.0f - FMath::SmoothStep(0.0f, FMath::Max(EveningFrom, 1.0f), SunElevation);
+	return SunLow * FMath::SmoothStep(12.0f, 14.0f, H) * (1.0f - FMath::SmoothStep(20.0f, 24.0f, H));
+}
+
 float DreamSky::StormCellClock(double WorldSeconds, float LifeMinutes, float Stage)
 {
 	if (Stage >= 0.0f)

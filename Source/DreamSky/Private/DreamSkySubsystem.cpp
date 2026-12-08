@@ -99,6 +99,11 @@ static TAutoConsoleVariable<float> CVarDreamSkyShowerTowers(
 	TEXT("How far a shower's cloud stands as towers of their own heights whatever the style says (0 = one heap, 1 = wholly); -1 = the style's CloudShowerTowers."),
 	ECVF_Default);
 
+static TAutoConsoleVariable<float> CVarDreamSkyEveningCoherence(
+	TEXT("DreamSky.EveningCoherence"), -1.0f,
+	TEXT("How whole the evening's cumulus stand from base to top whatever the style says (0 = pieced together, 1 = whole); -1 = the style's CloudEveningCoherence."),
+	ECVF_Default);
+
 static TAutoConsoleVariable<float> CVarDreamSkyCloudClearing(
 	TEXT("DreamSky.CloudClearing"), -1.0f,
 	TEXT("Scales the clouds' clearing round the sun and the moon whatever the style says (0 = none, to compare); -1 = the style's."),
@@ -1005,10 +1010,14 @@ void UDreamSkySubsystem::WriteParameters(UDreamWorldSubsystem& Clock, const UDre
 	const float Grown = FMath::Lerp(1.0f, DreamSky::CumulusGrowthAt(Clock.GetTimeOfDay(), Applied.SunElevation, Style.CloudEveningFrom, Style.CloudEveningGrowth), FMath::Clamp(Style.CloudDiurnal, 0.0f, 1.0f));
 	// (w: 1 more than how far a sheet's steep edge is kept low; less than 1 is a value never written.)
 	Clock.SetVectorParameter(MPC_Cloud2, FLinearColor(Grown, Style.CloudErosion, Style.CloudDetail, 1.0f + FMath::Clamp(Style.CloudSheetEdge, 0.0f, 1.0f)));
-	// What the style asks of the clouds' shape (DDW_CloudShape): y a shower's towers; x, z and w not yet used.
+	// What the style asks of the clouds' shape (DDW_CloudShape): x how whole the evening's cumulus stand (the style's
+	// strength by how far into its evening the hour and the sun are), y a shower's towers; z and w not yet used.
 	{
+		const float ForcedEvening = CVarDreamSkyEveningCoherence.GetValueOnGameThread();
+		const float Evening = FMath::Clamp(ForcedEvening >= 0.0f ? ForcedEvening : Style.CloudEveningCoherence, 0.0f, 1.0f)
+			* DreamSky::CumulusEveningAt(Clock.GetTimeOfDay(), Applied.SunElevation, Style.CloudEveningFrom);
 		const float Forced = CVarDreamSkyShowerTowers.GetValueOnGameThread();
-		Clock.SetVectorParameter(MPC_CloudShape, FLinearColor(0.0f, FMath::Clamp(Forced >= 0.0f ? Forced : Style.CloudShowerTowers, 0.0f, 1.0f), 0.0f, 0.0f));
+		Clock.SetVectorParameter(MPC_CloudShape, FLinearColor(Evening, FMath::Clamp(Forced >= 0.0f ? Forced : Style.CloudShowerTowers, 0.0f, 1.0f), 0.0f, 0.0f));
 	}
 	Clock.SetVectorParameter(MPC_Cloud3, FLinearColor(Style.CloudVisibility, Style.CloudHazeHeight, Look.HighCover, Style.CloudHighAltitude));
 	// The clouds clearing round the sun and the moon (the renderer and the dome read it).
