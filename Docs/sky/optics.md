@@ -233,7 +233,9 @@ walkthrough's `LOOK_AfterRain` stands its whole bow before it. The rain (and the
 and at eight distances out is read off the weather map once a frame into a small table (64 directions by 8 distances,
 a compute pass of eight groups); the bow's pixels read its eight rows. Forced on after
 a shower it costs less than the whole frame on against off can tell (-0.02 ms at 1080p; 0.18 when each pixel read the
-map itself; measured with a table of one row): its pass is the fogbow's below, 0.03 ms.
+map itself; measured with a table of one row): its pass is the fogbow's below, 0.03 ms. With the table of eight rows,
+over the showcase's passing shower (`Measure-ShowcaseGpu.ps1 -Only RainbowShower`), the whole screen pass the bow is
+drawn in takes 0.08 ms at 1080p (median of 15 dumps; the table's own pass under 0.01).
 
 ## Fogbow
 
