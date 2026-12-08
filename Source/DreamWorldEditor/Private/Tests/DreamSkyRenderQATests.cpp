@@ -251,6 +251,17 @@ namespace DreamQA
 		}
 	}
 
+	void SetVariable(const TCHAR* Name, const TCHAR* Value)
+	{
+		if (IConsoleVariable* V = IConsoleManager::Get().FindConsoleVariable(Name))
+		{
+			V->Set(Value, ECVF_SetByCode);
+		}
+	}
+
+	/** How far (mean 8-bit luminance levels) a capture of the test sky must change when the clouds are taken out of it. */
+	constexpr float CloudsChange = 3.0f;
+
 	/** 15:00 under a cloudy sky, the clock stopped; no lightning (a flash brightens whatever frame it lands in). */
 	void SetWorld(FRestore& Restore, UWorld* World)
 	{
@@ -677,7 +688,10 @@ bool FDreamQASkyCrashSceneCaptureTest::RunTest(const FString& Parameters)
 		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 		ASceneCapture2D* Capture = W->SpawnActor<ASceneCapture2D>(CameraAt, FRotator(30.0, 220.0, 0.0), Params);
 		State->Target.Reset(NewObject<UTextureRenderTarget2D>());
-		State->Target->InitCustomFormat(640, 320, PF_B8G8R8A8, false);
+		// (A linear target with the display gamma: what FinalColorLDR writes, as the game shows it; an sRGB target would
+		// take the gamma twice and wash the picture out.)
+		State->Target->TargetGamma = 2.2f;
+		State->Target->InitCustomFormat(640, 320, PF_B8G8R8A8, true);
 		State->Target->UpdateResourceImmediate(true);
 		USceneCaptureComponent2D* C = Capture->GetCaptureComponent2D();
 		C->TextureTarget = State->Target.Get();
@@ -694,42 +708,69 @@ bool FDreamQASkyCrashSceneCaptureTest::RunTest(const FString& Parameters)
 		Cube->GetCaptureComponentCube()->bCaptureEveryFrame = true;
 		State->CaptureCube = Cube;
 	});
+	// Each look with the renderer drawing, read twice (what changes by itself from frame to frame), and with no clouds at
+	// all (the renderer off and no flat clouds in its place): the renderer's clouds are what the capture changes by.
 	for (const FMode& L : { FMode{ TEXT("RT"), 0 }, FMode{ TEXT("RR"), 1 } })
 	{
 		const FString Name = L.Name;
 		const int32 Look = L.Look;
-		Then([Look]() { SetLook(Look); });
+		Then([Look]() { SetLook(Look); SetVariable(TEXT("DreamSky.CloudRender.Enable"), TEXT("1")); SetVariable(TEXT("DreamSky.Clouds.Flat"), TEXT("-1")); });
 		WaitFrames(90);
-		Then([State, Name]()
+		auto Read = [State](const FString& Suffix)
 		{
-			State->Pictures.Add(TEXT("Capture2D_") + Name, ReadTarget(State->Target.Get()));
-			State->Pictures.Add(TEXT("CaptureCubeUp_") + Name, ReadCubeFace(State->CubeTarget.Get(), CubeFace_PosZ));
-			State->Pictures.Add(TEXT("CaptureCubeSide_") + Name, ReadCubeFace(State->CubeTarget.Get(), CubeFace_NegX));
-			for (const TCHAR* Kind : { TEXT("Capture2D_"), TEXT("CaptureCubeUp_"), TEXT("CaptureCubeSide_") })
+			return [State, Suffix]()
 			{
-				Save(State->Pictures[Kind + Name], Kind + Name);
-			}
-		});
+				State->Pictures.Add(TEXT("Capture2D_") + Suffix, ReadTarget(State->Target.Get()));
+				State->Pictures.Add(TEXT("CaptureCubeUp_") + Suffix, ReadCubeFace(State->CubeTarget.Get(), CubeFace_PosZ));
+				State->Pictures.Add(TEXT("CaptureCubeSide_") + Suffix, ReadCubeFace(State->CubeTarget.Get(), CubeFace_NegX));
+				for (const TCHAR* Kind : { TEXT("Capture2D_"), TEXT("CaptureCubeUp_"), TEXT("CaptureCubeSide_") })
+				{
+					Save(State->Pictures[Kind + Suffix], Kind + Suffix);
+				}
+			};
+		};
+		Then(Read(Name));
+		WaitFrames(10);
+		Then(Read(Name + TEXT("_Again")));
+		Then([]() { SetVariable(TEXT("DreamSky.CloudRender.Enable"), TEXT("0")); SetVariable(TEXT("DreamSky.Clouds.Flat"), TEXT("0")); });
+		WaitFrames(30);
+		Then(Read(Name + TEXT("_NoClouds")));
 	}
+	Then([]() { SetVariable(TEXT("DreamSky.CloudRender.Enable"), TEXT("1")); SetVariable(TEXT("DreamSky.Clouds.Flat"), TEXT("-1")); });
 	Then([this, State]()
 	{
 		for (const TCHAR* Kind : { TEXT("Capture2D_"), TEXT("CaptureCubeUp_"), TEXT("CaptureCubeSide_") })
 		{
+			// The 2D capture and the cube's upward face are judged whole. A side face is stored turned on its side, the ground
+			// on the left and the sky on the right: only its far right is taken (some 22 to 45 degrees up), clear of the
+			// ground, whose cloud shadows go with the clouds too, and of what stands on the horizon.
+			const bool bSide = FString(Kind) == TEXT("CaptureCubeSide_");
+			for (const TCHAR* Name : { TEXT("RT"), TEXT("RR") })
+			{
+				const FPicture& On = State->Pictures[FString(Kind) + Name];
+				const FPicture& Again = State->Pictures[FString(Kind) + Name + TEXT("_Again")];
+				const FPicture& Off = State->Pictures[FString(Kind) + Name + TEXT("_NoClouds")];
+				if (!TestTrue(FString::Printf(TEXT("%s%s reads back"), Kind, Name), On.IsValid() && Again.IsValid() && Off.IsValid()))
+				{
+					continue;
+				}
+				const FIntRect R = bSide ? FIntRect(On.Size.X * 7 / 10, 0, On.Size.X, On.Size.Y) : FIntRect(0, 0, On.Size.X, On.Size.Y);
+				const float Clouds = Change(On, Off, R);
+				const float Itself = Change(On, Again, R);
+				AddInfo(FString::Printf(TEXT("%s%s: %s | with the clouds and without them %.2f levels apart, read again %.2f"), Kind, Name,
+					*Describe(Measure(On, R)), Clouds, Itself));
+				TestTrue(FString::Printf(TEXT("%s%s: the renderer's clouds are in the capture (%.2f levels with and without them, %.2f read again)"),
+					Kind, Name, Clouds, Itself), Clouds > CloudsChange && Clouds > 4.0f * Itself);
+			}
 			const FPicture& A = State->Pictures[FString(Kind) + TEXT("RT")];
 			const FPicture& B = State->Pictures[FString(Kind) + TEXT("RR")];
-			if (!TestTrue(FString::Printf(TEXT("%s reads back"), Kind), A.IsValid() && B.IsValid()))
+			if (A.IsValid() && B.IsValid())
 			{
-				continue;
+				const FIntRect R = bSide ? FIntRect(A.Size.X * 7 / 10, 0, A.Size.X, A.Size.Y) : FIntRect(0, 0, A.Size.X, A.Size.Y);
+				const float Corr = Correlation(A, B, R);
+				AddInfo(FString::Printf(TEXT("%s: toon and realistic correlate %.3f"), Kind, Corr));
+				TestTrue(FString::Printf(TEXT("%s: the same clouds in either look"), Kind), Corr > 0.5f);
 			}
-			// The 2D capture and the cube's upward face are sky all over; the side face has its sky in the upper half.
-			const FIntRect R = FString(Kind) == TEXT("CaptureCubeSide_") ? FIntRect(0, 0, A.Size.X, A.Size.Y / 2) : FIntRect(0, 0, A.Size.X, A.Size.Y);
-			const FStats Sa = Measure(A, R);
-			const FStats Sb = Measure(B, R);
-			const float Corr = Correlation(A, B, R);
-			AddInfo(FString::Printf(TEXT("%s toon: %s | realistic: %s | correlation %.3f"), Kind, *Describe(Sa), *Describe(Sb), Corr));
-			// (Measured: cover 0.81, 0.027 looking straight up, 0.54 to the side; deviation 19 to 46; correlation 0.90 to 1.00.)
-			TestTrue(FString::Printf(TEXT("%s: the renderer's clouds are in the capture"), Kind), Sa.Coverage > 0.01f && Sb.Deviation > 8.0f);
-			TestTrue(FString::Printf(TEXT("%s: the same clouds in either look"), Kind), Corr > 0.5f);
 		}
 		if (State->Capture.IsValid())
 		{

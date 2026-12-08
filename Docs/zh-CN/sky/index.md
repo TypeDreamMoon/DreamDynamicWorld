@@ -19,6 +19,8 @@ description: 天空 Actor、其风格、天空光照以及关卡级覆盖设置�
 
 天空光照的光来自实时捕捉的穹顶（`SkyLightSource`，默认），或仅在天空变化足够大时重新捕捉（`CaptureWhenChanged`，即 `bRealTimeSkyCapture` 关闭），或者——面向低端和移动端，完全不做捕捉——来自立方体贴图：`Cubemap` 固定的一张（`SkyLightCubemap`，未指定时用引擎的日光立方体贴图），强度为风格的天空光照强度，或 `TintedCubemap` 一张被天空环境光染色且亮度与之相同的立方体贴图（未指定时用 Setup 生成的纯白立方体，`T_DreamSkyWhiteCube`：中性立方体贴图最能接受染色），其下方地面为天空的环境地面；`SkyLightCubemapScale` 会缩放两者。`DreamSky.SkyLightSource 0..3` 会覆盖它（设备配置文件或质量设置）。
 
+在有此天空的关卡里构建的反射捕获（球形和盒形）里，天空是黑的，这属于正常现象。场景里有非静态的天空光照时，引擎在捕获中会去掉比天空光照的 `SkyDistanceThreshold`（默认 1.5 km）更远的部分，而穹顶远在此之外；运行时由天空光照补上这些部分，所以反射里的天空是正常的。请保留天空自带的天空光照：如果换成一盏静态天空光照，它只捕获静态物体，穹顶不在其中，光照和反射里的天空就会真的变黑。
+
 <a id="per-level"></a>
 
 ## 关卡级
