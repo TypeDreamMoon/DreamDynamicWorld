@@ -997,6 +997,30 @@ bool FDreamSkyShapeValuesTest::RunTest(const FString& Parameters)
 			Forced->Set(-1.0f, ECVF_SetByCode);
 			TestTrue(TEXT("the style's turrets again"), Written(MPC_CloudShape, Value) && Value.B == 1.0f);
 		}
+		// A deck's swells (w).
+		const TPair<float, float> Reliefs[] = { { 0.0f, 0.0f }, { 1.0f, 1.0f }, { 0.5f, 0.5f }, { 3.0f, 1.0f }, { -1.0f, 0.0f } };
+		for (const TPair<float, float>& Relief : Reliefs)
+		{
+			UDreamSkyStyle* Style = NewObject<UDreamSkyStyle>();
+			Style->CloudDeckRelief = Relief.Key;
+			Sky->Style = Style;
+			FLinearColor Value;
+			TestTrue(TEXT("the deck's swells are written"), Written(MPC_CloudShape, Value));
+			TestEqual(*FString::Printf(TEXT("%.1f of a deck's swells is written as %.1f"), Relief.Key, Relief.Value), Value.A, Relief.Value);
+		}
+		if (IConsoleVariable* Forced = IConsoleManager::Get().FindConsoleVariable(TEXT("DreamSky.DeckRelief")); TestNotNull(TEXT("the swells' switch"), Forced))
+		{
+			UDreamSkyStyle* Style = NewObject<UDreamSkyStyle>();
+			Style->CloudDeckRelief = 1.0f;
+			Sky->Style = Style;
+			FLinearColor Value;
+			Forced->Set(0.25f, ECVF_SetByCode);
+			TestTrue(TEXT("swells forced by the switch"), Written(MPC_CloudShape, Value) && Value.A == 0.25f);
+			Forced->Set(0.0f, ECVF_SetByCode);
+			TestTrue(TEXT("swells off by the switch"), Written(MPC_CloudShape, Value) && Value.A == 0.0f);
+			Forced->Set(-1.0f, ECVF_SetByCode);
+			TestTrue(TEXT("the style's swells again"), Written(MPC_CloudShape, Value) && Value.A == 1.0f);
+		}
 		// The evening's cumulus whole (x): the style's strength by how far into its evening the hour is -- nothing in the
 		// morning however strong, at 22:00 (half faded out toward midnight, the sun down) in proportion to it.
 		auto Evening = [&](float Strength, float Hour)
@@ -1236,6 +1260,53 @@ bool FDreamSkyShapeTowerTest::RunTest(const FString& Parameters)
 		else
 		{
 			TestTrue(TEXT("a fair sky the same -- ") + Moved.ToString(), Moved.NotBitwise == 0);
+		}
+	}
+	return true;
+}
+
+// A deck's swells (UDreamSkyStyle::CloudDeckRelief, DDW_CloudShape.w): under an overcast its top changes, standing higher
+// in places (the swells) and about as much cloud as before; scattered cumulus, with no deck, are the same to the bit.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyShapeDeckReliefTest, "DreamSky.Shape.DeckRelief", DreamSky::ShapeTests::Flags)
+bool FDreamSkyShapeDeckReliefTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::ShapeTests;
+	if (!CanSample(*this))
+	{
+		return true;
+	}
+	const TArray<FVector4f> Points = Scattered(1 << 18, 1200000.0f);
+	for (const float Cover : { 1.0f, 0.3f })
+	{
+		const FShapeScene Off = FShapeScene::Even(Cover, 0.0f);
+		FShapeScene On = Off;
+		On.CloudShape.W = 1.0f;
+		const FSamples A = Sample(Off, Points), B = Sample(On, Points);
+		if (!TestTrue(TEXT("every point sampled"), A.Shapes.Num() == Points.Num() && B.Shapes.Num() == Points.Num()))
+		{
+			return false;
+		}
+		const FDifference Moved(A, B);
+		if (Cover > 0.5f)
+		{
+			// (Over the highest a deck's top reached before: 0.32 of the layer, some 1.3 km.)
+			int32 Before = 0, After = 0, HighBefore = 0, HighAfter = 0;
+			for (int32 i = 0; i < Points.Num(); ++i)
+			{
+				const bool High = Points[i].Z > 0.32f * 400000.0f;
+				Before += A.Shapes[i].X > 0.0f ? 1 : 0;
+				After += B.Shapes[i].X > 0.0f ? 1 : 0;
+				HighBefore += High && A.Shapes[i].X > 0.0f ? 1 : 0;
+				HighAfter += High && B.Shapes[i].X > 0.0f ? 1 : 0;
+			}
+			TestTrue(TEXT("under an overcast the deck's top changes -- ") + Moved.ToString(), Moved.NotBitwise > 0);
+			TestTrue(FString::Printf(TEXT("the swells stand over the old top (%d points, %d before)"), HighAfter, HighBefore), HighAfter > HighBefore);
+			TestTrue(FString::Printf(TEXT("about as much cloud (%d points, %d before)"), After, Before), Before > 0 && FMath::Abs(After - Before) <= Before / 4);
+			AddInfo(FString::Printf(TEXT("overcast: %s; cloud at %d with the swells, %d without; over 1.3 km %d, %d without"), *Moved.ToString(), After, Before, HighAfter, HighBefore));
+		}
+		else
+		{
+			TestTrue(TEXT("scattered cumulus the same -- ") + Moved.ToString(), Moved.NotBitwise == 0);
 		}
 	}
 	return true;

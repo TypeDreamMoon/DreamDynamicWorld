@@ -406,11 +406,15 @@ struct FDCloudShape
 // as rounded lenses (each thickening gradually from its rim to its middle, not a flat-topped slab), and spread until
 // it closes at 1. Lift (in the layer) raises its base: a thunderstorm's, between the rolls it hangs in. Returns (how far
 // inside it the point is: 1 at 200 m in, below 0 outside; how near a crack or an edge it is, 0..1; the deck's base and
-// top here, both in the layer).
-float4 DCS_Deck(float Cell, float Round, float Gap, float Shut, float Formed, float Thick, float Lift, float H)
+// top here, both in the layer). Dome (0..1: where a swell some 7 km across stands) and Relief (0..1, DDW_CloudShape.w)
+// heave a stratocumulus' top in swells of two sizes: under a swell its cells stand taller and the whole top some 300 m
+// higher, between them it lies lower and flatter, troughs; its base stays. (0: one size of cell all over, a snowfield
+// seen from above.)
+float4 DCS_Deck(float Cell, float Round, float Gap, float Shut, float Formed, float Thick, float Lift, float H, float Dome, float Relief)
 {
 	float Bottom = lerp(0.03 + 0.06 * pow(1.0 - Round, 1.5), 0.004 + 0.06 * pow(1.0 - Round, 1.5), Thick) + Lift;
-	float Top = lerp(DCS_DECK_TOP + DCS_DECK_RELIEF * Round, 0.5 + 0.25 * Round, Thick);
+	float Thin = lerp(DCS_DECK_TOP + DCS_DECK_RELIEF * Round, DCS_DECK_TOP + (0.06 + 0.2 * Dome) * Round + 0.08 * Dome, Relief);
+	float Top = lerp(Thin, 0.5 + 0.25 * Round, Thick);
 	float Open = 0.26 * (1.0 - Shut);
 	float Emerge = 1.45 * (1.0 - Formed);
 	float Crack = max(1.0 - smoothstep(Open - 0.05, Open + 0.09, Gap), 1.0 - smoothstep(Emerge - 0.35, Emerge + 0.1, Cell));
@@ -619,7 +623,9 @@ FDCloudShape DCS_Field(float2 P, float2 World2, float3 Rel, float Z, float3 Weat
 		float Roll = smoothstep(0.0, 0.3, Saw) * (1.0 - smoothstep(0.45, 1.0, Saw));
 		float Hang = max(Roll * smoothstep(0.2, 0.45, 0.6 * Wide.b + 0.4 * C.r), 0.6 * smoothstep(0.45, 0.8, 0.6 * Wide.g + 0.4 * Wide.b));
 		float Raise = 0.12 * (1.0 - Hang) * Tempest;
-		float4 D = DCS_Deck(Cell, Round, Gap, Shut, DeckW, Thick, Raise, H);
+		// (The swells some 7 km across: the wide patches' cells, wandered by their smooth channel.)
+		float Dome = smoothstep(0.35, 0.75, 0.75 * Wide.g + 0.5 * (Wide.r - 0.5) + 0.12);
+		float4 D = DCS_Deck(Cell, Round, Gap, Shut, DeckW, Thick, Raise, H, Dome, saturate(CloudShape.w));
 		// (Under a storm none of the cumulus within the deck is left: its lifted base would bare them.)
 		float CumulusU = BaseU - smoothstep(0.75, 1.0, DeckW) - 2.0 * Tempest;
 		float DeckU = min(D.x, 1.0);
@@ -916,7 +922,7 @@ float2 DCS_WeatherWander(float2 P, float Z, float4 Cloud0, Texture3D Noise, Samp
 // near the view, 1 + how far a sheet's steep edge is kept low: DCS_SheetEdge),
 // CloudShape = what the style asks of the shape, 0..1 each (DDW_CloudShape): x the evening's cumulus whole from base to
 // top, y a shower's cells as towers of their own heights, z a tower's side heaped, w a deck's top in swells of several
-// sizes; all 0 is the shape as it always was (only x, y and z are read yet),
+// sizes; all 0 is the shape as it always was,
 // CloudLayer.y = darkness at the view. Detail (0..1) = how much of that fraying this sample takes (0 for the cheap
 // samples: normals, shadows).
 // Texture reads per call: 3 noise and 2 map always; 1 map gather more under a pale cover that is neither thin nor closed
