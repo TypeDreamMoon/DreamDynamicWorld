@@ -315,6 +315,120 @@ namespace DreamWorld::Tuning::CatalogImpl
 		AddStruct(ECategory::NightSky, "NightGlow", LOCTEXT("NightGlowCard", "Airglow and Light Pollution"), NAME_None, { "Airglow", "LightPollution", "LightPollutionColor" });
 		AddStruct(ECategory::NightSky, "Meteors", LOCTEXT("MeteorsCard", "Meteors"), "bEnabled", { "bEnabled", "SporadicPerHour", "Brightness" });
 		AddStruct(ECategory::NightSky, "Noctilucent", LOCTEXT("NoctilucentCard", "Noctilucent Clouds"), "bEnabled", { "bEnabled", "Brightness", "Color", "ArtisticPresence" });
+
+		// Weather and particles.
+		Add(ECategory::Weather, "WeatherPreview", LOCTEXT("WeatherPreviewCard", "Weather in This Level"), NAME_None,
+			{
+				InLevel(WeatherActor, TEXT(""), { "EditorPreview", "Selector" }),
+				Project(WeatherSettings, { "DefaultPreset" }, { "bRunWithoutWeatherActor" }),
+			});
+		Add(ECategory::Weather, "Temperature", LOCTEXT("TemperatureCard", "Temperature"), NAME_None,
+			{ Project(WeatherSettings, { "MeanTemperature", "SeasonalAmplitude", "DiurnalAmplitude" }, { "WarmestHour", "LapseRatePer100m", "BaseHeight", "AllSnowBelow", "AllRainAbove" }) });
+		Add(ECategory::Weather, "Precipitation", LOCTEXT("PrecipitationCard", "Rain and Snow"), NAME_None,
+			{
+				Project(WeatherEffectsSettings, { "bPrecipitation", "Rain", "Snow" }, { "bPrecipitationInEditor", "Hail", "Sleet" }),
+				Project(WeatherSettings, {}, { "PrecipitationCloudCover", "PrecipitationStart", "PrecipitationStop", "RainFallSpeed", "RoofClearance" }),
+			});
+		Add(ECategory::Weather, "Lightning", LOCTEXT("LightningCard", "Lightning and Thunder"), NAME_None,
+			{
+				StyleOwn({ "LightningColor", "LightningLightIlluminance" }, { "LightningAmbient", "bLightningCastsShadows", "LightningExposureCompensation", "LightningReferenceEV" }),
+				Project(WeatherSettings, { "StrikesPerMinute" },
+					{ "StrikeRange", "StrikeViewBias", "FlashDuration", "FlashStrokes", "StrokeDecay", "FlashAfterglow", "ThunderSecondsPerKm", "LightningCloudDarkness", "LightningCloudCover" }),
+				Project(WeatherEffectsSettings, { "bLightningBolts" }, { "LightningBolt", "BoltHeight", "BoltMaxDistance" }),
+			});
+		Add(ECategory::Weather, "DustDebris", LOCTEXT("DustDebrisCard", "Dust and Blown Leaves"), NAME_None,
+			{
+				StyleOwn({ "DustColor", "DustSunDimming" }),
+				Project(WeatherEffectsSettings, { "DebrisPerSecond" },
+					{ "Dust", "WindDebris", "DebrisWindSpeed", "DebrisSeasonAmount", "DebrisSpring", "DebrisSummer", "DebrisAutumn", "DebrisWinter" }),
+			});
+		Add(ECategory::Weather, "DiamondDust", LOCTEXT("DiamondDustCard", "Diamond Dust"), NAME_None,
+			{ Project(WeatherEffectsSettings, { "DiamondDustPerSecond" }, { "DiamondDust", "DiamondDustTemperature", "DiamondDustMaxCloud" }) });
+
+		// Wind.
+		const TArray<FName> WindCommon = { "Direction", "Speed", "GustStrength", "TurbulenceStrength" };
+		const TArray<FName> WindAdvanced = { "GustWavelength", "GustSpeedScale", "GustFrequency", "TurbulenceWavelength" };
+		Add(ECategory::Wind, "LevelWind", LOCTEXT("LevelWindCard", "Wind in This Level"), NAME_None,
+			{
+				InLevel(WindGlobalActor, TEXT("Wind"), WindCommon, WindAdvanced),
+				InLevel(WindGlobalActor, TEXT(""), { "Preset" }, { "BlendTime" }),
+			});
+		Add(ECategory::Wind, "DefaultWind", LOCTEXT("DefaultWindCard", "Default Wind"), NAME_None,
+			{
+				ProjectStruct(WindSettings, TEXT("DefaultWind"), WindCommon, WindAdvanced),
+				Project(WindSettings, { "bEnabled" }, { "bTickInEditor", "Seed", "bShowDebugText" }),
+			});
+		Add(ECategory::Wind, "WeatherWind", LOCTEXT("WeatherWindCard", "Wind by the Weather"), NAME_None,
+			{ Project(WeatherSettings, { "bDriveWind", "WindSpeedRange", "WindGustRange" }, { "bUseWindTerrainHeights" }) });
+		Add(ECategory::Wind, "EngineWind", LOCTEXT("EngineWindCard", "Engine Wind and Camera Shake"), NAME_None,
+			{
+				Project(WindSettings, { "bDriveEngineWindSource" }, { "EngineWindSpeedScale", "EngineWindStrength" }),
+				Project(WeatherEffectsSettings, { "bWindCameraShake" }),
+			});
+		Add(ECategory::Wind, "WindTerrain", LOCTEXT("WindTerrainCard", "Wind and Terrain"), NAME_None,
+			{
+				Project(WindSettings, { "bTerrainEnabled", "OcclusionStrength" }, { "TerrainSteerScale", "TerrainSpeedScale", "OcclusionRange", "OcclusionSlope", "DefaultTerrainMap" }),
+				InLevel(WindGlobalActor, TEXT(""), {}, { "TerrainMap", "TerrainBakeBounds", "TerrainBakeSettings" }),
+			});
+		Add(ECategory::Wind, "WindFluid", LOCTEXT("WindFluidCard", "Wind Around Things"), NAME_None,
+			{
+				Project(WindSettings, { "bVolumeEnabled", "bFluid" },
+					{ "FluidVorticity", "VolumeDecayTime", "bVolumeAdvect", "FluidMaxSpeed", "FluidNudgeTime", "VolumeBorderFade", "bVolumeSnapToVoxels",
+						"FluidPressureRelaxation", "FluidCheckerboardDamping", "bFluidMacCormack", "FluidSpongeCells", "FluidSpongeTime", "bFluidDistanceField",
+						"FluidWallThickness", "bFluidProbes", "FluidCellsBelowGround" }),
+			});
+
+		// Ground and water.
+		Add(ECategory::Ground, "Surface", LOCTEXT("SurfaceCard", "Wet, Snowy and Dusty Ground"), NAME_None,
+			{ Project(SurfaceSettings, { "bEnabled", "MaxSnowDepth", "PuddleScale", "bWindDrift" }, { "LowRadius", "MemoryHours", "StepMinutes" }) });
+		Add(ECategory::Ground, "Wetting", LOCTEXT("WettingCard", "Getting Wet and Drying"), NAME_None,
+			{ ProjectStruct(SurfaceSettings, TEXT("Rates"), { "WetHours", "DryHours", "FillHours", "DrainHours" }) });
+		Add(ECategory::Ground, "SnowDust", LOCTEXT("SnowDustCard", "Snow and Dust Settling"), NAME_None,
+			{ ProjectStruct(SurfaceSettings, TEXT("Rates"), { "SettleHours", "MeltHours", "DustHours" },
+				{ "MeltToWater", "DustWashHours", "DustClearHours", "HailSettleHours", "HailMeltHours", "HailMeltToWater" }) });
+		Add(ECategory::Ground, "IceFrost", LOCTEXT("IceFrostCard", "Ice and Frost"), NAME_None,
+			{ ProjectStruct(SurfaceSettings, TEXT("Rates"), { "FreezeHours", "ThawHours" }, { "PuddleFreezeHours", "FrostHours", "RimeHours", "SunWarming", "SkyCooling" }) });
+		Add(ECategory::Ground, "Grip", LOCTEXT("GripCard", "Grip Underfoot"), NAME_None,
+			{ ProjectStruct(SurfaceSettings, TEXT("Grip"), { "Ice", "Snow", "Wet" }, { "FrozenPuddle", "Frost", "Puddle", "Hail" }) });
+		Add(ECategory::Ground, "Trails", LOCTEXT("TrailsCard", "Footprints and Ripples"), NAME_None,
+			{ Project(SurfaceSettings, { "PrintFadeHours", "RippleSeconds" }, { "PrintFillHours", "PrintWindHours", "WaveSpeed", "WaveSeconds", "FlowBackSeconds" }) });
+		Add(ECategory::Ground, "GlassCaustics", LOCTEXT("GlassCausticsCard", "Light Through Wet Glass"), NAME_None,
+			{ Project(SurfaceSettings, { "bGlassCaustics", "CausticSurfaceAlbedo" }, { "CausticReach", "CausticMaxWidth", "CausticFootprint", "CausticDepthRange" }) });
+
+		// Sound.
+		Add(ECategory::Sound, "SoundMaster", LOCTEXT("SoundMasterCard", "Weather Sound"), NAME_None,
+			{ Project(AudioSettings, { "bEnabled", "bInEditor", "MasterVolume", "AmbienceVolume" },
+				{ "SoundSet", "DefaultAmbience", "WeatherSoundClass", "OutdoorSoundClass", "VoiceGraph", "Sounds" }) });
+		Add(ECategory::Sound, "Loudness", LOCTEXT("LoudnessCard", "Wind and Rain Loudness"), NAME_None,
+			{ Project(AudioSettings, { "WindLoudSpeed" }, { "FullGust", "RainHeavyFrom", "RainHeavyFull", "FadeOutSeconds", "SurfaceRadius" }) });
+		Add(ECategory::Sound, "SoundIndoors", LOCTEXT("SoundIndoorsCard", "Indoors"), NAME_None,
+			{ Project(AudioSettings, { "InteriorMinVolume" }, { "MinCutoffHz" }) });
+		Add(ECategory::Sound, "Thunder", LOCTEXT("ThunderCard", "Thunder"), NAME_None,
+			{ Project(AudioSettings, { "ThunderMaxDistance", "bThunderDucking" },
+				{ "ThunderNearDistance", "ThunderEdgeVolume", "ThunderInteriorMuffle", "MaxThunders", "ThunderDuckDb", "ThunderDuckSeconds" }) });
+
+		// Quality and performance.
+		Add(ECategory::Quality, "WorldUpdate", LOCTEXT("WorldUpdateCard", "Updates and the View Probe"), NAME_None,
+			{ Project(WorldSettings, { "SchedulerBudgetMs" },
+				{ "bTickInEditor", "DefaultClock", "bProbeViewOcclusion", "ProbeChannel", "ProbeDistance", "ProbeRoundSeconds", "ProbeResponseSeconds", "ProbeInteriorRange", "ProbeTeleportDistance" }) });
+		Add(ECategory::Quality, "SkyTables", LOCTEXT("SkyTablesCard", "Sky Tables and Capture"), NAME_None,
+			{
+				Sky(TEXT(""), { "bRealTimeSkyCapture" }),
+				Project(AtmosphereSettings, { "bEnabled" }, { "TransmittanceSize", "MultiScatteringSize", "SkySize", "SkySteps", "AerialVolumeSize", "AerialSteps", "Parameters" }),
+			});
+		Add(ECategory::Quality, "WindVolume", LOCTEXT("WindVolumeCard", "Wind Volume"), NAME_None,
+			{ Project(WindSettings, { "VolumeResolution" },
+				{ "VolumeVoxelSize", "MaxGpuSources", "FluidPressureIterations", "FluidFarPressureIterations", "FluidFarStepInterval", "MaxMovers", "MaxFluidShelters",
+					"bVolumeFarLevel", "VolumeFarVoxelScale", "bRuntimeTerrain", "RuntimeNearExtent", "RuntimeNearResolution", "RuntimeFarExtent", "RuntimeFarResolution",
+					"RuntimeFarShadowRange", "RuntimeShadowFadeBand", "RuntimeCaptureAltitude", "RuntimeRefreshStrips", "RuntimeRefreshInterval", "RuntimeShape" }) });
+		Add(ECategory::Quality, "SurfaceMaps", LOCTEXT("SurfaceMapsCard", "Ground Maps"), NAME_None,
+			{ Project(SurfaceSettings, { "bSurfaceMaps" },
+				{ "NearMapExtent", "MapInterval", "IntegrateSlices", "CoverInterval", "CoverSoftness", "TrailExtent",
+					"CausticMaxCasters", "CausticResolution", "CausticMaxDistance", "CausticRefreshSeconds" }) });
+		Add(ECategory::Quality, "FallPaths", LOCTEXT("FallPathsCard", "Rain Fall Paths"), NAME_None,
+			{ Project(WeatherEffectsSettings, { "PathCount" }, { "PathRefreshSeconds", "PathRadius", "PathForwardBias", "PathStartHeight", "PathMaxLength", "PathChannel", "UploadInterval" }) });
+		Add(ECategory::Quality, "WeatherMap", LOCTEXT("WeatherMapCard", "Weather Map"), NAME_None,
+			{ Project(WeatherSettings, { "bWeatherMap", "WeatherMapResolution" }, { "WeatherMapExtent", "WeatherMapInterval", "MaxMapZones" }) });
 		return Cards;
 	}
 
