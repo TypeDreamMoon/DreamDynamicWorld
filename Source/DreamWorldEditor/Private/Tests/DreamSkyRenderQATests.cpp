@@ -1489,6 +1489,8 @@ namespace DreamQA
 			bool bOverCloudBase = false;
 			/** Whether the view's location and its origin are the same numbers. */
 			bool bLocationIsOrigin = false;
+			/** The render thread's frame counter, as the renderer counts frames. */
+			uint64 Frame = 0;
 		};
 
 		struct FShared
@@ -1496,6 +1498,7 @@ namespace DreamQA
 			FString What;
 			bool bByCapture = false;
 			FVector Round = FVector::ZeroVector;
+			uint64 Frame = 0;
 		};
 
 		explicit FCloudTrace(const FSceneInterface* InScene) : Scene(InScene) {}
@@ -1505,7 +1508,7 @@ namespace DreamQA
 			if (View.Family && View.Family->Scene == Scene)
 			{
 				const TCHAR* Kind = CaptureKind(View);
-				Views.Add({ Kind ? Kind : TEXT("watching"), From, RaysMeet(View), bOverCloudBase, View.ViewLocation == View.ViewMatrices.GetViewOrigin() });
+				Views.Add({ Kind ? Kind : TEXT("watching"), From, RaysMeet(View), bOverCloudBase, View.ViewLocation == View.ViewMatrices.GetViewOrigin(), GFrameCounterRenderThread });
 			}
 		}
 
@@ -1513,7 +1516,7 @@ namespace DreamQA
 		{
 			if (View.Family && View.Family->Scene == Scene)
 			{
-				Shared.Add({ What, CaptureKind(View) != nullptr, Round });
+				Shared.Add({ What, CaptureKind(View) != nullptr, Round, GFrameCounterRenderThread });
 			}
 		}
 
@@ -1888,6 +1891,47 @@ bool FDreamQACapturesCloudsPlaceTest::RunTest(const FString& Parameters)
 				State->Usual = Counts;
 				State->Places = Places;
 			}
+			// Every frame a view that watches the world drew in has what it reads drawn in it as well, a capture there or not:
+			// the storm proximity and the ground shadow, one of the two sun maps (they take turns), and in every fourth frame
+			// the panorama. (Not counted against the stage without a capture: a viewport on a busy machine may draw some frames
+			// fewer, and a frame it does not draw in has none of them.)
+			TSet<uint64> Watched;
+			for (const FCloudTrace::FView& V : Trace.Views)
+			{
+				if (V.Kind == TEXT("watching"))
+				{
+					Watched.Add(V.Frame);
+				}
+			}
+			TMap<FString, TSet<uint64>> Drawn;
+			for (const FCloudTrace::FShared& S : Trace.Shared)
+			{
+				Drawn.FindOrAdd(S.What).Add(S.Frame);
+			}
+			auto Without = [&Watched](TFunctionRef<bool(uint64)> Has)
+			{
+				int32 Missed = 0;
+				for (const uint64 Frame : Watched)
+				{
+					Missed += Has(Frame) ? 0 : 1;
+				}
+				return Missed;
+			};
+			const TSet<uint64> Near = Drawn.FindRef(TEXT("near sun map"));
+			const TSet<uint64> Far = Drawn.FindRef(TEXT("far sun map"));
+			const TSet<uint64> Panorama = Drawn.FindRef(TEXT("panorama"));
+			AddInfo(FString::Printf(TEXT("%s: a view that watches drew in %d of the 96 frames"), *Name, Watched.Num()));
+			TestTrue(FString::Printf(TEXT("%s: a view that watches drew in most frames (%d of 96)"), *Name, Watched.Num()), Watched.Num() >= 64);
+			for (const TCHAR* What : { TEXT("storm proximity"), TEXT("ground shadow") })
+			{
+				const TSet<uint64> Frames = Drawn.FindRef(What);
+				TestEqual(FString::Printf(TEXT("%s: frames a view that watches drew in without the %s"), *Name, What),
+					Without([&Frames](uint64 Frame) { return Frames.Contains(Frame); }), 0);
+			}
+			TestEqual(FString::Printf(TEXT("%s: frames a view that watches drew in without a sun map"), *Name),
+				Without([&Near, &Far](uint64 Frame) { return Near.Contains(Frame) || Far.Contains(Frame); }), 0);
+			TestEqual(FString::Printf(TEXT("%s: every fourth frame a view that watches drew in without the panorama"), *Name),
+				Without([&Panorama](uint64 Frame) { return (Frame & 3) != 0 || Panorama.Contains(Frame); }), 0);
 			for (const TPair<FString, int32>& Count : Counts)
 			{
 				const int32 Usual = State->Usual.FindRef(Count.Key);
@@ -1895,7 +1939,6 @@ bool FDreamQACapturesCloudsPlaceTest::RunTest(const FString& Parameters)
 				const TArray<FVector>& Before = State->Places.FindOrAdd(Count.Key);
 				AddInfo(FString::Printf(TEXT("%s: the %s drawn %d times in 96 frames (%d without a capture), round %d place(s), the first %s"),
 					*Name, *Count.Key, Count.Value, Usual, Here.Num(), Here.IsEmpty() ? TEXT("none") : *Here[0].ToString()));
-				TestTrue(FString::Printf(TEXT("%s: the %s is drawn as often as without a capture (%d, %d)"), *Name, *Count.Key, Count.Value, Usual), FMath::Abs(Count.Value - Usual) <= 2);
 				// (To the last bit.)
 				TestTrue(FString::Printf(TEXT("%s: the %s is drawn round the very place it is without a capture"), *Name, *Count.Key),
 					Here.Num() == 1 && Before.Num() == 1 && Here[0] == Before[0]);
