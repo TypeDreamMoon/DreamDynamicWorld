@@ -2620,6 +2620,28 @@ namespace DreamWorld::Tuning::PanelTests
 			Model->SetOverridesShown(Clouds, false);
 		}
 
+		// One Advanced on a card, over every part's advanced settings, folded: the project's fog settings are under it
+		// with the style's, not under an Advanced of their own.
+		Panel->ShowCategory(ECategory::Fog);
+		const TArray<FName> ProjectFog = { TEXT("FogDensityScale"), TEXT("FogForwardScattering") };
+		TestTrue(TEXT("the fog card has one Advanced, folded"), Panel->HasAdvanced(TEXT("WeatherFog")) && !Panel->IsAdvancedOpen(TEXT("WeatherFog")));
+		TestTrue(TEXT("the project's fog settings are under it"), Panel->GetRows(TEXT("WeatherFog"), 1, true) == ProjectFog && Panel->GetRows(TEXT("WeatherFog"), 1, false).IsEmpty());
+		TestTrue(TEXT("with the style's advanced ones"), !Panel->GetRows(TEXT("WeatherFog"), 0, true).IsEmpty() && !Panel->GetRows(TEXT("WeatherFog"), 0, false).IsEmpty());
+		const TSharedPtr<IDetailsView> FogMain = Panel->FindView(TEXT("WeatherFog"), 1);
+		const TSharedPtr<IDetailsView> FogAdvanced = Panel->FindAdvancedView(TEXT("WeatherFog"), 1);
+		TestTrue(TEXT("the project part's own view lays nothing out"), FogMain.IsValid() && FogMain->GetSelectedObjects().IsEmpty());
+		TestTrue(TEXT("its advanced view the project's settings"), FogAdvanced.IsValid() && FogAdvanced->GetSelectedObjects().Num() == 1
+			&& FogAdvanced->GetSelectedObjects()[0].Get() == Model->GetOwner(CardOf(TEXT("WeatherFog")).Parts[1]));
+		Panel->SetAdvancedOpen(TEXT("WeatherFog"), true);
+		TestTrue(TEXT("it opens"), Panel->IsAdvancedOpen(TEXT("WeatherFog")));
+		FFilter FogFilter;
+		FogFilter.Search = TEXT("fog density scale");
+		Panel->SetFilter(FogFilter);
+		TestTrue(TEXT("a filter shows what it finds with the others, under no Advanced"), Panel->GetRows(TEXT("WeatherFog"), 1, false).Contains(TEXT("FogDensityScale"))
+			&& !Panel->HasAdvanced(TEXT("WeatherFog")));
+		Panel->SetFilter(FFilter());
+		TestEqual(TEXT("nothing is written to the project's config by opening it"), Saved, 0);
+
 		// The Cloud Look: the card shows the parts of the sky's look alone, and changes it.
 		TestTrue(TEXT("the look card has its menu"), Look.bLookMenu);
 		auto CountLookParts = [&]

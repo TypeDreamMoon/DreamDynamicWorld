@@ -148,10 +148,11 @@ namespace DreamWorld::Tuning
 	class FCardLayout : public IDetailCustomization
 	{
 	public:
-		FCardLayout(TWeakPtr<SDreamTuningPanel> InPanel, TWeakPtr<SDreamTuningPanel::FCardView> InView, int32 InPart)
+		FCardLayout(TWeakPtr<SDreamTuningPanel> InPanel, TWeakPtr<SDreamTuningPanel::FCardView> InView, int32 InPart, bool bInAdvanced)
 			: Panel(InPanel)
 			, View(InView)
 			, PartIndex(InPart)
+			, bAdvancedHalf(bInAdvanced)
 		{
 		}
 
@@ -173,11 +174,11 @@ namespace DreamWorld::Tuning
 			}
 			const FCard& Card = *Shown->Card;
 			const FPart& Part = Card.Parts[PartIndex];
-			const TArray<FName>& Settings = Shown->Parts[PartIndex].Shown;
-			IDetailCategoryBuilder& Rows = Builder.EditCategory(*FString::Printf(TEXT("DreamTuning%s%d"), *Card.Member.ToString(), PartIndex), Card.Title);
+			const TArray<FName> Settings = Shown->RowsOf(PartIndex, bAdvancedHalf);
+			IDetailCategoryBuilder& Rows = Builder.EditCategory(*FString::Printf(TEXT("DreamTuning%s%d%s"), *Card.Member.ToString(), PartIndex, bAdvancedHalf ? TEXT("Advanced") : TEXT("")), Card.Title);
 			Rows.RestoreExpansionState(false);
 			Rows.InitiallyCollapsed(false);
-			if (Card.Member == FName(TEXT("LensFlare")) && Settings.Contains(FName(TEXT("Preset"))))
+			if (!bAdvancedHalf && Card.Member == FName(TEXT("LensFlare")) && Settings.Contains(FName(TEXT("Preset"))))
 			{
 				AddFlareSwitch(Rows, Card);
 			}
@@ -188,8 +189,9 @@ namespace DreamWorld::Tuning
 				{
 					continue;
 				}
-				const bool bAdvanced = !Shown->bFlat && !Part.Common.Contains(Name);
-				IDetailPropertyRow& Row = Rows.AddProperty(Handle, bAdvanced ? EPropertyLocation::Advanced : EPropertyLocation::Default);
+				// (The level's overrides keep an Advanced of their own: the card's is over the style's, above them.)
+				const bool bOwnAdvanced = Part.bOverrides && !Shown->bFlat && !Part.Common.Contains(Name);
+				IDetailPropertyRow& Row = Rows.AddProperty(Handle, bOwnAdvanced ? EPropertyLocation::Advanced : EPropertyLocation::Default);
 				if (!Part.bRestAdvanced && !Part.Common.Contains(Name) && !Part.Advanced.Contains(Name))
 				{
 					Row.DisplayName(FText::Format(LOCTEXT("UnsortedName", "{0} (not sorted)"), Handle->GetPropertyDisplayName()));
@@ -264,6 +266,8 @@ namespace DreamWorld::Tuning
 		TWeakPtr<SDreamTuningPanel> Panel;
 		TWeakPtr<SDreamTuningPanel::FCardView> View;
 		int32 PartIndex = 0;
+		/** It lays out the part's advanced settings, not its common ones. */
+		bool bAdvancedHalf = false;
 	};
 
 	void SDreamTuningPanel::Construct(const FArguments& Args)
@@ -772,12 +776,12 @@ namespace DreamWorld::Tuning
 			];
 	}
 
-	TSharedPtr<IDetailsView> SDreamTuningPanel::MakePartView(TSharedRef<FCardView> Card, int32 PartIndex)
+	TSharedPtr<IDetailsView> SDreamTuningPanel::MakePartView(TSharedRef<FCardView> Card, int32 PartIndex, bool bAdvanced)
 	{
 		const FPart& Part = Card->Card->Parts[PartIndex];
 		FDetailsViewArgs ViewArgs;
 		ViewArgs.NameAreaSettings = FDetailsViewArgs::HideNameArea;
-		ViewArgs.ViewIdentifier = FName(*FString::Printf(TEXT("DreamWorldPanel%s%d"), *Card->Card->Member.ToString(), PartIndex));
+		ViewArgs.ViewIdentifier = FName(*FString::Printf(TEXT("DreamWorldPanel%s%d%s"), *Card->Card->Member.ToString(), PartIndex, bAdvanced ? TEXT("Advanced") : TEXT("")));
 		ViewArgs.bUpdatesFromSelection = false;
 		ViewArgs.bLockable = false;
 		ViewArgs.bAllowSearch = false;
@@ -820,9 +824,9 @@ namespace DreamWorld::Tuning
 			const TSharedPtr<SDreamTuningPanel> Pinned = WeakPanel.Pin();
 			return Pinned && Pinned->IsEditingEnabled(*Edited);
 		}));
-		View->RegisterInstancedCustomPropertyLayout(const_cast<UClass*>(Part.OwnerClass()), FOnGetDetailCustomizationInstance::CreateLambda([WeakPanel, WeakCard, PartIndex]() -> TSharedRef<IDetailCustomization>
+		View->RegisterInstancedCustomPropertyLayout(const_cast<UClass*>(Part.OwnerClass()), FOnGetDetailCustomizationInstance::CreateLambda([WeakPanel, WeakCard, PartIndex, bAdvanced]() -> TSharedRef<IDetailCustomization>
 		{
-			return MakeShared<FCardLayout>(WeakPanel, WeakCard, PartIndex);
+			return MakeShared<FCardLayout>(WeakPanel, WeakCard, PartIndex, bAdvanced);
 		}));
 		View->OnFinishedChangingProperties().AddLambda([WeakPanel, Edited](const FPropertyChangedEvent&)
 		{
@@ -1039,13 +1043,88 @@ namespace DreamWorld::Tuning
 			];
 		}
 		TSharedRef<SVerticalBox> Views = SNew(SVerticalBox);
+		const TWeakPtr<FCardView> WeakCard = Card;
+		auto AddView = [&Views, WeakCard](int32 Index, bool bAdvanced, const TSharedRef<IDetailsView>& View)
+		{
+			Views->AddSlot().AutoHeight()
+			[
+				SNew(SBox)
+				.Visibility_Lambda([WeakCard, Index, bAdvanced]
+				{
+					const TSharedPtr<FCardView> Pinned = WeakCard.Pin();
+					const bool bShown = Pinned && (!bAdvanced || Pinned->bAdvancedOpen) && !Pinned->RowsOf(Index, bAdvanced).IsEmpty();
+					return bShown ? EVisibility::Visible : EVisibility::Collapsed;
+				})
+				[
+					View
+				]
+			];
+		};
+		// The parts' common settings, then the card's one Advanced over all of their advanced ones (folded), then the
+		// level's overrides.
+		for (int32 Index = 0; Index < Shown->Parts.Num(); ++Index)
+		{
+			if (!Shown->Parts[Index].bOverrides)
+			{
+				Card->Parts[Index].View = MakePartView(Card, Index, false);
+				AddView(Index, false, Card->Parts[Index].View.ToSharedRef());
+			}
+		}
+		Views->AddSlot().AutoHeight()
+		[
+			SNew(SButton)
+			.ButtonStyle(FAppStyle::Get(), "NoBorder")
+			.ContentPadding(FMargin(6.0f, 4.0f))
+			.ToolTipText(LOCTEXT("AdvancedTip", "The card's less used settings, of every place they are saved in"))
+			.Visibility_Lambda([WeakCard]
+			{
+				const TSharedPtr<FCardView> Pinned = WeakCard.Pin();
+				return Pinned && Pinned->HasAdvanced() ? EVisibility::Visible : EVisibility::Collapsed;
+			})
+			.OnClicked_Lambda([WeakCard]
+			{
+				if (const TSharedPtr<FCardView> Pinned = WeakCard.Pin())
+				{
+					Pinned->bAdvancedOpen = !Pinned->bAdvancedOpen;
+				}
+				return FReply::Handled();
+			})
+			[
+				SNew(SHorizontalBox)
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 4.0f, 0.0f)
+				[
+					SNew(SImage)
+					.ColorAndOpacity(FSlateColor::UseForeground())
+					.Image_Lambda([WeakCard]
+					{
+						const TSharedPtr<FCardView> Pinned = WeakCard.Pin();
+						return FAppStyle::Get().GetBrush(Pinned && Pinned->bAdvancedOpen ? "TreeArrow_Expanded" : "TreeArrow_Collapsed");
+					})
+				]
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+				[
+					SNew(STextBlock).Font(IDetailLayoutBuilder::GetDetailFont()).Text(LOCTEXT("Advanced", "Advanced"))
+				]
+			]
+		];
+		for (int32 Index = 0; Index < Shown->Parts.Num(); ++Index)
+		{
+			if (!Shown->Parts[Index].bOverrides)
+			{
+				Card->Parts[Index].AdvancedView = MakePartView(Card, Index, true);
+				AddView(Index, true, Card->Parts[Index].AdvancedView.ToSharedRef());
+			}
+		}
 		bool bOverridesTitled = false;
 		for (int32 Index = 0; Index < Shown->Parts.Num(); ++Index)
 		{
 			const FPart& Part = Shown->Parts[Index];
-			Card->Parts[Index].View = MakePartView(Card, Index);
-			const TWeakPtr<FCardView> WeakCard = Card;
-			if (Part.bOverrides && !bOverridesTitled)
+			if (!Part.bOverrides)
+			{
+				continue;
+			}
+			Card->Parts[Index].View = MakePartView(Card, Index, false);
+			if (!bOverridesTitled)
 			{
 				// (Once, over the first of them shown.)
 				bOverridesTitled = true;
@@ -1160,9 +1239,12 @@ namespace DreamWorld::Tuning
 			{
 				for (FPartView& Part : Card->Parts)
 				{
-					if (Part.View)
+					for (const TSharedPtr<IDetailsView>& View : { Part.View, Part.AdvancedView })
 					{
-						Part.View->SetObject(nullptr);
+						if (View)
+						{
+							View->SetObject(nullptr);
+						}
 					}
 				}
 				continue;
@@ -1176,22 +1258,32 @@ namespace DreamWorld::Tuning
 			{
 				FPartView& Part = Card->Parts[Index];
 				UObject* Owner = Part.Shown.IsEmpty() ? nullptr : Model->GetOwner(Card->Card->Parts[Index]);
-				const TArray<TWeakObjectPtr<UObject>>& Selected = Part.View->GetSelectedObjects();
-				if (!Owner)
+				for (const bool bAdvanced : { false, true })
 				{
-					if (!Selected.IsEmpty())
+					const TSharedPtr<IDetailsView>& View = bAdvanced ? Part.AdvancedView : Part.View;
+					if (!View)
 					{
-						Part.View->SetObject(nullptr);
+						continue;
 					}
-				}
-				else if (bNewTarget || Selected.Num() != 1 || Selected[0].Get() != Owner)
-				{
-					// (Afresh even on the same object: a colour picker left open can then change nothing that has been locked.)
-					Part.View->SetObject(Owner, true);
-				}
-				else if (bRelaid)
-				{
-					Part.View->ForceRefresh();
+					// (A half with nothing in it has nothing to lay out.)
+					UObject* Shown = Owner && !Card->RowsOf(Index, bAdvanced).IsEmpty() ? Owner : nullptr;
+					const TArray<TWeakObjectPtr<UObject>>& Selected = View->GetSelectedObjects();
+					if (!Shown)
+					{
+						if (!Selected.IsEmpty())
+						{
+							View->SetObject(nullptr);
+						}
+					}
+					else if (bNewTarget || Selected.Num() != 1 || Selected[0].Get() != Shown)
+					{
+						// (Afresh even on the same object: a colour picker left open can then change nothing that has been locked.)
+						View->SetObject(Shown, true);
+					}
+					else if (bRelaid)
+					{
+						View->ForceRefresh();
+					}
 				}
 			}
 			Contents->AddSlot().Padding(0.0f, 0.0f, 10.0f, 8.0f)
@@ -1249,9 +1341,12 @@ namespace DreamWorld::Tuning
 		{
 			for (FPartView& Part : Card->Parts)
 			{
-				if (Part.View && !Part.Shown.IsEmpty() && Part.View->GetSelectedObjects().ContainsByPredicate([Object](const TWeakObjectPtr<UObject>& Selected) { return Selected.Get() == Object; }))
+				for (const TSharedPtr<IDetailsView>& View : { Part.View, Part.AdvancedView })
 				{
-					Part.View->InvalidateCachedState();
+					if (View && !Part.Shown.IsEmpty() && View->GetSelectedObjects().ContainsByPredicate([Object](const TWeakObjectPtr<UObject>& Selected) { return Selected.Get() == Object; }))
+					{
+						View->InvalidateCachedState();
+					}
 				}
 			}
 		}
@@ -1296,10 +1391,77 @@ namespace DreamWorld::Tuning
 		return Card && (*Card)->Parts.IsValidIndex(Part) && !(*Card)->Parts[Part].Shown.IsEmpty() ? (*Card)->Parts[Part].View : nullptr;
 	}
 
+	TSharedPtr<IDetailsView> SDreamTuningPanel::FindAdvancedView(FName Member, int32 Part) const
+	{
+		const TSharedRef<FCardView>* Card = Cards.FindByPredicate([Member](const TSharedRef<FCardView>& C) { return C->Card->Member == Member; });
+		return Card && (*Card)->Parts.IsValidIndex(Part) && !(*Card)->RowsOf(Part, true).IsEmpty() ? (*Card)->Parts[Part].AdvancedView : nullptr;
+	}
+
 	TArray<FName> SDreamTuningPanel::GetShown(FName Member, int32 Part) const
 	{
 		const TSharedRef<FCardView>* Card = Cards.FindByPredicate([Member](const TSharedRef<FCardView>& C) { return C->Card->Member == Member; });
 		return Card && (*Card)->Parts.IsValidIndex(Part) ? (*Card)->Parts[Part].Shown : TArray<FName>();
+	}
+
+	TArray<FName> SDreamTuningPanel::GetRows(FName Member, int32 Part, bool bAdvanced) const
+	{
+		const TSharedRef<FCardView>* Card = Cards.FindByPredicate([Member](const TSharedRef<FCardView>& C) { return C->Card->Member == Member; });
+		return Card && (*Card)->Parts.IsValidIndex(Part) ? (*Card)->RowsOf(Part, bAdvanced) : TArray<FName>();
+	}
+
+	bool SDreamTuningPanel::HasAdvanced(FName Member) const
+	{
+		const TSharedRef<FCardView>* Card = Cards.FindByPredicate([Member](const TSharedRef<FCardView>& C) { return C->Card->Member == Member; });
+		return Card && (*Card)->HasAdvanced();
+	}
+
+	bool SDreamTuningPanel::IsAdvancedOpen(FName Member) const
+	{
+		const TSharedRef<FCardView>* Card = Cards.FindByPredicate([Member](const TSharedRef<FCardView>& C) { return C->Card->Member == Member; });
+		return Card && (*Card)->HasAdvanced() && (*Card)->bAdvancedOpen;
+	}
+
+	void SDreamTuningPanel::SetAdvancedOpen(FName Member, bool bOpen)
+	{
+		if (const TSharedRef<FCardView>* Card = Cards.FindByPredicate([Member](const TSharedRef<FCardView>& C) { return C->Card->Member == Member; }))
+		{
+			(*Card)->bAdvancedOpen = bOpen;
+		}
+	}
+
+	bool SDreamTuningPanel::FCardView::IsAdvanced(int32 Part, FName Name) const
+	{
+		// (Not while a filter is on, which shows what it finds whole; the level's overrides keep their own.)
+		const FPart& Each = Card->Parts[Part];
+		return !bFlat && !Each.bOverrides && !Each.Common.Contains(Name);
+	}
+
+	TArray<FName> SDreamTuningPanel::FCardView::RowsOf(int32 Part, bool bAdvanced) const
+	{
+		TArray<FName> Rows;
+		if (Parts.IsValidIndex(Part))
+		{
+			for (const FName& Name : Parts[Part].Shown)
+			{
+				if (IsAdvanced(Part, Name) == bAdvanced)
+				{
+					Rows.Add(Name);
+				}
+			}
+		}
+		return Rows;
+	}
+
+	bool SDreamTuningPanel::FCardView::HasAdvanced() const
+	{
+		for (int32 Part = 0; Part < Parts.Num(); ++Part)
+		{
+			if (!RowsOf(Part, true).IsEmpty())
+			{
+				return true;
+			}
+		}
+		return false;
 	}
 
 	bool SDreamTuningPanel::IsCardOpen(FName Member) const
@@ -1331,7 +1493,7 @@ namespace DreamWorld::Tuning
 		{
 			for (int32 Index = 0; Index < Card->Parts.Num() && !Part; ++Index)
 			{
-				if (Card->Parts[Index].View == View)
+				if (Card->Parts[Index].View == View || Card->Parts[Index].AdvancedView == View)
 				{
 					Part = &Card->Card->Parts[Index];
 					PartView = &Card->Parts[Index];

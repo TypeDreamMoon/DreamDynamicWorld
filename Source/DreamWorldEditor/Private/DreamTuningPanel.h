@@ -64,7 +64,16 @@ namespace DreamWorld::Tuning
 
 		/** The details view of a part of a card and the settings in it; null and none while it is not shown. */
 		TSharedPtr<IDetailsView> FindView(FName Member, int32 Part = 0) const;
+		/** The view of a part's advanced settings, under the card's Advanced; null while it is not shown. */
+		TSharedPtr<IDetailsView> FindAdvancedView(FName Member, int32 Part = 0) const;
 		TArray<FName> GetShown(FName Member, int32 Part = 0) const;
+		/** The settings of a part in its view, or in its advanced view. */
+		TArray<FName> GetRows(FName Member, int32 Part, bool bAdvanced) const;
+
+		/** Whether a card has an Advanced for its parts' advanced settings, and whether it is open (it opens folded). */
+		bool HasAdvanced(FName Member) const;
+		bool IsAdvancedOpen(FName Member) const;
+		void SetAdvancedOpen(FName Member, bool bOpen);
 
 		/** Whether a card shows its settings, not folded down to its title; false while it is not shown. */
 		bool IsCardOpen(FName Member) const;
@@ -80,7 +89,10 @@ namespace DreamWorld::Tuning
 		struct FPartView
 		{
 			TArray<FName> Shown;
+			/** Its common settings (all of them while a filter is on, and the level's overrides with their own Advanced). */
 			TSharedPtr<IDetailsView> View;
+			/** Its advanced settings, under the card's one Advanced with every other part's. */
+			TSharedPtr<IDetailsView> AdvancedView;
 		};
 
 		struct FCardView
@@ -90,9 +102,16 @@ namespace DreamWorld::Tuning
 			TArray<FPartView> Parts;
 			/** Its advanced settings are shown with the others (while a filter is on). */
 			bool bFlat = false;
+			/** The card's Advanced is open (it opens folded). */
+			bool bAdvancedOpen = false;
 			TSharedPtr<SWidget> Widget;
 
 			bool IsShown() const { return Parts.ContainsByPredicate([](const FPartView& Part) { return !Part.Shown.IsEmpty(); }); }
+			/** Whether a setting of a part goes under the card's Advanced. */
+			bool IsAdvanced(int32 Part, FName Name) const;
+			/** The settings of a part shown in its view, or in its advanced view. */
+			TArray<FName> RowsOf(int32 Part, bool bAdvanced) const;
+			bool HasAdvanced() const;
 		};
 
 		TSharedRef<SWidget> MakeSearchBar();
@@ -102,7 +121,7 @@ namespace DreamWorld::Tuning
 		TSharedRef<SWidget> MakeNotices();
 		TSharedRef<SWidget> MakeCategories();
 		TSharedRef<SWidget> MakeCard(TSharedRef<FCardView> Card);
-		TSharedPtr<IDetailsView> MakePartView(TSharedRef<FCardView> Card, int32 Part);
+		TSharedPtr<IDetailsView> MakePartView(TSharedRef<FCardView> Card, int32 Part, bool bAdvanced);
 		TSharedRef<SWidget> MakeCardTitle(TSharedRef<FCardView> Card);
 		TSharedRef<SWidget> MakeLookMenu();
 		TSharedRef<SWidget> MakeVariableNotice(const FVariable& Variable);
