@@ -10,6 +10,7 @@
 #include "DreamSkyStyle.h"
 #include "DreamSkySubsystem.h"
 #include "DreamWeatherCloudPaint.h"
+#include "DreamQATestShared.h"
 
 #include "Algo/AllOf.h"
 #include "Algo/Count.h"
@@ -2427,6 +2428,8 @@ namespace DreamWorld::Tuning::PanelTests
 				return true;
 			}));
 		};
+		// Its window at one size whatever the editor's settings held, put back once both sessions are over.
+		const TSharedRef<DreamQA::FPinnedPlayWindow> PlayWindow = MakeShared<DreamQA::FPinnedPlayWindow>();
 		// Twice: what was allowed in the first session is not in the second.
 		for (int32 Session = 0; Session < 2; ++Session)
 		{
@@ -2472,6 +2475,7 @@ namespace DreamWorld::Tuning::PanelTests
 					&& State->Panel->GetTarget().Sky == State->Sky && State->Panel->GetTarget().Style == State->Style && State->Panel->IsEditingEnabled());
 			});
 		}
+		Then([PlayWindow] { PlayWindow->Restore(); });
 		Then([this, State]
 		{
 			TestFalse(TEXT("turned on in one session and off in the other, both kept"), State->Style->LensDirt.bEnabled);

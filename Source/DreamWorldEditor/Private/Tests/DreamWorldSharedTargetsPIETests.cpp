@@ -12,6 +12,7 @@
 #include "DreamSurfaceSubsystem.h"
 #include "DreamWeatherSubsystem.h"
 #include "DreamWorldSharedTargets.h"
+#include "DreamQATestShared.h"
 
 #include "Application/ThrottleManager.h"
 #include "Editor.h"
@@ -167,6 +168,8 @@ bool FDreamWorldSharedTargetsPIETest::RunTest(const FString& Parameters)
 
 	// Play, in a window of its own (the editor viewport keeps drawing the editor world beside it, as when the targets
 	// flickered): from its first frames the play session has them; the editor world draws nothing more.
+	// (Its window at one size whatever the editor's settings held, put back once the session is over.)
+	const TSharedRef<DreamQA::FPinnedPlayWindow> PlayWindow = MakeShared<DreamQA::FPinnedPlayWindow>();
 	Then([]()
 	{
 		FRequestPlaySessionParams Params;
@@ -204,6 +207,7 @@ bool FDreamWorldSharedTargetsPIETest::RunTest(const FString& Parameters)
 	// Stop: the editor world has them back and draws them all afresh (the play session's frame is in them).
 	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
 	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([]() { return PlayWorld() == nullptr; }));
+	Then([PlayWindow]() { PlayWindow->Restore(); });
 	TSharedRef<FWait> Back = MakeShared<FWait>();
 	WaitUntil(Back, [AtEnd]()
 	{

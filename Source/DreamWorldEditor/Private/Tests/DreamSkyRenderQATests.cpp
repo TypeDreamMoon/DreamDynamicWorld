@@ -359,6 +359,7 @@ bool FDreamQASkyRenderPIETest::RunTest(const FString& Parameters)
 	auto PlayWorld = []() { return GEditor ? GEditor->PlayWorld.Get() : nullptr; };
 	auto Viewport = [PlayWorld]() -> FViewport* { UWorld* W = PlayWorld(); return W && W->GetGameViewport() ? W->GetGameViewport()->Viewport : nullptr; };
 
+	Restore->PinPlayWindow();
 	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
 	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([PlayWorld]() { return PlayWorld() != nullptr; }));
 	WaitFrames(30);
@@ -632,6 +633,7 @@ bool FDreamQASkyRenderEditorAndPIETest::RunTest(const FString& Parameters)
 	}
 	SetLook(1);
 	WaitFrames(60);
+	Restore->PinPlayWindow();
 	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
 	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([]() { return GEditor->PlayWorld != nullptr; }));
 	WaitFrames(300);
@@ -676,6 +678,7 @@ bool FDreamQASkyCrashSceneCaptureTest::RunTest(const FString& Parameters)
 	};
 	TSharedRef<FState> State = MakeShared<FState>();
 	auto PlayWorld = []() { return GEditor ? GEditor->PlayWorld.Get() : nullptr; };
+	Restore->PinPlayWindow();
 	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
 	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([PlayWorld]() { return PlayWorld() != nullptr; }));
 	WaitFrames(30);
@@ -813,6 +816,7 @@ bool FDreamQASharedTargetsFramesTest::RunTest(const FString& Parameters)
 		return true;
 	}
 	TSharedRef<FRestore> Restore = MakeShared<FRestore>();
+	Restore->PinPlayWindow();
 	GetMutableDefault<UEditorPerformanceSettings>()->bThrottleCPUWhenNotForeground = false;
 	static const TCHAR* ShowcaseMap = TEXT("/DreamDynamicWorld/Showcase/Maps/Lvl_DreamWorldShowcase");
 	struct FRun
@@ -1359,6 +1363,7 @@ namespace DreamQA
 		WaitFrames(60);
 		AddCaptureStages(Test, TEXT("editor"), Follower, EditorWorld, []() { return EditorAt; }, false, nullptr);
 
+		Restore->PinPlayWindow();
 		ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
 		ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([]() { return GEditor->PlayWorld != nullptr; }));
 		WaitFrames(30);
@@ -1654,6 +1659,7 @@ bool FDreamQACapturesSharedCloudsTest::RunTest(const FString& Parameters)
 		}
 	};
 
+	Restore->PinPlayWindow();
 	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
 	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([PlayWorld]() { return PlayWorld() != nullptr; }));
 	WaitFrames(30);
@@ -2171,6 +2177,7 @@ bool FDreamQACapturesCloudViewsTest::RunTest(const FString& Parameters)
 	});
 	WaitFrames(60);
 	AddStages(TEXT("editor"), EditorWorld, []() { return EditorAt; });
+	Restore->PinPlayWindow();
 	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
 	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([]() { return GEditor->PlayWorld != nullptr; }));
 	WaitFrames(30);

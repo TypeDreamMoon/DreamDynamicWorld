@@ -18,6 +18,8 @@
 #include "HAL/IConsoleManager.h"
 #include "LevelEditorViewport.h"
 #include "Misc/AutomationTest.h"
+#include "Settings/LevelEditorPlaySettings.h"
+#include "Templates/UniquePtr.h"
 #include "UObject/StrongObjectPtr.h"
 #include "UObject/WeakObjectPtrTemplates.h"
 
@@ -33,6 +35,74 @@ namespace DreamQA
 	constexpr EAutomationTestFlags Flags = EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter;
 	static const TCHAR* SkyTestMap = TEXT("/DreamDynamicWorld/Sky/Maps/Lvl_DreamSkyTest");
 	static const FVector CameraAt(600.0, 600.0, 260.0);
+
+	/**
+	 * A play session's window at one size, centred, whatever the editor's settings held. Not centred, the engine writes the
+	 * size its window had back to them as a session ends and the next opens at that, so what a test read of play depended
+	 * on the sessions run before it (a host's had come down to a strip 136 pixels high in a corner, and with it the level
+	 * editor's own view came back from play a few pixels smaller). Centred, the size is left as it is; the settings are
+	 * put back, and saved, as they were found.
+	 */
+	class FPinnedPlayWindow
+	{
+	public:
+		static constexpr int32 Width = 1280;
+		static constexpr int32 Height = 720;
+
+		FPinnedPlayWindow()
+		{
+			ULevelEditorPlaySettings* Settings = GetMutableDefault<ULevelEditorPlaySettings>();
+			Found = { Settings->NewWindowWidth, Settings->NewWindowHeight, Settings->NewWindowPosition, Settings->CenterNewWindow != 0,
+				Settings->LastSize, Settings->MultipleInstancePositions };
+			Settings->NewWindowWidth = Width;
+			Settings->NewWindowHeight = Height;
+			Settings->CenterNewWindow = true;
+		}
+
+		~FPinnedPlayWindow()
+		{
+			Restore();
+		}
+
+		FPinnedPlayWindow(const FPinnedPlayWindow&) = delete;
+		FPinnedPlayWindow& operator=(const FPinnedPlayWindow&) = delete;
+
+		/** (Once the session is over: it saves the settings as it ends.) */
+		void Restore()
+		{
+			if (bRestored)
+			{
+				return;
+			}
+			bRestored = true;
+			if (!UObjectInitialized() || IsEngineExitRequested())
+			{
+				return;
+			}
+			ULevelEditorPlaySettings* Settings = GetMutableDefault<ULevelEditorPlaySettings>();
+			Settings->NewWindowWidth = Found.Width;
+			Settings->NewWindowHeight = Found.Height;
+			Settings->NewWindowPosition = Found.Position;
+			Settings->CenterNewWindow = Found.bCenter;
+			Settings->LastSize = Found.LastSize;
+			Settings->MultipleInstancePositions = Found.Positions;
+			Settings->SaveConfig();
+		}
+
+	private:
+		struct FFound
+		{
+			int32 Width = 0;
+			int32 Height = 0;
+			FIntPoint Position = FIntPoint::ZeroValue;
+			bool bCenter = false;
+			FIntPoint LastSize = FIntPoint::ZeroValue;
+			TArray<FIntPoint> Positions;
+		};
+
+		FFound Found;
+		bool bRestored = false;
+	};
 
 	/**
 	 * The global state the tests here change, as a test found it, put back when the test is over. A test makes one before it
@@ -74,6 +144,15 @@ namespace DreamQA
 		FRestore(const FRestore&) = delete;
 		FRestore& operator=(const FRestore&) = delete;
 
+		/** Before a play session: its window at the one size (FPinnedPlayWindow), put back with the rest. */
+		void PinPlayWindow()
+		{
+			if (!PlayWindow)
+			{
+				PlayWindow = MakeUnique<FPinnedPlayWindow>();
+			}
+		}
+
 		/** A world whose clock and weather are about to change. */
 		void Hold(UWorld* World)
 		{
@@ -93,6 +172,7 @@ namespace DreamQA
 				return;
 			}
 			bRestored = true;
+			PlayWindow.Reset();
 			if (!UObjectInitialized() || IsEngineExitRequested())
 			{
 				return;
@@ -177,6 +257,7 @@ namespace DreamQA
 		TArray<TPair<IConsoleVariable*, FString>> Variables;
 		TArray<FWorld> Worlds;
 		TArray<FViewport> Viewports;
+		TUniquePtr<FPinnedPlayWindow> PlayWindow;
 		bool bRestored = false;
 	};
 
