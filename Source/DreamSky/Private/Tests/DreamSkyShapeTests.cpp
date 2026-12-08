@@ -1069,15 +1069,19 @@ bool FDreamSkyShapeChannelTest::RunTest(const FString& Parameters)
 	}
 	constexpr int32 Num = FDreamSkyCloudViewExtension::NumParameters;
 	const TArray<FName>& Names = FDreamSkyCloudViewExtension::GetParameterNames();
-	TestTrue(TEXT("the cloud renderer's last parameter"), Names.Num() == Num && Names.Last() == MPC_CloudShape);
+	const int32 At = Names.IndexOfByKey(MPC_CloudShape);
+	TestTrue(TEXT("the cloud renderer reads it"), Names.Num() == Num && At != INDEX_NONE);
 	TestEqual(TEXT("listed once"), Names.FilterByPredicate([](const FName Name) { return Name == MPC_CloudShape; }).Num(), 1);
+	// (The near rain's channel after it, the renderer's last.)
+	TestTrue(TEXT("the near rain's channel last"), Names.Num() == Num && Names.Last() == MPC_RainCurtain);
 	const TSharedPtr<IPlugin> Plugin = IPluginManager::Get().FindPlugin(TEXT("DreamDynamicWorld"));
 	FString Usf;
 	if (TestTrue(TEXT("the renderer's shader read"), Plugin.IsValid()
 		&& FFileHelper::LoadFileToString(Usf, *FPaths::Combine(Plugin->GetBaseDir(), TEXT("Shaders/Private/DreamSkyCloudRender.usf")))))
 	{
 		TestTrue(TEXT("as many parameters in the shader"), Usf.Contains(FString::Printf(TEXT("float4 Parameters[%d];"), Num)));
-		TestTrue(TEXT("the channel at the renderer's index"), Usf.Contains(FString::Printf(TEXT("#define P_CloudShape   Parameters[%d]"), Num - 1)));
+		TestTrue(TEXT("the channel at the renderer's index"), Usf.Contains(FString::Printf(TEXT("#define P_CloudShape   Parameters[%d]"), At)));
+		TestTrue(TEXT("the near rain's at its own"), Usf.Contains(FString::Printf(TEXT("#define P_RainCurtain  Parameters[%d]"), Num - 1)));
 		TestTrue(TEXT("and in the march's field"), Usf.Contains(TEXT("F.CloudShape = P_CloudShape;")));
 	}
 	return true;
