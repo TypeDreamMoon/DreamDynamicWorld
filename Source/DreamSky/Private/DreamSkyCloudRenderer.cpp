@@ -441,6 +441,7 @@ class FDreamSkyCloudCompositePS : public FGlobalShader
 		SHADER_PARAMETER_SAMPLER(SamplerState, CloudSampler)
 		SHADER_PARAMETER(FVector2f, CloudInvExtent)
 		SHADER_PARAMETER(uint32, DebugMode)
+		SHADER_PARAMETER_RDG_TEXTURE(Texture2D<float>, CloudDepth)
 		RENDER_TARGET_BINDING_SLOTS()
 	END_SHADER_PARAMETER_STRUCT()
 
@@ -1051,6 +1052,7 @@ void FDreamSkyCloudViewExtension::RenderClouds(FRDGBuilder& GraphBuilder, FScene
 	};
 
 	FRDGTextureRef Clouds = nullptr;
+	FRDGTextureRef CloudsDepth = nullptr;
 	if (Settings.bClouds)
 	{
 		const FRDGTextureDesc ColorDesc = FRDGTextureDesc::Create2D(Half, PF_FloatRGBA, FClearValueBinding::None, TexCreate_ShaderResource | TexCreate_UAV);
@@ -1173,6 +1175,7 @@ void FDreamSkyCloudViewExtension::RenderClouds(FRDGBuilder& GraphBuilder, FScene
 			History->WorldSeconds = Settings.WorldSeconds;
 		}
 		Clouds = OutColor;
+		CloudsDepth = OutDepth;
 
 		// Kept for the composite over the scene before the post processing, when the view looks down on clouds, and for
 		// the light shafts.
@@ -1194,6 +1197,8 @@ void FDreamSkyCloudViewExtension::RenderClouds(FRDGBuilder& GraphBuilder, FScene
 	Params->CloudColor = Clouds ? Clouds : GSystemTextures.GetBlackDummy(GraphBuilder);
 	Params->CloudSampler = TStaticSamplerState<SF_Bilinear, AM_Clamp, AM_Clamp, AM_Clamp>::GetRHI();
 	Params->CloudInvExtent = FVector2f(1.0f / Half.X, 1.0f / Half.Y);
+	// (Read only in a flash, for how far off the clouds stand; none: as near.)
+	Params->CloudDepth = CloudsDepth ? CloudsDepth : GSystemTextures.GetBlackDummy(GraphBuilder);
 	Params->DebugMode = Clouds || Settings.DebugMode == 3 ? 0u : uint32(Settings.DebugMode);
 	Params->RenderTargets[0] = FRenderTargetBinding(SceneColor, ERenderTargetLoadAction::ELoad);
 	const FIntRect Whole(FIntPoint::ZeroValue, Extent);
