@@ -46,6 +46,7 @@ namespace DreamSky::ShapeTests
 			SHADER_PARAMETER(FVector4f, Cloud0)
 			SHADER_PARAMETER(FVector4f, Cloud1)
 			SHADER_PARAMETER(FVector4f, Cloud2)
+			SHADER_PARAMETER(FVector4f, CloudShape)
 			SHADER_PARAMETER(FVector4f, CloudLayer)
 			SHADER_PARAMETER(FVector4f, MapParams)
 			SHADER_PARAMETER(uint32, NumPoints)
@@ -98,6 +99,7 @@ namespace DreamSky::ShapeTests
 		FVector4f Cloud0 = FVector4f(0.15f, 0.0f, 1.0f, 3.0f);
 		FVector4f Cloud1 = FVector4f(0.0f, 0.0f, 0.25f, -1.0f);
 		FVector4f Cloud2 = FVector4f(1.0f, 0.6f, 0.12f, 2.0f);
+		FVector4f CloudShape = FVector4f(0.0f, 0.0f, 0.0f, 0.0f);
 		FVector4f CloudLayer = FVector4f(150000.0f, 0.0f, 0.6f, 1.0f);
 
 		/** One weather everywhere. */
@@ -192,6 +194,7 @@ namespace DreamSky::ShapeTests
 					P->Cloud0 = Scene.Cloud0;
 					P->Cloud1 = Scene.Cloud1;
 					P->Cloud2 = Scene.Cloud2;
+					P->CloudShape = Scene.CloudShape;
 					P->CloudLayer = Scene.CloudLayer;
 					P->MapParams = FVector4f(0.0f, 0.0f, 1.0f / FShapeScene::MapExtent, 1.0f);
 					P->NumPoints = uint32(Batch.Num());
