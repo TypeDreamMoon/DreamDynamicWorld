@@ -52,9 +52,10 @@ namespace DreamSky::SunGlowTests
 		TEXT("DDW_AuroraShape"), TEXT("DDW_AuroraShape2"), TEXT("DDW_AuroraShape3"), TEXT("DDW_MoonLook"), TEXT("DDW_StarLook"),
 		TEXT("DDW_StarPole"), TEXT("DDW_StarEquinox"), TEXT("DDW_MilkyWay"), TEXT("DDW_MilkyWayDust"), TEXT("DDW_SkyGrade0"),
 		TEXT("DDW_SkyGrade1"), TEXT("DDW_SkyGrade2"), TEXT("DDW_SkyGrade3"), TEXT("DDW_AtmosphereSun"), TEXT("DDW_AtmosphereMoon"),
+		TEXT("DDW_FlashColor"),
 	};
 	constexpr int32 NumVectors = UE_ARRAY_COUNT(DomeVectors);
-	static_assert(NumVectors == 64);
+	static_assert(NumVectors == 65);
 
 	/** The glow's vectors: its strength, radius (degrees) and falloff in the spare component of each. */
 	const FName GlowStrength(TEXT("DDW_SkyZenith"));   // .a
@@ -752,6 +753,64 @@ bool FDreamSkySunGlowOffTest::RunTest(const FString& Parameters)
 	TestTrue(FString::Printf(TEXT("most of what was compared is lit (%d of %d)"), Lit, Compared), Compared > 0 && Lit > Compared / 2);
 	// (To hold one build's dome against another's: the same of the first, the same of the second.)
 	AddInfo(FString::Printf(TEXT("%d colours; what the dome was drawn from %08x, what it drew with the glow off %08x"), Compared, Inputs, Outputs));
+	return true;
+}
+
+// The lightning lights the sky in the style's LightningColor, as it does the flash light and the ambient light: the
+// colour the shaders get, and what the dome adds for a flash, in proportion to it.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyLightningColorTest, "DreamSky.Gpu.LightningColor", DreamSky::SunGlowTests::Flags)
+bool FDreamSkyLightningColorTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::SunGlowTests;
+	using namespace DreamSky::Names;
+	UDreamSkyStyle* Style = NewObject<UDreamSkyStyle>(GetTransientPackage());
+	FGlowWorld W(FDateTime(2026, 6, 21, 22, 0, 0), Style);
+	if (!TestTrue(TEXT("world"), W.IsValid()))
+	{
+		return false;
+	}
+	// The default's the colour the shaders had written in, to the bit: the picture as it was.
+	const FLinearColor Default = W.Parameter(MPC_FlashColor);
+	TestTrue(FString::Printf(TEXT("the default style's flash (%s) is the old (0.75, 0.8, 1)"), *Default.ToString()),
+		Default.R == 0.75f && Default.G == 0.8f && Default.B == 1.0f);
+	const FLinearColor Red(1.0f, 0.2f, 0.1f, 1.0f);
+	Style->LightningColor = Red;
+	W.Clock->Tick(0.0f);
+	const FLinearColor Now = W.Parameter(MPC_FlashColor);
+	TestTrue(FString::Printf(TEXT("the style's own (%s)"), *Now.ToString()), Now.R == Red.R && Now.G == Red.G && Now.B == Red.B);
+	if (!CanRender())
+	{
+		AddInfo(TEXT("no renderer: the dome not drawn"));
+		return true;
+	}
+
+	// A flash overhead; what it adds to the dome straight up and to the side, for the old colour and for red.
+	FDome Dome = FDome::From(W);
+	Dome[TEXT("DDW_SkyExtra")].W = 1.0f;
+	const TArray<FVector4f> Views = { View(FVector::UpVector), View(Direction(30.0, 40.0)), View(Direction(200.0, 15.0)) };
+	Dome[TEXT("DDW_Flash")] = FVector4f(0.0f, 0.0f, 1.0f, 0.0f);
+	const TArray<FVector4f> Off = Shade(Dome, Views, false);
+	Dome[TEXT("DDW_Flash")].W = 1.0f;
+	Dome[TEXT("DDW_FlashColor")] = FVector4f(0.75f, 0.8f, 1.0f, 1.0f);
+	const TArray<FVector4f> Old = Shade(Dome, Views, false);
+	Dome[TEXT("DDW_FlashColor")] = FVector4f(Red.R, Red.G, Red.B, 1.0f);
+	const TArray<FVector4f> Tinted = Shade(Dome, Views, false);
+	if (!TestTrue(TEXT("drawn"), Off.Num() == Views.Num() && Old.Num() == Views.Num() && Tinted.Num() == Views.Num()))
+	{
+		return false;
+	}
+	for (int32 i = 0; i < Views.Num(); ++i)
+	{
+		const FVector4f A = Old[i] - Off[i], B = Tinted[i] - Off[i];
+		TestTrue(FString::Printf(TEXT("view %d: a flash lights the sky (%.4g)"), i, A.Z), A.Z > 1.0e-4f);
+		// (Added on top of the sky in the colour's proportion: B = A * Red / old, channel by channel.)
+		const float Scale[3] = { Red.R / 0.75f, Red.G / 0.8f, Red.B / 1.0f };
+		for (int32 c = 0; c < 3; ++c)
+		{
+			const float Expected = A[c] * Scale[c];
+			TestNearlyEqual(FString::Printf(TEXT("view %d channel %d in the style's colour"), i, c), B[c], Expected, FMath::Max(1.0e-3f * FMath::Abs(Expected), 1.0e-6f));
+		}
+	}
 	return true;
 }
 

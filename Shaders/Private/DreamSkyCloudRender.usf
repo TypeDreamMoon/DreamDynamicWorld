@@ -42,7 +42,7 @@ SamplerState SkyTableSampler;
 
 // The shared parameter collection's vectors (FDreamSkyCloudViewExtension::GetParameterNames). (Before the cloud shape:
 // its every read of the weather map takes the sky modifiers' change to it, DCS_MAP_ADJUST.)
-float4 Parameters[41];
+float4 Parameters[42];
 #define P_SunDir       Parameters[0]
 #define P_Zenith       Parameters[1]
 #define P_Horizon      Parameters[2]
@@ -79,6 +79,7 @@ float4 Parameters[41];
 #define DSKY_FUNNEL_B(i) Parameters[35 + (i)]
 #define DSKY_FUNNEL_DECAY(i) Parameters[39][(i)]
 #define P_Iridescence  Parameters[40]
+#define P_FlashColor   Parameters[41]
 #define DCS_MAP_ADJUST P_SkyModClouds
 
 // The realistic, painted and toon looks' settings (FDreamSkyCloudViewExtension::PackLookParameters): the volumetric cloud
@@ -1683,7 +1684,7 @@ void CompositePS(float4 SvPosition : SV_POSITION, out float4 Out : SV_Target0)
 		float Toward = pow(saturate(dot(V, normalize(P_Flash.xyz))), 3.0);
 		float3 Mean = max(0.5 * (P_Zenith.rgb + P_Horizon.rgb), 1.0e-4);
 		float Level = saturate(0.3 + dot(Mean, float3(0.2126, 0.7152, 0.0722)) * 3.0);
-		Out.rgb += float3(0.75, 0.8, 1.0) * FlashNow * Level * (0.15 + 0.85 * Toward) * 1.7 * Cover * lerp(0.6, 1.4, Cover)
+		Out.rgb += P_FlashColor.rgb * FlashNow * Level * (0.15 + 0.85 * Toward) * 1.7 * Cover * lerp(0.6, 1.4, Cover)
 			* View.PreExposure * P_CloudShadow.a;
 	}
 }

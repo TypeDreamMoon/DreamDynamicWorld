@@ -2064,7 +2064,7 @@ float3 DSky_Shade(float3 V, float4 SunDir, float4 MoonDir, float4 Time, float4 Z
 	float4 MilkyWayDust, Texture2D Galaxy, SamplerState GalaxySampler, Texture2D MoonFace, SamplerState MoonFaceSampler, float3 Camera,
 	float2 ScreenUV, float Seconds, float Capture,
 	float4 SkyGrade0, float4 SkyGrade1, float4 SkyGrade2, float4 SkyGrade3, float4 AtmosphereSun, float4 AtmosphereMoon,
-	Texture3D SkyTable, SamplerState SkyTableSampler)
+	Texture3D SkyTable, SamplerState SkyTableSampler, float4 FlashColor)
 {
 	V = normalize(V);
 	float3 Sun = normalize(SunDir.xyz);
@@ -2234,7 +2234,7 @@ float3 DSky_Shade(float3 V, float4 SunDir, float4 MoonDir, float4 Time, float4 Z
 		float Level = saturate(0.3 + SkyLevel * 3.0);
 		float Body = lerp(0.6, 1.4, saturate(CloudCore));
 		float Cloudy = max(VC.a, Flat.a);
-		Sky += float3(0.75, 0.8, 1.0) * FlashNow * Level * (0.15 + 0.85 * Toward) * (0.3 + 1.7 * Cloudy) * Body;
+		Sky += FlashColor.rgb * FlashNow * Level * (0.15 + 0.85 * Toward) * (0.3 + 1.7 * Cloudy) * Body;
 	}
 	return max(Sky, 0.0);
 }
