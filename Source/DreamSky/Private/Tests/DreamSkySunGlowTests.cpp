@@ -656,7 +656,8 @@ bool FDreamSkySunGlowOffTest::RunTest(const FString& Parameters)
 		return true;
 	}
 	DreamSkyTests::FKeptSetting Glow(TEXT("DreamSky.SunGlow"));
-	Glow.Set(TEXT("-1"));
+	// (The style's own strength is on by default: the switch at 0 is what turns it off.)
+	Glow.Set(TEXT("0"));
 	UVolumeTexture* Noise = LoadObject<UVolumeTexture>(nullptr, TEXT("/DreamDynamicWorld/Sky/T_DreamCloudNoise.T_DreamCloudNoise"));
 	if (!TestNotNull(TEXT("the cloud noise"), Noise))
 	{
