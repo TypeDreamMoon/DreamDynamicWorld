@@ -23,8 +23,10 @@ PrivateDependencyModuleNames.Add("DreamDynamicWorldInterface");
 #include "DreamDynamicWorldInterface.h"   // 全部内容：子系统、函数库、类型、风的快照
 ```
 
-**版本。** `DREAMDYNAMICWORLD_INTERFACE_VERSION`（1）是编译时所用头文件的版本；
+**版本。** `DREAMDYNAMICWORLD_INTERFACE_VERSION`（2）是编译时所用头文件的版本；
 `UDDWInterfaceLibrary::GetInterfaceVersion()` 是运行中模块的版本。版本只增不减：第 1 版提供的东西会一直保留（插件的测试锁住了它的每个函数、参数、事件和字段），新增的都是新东西。
+第 2 版新增：强制天气、压低风、季节覆盖驱动插件自己的外观、`DDW_Season` 参数和 `SampleWater`；还要能对着第 1 版编译的代码，
+把这些放在 `#if DREAMDYNAMICWORLD_INTERFACE_VERSION >= 2` 里。
 
 **没有本插件时。** 要在有无 DreamDynamicWorld 时都能编译的代码，在插件存在时于自己的 `Build.cs`
 里定义一个自己的宏（怎么判断由项目自己决定，比如看插件目录是否在自己旁边），把用到接口的地方放在宏里：
@@ -53,10 +55,10 @@ PrivateDependencyModuleNames.Add("DreamDynamicWorldInterface");
 | :-- | :-- |
 | 时间 | `GetDateTime`、`GetTimeOfDay`（小时）、`GetTimeScale`、`IsClockRunning`、`GetDate`（历法的年、月、日、星期及其名称）、`SetTimeOfDay`、`SetDateTime`（跳变）、`SetTimeScale`、`PauseClock(Source)`、`ResumeClock(Source)` |
 | 外部时钟（C++） | `BeginExternalDrive(Driver)`、`DriveWorldSeconds(Seconds)`、`EndExternalDrive(Driver)`、`GetWorldSeconds`：只要有驱动者在，过场或游戏自己的时钟就接管时间 |
-| 太阳与季节 | `GetSunDirection`（指向太阳）、`GetSunElevation`（度）、`IsDaytime`、`GetDayPhase`（白天、黄昏、夜晚，三者和为 1）、`GetSeason`、`SetSeasonOverride(Source, Season)`、`ClearSeasonOverride(Source)` |
-| 天气 | `SampleWeather(Position)`（云量、雨、雪、冰雹、雨夹雪、雾、沙尘、闪电、温度、湿度、露天程度等）、`GetTemperatureAt`、`GetExposureAt`（1 露天，0 有遮盖）、`IsSheltered`、`GetWeatherName`、`GetWeatherDisplayName`、`IsWeatherActive`、`StrikeLightning(Location, Intensity)`（脚本或剧情要的雷击，不论天气）、`IsDrawingLeaves`、`SuppressLeaves(Source, bSuppress)` |
-| 地面 | `SampleSurface(Position)`（湿度、积水、积雪、沙尘、冰、霜、雾凇、冰雹、淹水）、`GetSnowDepthAt`（厘米）、`GetGripAt`（0 冰面 .. 1 干地） |
-| 风 | `SampleWind(Position)`、`SampleWindVisual(Key, Position)`、`GetGlobalWind`、`CaptureWindSnapshot` |
+| 太阳与季节 | `GetSunDirection`（指向太阳）、`GetSunElevation`（度）、`IsDaytime`、`GetDayPhase`（白天、黄昏、夜晚，三者和为 1）、`GetSeason`、`SetSeasonOverride(Source, Season)`、`ClearSeasonOverride(Source)`、`SetSeasonOverrideDrivesLooks(bDrive)` |
+| 天气 | `SampleWeather(Position)`（云量、雨、雪、冰雹、雨夹雪、雾、沙尘、闪电、温度、湿度、露天程度等）、`GetTemperatureAt`、`GetExposureAt`（1 露天，0 有遮盖）、`IsSheltered`、`GetWeatherName`、`GetWeatherDisplayName`、`IsWeatherActive`、`StrikeLightning(Location, Intensity)`（脚本或剧情要的雷击，不论天气）、`IsDrawingLeaves`、`SuppressLeaves(Source, bSuppress)`、`ForceWeather(Source, Weather, TransitionSeconds)`、`HoldWeather(Source, TransitionSeconds)`、`ClearForcedWeather(Source, TransitionSeconds)`、`IsWeatherForced` |
+| 地面 | `SampleSurface(Position)`（湿度、积水、积雪、沙尘、冰、霜、雾凇、冰雹、淹水）、`GetSnowDepthAt`（厘米）、`GetGripAt`（0 冰面 .. 1 干地）、`SampleWater(Position)`（湖、池塘：水面、该点在水下多深、水底、浑浊度、水位） |
+| 风 | `SampleWind(Position)`、`SampleWindVisual(Key, Position)`、`GetGlobalWind`、`CaptureWindSnapshot`、`SetWindScale(Source, Scale)`、`LockWind(Source, Direction, Speed)`、`ClearWindModifier(Source)`、`IsWindModified` |
 | 一次全取 | `GetWorldState()`：时间、季节、太阳、视角处的天气与地面、全局风、视角在室内的程度；每帧第一次调用时算出，本帧内复用 |
 
 **时钟。** `SetTimeScale(Scale)` 是每真实秒对应的游戏秒数（1 为真实时间，72 为 20 分钟一天），须大于 0，最大 14400；
@@ -72,8 +74,24 @@ PrivateDependencyModuleNames.Add("DreamDynamicWorldInterface");
 
 `SetSeasonOverride(Source, Season)` 让 `GetSeason`（以及 `GetWorldState`）不论日期都给出指定季节，取值绕进 [0, 4)；
 多个来源同时覆盖时取最后设置的那个，同一来源再设一次就成为最后一个。`ClearSeasonOverride(Source)` 撤销它：恢复之前设置的那个，
-或回到按日期的季节。**覆盖只改接口报告的值**：插件自己的天空（太阳的轨迹）、落叶等随季节变化的外观仍跟随日期。
-用方用覆盖把季节固定住时，两边会对不上；要一致，就连日期一起定（`SetDateTime`），或者把对不上的部分压住（例如 `SuppressLeaves`）。
+或回到按日期的季节。**默认情况下覆盖只改接口报告的值**（和第 1 版一样）：插件自己随季节变化的外观仍跟随日期。
+`SetSeasonOverrideDrivesLooks(true)` 让它们也跟随覆盖——吹起的落叶的多少和颜色、环境声的季节——只要有覆盖在；`false`
+把它们交还给日期。天气排程、温度和太阳轨迹始终跟随日期：要连这些一起改，就设日期（`SetDateTime`）。
+
+**强制天气。** `ForceWeather(Source, Weather, TransitionSeconds)` 在 `Source` 要求期间把天气定为某个预设，不管排程怎么说：
+`Weather` 是预设的资产名（`WP_Rain`，与 `GetWeatherName` 给的一样）或对象路径，或 `None` 表示没有天气——每个通道都是晴好时的默认值，
+没有雨、雪、冰雹、雾和闪电（此时 `GetWeatherName` 返回 `None`）。插件自己的天空、天气效果、地面和水都跟着它。同一来源只算一次；
+多个来源时显示最后设置的那个，`ClearForcedWeather(Source)` 恢复之前设置的那个，或回到排程。`HoldWeather(Source)` 把当前显示的天气定住。
+变化在 `TransitionSeconds`（真实秒，0 为立即）内过渡。名字找不到时返回 `false`，什么都不改。插件的控制台命令 `DreamWeather.Set`
+也是同样的强制：谁最后设置谁生效，直到另一个被清掉。
+
+**压住风。** `SetWindScale(Source, Scale)` 在 `Source` 要求期间把全局风压到其速度的 `Scale`（0..1）倍——0 为无风；各来源的倍数相乘。
+`LockWind(Source, Direction, Speed)` 把风向和风速（cm/s）定住，不管天气这期间怎么变；多个锁定时最后设置的生效，倍数在其上再乘。
+`ClearWindModifier(Source)` 撤销该来源的要求。阵风和湍流随速度一起变。从下一帧起，`SampleWind`、`CaptureWindSnapshot`（仍逐位一致）、
+`GetGlobalWind`、`GetWorldState` 和插件画的东西都读修改后的风；风源、冲击和移动体照样吹。
+
+**水。** `SampleWater(Position)` 说明一个点是否在插件某个水体的上方或水中（在其范围内的水体里取水面离该点最近的那个），
+是的话给出水面高度、该点在水面下多深、水底高度、浑浊度和相对平常的水位。没有插件的水模块时就没有水。
 
 **落叶。** 风大时插件的天气效果会在视角周围吹起落叶，秋天更多。`IsDrawingLeaves()` 表示现在是否正在画；
 `SuppressLeaves(Source, true)` 在任一来源要求时不画（同一来源只算一次），供自己画落叶的游戏使用，`SuppressLeaves(Source, false)` 撤销。
@@ -144,12 +162,13 @@ CPU 上算出，所以在每台机器上、读档后、无论摄像机在哪都�
 | :-- | :-- | :-- | :-- |
 | 风 | `/DreamDynamicWorld/Wind/MaterialFunctions/MF_DreamWindSample` | `WorldPosition` | `Velocity`（cm/s）、`Gust`、`Speed`、`Direction` |
 | 地面 | `/DreamDynamicWorld/Surface/MaterialFunctions/MF_DreamSurfaceSample` | `WorldPosition` | `Wet`、`Water`、`Snow`、`Dust`、`Exposure`、`Ice`、`Frost`、`Rime`、`FrozenWater`、`Hail` |
-| 参数 | `/DreamDynamicWorld/MPC_DreamDynamicWorld` | | `DDW_Time`、`DDW_SunDir`、`DDW_Weather0`、`DDW_Weather1`、`DDW_Interior`、`DDW_SurfaceNear`、`DDW_SurfaceFar`、`DreamWind_P0`..`P2` |
+| 参数 | `/DreamDynamicWorld/MPC_DreamDynamicWorld` | | `DDW_Time`、`DDW_SunDir`、`DDW_Weather0`、`DDW_Weather1`、`DDW_Interior`、`DDW_SurfaceNear`、`DDW_SurfaceFar`、`DDW_Season`、`DreamWind_P0`..`P2` |
 
-参数集里参数的 ID 由名字生成、保持不变，读某个参数的材质会一直读到它。在 Niagara 里，**Dream Wind** 数据接口
+参数集里参数的 ID 由名字生成、保持不变，读某个参数的材质会一直读到它。`DDW_Season`（第 2 版）：x 是 `GetSeason` 报告的季节
+（0..4，含覆盖），y 是视角处地面的湿度，z 是积水，w 是积雪（各 0..1），每帧写入。在 Niagara 里，**Dream Wind** 数据接口
 （`UNiagaraDataInterfaceDreamWind`）提供 `SampleWind(Position)` → `Velocity`、`Gust`；`GetGlobalWind()` → `Direction`、`Speed`；
 以及 `SampleWindDeviation(Position)` → `Deviation`（流体额外带来的风，cm/s）、`TopHeight`（该点下方的顶面高度）。
 
-## 第 1 版没有的
+## 第 2 版没有的
 
-从外部让天气变干、让风变静，天气标签、供材质用的季节和地面湿度（放进参数集）、Niagara 的天气和地面数据接口，以及让 `SampleWind` 看到遮蔽盒，目前都不在接口里。
+天气标签、Niagara 的天气和地面数据接口，以及让 `SampleWind` 看到遮蔽盒，目前都不在接口里。
