@@ -84,6 +84,8 @@ $Views = @{
     NightLamps = @('move 300 -1000 170', 'aim -2 -12')
     NightUp = @('move 200 -300 320', 'aim 45 18')
     Rainbow = @('move 200 -300 320', 'aim 15 60')
+    # (The look walkthrough's after-rain view: the passing shower close off the shore, its whole bow.)
+    AfterRain = @('move 3300 82000 300', 'aim antisun 22 0')
     GloryFog    = @('move 200 -300 3000', 'aim antisun')
     GloryClouds = @('move 200 -300 400000', 'aim antisun')
     Glass   = @('move 400 820 150', 'aim -2 0')
@@ -152,6 +154,8 @@ $Features = @(
         -Reset @('DreamSky.HeatHaze -1'))
     (Feature Rainbow 'Rainbow' 'by style, after a shower' toggle 16 WP_Clear Rainbow -Off @('DreamSky.Rainbow 0') -On @('DreamSky.Rainbow 1') `
         -Reset @('DreamSky.Rainbow -1'))
+    (Feature RainbowShower 'Rainbow over the passing shower (its rain read at eight distances out)' 'by style, after a shower' toggle 16.8 WP_Clear `
+        AfterRain -Off @('DreamSky.Rainbow 0') -On @('DreamSky.Rainbow 1') -Reset @('DreamSky.Rainbow -1') -Event '^DreamSky\.Screen')
     (Feature Fogbow 'Fogbow (the rainbow in fog)' 'by style, in fog' toggle 16 WP_Fog Rainbow -Off @('DreamSky.Rainbow 0') -On @('DreamSky.Rainbow 1') `
         -Reset @('DreamSky.Rainbow -1') -Event '^DreamSky\.Screen')
     (Feature GloryFog 'Glory on fog (from 30 m up)' 'by style, in fog' toggle 9 WP_Fog GloryFog -Off @('DreamSky.Glory 0') -On @('DreamSky.Glory 1') `

@@ -53,15 +53,16 @@ r.DepthOfFieldQuality 2
 DreamWorld.Date 2026-01-20
 
 # 2. The golden hour: broken cumulus lit from behind by the low western sun over the mountains, light shafts in the
-#    gaps, the natural lens flare. From some 12 m up, the sun low and to the side in the picture: the sky fills it, and
-#    the flare's ghosts fall up into the sky rather than on the dark ground.
+#    gaps, the natural lens flare. From some 12 m up, the sun over the ridge near the foot of the picture and to the side:
+#    the sky fills it, the flare's ghosts fall up into the sky, and its halo round the sun mostly below the picture rather
+#    than over the dark ground.
 DreamWeather.Set WP_Cloudy 0
 DreamSky.LensFlare.Preset 1
 time 17.58
 settle 20
 wait 300
 move 1300 -2600 1200
-aim sun 10 14
+aim sun 21 14
 wait 3
 DreamSky.CloudRender.Look 0
 settle 8
@@ -101,7 +102,8 @@ wait 45
 shot LOOK_AfterRain_Painted
 
 # 4. A winter morning: diamond dust over the frozen pond, the low sun behind the ice rack, its pillar and halo. From
-#    some 6 m up beside the rack, the set's test pieces (figures, blocks, boards) mostly out of the picture.
+#    some 10 m up beside the rack, high enough that the set's test pieces (the walker, the glass frame) stay out of the
+#    picture.
 DreamWeather.Set WP_DiamondDust 0
 time 6.65
 DreamWorld.Pause 0
@@ -109,7 +111,7 @@ wait 60
 DreamWorld.Pause 1
 settle 20
 wait 240
-move 600 -800 600
+move 600 -800 1000
 aim sun -6 6
 wait 3
 DreamSky.CloudRender.Look 0
