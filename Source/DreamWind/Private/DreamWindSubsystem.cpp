@@ -1954,6 +1954,19 @@ void UDreamWindSubsystem::SetGlobalWind(const FDreamWindGlobalWind& Wind, float 
 	}
 }
 
+void UDreamWindSubsystem::SetGlobalWindSpeedAndGust(float Speed, float GustStrength)
+{
+	BaseWind.Speed = Speed;
+	BaseWind.GustStrength = GustStrength;
+	if (bBlending)
+	{
+		// (Both ends of the blend: the blend's speed and gusts are these all the way, its direction still turning.)
+		BlendFromWind.Speed = BlendToWind.Speed = Speed;
+		BlendFromWind.GustStrength = BlendToWind.GustStrength = GustStrength;
+	}
+	ApplyWindModifiers();
+}
+
 void UDreamWindSubsystem::SetGlobalWindDirectionAndSpeed(FVector Direction, float Speed, float BlendTime)
 {
 	FDreamWindGlobalWind Wind = bBlending ? BlendToWind : BaseWind;

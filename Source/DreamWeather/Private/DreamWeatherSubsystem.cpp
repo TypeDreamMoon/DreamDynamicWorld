@@ -944,10 +944,8 @@ void UDreamWeatherSubsystem::UpdateWind(const FDreamWeatherSample& View)
 	const float Gust = FMath::Lerp(float(S->WindGustRange.X), float(S->WindGustRange.Y), View.Wind);
 	if (FMath::Abs(Speed - LastWindSpeed) > FMath::Max(1.0f, 0.01f * Speed) || FMath::Abs(Gust - LastWindGust) > 0.01f)
 	{
-		FDreamWindGlobalWind Global = Wind->GetBaseGlobalWind();
-		Global.Speed = Speed;
-		Global.GustStrength = Gust;
-		Wind->SetGlobalWind(Global, 0.0f);
+		// (Not SetGlobalWind: that would cut short a blend of the wind's direction under way, a preset's.)
+		Wind->SetGlobalWindSpeedAndGust(Speed, Gust);
 		LastWindSpeed = Speed;
 		LastWindGust = Gust;
 	}
