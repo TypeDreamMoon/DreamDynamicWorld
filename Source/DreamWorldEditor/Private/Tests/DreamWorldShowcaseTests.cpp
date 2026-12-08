@@ -47,6 +47,7 @@
 #include "Misc/AutomationTest.h"
 #include "Misc/PackageName.h"
 #include "MovieScene.h"
+#include "PhysicsEngine/BodySetup.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -292,6 +293,32 @@ bool FDreamWorldShowcaseContentsTest::RunTest(const FString& Parameters)
 		Crates += Actor->FindComponentByClass<UDreamWindForceComponent>() && Actor->GetStaticMeshComponent()->BodyInstance.bSimulatePhysics ? 1 : 0;
 	}
 	TestTrue(TEXT("crates the wind pushes"), Crates >= 3);
+	// The crates stay on the ground: it has collision a simulated body meets (its triangles), and each starts above it.
+	bool bGround = false;
+	for (AStaticMeshActor* Actor : ActorsOf<AStaticMeshActor>(World))
+	{
+		UStaticMeshComponent* Component = Actor->GetStaticMeshComponent();
+		if (Actor->GetActorLabel() == TEXT("Ground"))
+		{
+			const UStaticMesh* Mesh = Component->GetStaticMesh();
+			const UBodySetup* Body = Mesh ? Mesh->GetBodySetup() : nullptr;
+			bGround = Body && (Body->CollisionTraceFlag == CTF_UseComplexAsSimple || Body->AggGeom.GetElementCount() > 0)
+				&& Component->GetCollisionEnabled() != ECollisionEnabled::NoCollision && Component->GetCollisionEnabled() != ECollisionEnabled::QueryOnly;
+		}
+		else if (Actor->FindComponentByClass<UDreamWindForceComponent>() && Component->BodyInstance.bSimulatePhysics)
+		{
+			// (From what is saved: the level is loaded, not played, so its components are not registered.)
+			const FBox Box = Component->CalcBounds(FTransform(Component->GetRelativeRotation(), Component->GetRelativeLocation(), Component->GetRelativeScale3D())).GetBox();
+			double Highest = -1.0e9;
+			for (const FVector2D Corner : { FVector2D(Box.Min), FVector2D(Box.Max), FVector2D(Box.Min.X, Box.Max.Y), FVector2D(Box.Max.X, Box.Min.Y) })
+			{
+				Highest = FMath::Max(Highest, DreamWorld::SurfaceSetup::GroundHeight(Corner.X, Corner.Y));
+			}
+			TestTrue(*FString::Printf(TEXT("%s starts above the ground (bottom %.1f cm, ground up to %.1f cm)"), *Actor->GetActorLabel(), Box.Min.Z, Highest),
+				Box.Min.Z >= Highest - 0.5);
+		}
+	}
+	TestTrue(TEXT("the ground has collision the crates fall onto"), bGround);
 	const TArray<ADreamWindGlobal*> Winds = ActorsOf<ADreamWindGlobal>(World);
 	if (TestTrue(TEXT("wind with the level's heights baked"), Winds.Num() == 1 && Winds[0]->TerrainMap && Winds[0]->TerrainMap->IsValidMap()))
 	{

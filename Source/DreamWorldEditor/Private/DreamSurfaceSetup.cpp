@@ -218,7 +218,18 @@ namespace DreamWorld::SurfaceSetup
 		{
 			Description = Build(true);
 		}
-		return SaveMesh(GroundPackage, MoveTemp(Description), TEXT("Ground"));
+		UStaticMesh* Mesh = SaveMesh(GroundPackage, MoveTemp(Description), TEXT("Ground"));
+		if (!Mesh)
+		{
+			return nullptr;
+		}
+		// Its triangles are its collision for simulated bodies too: built from a description it has no simple collision,
+		// and what simulates physics (the showcase's crates) fell through it.
+		Mesh->CreateBodySetup();
+		Mesh->GetBodySetup()->CollisionTraceFlag = CTF_UseComplexAsSimple;
+		Mesh->GetBodySetup()->InvalidatePhysicsData();
+		Mesh->GetBodySetup()->CreatePhysicsMeshes();
+		return SaveAsset(Mesh) ? Mesh : nullptr;
 	}
 
 	/** A figure of the engine's basic shapes, 1.8 m tall: legs, body, arms, head (stands in for a toon character). */
