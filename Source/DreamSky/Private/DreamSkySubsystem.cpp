@@ -109,6 +109,11 @@ static TAutoConsoleVariable<float> CVarDreamSkyDeckRelief(
 	TEXT("How far a stratocumulus deck's top heaves in swells of two sizes whatever the style says (0 = one size of cell, 1 = wholly); -1 = the style's CloudDeckRelief."),
 	ECVF_Default);
 
+static TAutoConsoleVariable<float> CVarDreamSkyRainCurtains(
+	TEXT("DreamSky.RainCurtains"), -1.0f,
+	TEXT("How thick the rain hangs under raining clouds near the view whatever the style says (0 = none, 1 = a heavy shower's); -1 = the style's CloudRainCurtains."),
+	ECVF_Default);
+
 static TAutoConsoleVariable<float> CVarDreamSkyEveningCoherence(
 	TEXT("DreamSky.EveningCoherence"), -1.0f,
 	TEXT("How whole the evening's cumulus stand from base to top whatever the style says (0 = pieced together, 1 = whole); -1 = the style's CloudEveningCoherence."),
@@ -1058,6 +1063,14 @@ void UDreamSkySubsystem::WriteParameters(UDreamWorldSubsystem& Clock, const UDre
 		Clock.SetVectorParameter(MPC_CloudShape, FLinearColor(Evening, FMath::Clamp(Forced >= 0.0f ? Forced : Style.CloudShowerTowers, 0.0f, 1.0f),
 			FMath::Clamp(ForcedBillow >= 0.0f ? ForcedBillow : Style.CloudTowerBillow, 0.0f, 1.0f),
 			FMath::Clamp(ForcedRelief >= 0.0f ? ForcedRelief : Style.CloudDeckRelief, 0.0f, 1.0f)));
+	}
+	// The rain near the view (DDW_RainCurtain): how thick, its lean, how far it breaks into curtains, and the world clock
+	// its streaks fall by (wrapped to keep the shader's float precision; it stops with the clock).
+	{
+		const float Forced = CVarDreamSkyRainCurtains.GetValueOnGameThread();
+		Clock.SetVectorParameter(MPC_RainCurtain, FLinearColor(FMath::Clamp(Forced >= 0.0f ? Forced : Style.CloudRainCurtains, 0.0f, 2.0f),
+			FMath::Clamp(Style.CloudRainLean, 0.0f, 1.5f), FMath::Clamp(Style.CloudRainSheets, 0.0f, 1.0f),
+			float(FMath::Fmod(Clock.GetWorldSeconds(), 3600.0))));
 	}
 	Clock.SetVectorParameter(MPC_Cloud3, FLinearColor(Style.CloudVisibility, Style.CloudHazeHeight, Look.HighCover, Style.CloudHighAltitude));
 	// The clouds clearing round the sun and the moon (the renderer and the dome read it).
