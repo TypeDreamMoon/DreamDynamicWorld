@@ -42,6 +42,12 @@ namespace DreamSky::Screen
 		FVector4f RainbowRain = FVector4f(1.0f, 0.0f, 0.0f, 0.0f);
 		/** The weather map's placing (DDW_WeatherMap: xy offset (cm), z 1 / its size (cm), w 1 in use). */
 		FVector4f RainMap = FVector4f(0.0f, 0.0f, 0.0f, 0.0f);
+		/**
+		 * The rain's height, for the rain the bow stands in on the map: y the cloud base (world cm) it falls from, z how far
+		 * under it (cm) it thins out, w how much a cloud a view over the base looks down through hides the rain beyond (x,
+		 * the view's height, is the view's own).
+		 */
+		FVector4f RainHeight = FVector4f(0.0f, 1.0e9f, 10000.0f, 0.0f);
 		/** x how much colour the bows and the glory keep (the style's OpticsSaturation), y how much darker the sky between the bows. */
 		FVector4f OpticsTone = FVector4f(1.0f, 0.15f, 0.0f, 0.0f);
 		/** The fogbow: x how fine the drops are (0 rain .. 1 fog), y where it is brightest (degrees), z how much wider than the rainbow, w how white. */
