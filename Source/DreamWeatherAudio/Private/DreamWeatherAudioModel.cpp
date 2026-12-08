@@ -103,8 +103,12 @@ namespace DreamWeatherAudio
 
 		Intensity[(int32)EDreamWeatherVoice::Wind] = FMath::Pow(Wind, 0.8f);
 		Intensity[(int32)EDreamWeatherVoice::WindGust] = Smooth(0.35f, 1.0f, Wind) * (0.3f + 0.7f * Gust);
-		Intensity[(int32)EDreamWeatherVoice::RainLight] = Smooth(0.0f, 0.12f, Rain) * (1.0f - 0.7f * Smooth(0.35f, 0.85f, Rain));
-		Intensity[(int32)EDreamWeatherVoice::RainHeavy] = Smooth(0.25f, 0.95f, Rain);
+		// The light loop fades over the middle of the heavy one's way in (0.35..0.85 with its defaults, 0.25..0.95).
+		const float HeavyFrom = FMath::Clamp(Tuning.RainHeavyFrom, 0.0f, 0.99f);
+		const float HeavyFull = FMath::Clamp(Tuning.RainHeavyFull, HeavyFrom + 0.01f, 1.0f);
+		const float HeavySpan = HeavyFull - HeavyFrom;
+		Intensity[(int32)EDreamWeatherVoice::RainLight] = Smooth(0.0f, 0.12f, Rain) * (1.0f - 0.7f * Smooth(HeavyFrom + HeavySpan / 7.0f, HeavyFull - HeavySpan / 7.0f, Rain));
+		Intensity[(int32)EDreamWeatherVoice::RainHeavy] = Smooth(HeavyFrom, HeavyFull, Rain);
 		Intensity[(int32)EDreamWeatherVoice::RainOnRoof] = Rain * FMath::Max(Overhead, Roof);
 		Intensity[(int32)EDreamWeatherVoice::RainOnLeaves] = Rain * Smooth(0.0f, 0.5f, Leaves);
 		Intensity[(int32)EDreamWeatherVoice::Snow] = Smooth(0.0f, 0.5f, FMath::Clamp(In.Snow, 0.0f, 1.0f));
@@ -153,7 +157,7 @@ namespace DreamWeatherAudio
 		// Loud close by, a far rumble at the edge of hearing; the low end carries through walls, so walls take
 		// less of it than of rain, but more of its brightness.
 		const float SlotVolume = Out.bNear ? Tuning.ThunderNearVolume : Tuning.ThunderFarVolume;
-		const float Loudness = FMath::Clamp(Strike.Intensity, 0.0f, 1.0f) * (1.0f - 0.85f * Smooth(0.0f, 1.0f, Out.Distance)) * SlotVolume;
+		const float Loudness = FMath::Clamp(Strike.Intensity, 0.0f, 1.0f) * (1.0f - (1.0f - FMath::Clamp(Tuning.ThunderEdgeVolume, 0.0f, 1.0f)) * Smooth(0.0f, 1.0f, Out.Distance)) * SlotVolume;
 		Out.Mix.Intensity = Loudness;
 		const float Volume = Loudness * FMath::Lerp(1.0f, Outdoor.Volume, 0.6f);
 		Out.Mix.Muffle = FMath::Max(0.8f * Smooth(0.1f, 0.8f, Out.Distance), Outdoor.Muffle * Tuning.ThunderInteriorMuffle);

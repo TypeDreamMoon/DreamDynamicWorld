@@ -78,11 +78,14 @@ FDreamWeatherAudioTuning UDreamWeatherAudioSettings::MakeTuning(const FDreamWeat
 	FDreamWeatherAudioTuning T;
 	T.WindLoudSpeed = WindLoudSpeed;
 	T.FullGust = FullGust;
+	T.RainHeavyFrom = RainHeavyFrom;
+	T.RainHeavyFull = RainHeavyFull;
 	T.InteriorMinVolume = InteriorMinVolume;
 	T.MinCutoffHz = MinCutoffHz;
 	T.ThunderNearDistance = ThunderNearDistance;
 	T.ThunderMaxDistance = ThunderMaxDistance;
 	T.ThunderInteriorMuffle = ThunderInteriorMuffle;
+	T.ThunderEdgeVolume = ThunderEdgeVolume;
 	for (const EDreamWeatherVoice Voice : TEnumRange<EDreamWeatherVoice>())
 	{
 		T.SlotVolume[(int32)Voice] = InSounds.Get(Voice).Volume;

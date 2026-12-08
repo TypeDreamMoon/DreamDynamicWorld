@@ -102,6 +102,16 @@ public:
 	UPROPERTY(Config, EditAnywhere, Category = "Loudness", meta = (ClampMin = "0.05", UIMax = "2"))
 	float FullGust = 0.8f;
 
+	/**
+	 * Where the heavy rain's loop comes in (the rain 0..1) and where it is full: between them it takes over from the
+	 * light rain's, which fades to three tenths over the same span.
+	 */
+	UPROPERTY(Config, EditAnywhere, Category = "Loudness", meta = (ClampMin = "0", ClampMax = "1"))
+	float RainHeavyFrom = 0.25f;
+
+	UPROPERTY(Config, EditAnywhere, Category = "Loudness", meta = (ClampMin = "0", ClampMax = "1"))
+	float RainHeavyFull = 0.95f;
+
 	/** Seconds a voice takes to fade out before it is stopped. */
 	UPROPERTY(Config, EditAnywhere, Category = "Loudness", meta = (ClampMin = "0"))
 	float FadeOutSeconds = 2.0f;
@@ -125,6 +135,10 @@ public:
 	/** Strikes further than this (cm) are not heard. */
 	UPROPERTY(Config, EditAnywhere, Category = "Thunder", meta = (ClampMin = "1000"))
 	float ThunderMaxDistance = 1500000.0f;
+
+	/** How loud a strike at ThunderMaxDistance still rumbles, of one close by (it fades to this with distance), 0..1. */
+	UPROPERTY(Config, EditAnywhere, Category = "Thunder", meta = (ClampMin = "0", ClampMax = "1"))
+	float ThunderEdgeVolume = 0.15f;
 
 	/** How much of the walls' muffling thunder takes (its low end carries), 0..1. */
 	UPROPERTY(Config, EditAnywhere, Category = "Thunder", meta = (ClampMin = "0", ClampMax = "1"))
