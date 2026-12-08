@@ -1127,21 +1127,24 @@ namespace DreamWorld::ShowcaseSetup
 	}
 
 	/**
-	 * A shower passing out over the sea in the late afternoon: 4 km off the shore at four (the set stays dry), it drifts away
-	 * east along the line the evening sun's rainbow stands on, gone by six -- the bow before its rain curtain.
+	 * A shower passing out over the sea in the late afternoon, close and broad, 4 km across: over the shore's edge at four
+	 * (the set stays dry), it drifts slowly off east along the line the evening sun's rainbow stands on -- its near edge some
+	 * 200 m off the shore by a quarter to five -- gone by six: the whole bow before its rain curtain. (Its rain stands under
+	 * the cloud base, 600 m up: the top of a bow some 40 degrees up, in the low sun, stands in rain no more than some 700 m
+	 * off.)
 	 */
 	void AddPassingShower(UWorld& World)
 	{
 		const double Toward = FMath::DegreesToRadians(80.0);
 		const FVector2D Away(FMath::Cos(Toward), FMath::Sin(Toward));
-		const FVector2D Start = FVector2D(3300.0, 82000.0) + Away * 400000.0;
+		const FVector2D Start = FVector2D(3300.0, 82000.0) + Away * 180000.0;
 		ADreamWeatherZone* Shower = World.SpawnActor<ADreamWeatherZone>(FVector(Start.X, Start.Y, 0.0), FRotator::ZeroRotator);
 		Shower->Zone->Preset = Preset(TEXT("WP_Rain"));
 		Shower->Zone->Shape = EDreamWeatherZoneShape::Circle;
-		Shower->Zone->Extent = FVector2D(250000.0, 250000.0);
-		Shower->Zone->BlendDistance = 300000.0f;
+		Shower->Zone->Extent = FVector2D(200000.0, 200000.0);
+		Shower->Zone->BlendDistance = 15000.0f;
 		Shower->Zone->Motion.bEnabled = true;
-		Shower->Zone->Motion.Velocity = Away * 6.0;
+		Shower->Zone->Motion.Velocity = Away * 0.5;
 		Shower->Zone->Motion.LifetimeHours = 2.0f;
 		Shower->Zone->Motion.FadeInHours = 0.25f;
 		Shower->Zone->Motion.FadeOutHours = 0.5f;
