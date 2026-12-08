@@ -42,7 +42,7 @@ SamplerState SkyTableSampler;
 
 // The shared parameter collection's vectors (FDreamSkyCloudViewExtension::GetParameterNames). (Before the cloud shape:
 // its every read of the weather map takes the sky modifiers' change to it, DCS_MAP_ADJUST.)
-float4 Parameters[42];
+float4 Parameters[43];
 #define P_SunDir       Parameters[0]
 #define P_Zenith       Parameters[1]
 #define P_Horizon      Parameters[2]
@@ -80,6 +80,7 @@ float4 Parameters[42];
 #define DSKY_FUNNEL_DECAY(i) Parameters[39][(i)]
 #define P_Iridescence  Parameters[40]
 #define P_FlashColor   Parameters[41]
+#define P_CloudShape   Parameters[42]
 #define DCS_MAP_ADJUST P_SkyModClouds
 
 // The realistic, painted and toon looks' settings (FDreamSkyCloudViewExtension::PackLookParameters): the volumetric cloud
@@ -319,6 +320,7 @@ FDSkyCloudField DSkyR_Field()
 	F.Cloud0 = P_Cloud0;
 	F.Cloud1 = P_Cloud1;
 	F.Cloud2 = P_Cloud2;
+	F.CloudShape = P_CloudShape;
 	F.CloudLayer = P_CloudLayer;
 	F.Thin = 0.0;
 	return F;
