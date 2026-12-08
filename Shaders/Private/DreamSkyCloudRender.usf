@@ -348,6 +348,14 @@ FDCloudMarchParams DSkyR_Params(float3 V, float T, float T1, int Left, float Jit
 	Fine = min(Fine, DSky_FunnelStep(World, World.z + dot(World.xy, World.xy) / (2.0 * DSky_PlanetRadius), F.Base));
 	FDCloudMarchParams P = DCM_DefaultParams(Fine);
 	P.MinSkip = Fine;
+	// (From in or over the layer a ray aslant has tens of kilometres of it ahead: walked in the fine steps' doubles through the
+	// clear air, 160 samples took a toon ray from 5 km up some 12 km and the cloud sea beyond ended there. Its skips through
+	// clear air stretch to what the samples left can walk the rest of the way in; the fine walk round a cloud stays fine. From
+	// under the layer the steps are as they were.)
+	if (bByDistance && CameraWorld.z > F.Base)
+	{
+		P.MinSkip = max(Fine, (T1 - T) / float(max(Left - 8, 1)));
+	}
 	P.MaxSkip = 400000.0;
 	P.SkipScale = 1.0;
 	P.ExitDistance = 1.5 * Fine;
@@ -519,7 +527,20 @@ float DSkyR_Distance(FDSkyCloudSample C, float T, FDCloudMarchParams P, float Sk
 	{
 		return C.StormDistance * Bound;
 	}
-	return C.Form > 0.0 ? 0.0 : LayerStep;
+	if (C.Form > 0.0)
+	{
+		return 0.0;
+	}
+	// (Well over the tallest the cloud standing here can be -- its type's column, a quarter more for its uneven tops, and
+	// 200 m -- no cloud is nearer than that height, unless a taller one stands closer by, and none rises faster than it
+	// stands off: a step that far, short of the nearest storm. A deck's column is its thickness, not its top: none there.)
+	float Clear = C.Deck < 0.01 ? C.Z - (1.3 * C.Column + 20000.0) : 0.0;
+	if (Clear > LayerStep)
+	{
+		float Storm = C.StormDistance > 0.5 * DCS_STORM_UNSEARCHED ? C.StormDistance : max(DSkyR_StormReach(World2), 30000.0);
+		return max(min(Clear, Storm) * Bound, LayerStep);
+	}
+	return LayerStep;
 }
 
 FDSkyCloudSample DSkyR_Sample(float3 V, float T, FDSkyCloudField F, FDCloudAnchor Anchor)
