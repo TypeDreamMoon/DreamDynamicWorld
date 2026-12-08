@@ -1,7 +1,7 @@
 // Copyright DreamMoon. All Rights Reserved.
 //
 // The Dream World Panel: one place for the plugin's settings, by category, an effect a card. A setting stays saved where
-// it was (each card says where); so far the lens' are connected, all of them the sky style's.
+// it was (each card says where: the sky style, the project settings or the level's Dream Sky).
 
 #include "DreamTuningPanel.h"
 #include "DreamTuningSettings.h"
@@ -144,13 +144,14 @@ namespace DreamWorld::Tuning::PanelImpl
 
 namespace DreamWorld::Tuning
 {
-	/** Lays a card's details view out: its settings in the cards' order, the advanced ones under Advanced. */
+	/** Lays a part of a card's details view out: its settings in the cards' order, the advanced ones under Advanced. */
 	class FCardLayout : public IDetailCustomization
 	{
 	public:
-		FCardLayout(TWeakPtr<SDreamTuningPanel> InPanel, TWeakPtr<SDreamTuningPanel::FCardView> InView)
+		FCardLayout(TWeakPtr<SDreamTuningPanel> InPanel, TWeakPtr<SDreamTuningPanel::FCardView> InView, int32 InPart)
 			: Panel(InPanel)
 			, View(InView)
+			, PartIndex(InPart)
 		{
 		}
 
@@ -162,29 +163,34 @@ namespace DreamWorld::Tuning
 			{
 				Builder.HideCategory(Name);
 			}
+			// (An actor's transform is laid out by the actors' own customization, after this one has seen the categories.)
+			Builder.HideCategory(TEXT("TransformCommon"));
+			Builder.HideCategory(TEXT("Transform"));
 			const TSharedPtr<SDreamTuningPanel::FCardView> Shown = View.Pin();
-			if (!Shown)
+			if (!Shown || !Shown->Parts.IsValidIndex(PartIndex))
 			{
 				return;
 			}
 			const FCard& Card = *Shown->Card;
-			IDetailCategoryBuilder& Rows = Builder.EditCategory(*FString::Printf(TEXT("DreamTuning%s"), *Card.Member.ToString()), Card.Title);
+			const FPart& Part = Card.Parts[PartIndex];
+			const TArray<FName>& Settings = Shown->Parts[PartIndex].Shown;
+			IDetailCategoryBuilder& Rows = Builder.EditCategory(*FString::Printf(TEXT("DreamTuning%s%d"), *Card.Member.ToString(), PartIndex), Card.Title);
 			Rows.RestoreExpansionState(false);
 			Rows.InitiallyCollapsed(false);
-			if (Card.Switch.IsNone() && Shown->Shown.Contains(FName(TEXT("Preset"))))
+			if (Card.Member == FName(TEXT("LensFlare")) && Settings.Contains(FName(TEXT("Preset"))))
 			{
 				AddFlareSwitch(Rows, Card);
 			}
-			for (const FName& Name : Shown->Shown)
+			for (const FName& Name : Settings)
 			{
-				const TSharedRef<IPropertyHandle> Handle = Builder.GetProperty(FName(*Card.PathOf(Name)));
+				const TSharedRef<IPropertyHandle> Handle = Builder.GetProperty(FName(*Part.PathOf(Name)), const_cast<UClass*>(Part.OwnerClass()));
 				if (!Handle->IsValidHandle())
 				{
 					continue;
 				}
-				const bool bAdvanced = !Shown->bFlat && !Card.Common.Contains(Name);
+				const bool bAdvanced = !Shown->bFlat && !Part.Common.Contains(Name);
 				IDetailPropertyRow& Row = Rows.AddProperty(Handle, bAdvanced ? EPropertyLocation::Advanced : EPropertyLocation::Default);
-				if (!Card.Common.Contains(Name) && !Card.Advanced.Contains(Name))
+				if (!Part.bRestAdvanced && !Part.Common.Contains(Name) && !Part.Advanced.Contains(Name))
 				{
 					Row.DisplayName(FText::Format(LOCTEXT("UnsortedName", "{0} (not sorted)"), Handle->GetPropertyDisplayName()));
 				}
@@ -257,6 +263,7 @@ namespace DreamWorld::Tuning
 
 		TWeakPtr<SDreamTuningPanel> Panel;
 		TWeakPtr<SDreamTuningPanel::FCardView> View;
+		int32 PartIndex = 0;
 	};
 
 	void SDreamTuningPanel::Construct(const FArguments& Args)
@@ -268,6 +275,7 @@ namespace DreamWorld::Tuning
 		{
 			TSharedRef<FCardView> View = MakeShared<FCardView>();
 			View->Card = &Card;
+			View->Parts.SetNum(Card.Parts.Num());
 			Cards.Add(View);
 		}
 		for (int32 Index = 0; Index < int32(ECategory::Count); ++Index)
@@ -764,15 +772,12 @@ namespace DreamWorld::Tuning
 			];
 	}
 
-	TSharedRef<SWidget> SDreamTuningPanel::MakeCard(TSharedRef<FCardView> Card)
+	TSharedPtr<IDetailsView> SDreamTuningPanel::MakePartView(TSharedRef<FCardView> Card, int32 PartIndex)
 	{
-		using namespace PanelImpl;
-		static const FSlateRoundedBoxBrush CardBrush(FStyleColors::Header, 6.0f, FStyleColors::Hover, 1.0f);
-		static const FSlateRoundedBoxBrush TagBrush(FStyleColors::Transparent, 4.0f, FStyleColors::Hover2, 1.0f);
-
+		const FPart& Part = Card->Card->Parts[PartIndex];
 		FDetailsViewArgs ViewArgs;
 		ViewArgs.NameAreaSettings = FDetailsViewArgs::HideNameArea;
-		ViewArgs.ViewIdentifier = FName(*FString::Printf(TEXT("DreamWorldPanel%s"), *Card->Card->Member.ToString()));
+		ViewArgs.ViewIdentifier = FName(*FString::Printf(TEXT("DreamWorldPanel%s%d"), *Card->Card->Member.ToString(), PartIndex));
 		ViewArgs.bUpdatesFromSelection = false;
 		ViewArgs.bLockable = false;
 		ViewArgs.bAllowSearch = false;
@@ -787,35 +792,296 @@ namespace DreamWorld::Tuning
 		// (Wide enough for the star beside the arrow that resets a setting.)
 		ViewArgs.RightColumnMinWidth = 52.0f;
 		FPropertyEditorModule& PropertyEditor = FModuleManager::LoadModuleChecked<FPropertyEditorModule>("PropertyEditor");
-		Card->View = PropertyEditor.CreateDetailView(ViewArgs);
+		const TSharedRef<IDetailsView> View = PropertyEditor.CreateDetailView(ViewArgs);
 
 		const TWeakPtr<SDreamTuningPanel> WeakPanel = SharedThis(this);
 		const TWeakPtr<FCardView> WeakCard = Card;
-		const FName Member = Card->Card->Member;
-		Card->View->SetIsPropertyVisibleDelegate(FIsPropertyVisible::CreateLambda([Member](const FPropertyAndParent& Property)
+		// The members of the owner the part's settings are under: the first of its struct's path, or the settings.
+		TSet<FName> Roots;
+		if (!Part.Struct.IsEmpty())
+		{
+			FString First = Part.Struct;
+			Part.Struct.Split(TEXT("."), &First, nullptr);
+			Roots.Add(FName(*First));
+		}
+		else
+		{
+			Roots.Append(Part.All());
+		}
+		View->SetIsPropertyVisibleDelegate(FIsPropertyVisible::CreateLambda([Roots](const FPropertyAndParent& Property)
 		{
 			const FName Root = Property.ParentProperties.IsEmpty() ? Property.Property.GetFName() : Property.ParentProperties.Last()->GetFName();
-			return Root == Member;
+			return Roots.Contains(Root);
 		}));
 		// This stops every way of editing (a value, resetting, pasting); a read-only delegate lets a paste through.
-		Card->View->SetIsPropertyEditingEnabledDelegate(FIsPropertyEditingEnabled::CreateLambda([WeakPanel]
+		const FPart* Edited = &Part;
+		View->SetIsPropertyEditingEnabledDelegate(FIsPropertyEditingEnabled::CreateLambda([WeakPanel, Edited]
 		{
 			const TSharedPtr<SDreamTuningPanel> Pinned = WeakPanel.Pin();
-			return Pinned && Pinned->IsEditingEnabled();
+			return Pinned && Pinned->IsEditingEnabled(*Edited);
 		}));
-		Card->View->RegisterInstancedCustomPropertyLayout(UDreamSkyStyle::StaticClass(), FOnGetDetailCustomizationInstance::CreateLambda([WeakPanel, WeakCard]() -> TSharedRef<IDetailCustomization>
+		View->RegisterInstancedCustomPropertyLayout(const_cast<UClass*>(Part.OwnerClass()), FOnGetDetailCustomizationInstance::CreateLambda([WeakPanel, WeakCard, PartIndex]() -> TSharedRef<IDetailCustomization>
 		{
-			return MakeShared<FCardLayout>(WeakPanel, WeakCard);
+			return MakeShared<FCardLayout>(WeakPanel, WeakCard, PartIndex);
 		}));
-		Card->View->OnFinishedChangingProperties().AddLambda([](const FPropertyChangedEvent&) { GEditor->RedrawLevelEditingViewports(); });
+		View->OnFinishedChangingProperties().AddLambda([WeakPanel, Edited](const FPropertyChangedEvent&)
+		{
+			const TSharedPtr<SDreamTuningPanel> Pinned = WeakPanel.Pin();
+			if (Pinned && Edited->Layer == ELayer::Project)
+			{
+				if (UObject* Settings = Pinned->GetModel().GetOwner(*Edited))
+				{
+					Pinned->GetModel().SaveSettings(*Settings);
+				}
+			}
+			GEditor->RedrawLevelEditingViewports();
+		});
+		return View;
+	}
+
+	TSharedRef<SWidget> SDreamTuningPanel::MakeLookMenu()
+	{
+		FMenuBuilder Menu(true, nullptr);
+		const TWeakPtr<SDreamTuningPanel> WeakPanel = SharedThis(this);
+		auto AddLook = [&Menu, WeakPanel](EDreamSkyCloudLook Look, const FText& Name)
+		{
+			Menu.AddMenuEntry(Name, FText::GetEmpty(), FSlateIcon(), FUIAction(
+				FExecuteAction::CreateLambda([WeakPanel, Look]
+				{
+					if (const TSharedPtr<SDreamTuningPanel> Panel = WeakPanel.Pin())
+					{
+						Panel->Model->SetCloudLook(Panel->Target, Look);
+						Panel->ShowCards(false);
+						GEditor->RedrawLevelEditingViewports();
+					}
+				}),
+				FCanExecuteAction::CreateLambda([WeakPanel]
+				{
+					const TSharedPtr<SDreamTuningPanel> Panel = WeakPanel.Pin();
+					FPart Level;
+					Level.Layer = ELayer::Level;
+					return Panel && Panel->IsEditingEnabled(Level);
+				}),
+				FIsActionChecked::CreateLambda([WeakPanel, Look]
+				{
+					const TSharedPtr<SDreamTuningPanel> Panel = WeakPanel.Pin();
+					return Panel && Panel->Model->GetCloudLook() == Look;
+				})), NAME_None, EUserInterfaceActionType::RadioButton);
+		};
+		AddLook(EDreamSkyCloudLook::Toon, LOCTEXT("LookToon", "Toon"));
+		AddLook(EDreamSkyCloudLook::Realistic, LOCTEXT("LookRealistic", "Realistic"));
+		AddLook(EDreamSkyCloudLook::Painted, LOCTEXT("LookPainted", "Painted"));
+		return Menu.MakeWidget();
+	}
+
+	TSharedRef<SWidget> SDreamTuningPanel::MakeCardTitle(TSharedRef<FCardView> Card)
+	{
+		using namespace PanelImpl;
+		static const FSlateRoundedBoxBrush TagBrush(FStyleColors::Transparent, 4.0f, FStyleColors::Hover2, 1.0f);
+		const FCard* Shown = Card->Card;
+		const FName Member = Shown->Member;
+
+		TSharedRef<SHorizontalBox> Title = SNew(SHorizontalBox)
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+			[
+				SNew(SButton)
+				.ButtonStyle(FAppStyle::Get(), "SimpleButton")
+				.ContentPadding(FMargin(4.0f, 3.0f))
+				.IsEnabled_Lambda([this] { return !Filter.IsActive(); })
+				.ToolTipText(LOCTEXT("FoldTip", "Folds the card down to its title, or opens it again. While a search or a filter is on, every card is open."))
+				.OnClicked_Lambda([this, Shown]
+				{
+					SetCardCollapsed(Shown->Member, !Model->IsCollapsed(*Shown));
+					return FReply::Handled();
+				})
+				[
+					SNew(SHorizontalBox)
+					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 6.0f, 0.0f)
+					[
+						SNew(SImage)
+						.ColorAndOpacity(FSlateColor::UseForeground())
+						.Image_Lambda([this, Member]
+						{
+							return FAppStyle::Get().GetBrush(IsCardOpen(Member) ? "TreeArrow_Expanded" : "TreeArrow_Collapsed");
+						})
+					]
+					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+					[
+						SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold", 11)).Text(Shown->Title)
+					]
+				]
+			];
+		if (Shown->bLookMenu)
+		{
+			Title->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(8.0f, 0.0f, 0.0f, 0.0f)
+			[
+				MakeComboButton(TAttribute<FText>::CreateLambda([this]
+					{
+						const TOptional<EDreamSkyCloudLook> Look = Model->GetCloudLook();
+						switch (Look.Get(EDreamSkyCloudLook::Toon))
+						{
+						case EDreamSkyCloudLook::Realistic: return LOCTEXT("LookRealistic", "Realistic");
+						case EDreamSkyCloudLook::Painted: return LOCTEXT("LookPainted", "Painted");
+						default: return LOCTEXT("LookToon", "Toon");
+						}
+					}),
+					LOCTEXT("CardLookTip", "The Dream Sky's Cloud Look, saved with the level: the card shows that look's settings. The Cloud Look over the cards changes it only for this session."),
+					FOnGetContent::CreateSP(this, &SDreamTuningPanel::MakeLookMenu))
+			];
+			Title->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(6.0f, 0.0f, 0.0f, 0.0f)
+			[
+				SNew(STextBlock)
+				.Font(IDetailLayoutBuilder::GetDetailFont())
+				.ColorAndOpacity(FStyleColors::Warning)
+				.ToolTipText(LOCTEXT("SessionLookTip", "The Cloud Look over the cards draws the clouds another way this session; the card shows the settings of the look on screen."))
+				.Visibility_Lambda([this] { return Model->GetShownCloudLook() != Model->GetCloudLook() ? EVisibility::Visible : EVisibility::Collapsed; })
+				.Text(LOCTEXT("SessionLook", "(another look this session)"))
+			];
+		}
+		Title->AddSlot().FillWidth(1.0f).VAlign(VAlign_Center).Padding(8.0f, 0.0f)
+		[
+			SNew(STextBlock)
+			.Font(IDetailLayoutBuilder::GetDetailFont())
+			.ToolTipText(LOCTEXT("StateTip", "Whether the effect is on in the style. Its other conditions, such as the weather, still apply."))
+			.Text_Lambda([this, Shown]
+			{
+				const TOptional<bool> On = Model->IsOn(*Shown);
+				return !On.IsSet() ? FText::GetEmpty() : On.GetValue() ? LOCTEXT("On", "On") : LOCTEXT("Off", "Off");
+			})
+			.ColorAndOpacity_Lambda([this, Shown]
+			{
+				return Model->IsOn(*Shown).Get(false) ? FSlateColor(FStyleColors::AccentGreen) : FSlateColor::UseSubduedForeground();
+			})
+		];
+		if (Shown->HasOverrides())
+		{
+			Title->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 6.0f, 0.0f)
+			[
+				SNew(SCheckBox)
+				.Style(FAppStyle::Get(), "DetailsView.SectionButton")
+				.ToolTipText(LOCTEXT("OverridesTip", "Shows this level's overrides of the card's settings, kept on the Dream Sky. Each one takes effect only while its own box is ticked. The number is how many are."))
+				.IsChecked_Lambda([this, Shown] { return Model->AreOverridesShown(*Shown) ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+				.OnCheckStateChanged_Lambda([this, Shown](ECheckBoxState State)
+				{
+					Model->SetOverridesShown(*Shown, State == ECheckBoxState::Checked);
+					ShowCards(false);
+				})
+				[
+					SNew(STextBlock)
+					.Font(IDetailLayoutBuilder::GetDetailFont())
+					.Text_Lambda([this, Shown]
+					{
+						const int32 Count = Model->CountOverrides(*Shown);
+						return Count > 0 ? FText::Format(LOCTEXT("OverridesCount", "Override in This Level ({0})"), FText::AsNumber(Count)) : LOCTEXT("Overrides", "Override in This Level");
+					})
+				]
+			];
+		}
+		for (const ELayer Layer : Shown->GetLayers())
+		{
+			Title->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(4.0f, 0.0f, 0.0f, 0.0f)
+			[
+				SNew(SBorder)
+				.BorderImage(&TagBrush)
+				.Padding(FMargin(6.0f, 1.0f))
+				.ToolTipText_Lambda([this, Layer]
+				{
+					if (Layer != ELayer::Style)
+					{
+						return LayerToolTip(Layer);
+					}
+					const UDreamSkyStyle* Style = Model->GetStyle();
+					return FText::Format(LOCTEXT("StyleTagTip", "Saved in the sky's style ({0}). Every sky with this style shares these settings, and Dream World Configs do not hold them."),
+						Style && !Style->IsTemplate() ? FText::FromString(Style->GetPathName()) : LOCTEXT("DefaultStyle", "None (plugin default)"));
+				})
+				[
+					SNew(STextBlock)
+					.Font(IDetailLayoutBuilder::GetDetailFont())
+					.ColorAndOpacity(Layer == ELayer::Project ? FSlateColor(FStyleColors::Warning) : FSlateColor::UseSubduedForeground())
+					.Text(LayerName(Layer))
+				]
+			];
+		}
+		return Title;
+	}
+
+	TSharedRef<SWidget> SDreamTuningPanel::MakeCard(TSharedRef<FCardView> Card)
+	{
+		using namespace PanelImpl;
+		static const FSlateRoundedBoxBrush CardBrush(FStyleColors::Header, 6.0f, FStyleColors::Hover, 1.0f);
 
 		const FCard* Shown = Card->Card;
+		const FName Member = Shown->Member;
 		TSharedRef<SVerticalBox> Notices = SNew(SVerticalBox);
 		for (const FVariable& Variable : Shown->Variables)
 		{
 			Notices->AddSlot().AutoHeight()
 			[
 				MakeVariableNotice(Variable)
+			];
+		}
+		if (Shown->GetLayers().Contains(ELayer::Project))
+		{
+			Notices->AddSlot().AutoHeight().Padding(FMargin(8.0f, 2.0f, 8.0f, 4.0f))
+			[
+				MakeNotice(FAppStyle::Get().GetBrush("Icons.Info"), LOCTEXT("ProjectNotice", "Some of these are project settings: they change the whole project and are written to DefaultGame.ini at once."),
+					TAttribute<EVisibility>::CreateLambda([this, Card]
+					{
+						for (int32 Index = 0; Index < Card->Parts.Num(); ++Index)
+						{
+							if (Card->Card->Parts[Index].Layer == ELayer::Project && !Card->Parts[Index].Shown.IsEmpty())
+							{
+								return EVisibility::Visible;
+							}
+						}
+						return EVisibility::Collapsed;
+					}))
+			];
+		}
+		TSharedRef<SVerticalBox> Views = SNew(SVerticalBox);
+		bool bOverridesTitled = false;
+		for (int32 Index = 0; Index < Shown->Parts.Num(); ++Index)
+		{
+			const FPart& Part = Shown->Parts[Index];
+			Card->Parts[Index].View = MakePartView(Card, Index);
+			const TWeakPtr<FCardView> WeakCard = Card;
+			if (Part.bOverrides && !bOverridesTitled)
+			{
+				// (Once, over the first of them shown.)
+				bOverridesTitled = true;
+				Views->AddSlot().AutoHeight().Padding(FMargin(10.0f, 6.0f, 8.0f, 2.0f))
+				[
+					SNew(STextBlock)
+					.Font(IDetailLayoutBuilder::GetDetailFontBold())
+					.ColorAndOpacity(FSlateColor::UseSubduedForeground())
+					.Visibility_Lambda([WeakCard]
+					{
+						const TSharedPtr<FCardView> Pinned = WeakCard.Pin();
+						bool bAny = false;
+						for (int32 Each = 0; Pinned && Each < Pinned->Parts.Num(); ++Each)
+						{
+							bAny |= Pinned->Card->Parts[Each].bOverrides && !Pinned->Parts[Each].Shown.IsEmpty();
+						}
+						return bAny ? EVisibility::Visible : EVisibility::Collapsed;
+					})
+					.Text_Lambda([this]
+					{
+						const ADreamSky* Sky = Model->GetSky();
+						return FText::Format(LOCTEXT("OverridesTitle", "Overrides in this level ({0}): ticked ones replace the style's"), Sky ? FText::FromString(Sky->GetActorLabel()) : FText::GetEmpty());
+					})
+				];
+			}
+			Views->AddSlot().AutoHeight()
+			[
+				SNew(SBox)
+				.Visibility_Lambda([WeakCard, Index]
+				{
+					const TSharedPtr<FCardView> Pinned = WeakCard.Pin();
+					return Pinned && !Pinned->Parts[Index].Shown.IsEmpty() ? EVisibility::Visible : EVisibility::Collapsed;
+				})
+				[
+					Card->Parts[Index].View.ToSharedRef()
+				]
 			];
 		}
 		return SNew(SBorder)
@@ -825,69 +1091,7 @@ namespace DreamWorld::Tuning
 				SNew(SVerticalBox)
 				+ SVerticalBox::Slot().AutoHeight().Padding(4.0f, 4.0f, 8.0f, 4.0f)
 				[
-					SNew(SHorizontalBox)
-					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
-					[
-						SNew(SButton)
-						.ButtonStyle(FAppStyle::Get(), "SimpleButton")
-						.ContentPadding(FMargin(4.0f, 3.0f))
-						.IsEnabled_Lambda([this] { return !Filter.IsActive(); })
-						.ToolTipText(LOCTEXT("FoldTip", "Folds the card down to its title, or opens it again. While a search or a filter is on, every card is open."))
-						.OnClicked_Lambda([this, Shown]
-						{
-							SetCardCollapsed(Shown->Member, !Model->IsCollapsed(*Shown));
-							return FReply::Handled();
-						})
-						[
-							SNew(SHorizontalBox)
-							+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 6.0f, 0.0f)
-							[
-								SNew(SImage)
-								.ColorAndOpacity(FSlateColor::UseForeground())
-								.Image_Lambda([this, Member]
-								{
-									return FAppStyle::Get().GetBrush(IsCardOpen(Member) ? "TreeArrow_Expanded" : "TreeArrow_Collapsed");
-								})
-							]
-							+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
-							[
-								SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold", 11)).Text(Shown->Title)
-							]
-						]
-					]
-					+ SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center).Padding(8.0f, 0.0f)
-					[
-						SNew(STextBlock)
-						.Font(IDetailLayoutBuilder::GetDetailFont())
-						.ToolTipText(LOCTEXT("StateTip", "Whether the effect is on in the style. Its other conditions, such as the weather, still apply."))
-						.Text_Lambda([this, Shown]
-						{
-							const TOptional<bool> On = Model->IsOn(*Shown);
-							return !On.IsSet() ? FText::GetEmpty() : On.GetValue() ? LOCTEXT("On", "On") : LOCTEXT("Off", "Off");
-						})
-						.ColorAndOpacity_Lambda([this, Shown]
-						{
-							return Model->IsOn(*Shown).Get(false) ? FSlateColor(FStyleColors::AccentGreen) : FSlateColor::UseSubduedForeground();
-						})
-					]
-					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
-					[
-						SNew(SBorder)
-						.BorderImage(&TagBrush)
-						.Padding(FMargin(6.0f, 1.0f))
-						.ToolTipText_Lambda([this]
-						{
-							const UDreamSkyStyle* Style = Model->GetStyle();
-							return FText::Format(LOCTEXT("StyleTagTip", "Saved in the sky's style ({0}). Every sky with this style shares these settings, and Dream World Configs do not hold them."),
-								Style && !Style->IsTemplate() ? FText::FromString(Style->GetPathName()) : LOCTEXT("DefaultStyle", "None (plugin default)"));
-						})
-						[
-							SNew(STextBlock)
-							.Font(IDetailLayoutBuilder::GetDetailFont())
-							.ColorAndOpacity(FSlateColor::UseSubduedForeground())
-							.Text(LOCTEXT("StyleTag", "Style"))
-						]
-					]
+					MakeCardTitle(Card)
 				]
 				+ SVerticalBox::Slot().AutoHeight()
 				[
@@ -899,7 +1103,7 @@ namespace DreamWorld::Tuning
 					]
 					+ SVerticalBox::Slot().AutoHeight()
 					[
-						Card->View.ToSharedRef()
+						Views
 					]
 				]
 			];
@@ -909,6 +1113,7 @@ namespace DreamWorld::Tuning
 	{
 		using namespace PanelImpl;
 		UDreamSkyStyle* Style = Target.Style.Get();
+		ShownLook = Model->GetShownCloudLook();
 		const bool bFlat = Filter.IsActive();
 		if (bFlat)
 		{
@@ -942,15 +1147,23 @@ namespace DreamWorld::Tuning
 		bool bAny = false;
 		for (const TSharedRef<FCardView>& Card : Cards)
 		{
-			const TArray<FName> Shown = Style && (bFlat || Card->Card->Category == Category) ? Model->GetShown(*Card->Card, Filter) : TArray<FName>();
-			const bool bRelaid = Shown != Card->Shown || bFlat != Card->bFlat;
-			Card->Shown = Shown;
-			Card->bFlat = bFlat;
-			if (Shown.IsEmpty())
+			const bool bHere = Style && (bFlat || Card->Card->Category == Category);
+			bool bRelaid = bFlat != Card->bFlat;
+			for (int32 Index = 0; Index < Card->Parts.Num(); ++Index)
 			{
-				if (Card->View)
+				const TArray<FName> Shown = bHere ? Model->GetShown(*Card->Card, Filter, Index) : TArray<FName>();
+				bRelaid |= Shown != Card->Parts[Index].Shown;
+				Card->Parts[Index].Shown = Shown;
+			}
+			Card->bFlat = bFlat;
+			if (!Card->IsShown())
+			{
+				for (FPartView& Part : Card->Parts)
 				{
-					Card->View->SetObject(nullptr);
+					if (Part.View)
+					{
+						Part.View->SetObject(nullptr);
+					}
 				}
 				continue;
 			}
@@ -959,14 +1172,27 @@ namespace DreamWorld::Tuning
 			{
 				Card->Widget = MakeCard(Card);
 			}
-			if (bNewTarget || Card->View->GetSelectedObjects().Num() != 1 || Card->View->GetSelectedObjects()[0].Get() != Style)
+			for (int32 Index = 0; Index < Card->Parts.Num(); ++Index)
 			{
-				// (Afresh even on the same style: a colour picker left open can then change nothing that has been locked.)
-				Card->View->SetObject(Style, true);
-			}
-			else if (bRelaid)
-			{
-				Card->View->ForceRefresh();
+				FPartView& Part = Card->Parts[Index];
+				UObject* Owner = Part.Shown.IsEmpty() ? nullptr : Model->GetOwner(Card->Card->Parts[Index]);
+				const TArray<TWeakObjectPtr<UObject>>& Selected = Part.View->GetSelectedObjects();
+				if (!Owner)
+				{
+					if (!Selected.IsEmpty())
+					{
+						Part.View->SetObject(nullptr);
+					}
+				}
+				else if (bNewTarget || Selected.Num() != 1 || Selected[0].Get() != Owner)
+				{
+					// (Afresh even on the same object: a colour picker left open can then change nothing that has been locked.)
+					Part.View->SetObject(Owner, true);
+				}
+				else if (bRelaid)
+				{
+					Part.View->ForceRefresh();
+				}
 			}
 			Contents->AddSlot().Padding(0.0f, 0.0f, 10.0f, 8.0f)
 			[
@@ -998,6 +1224,11 @@ namespace DreamWorld::Tuning
 			Target = Now;
 			ShowCards(true);
 		}
+		else if (Model->GetShownCloudLook() != ShownLook)
+		{
+			// (Another look from the sky's own details, an undo or the console: the look card shows that one's settings.)
+			ShowCards(false);
+		}
 	}
 
 	void SDreamTuningPanel::HandleUndone()
@@ -1008,14 +1239,19 @@ namespace DreamWorld::Tuning
 
 	void SDreamTuningPanel::HandleChanged(UObject* Object, FPropertyChangedEvent& Event)
 	{
-		// A switch, another editor of the same style: the rows keep whether they differ from their defaults until told.
-		if (Object && Object == Target.Style.Get())
+		// A switch, another editor of the same style, sky or settings: the rows keep whether they differ from their defaults
+		// until told.
+		if (!Object)
 		{
-			for (const TSharedRef<FCardView>& Card : Cards)
+			return;
+		}
+		for (const TSharedRef<FCardView>& Card : Cards)
+		{
+			for (FPartView& Part : Card->Parts)
 			{
-				if (Card->View && !Card->Shown.IsEmpty())
+				if (Part.View && !Part.Shown.IsEmpty() && Part.View->GetSelectedObjects().ContainsByPredicate([Object](const TWeakObjectPtr<UObject>& Selected) { return Selected.Get() == Object; }))
 				{
-					Card->View->InvalidateCachedState();
+					Part.View->InvalidateCachedState();
 				}
 			}
 		}
@@ -1049,22 +1285,27 @@ namespace DreamWorld::Tuning
 		return Target.Lock == ELock::None && Target == Model->GetTarget();
 	}
 
-	TSharedPtr<IDetailsView> SDreamTuningPanel::FindView(FName Member) const
+	bool SDreamTuningPanel::IsEditingEnabled(const FPart& Part) const
 	{
-		const TSharedRef<FCardView>* Card = Cards.FindByPredicate([Member](const TSharedRef<FCardView>& C) { return C->Card->Member == Member; });
-		return Card && !(*Card)->Shown.IsEmpty() ? (*Card)->View : nullptr;
+		return FModel::CanEdit(Target, Part) && Target == Model->GetTarget();
 	}
 
-	TArray<FName> SDreamTuningPanel::GetShown(FName Member) const
+	TSharedPtr<IDetailsView> SDreamTuningPanel::FindView(FName Member, int32 Part) const
 	{
 		const TSharedRef<FCardView>* Card = Cards.FindByPredicate([Member](const TSharedRef<FCardView>& C) { return C->Card->Member == Member; });
-		return Card ? (*Card)->Shown : TArray<FName>();
+		return Card && (*Card)->Parts.IsValidIndex(Part) && !(*Card)->Parts[Part].Shown.IsEmpty() ? (*Card)->Parts[Part].View : nullptr;
+	}
+
+	TArray<FName> SDreamTuningPanel::GetShown(FName Member, int32 Part) const
+	{
+		const TSharedRef<FCardView>* Card = Cards.FindByPredicate([Member](const TSharedRef<FCardView>& C) { return C->Card->Member == Member; });
+		return Card && (*Card)->Parts.IsValidIndex(Part) ? (*Card)->Parts[Part].Shown : TArray<FName>();
 	}
 
 	bool SDreamTuningPanel::IsCardOpen(FName Member) const
 	{
 		const TSharedRef<FCardView>* Card = Cards.FindByPredicate([Member](const TSharedRef<FCardView>& C) { return C->Card->Member == Member; });
-		return Card && !(*Card)->Shown.IsEmpty() && (Filter.IsActive() || !Model->IsCollapsed(*(*Card)->Card));
+		return Card && (*Card)->IsShown() && (Filter.IsActive() || !Model->IsCollapsed(*(*Card)->Card));
 	}
 
 	void SDreamTuningPanel::SetCardCollapsed(FName Member, bool bCollapsed)
@@ -1080,23 +1321,39 @@ namespace DreamWorld::Tuning
 		// (Every details view in the editor asks: only the cards' own rows get a star.)
 		const TSharedPtr<IDetailTreeNode> Node = Args.OwnerTreeNode.Pin();
 		const TSharedPtr<IDetailsView> View = Node ? Node->GetNodeDetailsViewSharedPtr() : nullptr;
-		const TSharedRef<FCardView>* Found = View && Args.PropertyHandle
-			? Cards.FindByPredicate([&View](const TSharedRef<FCardView>& C) { return C->View == View; }) : nullptr;
-		if (!Found)
+		if (!View || !Args.PropertyHandle)
 		{
 			return;
 		}
-		const FCard& Card = *(*Found)->Card;
+		const FPart* Part = nullptr;
+		const FPartView* PartView = nullptr;
+		for (const TSharedRef<FCardView>& Card : Cards)
+		{
+			for (int32 Index = 0; Index < Card->Parts.Num() && !Part; ++Index)
+			{
+				if (Card->Parts[Index].View == View)
+				{
+					Part = &Card->Card->Parts[Index];
+					PartView = &Card->Parts[Index];
+				}
+			}
+		}
+		if (!Part)
+		{
+			return;
+		}
 		const FString Path = Args.PropertyHandle->GeneratePathToProperty();
-		if (!(*Found)->Shown.ContainsByPredicate([&Card, &Path](const FName& Name) { return Card.PathOf(Name) == Path; }))
+		const FName* Name = PartView->Shown.FindByPredicate([Part, &Path](const FName& Each) { return Part->PathOf(Each) == Path; });
+		if (!Name)
 		{
 			return;
 		}
+		const FString Key = Part->KeyOf(*Name);
 		const TWeakPtr<FModel> Weak = Model;
-		auto IsStarred = [Weak, Path]
+		auto IsStarred = [Weak, Key]
 		{
 			const TSharedPtr<FModel> Pinned = Weak.Pin();
-			return Pinned && Pinned->IsFavourite(Path);
+			return Pinned && Pinned->IsFavourite(Key);
 		};
 		FPropertyRowExtensionButton& Star = OutButtons.AddDefaulted_GetRef();
 		Star.Icon = TAttribute<FSlateIcon>::CreateLambda([IsStarred]
@@ -1108,11 +1365,11 @@ namespace DreamWorld::Tuning
 		{
 			return IsStarred() ? LOCTEXT("Unstar", "Remove from favourites") : LOCTEXT("AddStar", "Add to favourites");
 		});
-		Star.UIAction = FUIAction(FExecuteAction::CreateLambda([Weak, Path]
+		Star.UIAction = FUIAction(FExecuteAction::CreateLambda([Weak, Key]
 		{
 			if (const TSharedPtr<FModel> Pinned = Weak.Pin())
 			{
-				Pinned->SetFavourite(Path, !Pinned->IsFavourite(Path));
+				Pinned->SetFavourite(Key, !Pinned->IsFavourite(Key));
 			}
 		}));
 	}

@@ -9,6 +9,7 @@
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "AssetRegistry/IAssetRegistry.h"
 #include "Editor.h"
+#include "Engine/DeveloperSettings.h"
 #include "EngineUtils.h"
 #include "HAL/IConsoleManager.h"
 #include "Internationalization/Text.h"
@@ -27,41 +28,60 @@ namespace DreamWorld::Tuning::ModelImpl
 	static const TCHAR* const ProjectRoot = TEXT("/Game/");
 	static const FName FlarePreset(TEXT("Preset"));
 
-	/** A card's setting: where it is in a style (null when there is no such thing). */
+	/** A part's setting: the members from its owner that lead to it (null when there is no such thing). */
 	struct FSetting
 	{
-		FStructProperty* Member = nullptr;
+		TArray<FProperty*> Chain;
 		FProperty* Property = nullptr;
 
-		FSetting(const FCard& Card, FName Name)
+		FSetting(const FPart& Part, FName Name)
 		{
-			Member = CastField<FStructProperty>(UDreamSkyStyle::StaticClass()->FindPropertyByName(Card.Member));
-			Property = Member && Member->Struct ? Member->Struct->FindPropertyByName(Name) : nullptr;
+			const UClass* Owner = Part.OwnerClass();
+			Property = Owner ? FindByPath(Owner, Part.PathOf(Name), &Chain) : nullptr;
 		}
 
 		explicit operator bool() const { return Property != nullptr; }
 
-		const void* In(const UDreamSkyStyle& Style) const
+		const void* In(const UObject& Owner) const
 		{
-			return Property->ContainerPtrToValuePtr<void>(Member->ContainerPtrToValuePtr<void>(&Style));
+			return Property->ContainerPtrToValuePtr<void>(Container(Owner));
+		}
+
+		/** The struct (or the owner) the setting is in. */
+		const void* Container(const UObject& Owner) const
+		{
+			const void* Value = &Owner;
+			for (int32 Index = 0; Index < Chain.Num() - 1; ++Index)
+			{
+				Value = Chain[Index]->ContainerPtrToValuePtr<void>(Value);
+			}
+			return Value;
 		}
 	};
 
-	/** Changes a setting as a property row does, so undo, the style's listeners and the skies showing it all hear of it. */
-	static void Change(UDreamSkyStyle& Style, const FSetting& Setting, TFunctionRef<void()> Write)
+	/** Changes a setting as a property row does, so undo, the owner's listeners and the skies showing it all hear of it. */
+	static void Change(UObject& Owner, const FSetting& Setting, TFunctionRef<void()> Write)
 	{
 		FEditPropertyChain Chain;
-		Chain.AddTail(Setting.Member);
-		Chain.AddTail(Setting.Property);
-		Chain.SetActiveMemberPropertyNode(Setting.Member);
+		for (FProperty* Member : Setting.Chain)
+		{
+			Chain.AddTail(Member);
+		}
+		Chain.SetActiveMemberPropertyNode(Setting.Chain[0]);
 		Chain.SetActivePropertyNode(Setting.Property);
-		Style.Modify();
-		Style.PreEditChange(Chain);
+		Owner.Modify();
+		Owner.PreEditChange(Chain);
 		Write();
 		FPropertyChangedEvent Event(Setting.Property, EPropertyChangeType::ValueSet);
-		Event.SetActiveMemberProperty(Setting.Member);
+		Event.SetActiveMemberProperty(Setting.Chain[0]);
 		FPropertyChangedChainEvent ChainEvent(Chain, Event);
-		Style.PostEditChangeChainProperty(ChainEvent);
+		Owner.PostEditChangeChainProperty(ChainEvent);
+	}
+
+	/** Where the panel remembers whether a card shows its overrides. */
+	static FString OverridesKey(const FCard& Card)
+	{
+		return Card.Member.ToString();
 	}
 
 	static IConsoleVariable* FindVariable(const FVariable& Variable)
@@ -158,6 +178,18 @@ namespace DreamWorld::Tuning
 		, Playing(MoveTemp(InIsPlaying))
 	{
 		check(Settings);
+		SaveSettings = [](UObject& Object)
+		{
+			// (As the project settings' own page does with settings kept in the project's defaults.)
+			if (Object.GetClass()->HasAnyClassFlags(CLASS_DefaultConfig))
+			{
+				Object.TryUpdateDefaultConfigFile();
+			}
+			else
+			{
+				Object.SaveConfig();
+			}
+		};
 		if (GEditor)
 		{
 			GEditor->RegisterForUndo(this);
@@ -272,11 +304,129 @@ namespace DreamWorld::Tuning
 		Target.Sky = Sky;
 		Target.Style = Style;
 		Target.Lock = LockOf(Style);
-		if (Target.Lock == ELock::None && IsPlaying() && !bEditWhilePlaying)
+		Target.bPlaying = IsPlaying() && !bEditWhilePlaying;
+		if (Target.Lock == ELock::None && Target.bPlaying)
 		{
 			Target.Lock = ELock::Playing;
 		}
 		return Target;
+	}
+
+	UObject* FModel::GetOwner(const FPart& Part) const
+	{
+		ADreamSky* Sky = GetSky();
+		if (!Sky)
+		{
+			return nullptr;
+		}
+		switch (Part.Layer)
+		{
+		case ELayer::Style: return SourceStyle(Sky);
+		case ELayer::Level: return Sky;
+		case ELayer::Project:
+			if (const UClass* Class = Part.OwnerClass())
+			{
+				return Class->GetDefaultObject();
+			}
+			return nullptr;
+		default: return nullptr;
+		}
+	}
+
+	bool FModel::CanEdit(const FTarget& Target, const FPart& Part)
+	{
+		if (Part.Layer == ELayer::Style)
+		{
+			return Target.Lock == ELock::None;
+		}
+		return Target.Sky.IsValid() && !Target.bPlaying;
+	}
+
+	bool FModel::CanEdit(const FPart& Part) const
+	{
+		return CanEdit(GetTarget(), Part) && GetOwner(Part) != nullptr;
+	}
+
+	TOptional<EDreamSkyCloudLook> FModel::GetShownCloudLook() const
+	{
+		const ADreamSky* Sky = GetSky();
+		return Sky ? Sky->GetEffectiveCloudLook() : TOptional<EDreamSkyCloudLook>();
+	}
+
+	TOptional<EDreamSkyCloudLook> FModel::GetCloudLook() const
+	{
+		const ADreamSky* Sky = GetSky();
+		return Sky ? Sky->CloudLook : TOptional<EDreamSkyCloudLook>();
+	}
+
+	bool FModel::SetCloudLook(const FTarget& On, EDreamSkyCloudLook Look)
+	{
+		ADreamSky* Sky = GetSky();
+		FPart Part;
+		Part.Layer = ELayer::Level;
+		if (!Sky || !(On == GetTarget()) || !CanEdit(On, Part))
+		{
+			return false;
+		}
+		if (Sky->CloudLook == Look)
+		{
+			return true;
+		}
+		const FScopedTransaction Transaction(LOCTEXT("SetCloudLook", "Change the Cloud Look"));
+		const ModelImpl::FSetting Setting(Part, GET_MEMBER_NAME_CHECKED(ADreamSky, CloudLook));
+		ModelImpl::Change(*Sky, Setting, [Sky, Look] { Sky->CloudLook = Look; });
+		return true;
+	}
+
+	bool FModel::IsLookShown(const FPart& Part) const
+	{
+		return !Part.Look.IsSet() || GetShownCloudLook() == Part.Look;
+	}
+
+	bool FModel::AreOverridesShown(const FCard& Card) const
+	{
+		return Settings->ShownOverrides.Contains(ModelImpl::OverridesKey(Card));
+	}
+
+	void FModel::SetOverridesShown(const FCard& Card, bool bShown)
+	{
+		if (bShown == AreOverridesShown(Card))
+		{
+			return;
+		}
+		if (bShown)
+		{
+			Settings->ShownOverrides.Add(ModelImpl::OverridesKey(Card));
+		}
+		else
+		{
+			Settings->ShownOverrides.Remove(ModelImpl::OverridesKey(Card));
+		}
+		Settings->Save();
+	}
+
+	int32 FModel::CountOverrides(const FCard& Card) const
+	{
+		const ADreamSky* Sky = GetSky();
+		int32 Count = 0;
+		for (const FPart& Part : Card.Parts)
+		{
+			if (!Sky || !Part.bOverrides || !IsLookShown(Part))
+			{
+				continue;
+			}
+			for (const FName& Name : Part.All())
+			{
+				const ModelImpl::FSetting Setting(Part, Name);
+				const FBoolProperty* Switch = Setting ? FindOverrideSwitch(*Setting.Property) : nullptr;
+				if (Switch)
+				{
+					// (The switch is in the same struct as the value.)
+					Count += Switch->GetPropertyValue_InContainer(Setting.Container(*Sky)) ? 1 : 0;
+				}
+			}
+		}
+		return Count;
 	}
 
 	bool FModel::IsPlaying() const
@@ -292,17 +442,22 @@ namespace DreamWorld::Tuning
 	TOptional<bool> FModel::IsOn(const FCard& Card) const
 	{
 		const UDreamSkyStyle* Style = GetStyle();
-		if (!Style)
+		if (!Style || Card.Parts.IsEmpty())
 		{
 			return {};
 		}
 		if (Card.Switch.IsNone())
 		{
-			return Style->LensFlare.Preset != EDreamSkyLensFlarePreset::None;
+			if (Card.Member == FName(TEXT("LensFlare")))
+			{
+				return Style->LensFlare.Preset != EDreamSkyLensFlarePreset::None;
+			}
+			return {};
 		}
-		const ModelImpl::FSetting Switch(Card, Card.Switch);
+		const UObject* Owner = GetOwner(Card.Parts[0]);
+		const ModelImpl::FSetting Switch(Card.Parts[0], Card.Switch);
 		const FBoolProperty* Bool = CastField<FBoolProperty>(Switch.Property);
-		return Bool ? Bool->GetPropertyValue(Switch.In(*Style)) : TOptional<bool>();
+		return Bool && Owner ? Bool->GetPropertyValue(Switch.In(*Owner)) : TOptional<bool>();
 	}
 
 	bool FModel::SetOn(const FTarget& On, const FCard& Card, bool bOn)
@@ -310,7 +465,7 @@ namespace DreamWorld::Tuning
 		using namespace ModelImpl;
 		UDreamSkyStyle* Style = GetStyle();
 		const TOptional<bool> Was = IsOn(Card);
-		if (!Style || !Was.IsSet() || On.Lock != ELock::None || !(On == GetTarget()))
+		if (!Style || !Was.IsSet() || !CanEdit(On, Card.Parts[0]) || !(On == GetTarget()))
 		{
 			return false;
 		}
@@ -318,8 +473,9 @@ namespace DreamWorld::Tuning
 		{
 			return true;
 		}
-		const FSetting Switch(Card, Card.Switch.IsNone() ? FlarePreset : Card.Switch);
-		if (!Switch)
+		UObject* Owner = GetOwner(Card.Parts[0]);
+		const FSetting Switch(Card.Parts[0], Card.Switch.IsNone() ? FlarePreset : Card.Switch);
+		if (!Switch || !Owner)
 		{
 			return false;
 		}
@@ -332,10 +488,14 @@ namespace DreamWorld::Tuning
 		}
 		else
 		{
-			Change(*Style, Switch, [Style, &Switch, bOn]
+			Change(*Owner, Switch, [Owner, &Switch, bOn]
 			{
-				CastFieldChecked<FBoolProperty>(Switch.Property)->SetPropertyValue(const_cast<void*>(Switch.In(*Style)), bOn);
+				CastFieldChecked<FBoolProperty>(Switch.Property)->SetPropertyValue(const_cast<void*>(Switch.In(*Owner)), bOn);
 			});
+			if (Card.Parts[0].Layer == ELayer::Project)
+			{
+				SaveSettings(*Owner);
+			}
 		}
 		return true;
 	}
@@ -392,9 +552,21 @@ namespace DreamWorld::Tuning
 
 	bool FModel::IsModified(const UDreamSkyStyle& Style, const FCard& Card, FName Property)
 	{
-		const ModelImpl::FSetting Setting(Card, Property);
+		if (Card.Parts.IsEmpty() || Card.Parts[0].Layer != ELayer::Style)
+		{
+			return false;
+		}
+		const ModelImpl::FSetting Setting(Card.Parts[0], Property);
 		const UDreamSkyStyle* Defaults = Cast<UDreamSkyStyle>(Style.GetArchetype());
 		return Setting && Defaults && !Setting.Property->Identical(Setting.In(Style), Setting.In(*Defaults), PPF_None);
+	}
+
+	bool FModel::IsModified(const FPart& Part, FName Property) const
+	{
+		const UObject* Owner = Part.Layer == ELayer::Project ? nullptr : GetOwner(Part);
+		const UObject* Defaults = Owner ? Owner->GetArchetype() : nullptr;
+		const ModelImpl::FSetting Setting(Part, Property);
+		return Setting && Defaults && Defaults != Owner && !Setting.Property->Identical(Setting.In(*Owner), Setting.In(*Defaults), PPF_None);
 	}
 
 	bool FModel::IsFavourite(const FString& Path) const
@@ -441,12 +613,16 @@ namespace DreamWorld::Tuning
 		Settings->Save();
 	}
 
-	TArray<FName> FModel::GetShown(const FCard& Card, const FFilter& Filter) const
+	TArray<FName> FModel::GetShown(const FCard& Card, const FFilter& Filter, int32 PartIndex) const
 	{
 		using namespace ModelImpl;
 		TArray<FName> Shown;
-		const UDreamSkyStyle* Style = GetStyle();
-		if (!Style)
+		if (!Card.Parts.IsValidIndex(PartIndex))
+		{
+			return Shown;
+		}
+		const FPart& Part = Card.Parts[PartIndex];
+		if (!GetStyle() || !GetOwner(Part) || !IsLookShown(Part) || (Part.bOverrides && !AreOverridesShown(Card)))
 		{
 			return Shown;
 		}
@@ -454,19 +630,20 @@ namespace DreamWorld::Tuning
 		Filter.Search.ParseIntoArrayWS(Words);
 		const FString Title = Card.Title.ToString() + TEXT("\n") + SourceOf(Card.Title);
 
-		TArray<FName> All = Card.Common;
-		All.Append(Card.Advanced);
-		All.Append(FindUnsorted(Card, UDreamSkyStyle::StaticClass()));
+		TArray<FName> All = Part.Common;
+		All.Append(Part.Advanced);
+		// (Not sorted, or the advanced ones by being on neither list.)
+		All.Append(FindUnsorted(Part));
 		for (const FName& Name : All)
 		{
-			const FSetting Setting(Card, Name);
-			if (!Setting || (Filter.bFavourites && !IsFavourite(Card.PathOf(Name))) || (Filter.bModified && !IsModified(*Style, Card, Name)))
+			const FSetting Setting(Part, Name);
+			if (!Setting || (Filter.bFavourites && !IsFavourite(Part.KeyOf(Name))) || (Filter.bModified && !IsModified(Part, Name)))
 			{
 				continue;
 			}
 			const FText DisplayName = Setting.Property->GetDisplayNameText();
 			FString Text = Title + TEXT("\n") + DisplayName.ToString() + TEXT("\n") + SourceOf(DisplayName) + TEXT("\n") + Name.ToString();
-			if (Card.Switch.IsNone() && Name == FlarePreset)
+			if (Card.Member == FName(TEXT("LensFlare")) && Name == FlarePreset)
 			{
 				// The row that turns the flare on is this one's.
 				Text += TEXT("\n") + FlareSwitchName().ToString() + TEXT("\n") + SourceOf(FlareSwitchName());
@@ -616,7 +793,7 @@ namespace DreamWorld::Tuning
 	{
 		return TransactionObjectContexts.ContainsByPredicate([](const TPair<UObject*, FTransactionObjectEvent>& Changed)
 		{
-			return Changed.Key && (Changed.Key->IsA<ADreamSky>() || Changed.Key->IsA<UDreamSkyStyle>());
+			return Changed.Key && (Changed.Key->IsA<ADreamSky>() || Changed.Key->IsA<UDreamSkyStyle>() || Changed.Key->IsA<UDeveloperSettings>());
 		});
 	}
 

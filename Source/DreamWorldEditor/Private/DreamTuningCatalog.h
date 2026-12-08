@@ -3,10 +3,11 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "DreamSkyTypes.h"
 
 /**
  * What the Dream World Panel shows, and where: its categories, and the cards in them (an effect each). This is the one
- * place a setting is put in a category; DreamWorld.Tuning.Catalog fails while one of them is left out.
+ * place a setting is put in a category; DreamWorld.Tuning.Catalog fails while one of the sky style's is left out.
  */
 namespace DreamWorld::Tuning
 {
@@ -29,6 +30,21 @@ namespace DreamWorld::Tuning
 	};
 
 	FText CategoryName(ECategory Category);
+
+	/** Where a setting is kept, and so who else it changes. */
+	enum class ELayer : uint8
+	{
+		/** The sky's style asset: every sky with that style. */
+		Style,
+		/** The project settings (DefaultGame.ini): the whole project. */
+		Project,
+		/** The Dream Sky in the level: that level. */
+		Level,
+	};
+
+	FText LayerName(ELayer Layer);
+	/** What a card's tag for it says when pointed at. */
+	FText LayerToolTip(ELayer Layer);
 
 	/** What a console variable does to a card's settings, and so which of its values leaves them alone. */
 	enum class EVariableUse : uint8
@@ -55,22 +71,61 @@ namespace DreamWorld::Tuning
 	};
 
 	/**
-	 * An effect's card: a struct of the sky style (UDreamSkyStyle), its settings named here in the order they are shown.
-	 * Settings of it named in neither list are shown last, as not sorted.
+	 * Settings of a card from one place: a struct of the owner (the style, a project settings class or the level's Dream
+	 * Sky), or settings of the owner's own. Each part is a details view of its own on the card.
 	 */
+	struct FPart
+	{
+		ELayer Layer = ELayer::Style;
+		/** Project: the settings class (its class defaults are what is edited), as "/Script/Module.Class". */
+		FString Settings;
+		/** The members, from the owner, that lead to the struct the settings are in ("Clock.Celestial"); none: they are
+		 *  the owner's own. */
+		FString Struct;
+		/** The settings, in the order they are shown. */
+		TArray<FName> Common;
+		TArray<FName> Advanced;
+		/** The struct's settings on neither list are advanced ones, not "not sorted". */
+		bool bRestAdvanced = false;
+		/** The level's overrides of the style's settings on the card (with their own switches): shown while the card's
+		 *  "Override in This Level" is on. */
+		bool bOverrides = false;
+		/** Shown only while the sky draws its clouds with this look. */
+		TOptional<EDreamSkyCloudLook> Look;
+
+		/** A setting's path from the owner. */
+		FString PathOf(FName Property) const;
+		/** What a star on it is kept as: the style's settings by their path (as they always were), the others by where. */
+		FString KeyOf(FName Property) const;
+		/** The class of what it edits (null for settings whose module is not loaded). */
+		const UClass* OwnerClass() const;
+		/** The struct its settings are in: OwnerClass, or the struct Struct leads to. */
+		const UStruct* SettingsStruct() const;
+		/** Its settings: the lists', then the rest of the struct's when bRestAdvanced. */
+		TArray<FName> All() const;
+	};
+
+	/** An effect's card. */
 	struct FCard
 	{
-		/** The style's member that holds the settings, and the card's name in the code. */
+		/** The card's name in the code (for the style's effects, the style's member that holds the settings). */
 		FName Member;
 		ECategory Category = ECategory::Common;
 		FText Title;
-		/** The setting (a bool) that turns the effect on; none for the lens flare, which is on with any preset but None. */
+		/** The setting (a bool of the first part) that turns the effect on; none for an effect that has none, or for the
+		 *  lens flare, which is on with any preset but None. */
 		FName Switch;
-		TArray<FName> Common;
-		TArray<FName> Advanced;
+		TArray<FPart> Parts;
 		TArray<FVariable> Variables;
+		/** Its title has a menu for the Dream Sky's Cloud Look. */
+		bool bLookMenu = false;
 
-		FString PathOf(FName Property) const { return FString::Printf(TEXT("%s.%s"), *Member.ToString(), *Property.ToString()); }
+		/** A setting's path in its first part (the effect's struct). */
+		FString PathOf(FName Property) const { return Parts.IsEmpty() ? Property.ToString() : Parts[0].PathOf(Property); }
+		/** Whether it has the level's overrides. */
+		bool HasOverrides() const;
+		/** The places its settings are kept, but for the overrides, in the order of its parts. */
+		TArray<ELayer> GetLayers() const;
 	};
 
 	const TArray<FCard>& GetCards();
@@ -78,23 +133,33 @@ namespace DreamWorld::Tuning
 	/** Whether any card is in this category (the others are not connected yet). */
 	bool IsConnected(ECategory Category);
 
-	/** The struct a card's settings are in, or null. */
+	/** The struct the first part of a card is in, or null. */
 	const UScriptStruct* StructOf(const FCard& Card, const UStruct* Style);
 
-	/** Whether a property can be edited in a details panel at all. */
+	/** Whether a property can be edited in a details view at all. */
 	bool IsEditable(const FProperty& Property);
 
-	/** The card's settings that are in neither of its lists. */
-	TArray<FName> FindUnsorted(const FCard& Card, const UStruct* Style);
+	/** A property by its path from a struct ("Celestial.Latitude"), and the members that lead to it; null when there is none. */
+	FProperty* FindByPath(const UStruct* Owner, const FString& Path, TArray<FProperty*>* Chain = nullptr);
+
+	/** The settings of a style part's struct on neither of its lists. None for the owner's own settings, which go on no list, nor for the
+	 *  level's and the project's: their structs are shared between cards, each showing what is on its lists alone. */
+	TArray<FName> FindUnsorted(const FPart& Part);
 
 	/**
-	 * What is wrong with the cards, a line each: a lens setting of the style on no card (by its own category: "Lens ...",
-	 * "Screen ..." and "Light Pillars"), one that is not sorted or on a card twice, a name that is no setting.
+	 * What is wrong with the cards, a line each: a setting of the style on no card (but those of Later), or on two; one
+	 * that is not sorted or on a card twice; a name that is no setting; a part of nothing.
 	 */
 	TArray<FString> FindFaults(TConstArrayView<FCard> Cards, const UStruct* Style);
 
-	/** The style's editable members that are on no card (the other categories', not connected yet). */
+	/** The style's members that are to be connected with the next categories, which FindFaults leaves out. */
+	const TArray<FName>& GetLaterMembers();
+
+	/** The style's editable members that are on no card. */
 	TArray<FName> FindUnconnected(TConstArrayView<FCard> Cards, const UStruct* Style);
+
+	/** The bool that turns a level override on: the value's inline edit condition ("bOverride_..."); null for none. */
+	const FBoolProperty* FindOverrideSwitch(const FProperty& Value);
 
 	/**
 	 * A text the engine shows for a setting on a card, under the namespace and key it looks a translation up by: the
@@ -111,5 +176,5 @@ namespace DreamWorld::Tuning
 	};
 
 	/** Those of every setting on the cards, sorted by namespace and key. */
-	TArray<FFieldText> GatherFieldTexts(TConstArrayView<FCard> Cards, const UStruct* Style);
+	TArray<FFieldText> GatherFieldTexts(TConstArrayView<FCard> Cards);
 }
