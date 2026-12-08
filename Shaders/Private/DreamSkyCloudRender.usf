@@ -577,7 +577,12 @@ void DSkyR_Sky(float3 V, float3 GlowV, out float3 Halo, out float3 Tone, out flo
 	float3 Sun = normalize(P_SunDir.xyz);
 	float3 Moon = normalize(P_MoonDir.xyz);
 	float Share;
-	float3 Base = DSky_SkyBackdrop(V, Sun, Moon, P_Zenith, P_Horizon, P_Ground, P_SunHalo, P_SkyGrade0, P_SkyGrade1, P_SkyGrade2,
+	// (Under the eye's level the dome paints the ground; a cloud there is lit by the sky all the same: its tone and halo are
+	// read a hair over the level along its bearing. Read along the view, they took the ground's colour within a hundredth
+	// under the level, and a tower seen from over the clouds came out cut in two along the eye's level -- its toon tones
+	// darker and browner under it, its painted ones duller.)
+	float3 Lit = V.z < DSkyR_HorizonWay(V).z ? DSkyR_HorizonWay(V) : V;
+	float3 Base = DSky_SkyBackdrop(Lit, Sun, Moon, P_Zenith, P_Horizon, P_Ground, P_SunHalo, P_SkyGrade0, P_SkyGrade1, P_SkyGrade2,
 		P_SkyGrade3, P_AtmosphereSun, P_AtmosphereMoon, SkyTable, SkyTableSampler, Halo, Share);
 	float3 Mean = max(0.5 * (P_Zenith.rgb + P_Horizon.rgb), 1.0e-4);
 	Tone = clamp(Base / Mean, 0.25, 4.0);
