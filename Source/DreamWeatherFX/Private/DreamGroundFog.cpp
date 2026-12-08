@@ -3,6 +3,7 @@
 #include "DreamGroundFog.h"
 
 #include "DreamSky.h"
+#include "DreamWeatherFXSettings.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/TextureRenderTarget2D.h"
 #include "Engine/World.h"
@@ -32,6 +33,11 @@ namespace DreamWeatherFX::GroundFog
 		TEXT("g the hollow's depth, full at 4 m; b ground there), 2 the fog's opacity alone, 3 the steps each ray took (green few .. ")
 		TEXT("red the most it may take), 0 off."),
 		ECVF_Cheat);
+
+	float ExtinctionPerDensity()
+	{
+		return FMath::Max(GetDefault<UDreamWeatherFXSettings>()->FogDensityScale, 0.0f);
+	}
 
 	bool UseVolumetric()
 	{

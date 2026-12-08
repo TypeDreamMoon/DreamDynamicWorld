@@ -226,8 +226,8 @@ void ADreamTerrainFog::ApplyVolumetric()
 	P.Lowest = Lowest - Z0;
 	P.AdvectionDepth = AdvectionDepth;
 	P.MistThickness = MistThickness;
-	P.PoolExtinction = Density * DreamWeatherFX::GroundFog::ExtinctionPerDensity;
-	P.MistExtinction = MistDensity * DreamWeatherFX::GroundFog::ExtinctionPerDensity;
+	P.PoolExtinction = Density * DreamWeatherFX::GroundFog::ExtinctionPerDensity();
+	P.MistExtinction = MistDensity * DreamWeatherFX::GroundFog::ExtinctionPerDensity();
 	P.NoiseSize = NoiseSize > 0.0f ? NoiseSize : FMath::Max(5.0f * CellSize(), 600.0f);
 	P.NoiseAmount = Patchiness;
 	P.Churn = 0.004f * P.NoiseSize;
