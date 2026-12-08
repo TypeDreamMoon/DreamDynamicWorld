@@ -2038,6 +2038,14 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Clouds", meta = (ClampMin = "0", ClampMax = "1"))
 	float CloudSheetEdge = 1.0f;
 
+	/**
+	 * How far a shower drifting through a clear sky (a cover well over the region's round it) stands as a cluster of towers of
+	 * their own heights, each whole from its base to its top: 1 = wholly .. 0 = not at all, one round heap the shape of the
+	 * shower's patch. Even weather, sheets, decks and storms are the same whatever it is.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Clouds", meta = (ClampMin = "0", ClampMax = "1"))
+	float CloudShowerTowers = 0.0f;
+
 	/** How deep the billows carve into the clouds: 0 = smooth blobs .. 1 = deeply billowed, broken up. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Clouds", meta = (ClampMin = "0", UIMax = "1.5"))
 	float CloudErosion = 0.6f;

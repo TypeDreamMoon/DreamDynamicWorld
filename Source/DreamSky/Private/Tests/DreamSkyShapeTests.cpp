@@ -945,6 +945,30 @@ bool FDreamSkyShapeValuesTest::RunTest(const FString& Parameters)
 			// (Exactly: less than 1 would be read as never written.)
 			TestEqual(*FString::Printf(TEXT("%.1f of a sheet's edge is written as 1 more"), Edge.Key), Value.A, Edge.Value);
 		}
+		const TPair<float, float> Towers[] = { { 0.0f, 0.0f }, { 1.0f, 1.0f }, { 0.5f, 0.5f }, { 3.0f, 1.0f }, { -1.0f, 0.0f } };
+		for (const TPair<float, float>& Tower : Towers)
+		{
+			UDreamSkyStyle* Style = NewObject<UDreamSkyStyle>();
+			Style->CloudShowerTowers = Tower.Key;
+			Sky->Style = Style;
+			FLinearColor Value;
+			TestTrue(TEXT("the clouds' shape is written"), Written(MPC_CloudShape, Value));
+			TestEqual(*FString::Printf(TEXT("%.1f of a shower's towers is written as %.1f"), Tower.Key, Tower.Value), Value.G, Tower.Value);
+			TestTrue(TEXT("and nothing else in it yet"), Value.R == 0.0f && Value.B == 0.0f && Value.A == 0.0f);
+		}
+		if (IConsoleVariable* Forced = IConsoleManager::Get().FindConsoleVariable(TEXT("DreamSky.ShowerTowers")); TestNotNull(TEXT("the switch"), Forced))
+		{
+			UDreamSkyStyle* Style = NewObject<UDreamSkyStyle>();
+			Style->CloudShowerTowers = 1.0f;
+			Sky->Style = Style;
+			FLinearColor Value;
+			Forced->Set(0.25f, ECVF_SetByCode);
+			TestTrue(TEXT("forced by the switch"), Written(MPC_CloudShape, Value) && Value.G == 0.25f);
+			Forced->Set(0.0f, ECVF_SetByCode);
+			TestTrue(TEXT("off by the switch"), Written(MPC_CloudShape, Value) && Value.G == 0.0f);
+			Forced->Set(-1.0f, ECVF_SetByCode);
+			TestTrue(TEXT("the style's again"), Written(MPC_CloudShape, Value) && Value.G == 1.0f);
+		}
 	}
 	World->DestroyWorld(false);
 	return true;
@@ -975,6 +999,61 @@ bool FDreamSkyShapeChannelTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("the channel at the renderer's index"), Usf.Contains(FString::Printf(TEXT("#define P_CloudShape   Parameters[%d]"), Num - 1)));
 		TestTrue(TEXT("and in the march's field"), Usf.Contains(TEXT("F.CloudShape = P_CloudShape;")));
 	}
+	return true;
+}
+
+// A shower's towers (UDreamSkyStyle::CloudShowerTowers, DDW_CloudShape.y): under one weather everywhere -- a thin cover,
+// scattered cumulus, a deck, a storm's -- they change nothing, to the bit; in a shower drifting through a clear sky they
+// change its cloud, and nothing outside it.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyShapeShowerTest, "DreamSky.Shape.Showers", DreamSky::ShapeTests::Flags)
+bool FDreamSkyShapeShowerTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::ShapeTests;
+	if (!CanSample(*this))
+	{
+		return true;
+	}
+	const TArray<FVector4f> Points = Scattered(1 << 18, 1200000.0f);
+	for (const FVector2f& Weather : { FVector2f(0.15f, 0.0f), FVector2f(0.55f, 0.0f), FVector2f(0.9f, 0.25f), FVector2f(1.0f, 0.85f) })
+	{
+		const FShapeScene Off = FShapeScene::Even(Weather.X, Weather.Y);
+		FShapeScene On = Off;
+		On.CloudShape.Y = 1.0f;
+		const FDifference Same(Sample(Off, Points), Sample(On, Points));
+		TestTrue(FString::Printf(TEXT("cover %.2f, darkness %.2f: the towers change nothing -- %s"), Weather.X, Weather.Y, *Same.ToString()), Same.Num > 0 && Same.NotBitwise == 0);
+	}
+	// A shower 3 km round of cover 0.9 in a region of 0.15 round it.
+	FShapeScene Off = FShapeScene::Even(0.15f, 0.0f);
+	for (int32 I = 0; I < Off.Map.Num(); ++I)
+	{
+		const float X = ((I % FShapeScene::MapSize + 0.5f) / FShapeScene::MapSize - 0.5f) * FShapeScene::MapExtent;
+		const float Y = ((I / FShapeScene::MapSize + 0.5f) / FShapeScene::MapSize - 0.5f) * FShapeScene::MapExtent;
+		if (FMath::Sqrt(X * X + Y * Y) < 300000.0f)
+		{
+			Off.Map[I] = FFloat16Color(FLinearColor(0.9f, 0.0f, 0.0f, 0.15f));
+		}
+	}
+	FShapeScene On = Off;
+	On.CloudShape.Y = 1.0f;
+	const FSamples A = Sample(Off, Points), B = Sample(On, Points);
+	if (!TestTrue(TEXT("every point sampled"), A.Shapes.Num() == Points.Num() && B.Shapes.Num() == Points.Num()))
+	{
+		return false;
+	}
+	int32 Inside = 0, Outside = 0, Shower = 0, Before = 0, After = 0;
+	for (int32 i = 0; i < Points.Num(); ++i)
+	{
+		const bool bNear = FMath::Sqrt(Points[i].X * Points[i].X + Points[i].Y * Points[i].Y) < 450000.0f;
+		const bool bDiffers = FMemory::Memcmp(&A.Shapes[i], &B.Shapes[i], sizeof(FVector4f)) != 0 || FMemory::Memcmp(&A.Reads[i], &B.Reads[i], sizeof(FVector4f)) != 0;
+		(bNear ? Inside : Outside) += bDiffers ? 1 : 0;
+		Shower += bNear ? 1 : 0;
+		Before += bNear && A.Shapes[i].X > 0.0f ? 1 : 0;
+		After += bNear && B.Shapes[i].X > 0.0f ? 1 : 0;
+	}
+	TestTrue(FString::Printf(TEXT("the shower's cloud changed (%d of %d points near it)"), Inside, Shower), Inside > Shower / 20);
+	TestEqual(TEXT("and nothing more than 4.5 km from its middle"), Outside, 0);
+	TestTrue(FString::Printf(TEXT("still cloud there (%d points, %d without the towers)"), After, Before), After > 0);
+	AddInfo(FString::Printf(TEXT("near the shower: %d of %d points changed; cloud at %d of them with the towers, %d without"), Inside, Shower, After, Before));
 	return true;
 }
 
