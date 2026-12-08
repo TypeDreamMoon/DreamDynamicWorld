@@ -45,6 +45,7 @@ what the [quality levels](../quality.md) set; most `-1` values mean "the style's
 | `DreamSky.CloudRender.GroundShadowReference <steps>` | works the ground shadow out by an even march per texel, a reference for the sun maps |
 | `DreamSky.Clouds.Flat` | the flat clouds: -1 wherever the renderer does not draw, 1 instead of it, 0 never ([flat clouds](../sky/clouds.md#flat-clouds)) |
 | `DreamSky.StormCellStage <0..1>` | holds every storm cell's cumulonimbus at that point of its life (0.3 a tower near the top, 0.5 grown, 0.85 dying); -1 the world clock's |
+| `DreamSky.EveningCoherence` | how whole the evening's cumulus stand from base to top whatever the style says (0 pieced together, 1 whole; -1 the style's) |
 | `DreamSky.ShowerTowers` | how far a shower's cloud stands as towers of their own heights whatever the style says (0 one heap, 1 wholly; -1 the style's) |
 | `DreamSky.CloudClearing <scale>` | scales the clouds' clearing round the sun and the moon (0 none; -1 the style's) |
 | `DreamSky.SkyLightSource 0..3` | the sky light's source: 0 real-time capture, 1 captured when changed, 2 a fixed cubemap, 3 a tinted one |
