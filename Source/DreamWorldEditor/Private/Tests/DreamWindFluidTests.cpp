@@ -12,6 +12,7 @@
 #include "DreamWindTestMap.h"
 #include "DreamWindVortex.h"
 #include "DreamWorldInterior.h"
+#include "DreamQATestShared.h"
 
 #include "Editor.h"
 #include "Editor/EditorPerformanceSettings.h"
@@ -1068,6 +1069,8 @@ bool FDreamWindFluidPIETest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("the editor world runs the fluid with nothing playing"), Wind() && Wind()->IsFluidActive());
 		*Before = Peak(Wind());
 	});
+	// (Its window at one size whatever the editor's settings held, put back once the session is over.)
+	const TSharedRef<DreamQA::FPinnedPlayWindow> PlayWindow = MakeShared<DreamQA::FPinnedPlayWindow>();
 	Then([]()
 	{
 		FRequestPlaySessionParams Params;
@@ -1100,6 +1103,7 @@ bool FDreamWindFluidPIETest::RunTest(const FString& Parameters)
 	Then([PlayWind, Peak, InPlay]() { *InPlay = Peak(PlayWind()); });
 	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
 	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([]() { return GEditor->PlayWorld == nullptr; }));
+	Then([PlayWindow]() { PlayWindow->Restore(); });
 	WaitFrames(3);
 	Then([this, Peak, Before, InPlay, EditorSteps]()
 	{
