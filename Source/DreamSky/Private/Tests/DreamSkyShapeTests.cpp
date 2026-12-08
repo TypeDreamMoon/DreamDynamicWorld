@@ -973,6 +973,30 @@ bool FDreamSkyShapeValuesTest::RunTest(const FString& Parameters)
 			Forced->Set(-1.0f, ECVF_SetByCode);
 			TestTrue(TEXT("the style's again"), Written(MPC_CloudShape, Value) && Value.G == 1.0f);
 		}
+		// A storm tower's turrets (z).
+		const TPair<float, float> Billows[] = { { 0.0f, 0.0f }, { 1.0f, 1.0f }, { 0.5f, 0.5f }, { 3.0f, 1.0f }, { -1.0f, 0.0f } };
+		for (const TPair<float, float>& Billow : Billows)
+		{
+			UDreamSkyStyle* Style = NewObject<UDreamSkyStyle>();
+			Style->CloudTowerBillow = Billow.Key;
+			Sky->Style = Style;
+			FLinearColor Value;
+			TestTrue(TEXT("the towers' turrets are written"), Written(MPC_CloudShape, Value));
+			TestEqual(*FString::Printf(TEXT("%.1f of a tower's turrets is written as %.1f"), Billow.Key, Billow.Value), Value.B, Billow.Value);
+		}
+		if (IConsoleVariable* Forced = IConsoleManager::Get().FindConsoleVariable(TEXT("DreamSky.TowerBillow")); TestNotNull(TEXT("the turrets' switch"), Forced))
+		{
+			UDreamSkyStyle* Style = NewObject<UDreamSkyStyle>();
+			Style->CloudTowerBillow = 1.0f;
+			Sky->Style = Style;
+			FLinearColor Value;
+			Forced->Set(0.25f, ECVF_SetByCode);
+			TestTrue(TEXT("turrets forced by the switch"), Written(MPC_CloudShape, Value) && Value.B == 0.25f);
+			Forced->Set(0.0f, ECVF_SetByCode);
+			TestTrue(TEXT("turrets off by the switch"), Written(MPC_CloudShape, Value) && Value.B == 0.0f);
+			Forced->Set(-1.0f, ECVF_SetByCode);
+			TestTrue(TEXT("the style's turrets again"), Written(MPC_CloudShape, Value) && Value.B == 1.0f);
+		}
 		// The evening's cumulus whole (x): the style's strength by how far into its evening the hour is -- nothing in the
 		// morning however strong, at 22:00 (half faded out toward midnight, the sun down) in proportion to it.
 		auto Evening = [&](float Strength, float Hour)
@@ -1166,6 +1190,54 @@ bool FDreamSkyShapeOffMapTest::RunTest(const FString& Parameters)
 	const FDifference Inside(Sample(Storm, On), Sample(Far, On));
 	TestTrue(TEXT("on the map, nothing moves -- ") + Inside.ToString(), Inside.IsNone());
 	AddInfo(FString::Printf(TEXT("%d points off the map: cloud at %d with the region's weather, %d with the view's storm"), Off.Num(), After, Before));
+	return true;
+}
+
+// A storm tower's turrets (UDreamSkyStyle::CloudTowerBillow, DDW_CloudShape.z): under a storm the towers' sides change and
+// about as much cloud stands; a fair sky's cumulus, with no storm, are the same to the bit.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyShapeTowerTest, "DreamSky.Shape.Towers", DreamSky::ShapeTests::Flags)
+bool FDreamSkyShapeTowerTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::ShapeTests;
+	if (!CanSample(*this))
+	{
+		return true;
+	}
+	// (Round the nearest storm cell that stands a tower, at (-8.5, -28.1) km -- the four round the origin stand none --,
+	// up through it to 9 km.)
+	TArray<FVector4f> Points = Scattered(1 << 18, 600000.0f);
+	for (FVector4f& Point : Points)
+	{
+		Point = FVector4f(Point.X - 850000.0f, Point.Y - 2810000.0f, 100000.0f + Point.Z * 2.0f, 0.0f);
+	}
+	for (const TPair<float, float>& Weather : { TPair<float, float>(0.7f, 0.9f), TPair<float, float>(0.3f, 0.0f) })
+	{
+		const FShapeScene Off = FShapeScene::Even(Weather.Key, Weather.Value);
+		FShapeScene On = Off;
+		On.CloudShape.Z = 1.0f;
+		const FSamples A = Sample(Off, Points), B = Sample(On, Points);
+		if (!TestTrue(TEXT("every point sampled"), A.Shapes.Num() == Points.Num() && B.Shapes.Num() == Points.Num()))
+		{
+			return false;
+		}
+		const FDifference Moved(A, B);
+		if (Weather.Value > 0.5f)
+		{
+			int32 Before = 0, After = 0;
+			for (int32 i = 0; i < Points.Num(); ++i)
+			{
+				Before += A.Shapes[i].X > 0.0f ? 1 : 0;
+				After += B.Shapes[i].X > 0.0f ? 1 : 0;
+			}
+			TestTrue(TEXT("under a storm the towers change -- ") + Moved.ToString(), Moved.NotBitwise > 0);
+			TestTrue(FString::Printf(TEXT("about as much cloud (%d points, %d before)"), After, Before), Before > 0 && FMath::Abs(After - Before) <= Before / 4);
+			AddInfo(FString::Printf(TEXT("under a storm: %s; cloud at %d with the turrets, %d without"), *Moved.ToString(), After, Before));
+		}
+		else
+		{
+			TestTrue(TEXT("a fair sky the same -- ") + Moved.ToString(), Moved.NotBitwise == 0);
+		}
+	}
 	return true;
 }
 
