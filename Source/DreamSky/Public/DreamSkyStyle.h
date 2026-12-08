@@ -873,6 +873,22 @@ struct DREAMSKY_API FDreamSkyRainbow
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rainbow", meta = (ClampMin = "0", ClampMax = "90"))
 	float GoneAboveElevation = 42.067f;
 
+	/**
+	 * How much of the bow stands whatever the weather, 0 .. 1: 0 = only where there is rain in the air (or fog) to show it,
+	 * 1 = as if a shower stood all round, on a clear day too -- the bow as the picture asks for it rather than as the
+	 * weather allows. The light still has to be up and out of the clouds.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rainbow", meta = (ClampMin = "0", ClampMax = "1"))
+	float ShowWithoutRain = 0.0f;
+
+	/**
+	 * The lowest the bow's centre (the point opposite the light) is drawn, degrees of elevation: -90 = where it is (a high
+	 * sun's bow under the horizon) .. -10 = a noon sun's bow standing some 32 degrees tall, as a low sun's would. Its
+	 * bearing stays the one away from the light; FadesAboveElevation and GoneAboveElevation go by the centre drawn.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rainbow", meta = (ClampMin = "-90", ClampMax = "0"))
+	float LowestCentre = -90.0f;
+
 	/** The cloud cover at which clouds start to hide the light the bow needs, and the one at which they hide it fully. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rainbow", meta = (ClampMin = "0", ClampMax = "1"))
 	float CloudCoverFrom = 0.55f;
@@ -938,6 +954,10 @@ struct DREAMSKY_API FDreamSkyRainbow
 	 * as fine as a drizzle is (Rain, as it falls now).
 	 */
 	float Fineness(float FogAir, float RainAir, float Rain) const;
+
+	/** The bow's centre as drawn, from the direction away from the light: held no lower than LowestCentre, its bearing
+	 *  kept. */
+	FVector Centre(const FVector& Away) const;
 };
 
 /**

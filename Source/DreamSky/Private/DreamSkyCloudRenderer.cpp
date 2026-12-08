@@ -972,7 +972,8 @@ void FDreamSkyCloudViewExtension::SetupViewFamily(FSceneViewFamily& InViewFamily
 		if (Bow > 1.0e-3f)
 		{
 			const FDreamSkyLighting& L = Sky->GetLighting();
-			const FVector Away = -L.MainLightDirection.GetSafeNormal();
+			// (Round the point away from the light, or held up as the style asks: FDreamSkyRainbow::Centre.)
+			const FVector Away = Rb.Centre(-L.MainLightDirection);
 			Settings.Screen.bEnabled = true;
 			Settings.Screen.Rainbow = FVector4f(Bow, FMath::Clamp(Rb.SecondBow, 0.0f, 1.0f), FMath::Clamp(Rb.Patchiness, 0.0f, 1.0f), FMath::Max(Rb.Width, 0.5f));
 			// (The weather map's placing, and the rain off it as the view has it: DDW_WeatherMap, DDW_CloudLayer.y's darkness.)
