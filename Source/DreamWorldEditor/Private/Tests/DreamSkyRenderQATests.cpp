@@ -195,6 +195,26 @@ namespace DreamQA
 		return N > 0 ? float(Sum / N) : -1.0f;
 	}
 
+	/** The share of a region's pixels whose luminance changes by more than so many levels between two pictures. */
+	float ChangedShare(const FPicture& A, const FPicture& B, const FIntRect& R, float Levels)
+	{
+		if (A.Size != B.Size)
+		{
+			return -1.0f;
+		}
+		int32 Changed = 0;
+		int32 N = 0;
+		for (int32 Y = R.Min.Y; Y < FMath::Min(R.Max.Y, A.Size.Y); ++Y)
+		{
+			for (int32 X = R.Min.X; X < FMath::Min(R.Max.X, A.Size.X); ++X)
+			{
+				Changed += FMath::Abs(Luma(A.Pixels[X + Y * A.Size.X]) - Luma(B.Pixels[X + Y * B.Size.X])) > Levels ? 1 : 0;
+				++N;
+			}
+		}
+		return N > 0 ? float(Changed) / float(N) : -1.0f;
+	}
+
 	void Save(const FPicture& P, const FString& Name)
 	{
 		if (!P.IsValid())
@@ -823,6 +843,8 @@ bool FDreamQASharedTargetsFramesTest::RunTest(const FString& Parameters)
 	{
 		TArray<FPicture> Frames;
 		FPicture EditorBefore;
+		/** The editor view read again before play: what reading the same still picture twice changes. */
+		FPicture EditorAgain;
 		FPicture EditorAfter;
 		/** The editor world's weather and surface map draws when play began, and as it ends. */
 		uint32 EditorDraws[2][2] = { { 0, 0 }, { 0, 0 } };
@@ -896,6 +918,12 @@ bool FDreamQASharedTargetsFramesTest::RunTest(const FString& Parameters)
 			(*Runs).FindOrAdd(Arbitrate).EditorBefore = ReadViewport(C ? C->Viewport : nullptr);
 			Save((*Runs)[Arbitrate].EditorBefore, FString::Printf(TEXT("SharedTargets_%s_EditorBefore"), Arbitrate ? TEXT("New") : TEXT("Old")));
 		});
+		WaitFrames(60);
+		Then([Runs, Arbitrate, EditorClient]()
+		{
+			FLevelEditorViewportClient* C = EditorClient();
+			(*Runs).FindOrAdd(Arbitrate).EditorAgain = ReadViewport(C ? C->Viewport : nullptr);
+		});
 		// Play in a window of its own: the editor viewport stays, drawing the editor world beside the play session.
 		Then([]()
 		{
@@ -941,9 +969,14 @@ bool FDreamQASharedTargetsFramesTest::RunTest(const FString& Parameters)
 			Run.EditorAfter = ReadViewport(C ? C->Viewport : nullptr);
 			const TCHAR* Name = Arbitrate ? TEXT("New") : TEXT("Old");
 			Save(Run.EditorAfter, FString::Printf(TEXT("SharedTargets_%s_EditorAfter"), Name));
-			// Frame to frame over the lower half of the view (the ground): the clock stands still, so a steady picture
-			// changes by a level or so (the odd particle); the old way flips between the two worlds' maps.
+			// Frame to frame over the lower half of the view (the ground). The clock stands still, yet a steady picture at
+			// 1280x688 moves by up to some 3 levels on the whole (measured 2.3-3.3 over twelve runs: the lit, wet ground
+			// shimmers a little everywhere, with or without the clouds, Lumen's reflections or its diffuse light, or
+			// anti-aliasing); hardly any of it by much, some 1% of the ground by over 16 levels (0.5-1.1%). The old way flips
+			// the ground between the two worlds' maps, snow and wet: 6-95% of it by over 16 levels in a frame.
+			auto Lower = [](const FIntPoint& Size) { return FIntRect(0, Size.Y / 2, Size.X, Size.Y); };
 			float Worst = 0.0f;
+			float WorstShare = 0.0f;
 			double Sum = 0.0;
 			int32 Pairs = 0;
 			for (int32 i = 1; i < Run.Frames.Num(); ++i)
@@ -954,37 +987,62 @@ bool FDreamQASharedTargetsFramesTest::RunTest(const FString& Parameters)
 				{
 					continue;
 				}
-				const float D = Change(A, B, FIntRect(0, A.Size.Y / 2, A.Size.X, A.Size.Y));
+				const float D = Change(A, B, Lower(A.Size));
 				Worst = FMath::Max(Worst, D);
+				WorstShare = FMath::Max(WorstShare, ChangedShare(A, B, Lower(A.Size), 16.0f));
 				Sum += D;
 				++Pairs;
 			}
 			const float Mean = Pairs > 0 ? float(Sum / Pairs) : -1.0f;
-			// (The editor viewport can come back a few pixels smaller after play: their common top-left part.)
-			auto Crop = [](const FPicture& P, const FIntPoint& Size)
+			// The editor's view before and after play. Should it come back another size (as it did, a few pixels smaller,
+			// while play windows opened where the editor's settings had left them), the same view is drawn larger or
+			// smaller about its centre, the horizontal field of view held: Before is sampled where After's pixels look.
+			auto Aligned = [](const FPicture& From, const FIntPoint& Size)
 			{
-				FPicture C;
-				C.Size = Size;
-				C.Pixels.SetNumUninitialized(Size.X * Size.Y);
+				FPicture A;
+				A.Size = Size;
+				A.Pixels.SetNumUninitialized(Size.X * Size.Y);
+				const double S = double(From.Size.X) / double(Size.X);
+				auto At = [&From](int32 X, int32 Y) { const FColor& P = From.Pixels[Y * From.Size.X + X]; return FLinearColor(P.R, P.G, P.B); };
 				for (int32 Y = 0; Y < Size.Y; ++Y)
 				{
-					FMemory::Memcpy(&C.Pixels[Y * Size.X], &P.Pixels[Y * P.Size.X], Size.X * sizeof(FColor));
+					for (int32 X = 0; X < Size.X; ++X)
+					{
+						const double FX = From.Size.X * 0.5 + (X + 0.5 - Size.X * 0.5) * S - 0.5;
+						const double FY = From.Size.Y * 0.5 + (Y + 0.5 - Size.Y * 0.5) * S - 0.5;
+						const int32 X0 = FMath::Clamp(FMath::FloorToInt32(FX), 0, From.Size.X - 1);
+						const int32 Y0 = FMath::Clamp(FMath::FloorToInt32(FY), 0, From.Size.Y - 1);
+						const int32 X1 = FMath::Min(X0 + 1, From.Size.X - 1);
+						const int32 Y1 = FMath::Min(Y0 + 1, From.Size.Y - 1);
+						const float TX = float(FMath::Clamp(FX - X0, 0.0, 1.0));
+						const float TY = float(FMath::Clamp(FY - Y0, 0.0, 1.0));
+						const FLinearColor M = FMath::Lerp(FMath::Lerp(At(X0, Y0), At(X1, Y0), TX), FMath::Lerp(At(X0, Y1), At(X1, Y1), TX), TY);
+						A.Pixels[Y * Size.X + X] = FColor(uint8(FMath::RoundToInt32(M.R)), uint8(FMath::RoundToInt32(M.G)), uint8(FMath::RoundToInt32(M.B)), 255);
+					}
 				}
-				return C;
+				return A;
 			};
-			float EditorChange = -1.0f;
-			if (Run.EditorBefore.IsValid() && Run.EditorAfter.IsValid())
+			auto EditorChange = [&Aligned, &Lower](const FPicture& From, const FPicture& To)
 			{
-				const FIntPoint Common = Run.EditorBefore.Size.ComponentMin(Run.EditorAfter.Size);
-				EditorChange = Change(Crop(Run.EditorBefore, Common), Crop(Run.EditorAfter, Common), FIntRect(0, Common.Y / 2, Common.X, Common.Y));
-			}
-			AddInfo(FString::Printf(TEXT("%s: %d frame pairs, ground change frame to frame mean %.2f, worst %.2f levels; editor view before and after play %.2f levels"),
-				Name, Pairs, Mean, Worst, EditorChange));
+				if (!From.IsValid() || !To.IsValid())
+				{
+					return -1.0f;
+				}
+				return Change(From.Size == To.Size ? From : Aligned(From, To.Size), To, Lower(To.Size));
+			};
+			const float Again = EditorChange(Run.EditorBefore, Run.EditorAgain);
+			const float After = EditorChange(Run.EditorBefore, Run.EditorAfter);
+			AddInfo(FString::Printf(TEXT("%s: %d frame pairs of %dx%d, ground change frame to frame mean %.2f, worst %.2f levels, at most %.2f%% of it by over 16 levels"),
+				Name, Pairs, Run.Frames.Num() ? Run.Frames[0].Size.X : 0, Run.Frames.Num() ? Run.Frames[0].Size.Y : 0, Mean, Worst, 100.0f * WorstShare));
+			AddInfo(FString::Printf(TEXT("%s: editor view %dx%d before play and %dx%d after, %.2f levels apart; read twice before play %.2f"),
+				Name, Run.EditorBefore.Size.X, Run.EditorBefore.Size.Y, Run.EditorAfter.Size.X, Run.EditorAfter.Size.Y, After, Again));
 			if (Arbitrate)
 			{
 				TestTrue(TEXT("the play session's frames read back"), Pairs == NumFrames - 1);
-				TestTrue(FString::Printf(TEXT("one owner: the ground holds still from frame to frame (worst %.2f levels)"), Worst), Worst < 3.0f);
-				TestTrue(FString::Printf(TEXT("back in the editor, its view is as before play (%.2f levels)"), EditorChange), EditorChange >= 0.0f && EditorChange < 3.0f);
+				TestTrue(FString::Printf(TEXT("one owner: the ground holds still from frame to frame (at most %.2f%% of it by over 16 levels)"), 100.0f * WorstShare),
+					WorstShare >= 0.0f && WorstShare < 0.03f);
+				// (Measured 0.5-1.1 levels over twenty runs, reading the same view twice 0.5-0.8.)
+				TestTrue(FString::Printf(TEXT("back in the editor, its view is as before play (%.2f levels)"), After), After >= 0.0f && After < 2.0f);
 			}
 		});
 	}
