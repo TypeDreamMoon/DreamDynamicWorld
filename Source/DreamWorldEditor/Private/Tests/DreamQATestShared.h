@@ -46,7 +46,8 @@ namespace DreamQA
 		{
 			StrikesPerMinute = GetDefault<UDreamWeatherSettings>()->StrikesPerMinute;
 			bThrottle = GetDefault<UEditorPerformanceSettings>()->bThrottleCPUWhenNotForeground;
-			for (const TCHAR* Name : { TEXT("DreamSky.CloudRender.Look"), TEXT("DreamWorld.SharedTargets") })
+			for (const TCHAR* Name : { TEXT("DreamSky.CloudRender.Look"), TEXT("DreamWorld.SharedTargets"), TEXT("DreamSky.CloudRender.Enable"),
+				TEXT("DreamSky.Clouds.Flat") })
 			{
 				if (IConsoleVariable* V = IConsoleManager::Get().FindConsoleVariable(Name))
 				{
