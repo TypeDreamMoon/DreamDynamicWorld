@@ -1,6 +1,7 @@
 // Copyright DreamMoon. All Rights Reserved.
 
 #include "DreamSky.h"
+#include "DreamSkyCloudRenderer.h"
 #include "DreamSkyModule.h"
 #include "DreamSkyStyle.h"
 #include "DreamWorldParameters.h"
@@ -11,6 +12,7 @@
 #include "DataDrivenShaderPlatformInfo.h"
 #include "Engine/Texture.h"
 #include "Engine/World.h"
+#include "Interfaces/IPluginManager.h"
 #include "GlobalShader.h"
 #include "Materials/MaterialParameterCollection.h"
 #include "Materials/MaterialParameterCollectionInstance.h"
@@ -18,6 +20,8 @@
 #include "Math/RandomStream.h"
 #include "Misc/App.h"
 #include "Misc/AutomationTest.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
 #include "RenderGraphBuilder.h"
 #include "RenderGraphUtils.h"
 #include "RenderingThread.h"
@@ -46,6 +50,7 @@ namespace DreamSky::ShapeTests
 			SHADER_PARAMETER(FVector4f, Cloud0)
 			SHADER_PARAMETER(FVector4f, Cloud1)
 			SHADER_PARAMETER(FVector4f, Cloud2)
+			SHADER_PARAMETER(FVector4f, CloudShape)
 			SHADER_PARAMETER(FVector4f, CloudLayer)
 			SHADER_PARAMETER(FVector4f, MapParams)
 			SHADER_PARAMETER(uint32, NumPoints)
@@ -98,6 +103,7 @@ namespace DreamSky::ShapeTests
 		FVector4f Cloud0 = FVector4f(0.15f, 0.0f, 1.0f, 3.0f);
 		FVector4f Cloud1 = FVector4f(0.0f, 0.0f, 0.25f, -1.0f);
 		FVector4f Cloud2 = FVector4f(1.0f, 0.6f, 0.12f, 2.0f);
+		FVector4f CloudShape = FVector4f(0.0f, 0.0f, 0.0f, 0.0f);
 		FVector4f CloudLayer = FVector4f(150000.0f, 0.0f, 0.6f, 1.0f);
 
 		/** One weather everywhere. */
@@ -192,6 +198,7 @@ namespace DreamSky::ShapeTests
 					P->Cloud0 = Scene.Cloud0;
 					P->Cloud1 = Scene.Cloud1;
 					P->Cloud2 = Scene.Cloud2;
+					P->CloudShape = Scene.CloudShape;
 					P->CloudLayer = Scene.CloudLayer;
 					P->MapParams = FVector4f(0.0f, 0.0f, 1.0f / FShapeScene::MapExtent, 1.0f);
 					P->NumPoints = uint32(Batch.Num());
@@ -940,6 +947,34 @@ bool FDreamSkyShapeValuesTest::RunTest(const FString& Parameters)
 		}
 	}
 	World->DestroyWorld(false);
+	return true;
+}
+
+// What the style asks of the clouds' shape reaches it: DDW_CloudShape registered at zero (the shape as it always was), the
+// cloud renderer's last parameter, and put into the march's field in DreamSkyCloudRender.usf at that index.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyShapeChannelTest, "DreamSky.Shape.Channel", DreamSky::ShapeTests::Flags)
+bool FDreamSkyShapeChannelTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::Names;
+	const TArray<FDreamWorldParameterDesc> All = FDreamWorldParameters::GetAll();
+	const FDreamWorldParameterDesc* Shape = All.FindByPredicate([](const FDreamWorldParameterDesc& Desc) { return Desc.Name == MPC_CloudShape; });
+	if (TestNotNull(TEXT("the channel's registration"), Shape))
+	{
+		TestTrue(TEXT("registered at zero: the shape as it always was"), Shape->Default == FLinearColor(0.0f, 0.0f, 0.0f, 0.0f));
+	}
+	constexpr int32 Num = FDreamSkyCloudViewExtension::NumParameters;
+	const TArray<FName>& Names = FDreamSkyCloudViewExtension::GetParameterNames();
+	TestTrue(TEXT("the cloud renderer's last parameter"), Names.Num() == Num && Names.Last() == MPC_CloudShape);
+	TestEqual(TEXT("listed once"), Names.FilterByPredicate([](const FName Name) { return Name == MPC_CloudShape; }).Num(), 1);
+	const TSharedPtr<IPlugin> Plugin = IPluginManager::Get().FindPlugin(TEXT("DreamDynamicWorld"));
+	FString Usf;
+	if (TestTrue(TEXT("the renderer's shader read"), Plugin.IsValid()
+		&& FFileHelper::LoadFileToString(Usf, *FPaths::Combine(Plugin->GetBaseDir(), TEXT("Shaders/Private/DreamSkyCloudRender.usf")))))
+	{
+		TestTrue(TEXT("as many parameters in the shader"), Usf.Contains(FString::Printf(TEXT("float4 Parameters[%d];"), Num)));
+		TestTrue(TEXT("the channel at the renderer's index"), Usf.Contains(FString::Printf(TEXT("#define P_CloudShape   Parameters[%d]"), Num - 1)));
+		TestTrue(TEXT("and in the march's field"), Usf.Contains(TEXT("F.CloudShape = P_CloudShape;")));
+	}
 	return true;
 }
 

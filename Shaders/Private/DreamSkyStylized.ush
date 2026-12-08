@@ -500,6 +500,7 @@ struct FDSkyCloudField
 	float4 Cloud0;
 	float4 Cloud1;
 	float4 Cloud2;
+	float4 CloudShape; // what the style asks of the clouds' shape (DCS_Shape's CloudShape)
 	float4 CloudLayer;
 	float Thin;        // how much the clouds along this ray are thinned (the clearing round the sun and the moon), 0..1
 };
@@ -930,12 +931,12 @@ FDSkyCloudSample DSky_CloudAt(float3 P, FDSkyCloudField F, bool bNear, FDCloudAn
 	FDCloudShape C;
 	if (bNear)
 	{
-		C = DCS_ShapeNear(World + Sunk, Z + Lower, Anchor, F.Cloud0, F.Cloud1, F.Cloud2, F.CloudLayer, MapParams, Map,
+		C = DCS_ShapeNear(World + Sunk, Z + Lower, Anchor, F.Cloud0, F.Cloud1, F.Cloud2, F.CloudShape, F.CloudLayer, MapParams, Map,
 			MapSampler, Noise, NoiseSampler);
 	}
 	else
 	{
-		C = DCS_Shape(P + Sunk, World + Sunk, Z + Lower, F.Cloud0, F.Cloud1, F.Cloud2, F.CloudLayer, MapParams, Detail, Map,
+		C = DCS_Shape(P + Sunk, World + Sunk, Z + Lower, F.Cloud0, F.Cloud1, F.Cloud2, F.CloudShape, F.CloudLayer, MapParams, Detail, Map,
 			MapSampler, Noise, NoiseSampler);
 	}
 	float Funnel = 0.0;

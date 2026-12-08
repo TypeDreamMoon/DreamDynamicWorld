@@ -450,7 +450,7 @@ float DCS_Steep(float2 Point, float4 Here, float4 Fallback, float4 Cloud2, float
 // otherwise Storm and Storm2 are the cumulonimbus to stand there (FDCloudAnchor). Shared by DCS_Shape and DCS_ShapeNear: pass bSearch as a
 // literal, so each keeps only its own half.
 FDCloudShape DCS_Field(float2 P, float2 World2, float3 Rel, float Z, float3 Weather, bool bSearch, float4 Storm, float4 Storm2, float2 Wander,
-	float Steep, float Scale, float4 Cloud0, float4 Cloud1, float4 Cloud2, float4 CloudLayer, float4 MapParams, float Detail,
+	float Steep, float Scale, float4 Cloud0, float4 Cloud1, float4 Cloud2, float4 CloudShape, float4 CloudLayer, float4 MapParams, float Detail,
 	Texture2D Map, SamplerState MapSampler, Texture3D Noise, SamplerState NoiseSampler)
 {
 	FDCloudShape S = (FDCloudShape)0;
@@ -882,12 +882,15 @@ float2 DCS_WeatherWander(float2 P, float Z, float4 Cloud0, Texture3D Noise, Samp
 // the clouds, in units of 2.2 km times the scale; how far they have grown and dissolved, the formation's phase 0..1; -),
 // Cloud2 = (how far the hour has let fair-weather cumulus grow 0..1, how deep the billows erode, how much the edges fray
 // near the view, 1 + how far a sheet's steep edge is kept low: DCS_SheetEdge),
+// CloudShape = what the style asks of the shape, 0..1 each (DDW_CloudShape): x the evening's cumulus whole from base to
+// top, y a shower's cells as towers of their own heights, z a tower's side heaped, w a deck's top in swells of several
+// sizes; all 0 is the shape as it always was (nothing reads them yet),
 // CloudLayer.y = darkness at the view. Detail (0..1) = how much of that fraying this sample takes (0 for the cheap
 // samples: normals, shadows).
 // Texture reads per call: 3 noise and 2 map always; 1 map gather more under a pale cover that is neither thin nor closed
 // and 1 map more where that is steep; 1 noise more where a deck closes, 1 noise and up to 9 x 5 map taps more near a
 // storm (1 x 9 under a storm's middle); 1 noise more inside the shape and 1 more near the view.
-FDCloudShape DCS_Shape(float3 Rel, float3 World, float Z, float4 Cloud0, float4 Cloud1, float4 Cloud2, float4 CloudLayer,
+FDCloudShape DCS_Shape(float3 Rel, float3 World, float Z, float4 Cloud0, float4 Cloud1, float4 Cloud2, float4 CloudShape, float4 CloudLayer,
 	float4 MapParams, float Detail, Texture2D Map, SamplerState MapSampler, Texture3D Noise, SamplerState NoiseSampler)
 {
 	// The field drifts with the wind.
@@ -897,7 +900,7 @@ FDCloudShape DCS_Shape(float3 Rel, float3 World, float Z, float4 Cloud0, float4 
 	float3 ViewHere = DCS_ViewWeather(Cloud0, CloudLayer);
 	float4 Here = DCS_MapAt4(World.xy + Wander, float4(ViewHere, ViewHere.x), MapParams, Map, MapSampler);
 	float Steep = DCS_Steep(World.xy + Wander, Here, float4(ViewHere, ViewHere.x), Cloud2, MapParams, Map, MapSampler);
-	return DCS_Field(P, World.xy, Rel, Z, float3(Here.xy, Here.w), true, float4(0, 0, 0, 0), float4(0, 0, 0, 0), Wander, Steep, Scale, Cloud0, Cloud1, Cloud2, CloudLayer,
+	return DCS_Field(P, World.xy, Rel, Z, float3(Here.xy, Here.w), true, float4(0, 0, 0, 0), float4(0, 0, 0, 0), Wander, Steep, Scale, Cloud0, Cloud1, Cloud2, CloudShape, CloudLayer,
 		MapParams, Detail, Map, MapSampler, Noise, NoiseSampler);
 }
 
@@ -910,7 +913,7 @@ FDCloudShape DCS_Shape(float3 Rel, float3 World, float Z, float4 Cloud0, float4 
 // shaped the surface the march found but not the one the walk refined: that snapped to the march's steps, in blocks,
 // and the shadows took the wrong cover, a dark rim round them.) Texture reads: 2 noise and 1 map; 1 noise more where a
 // deck closes, 1 more with a cumulonimbus, 1 more inside the shape.
-FDCloudShape DCS_ShapeNear(float3 World, float Z, FDCloudAnchor Anchor, float4 Cloud0, float4 Cloud1, float4 Cloud2, float4 CloudLayer,
+FDCloudShape DCS_ShapeNear(float3 World, float Z, FDCloudAnchor Anchor, float4 Cloud0, float4 Cloud1, float4 Cloud2, float4 CloudShape, float4 CloudLayer,
 	float4 MapParams, Texture2D Map, SamplerState MapSampler, Texture3D Noise, SamplerState NoiseSampler)
 {
 	float Scale = max(Cloud0.z, 0.05);
@@ -918,7 +921,7 @@ FDCloudShape DCS_ShapeNear(float3 World, float Z, FDCloudAnchor Anchor, float4 C
 	float4 Read = DCS_MapAt4(World.xy + Anchor.Wander, float4(Anchor.Weather.xy, 0.0, Anchor.Weather.z), MapParams, Map, MapSampler);
 	float3 Weather = float3(Read.xy, Read.w);
 	return DCS_Field(P, World.xy, float3(0, 0, 0), Z, Weather, false, Anchor.Storm, Anchor.Storm2, Anchor.Wander, Anchor.Steep, Scale, Cloud0, Cloud1,
-		Cloud2, CloudLayer, MapParams, 0.0, Map, MapSampler, Noise, NoiseSampler);
+		Cloud2, CloudShape, CloudLayer, MapParams, 0.0, Map, MapSampler, Noise, NoiseSampler);
 }
 
 #endif // DREAMSKY_CLOUDSHAPE_USH

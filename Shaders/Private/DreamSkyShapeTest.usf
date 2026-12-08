@@ -9,6 +9,7 @@
 float4 Cloud0;
 float4 Cloud1;
 float4 Cloud2;
+float4 CloudShape;
 float4 CloudLayer;
 float4 MapParams;
 uint NumPoints;
@@ -33,9 +34,9 @@ void ShapeCS(uint3 Id : SV_DispatchThreadID)
 	float3 At = Points[Id.x].xyz;
 	float3 World = float3(At.xy, At.z + CloudLayer.x);
 	// (Without the fine fraying near the view.)
-	FDCloudShape C = DCS_Shape(float3(0.0, 0.0, 0.0), World, At.z, Cloud0, Cloud1, Cloud2, CloudLayer, MapParams, 0.0, WeatherMap,
+	FDCloudShape C = DCS_Shape(float3(0.0, 0.0, 0.0), World, At.z, Cloud0, Cloud1, Cloud2, CloudShape, CloudLayer, MapParams, 0.0, WeatherMap,
 		WeatherMapSampler, CloudNoise, CloudNoiseSampler);
-	FDCloudShape Near = DCS_ShapeNear(World, At.z, C.Anchor, Cloud0, Cloud1, Cloud2, CloudLayer, MapParams, WeatherMap,
+	FDCloudShape Near = DCS_ShapeNear(World, At.z, C.Anchor, Cloud0, Cloud1, Cloud2, CloudShape, CloudLayer, MapParams, WeatherMap,
 		WeatherMapSampler, CloudNoise, CloudNoiseSampler);
 	OutShapes[Id.x] = float4(C.Solid, C.Signed, C.Density, C.Height);
 	OutReads[Id.x] = float4(C.Anchor.Wander, Near.Solid, Near.Signed);
