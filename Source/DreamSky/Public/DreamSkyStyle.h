@@ -2057,7 +2057,7 @@ public:
 	 * sun over CloudEveningFrom; it fades in from noon to 14:00 and out from 20:00 to midnight.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Clouds", meta = (ClampMin = "0", ClampMax = "1"))
-	float CloudEveningCoherence = 0.0f;
+	float CloudEveningCoherence = 1.0f;
 
 	/** Size of the cloud shapes; larger = bigger clouds. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Clouds", meta = (ClampMin = "0.05", UIMax = "8"))
@@ -2086,7 +2086,7 @@ public:
 	 * shower's patch. Even weather, sheets, decks and storms are the same whatever it is.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Clouds", meta = (ClampMin = "0", ClampMax = "1"))
-	float CloudShowerTowers = 0.0f;
+	float CloudShowerTowers = 1.0f;
 
 	/**
 	 * How far a storm's tower is heaped in turrets up its side: 1 = turrets on turrets that change as it climbs, its tiers
@@ -2094,7 +2094,7 @@ public:
 	 * from afar). Only a storm cell's towering cloud changes; fair-weather cumulus, showers and decks stay as they are.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Clouds", meta = (ClampMin = "0", ClampMax = "1"))
-	float CloudTowerBillow = 0.0f;
+	float CloudTowerBillow = 1.0f;
 
 	/**
 	 * How far a stratocumulus deck's top heaves in swells of two sizes: 1 = swells some 7 km across, their cells taller and
@@ -2103,7 +2103,7 @@ public:
 	 * top changes; its base, cumulus, rain decks and storms stay as they are.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Clouds", meta = (ClampMin = "0", ClampMax = "1"))
-	float CloudDeckRelief = 0.0f;
+	float CloudDeckRelief = 1.0f;
 
 	/** How deep the billows carve into the clouds: 0 = smooth blobs .. 1 = deeply billowed, broken up. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Clouds", meta = (ClampMin = "0", UIMax = "1.5"))

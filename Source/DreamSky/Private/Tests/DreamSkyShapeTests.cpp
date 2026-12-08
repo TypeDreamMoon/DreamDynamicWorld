@@ -954,11 +954,14 @@ bool FDreamSkyShapeValuesTest::RunTest(const FString& Parameters)
 		{
 			UDreamSkyStyle* Style = NewObject<UDreamSkyStyle>();
 			Style->CloudShowerTowers = Tower.Key;
+			Style->CloudEveningCoherence = 0.0f;
+			Style->CloudTowerBillow = 0.0f;
+			Style->CloudDeckRelief = 0.0f;
 			Sky->Style = Style;
 			FLinearColor Value;
 			TestTrue(TEXT("the clouds' shape is written"), Written(MPC_CloudShape, Value));
 			TestEqual(*FString::Printf(TEXT("%.1f of a shower's towers is written as %.1f"), Tower.Key, Tower.Value), Value.G, Tower.Value);
-			TestTrue(TEXT("and nothing else in it (the evening's off by default)"), Value.R == 0.0f && Value.B == 0.0f && Value.A == 0.0f);
+			TestTrue(TEXT("and nothing else in it (the others at 0)"), Value.R == 0.0f && Value.B == 0.0f && Value.A == 0.0f);
 		}
 		if (IConsoleVariable* Forced = IConsoleManager::Get().FindConsoleVariable(TEXT("DreamSky.ShowerTowers")); TestNotNull(TEXT("the switch"), Forced))
 		{
