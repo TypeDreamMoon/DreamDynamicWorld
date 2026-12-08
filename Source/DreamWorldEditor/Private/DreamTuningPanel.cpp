@@ -26,6 +26,7 @@
 #include "Modules/ModuleManager.h"
 #include "PropertyEditorModule.h"
 #include "PropertyHandle.h"
+#include "SCurveEditor.h"
 #include "Brushes/SlateRoundedBoxBrush.h"
 #include "Styling/AppStyle.h"
 #include "Styling/CoreStyle.h"
@@ -200,10 +201,97 @@ namespace DreamWorld::Tuning
 				{
 					Widen(Row, Handle);
 				}
+				else if (IsCurve(*Handle))
+				{
+					Frame(Row, Handle);
+				}
 			}
 		}
 
 	private:
+		static bool IsCurve(const IPropertyHandle& Handle)
+		{
+			const FStructProperty* Struct = CastField<FStructProperty>(Handle.GetProperty());
+			return Struct && (Struct->Struct == FRuntimeFloatCurve::StaticStruct() || Struct->Struct == FRuntimeCurveLinearColor::StaticStruct());
+		}
+
+		static SCurveEditor* FindCurveEditor(SWidget& Widget, int32 Depth = 0)
+		{
+			static const FName CurveEditorType(TEXT("SCurveEditor"));
+			if (Widget.GetType() == CurveEditorType)
+			{
+				return static_cast<SCurveEditor*>(&Widget);
+			}
+			FChildren* Children = Depth < 12 ? Widget.GetChildren() : nullptr;
+			for (int32 Index = 0; Children && Index < Children->Num(); ++Index)
+			{
+				if (SCurveEditor* Found = FindCurveEditor(*Children->GetChildAt(Index), Depth + 1))
+				{
+					return Found;
+				}
+			}
+			return nullptr;
+		}
+
+		/** Sets a curve preview's time range (the editor keeps its own setter to itself; naming it through a class of its own is allowed). */
+		struct FCurveEditorAccess : SCurveEditor
+		{
+			static void SetInputRange(SCurveEditor& Editor, float Min, float Max)
+			{
+				void (SCurveEditor::*Set)(float, float) = &FCurveEditorAccess::SetInputMinMax;
+				(Editor.*Set)(Min, Max);
+			}
+		};
+
+		/**
+		 * A curve of a single key (or none, or all at one time) previews with its time range fitted to that one time:
+		 * labels of -0.00 and 0.00, and a gradient one white block. Such a curve is shown over the range the other curves of
+		 * its axis have: -12° to 48° for an elevation, 24 around its key for anything else.
+		 */
+		static void Frame(IDetailPropertyRow& Row, const TSharedRef<IPropertyHandle>& Handle)
+		{
+			TSharedPtr<SWidget> NameWidget;
+			TSharedPtr<SWidget> ValueWidget;
+			Row.GetDefaultWidgets(NameWidget, ValueWidget);
+			SCurveEditor* Editor = ValueWidget ? FindCurveEditor(*ValueWidget) : nullptr;
+			if (!Editor)
+			{
+				return;
+			}
+			float Min = TNumericLimits<float>::Max();
+			float Max = TNumericLimits<float>::Lowest();
+			for (const FRealCurve* Curve : Editor->GetCurvesToFit())
+			{
+				if (Curve && Curve->GetNumKeys() > 0)
+				{
+					float CurveMin = 0.0f;
+					float CurveMax = 0.0f;
+					Curve->GetTimeRange(CurveMin, CurveMax);
+					Min = FMath::Min(Min, CurveMin);
+					Max = FMath::Max(Max, CurveMax);
+				}
+			}
+			if (Min <= Max && Max - Min >= 1.0f)
+			{
+				return;
+			}
+			const float Key = Min <= Max ? Min : 0.0f;
+			const bool bElevation = Handle->GetMetaData(TEXT("XAxisName")).Contains(TEXT("elevation"));
+			Editor->SetZoomToFit(true, false);
+			FCurveEditorAccess::SetInputRange(*Editor, bElevation ? -12.0f : Key - 12.0f, bElevation ? 48.0f : Key + 12.0f);
+			Row.CustomWidget(true)
+				.NameContent()
+				[
+					NameWidget.ToSharedRef()
+				]
+				.ValueContent()
+				.HAlign(HAlign_Fill)
+				.MinDesiredWidth(200.0f)
+				[
+					ValueWidget.ToSharedRef()
+				];
+		}
+
 		static bool IsNumber(const IPropertyHandle& Handle)
 		{
 			const FNumericProperty* Number = CastField<FNumericProperty>(Handle.GetProperty());
