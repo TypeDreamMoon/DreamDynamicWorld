@@ -11,6 +11,7 @@
 //              draws, through the clouds' transmittance at the lens and what reaches the lens past the scene.
 
 #include "/Engine/Private/Common.ush"
+#include "/Plugin/DreamDynamicWorld/Shared/DreamSkyLensShared.h"
 
 float4 SunDirection;   // toward the sun's disk as the dome draws it (lifted near the horizon; translated world = world for a
                        // direction), w = the disk's angular radius (rad)
@@ -30,6 +31,7 @@ int DebugMode;
 Texture2D SceneColorTexture;
 SamplerState SceneColorSampler;
 float2 SceneColorInvExtent;
+float4 SceneColorRect;   // the rect of the picture its pass wrote (texture pixels: min xy, max xy): read only inside it
 RWTexture2D<float4> OutMeasure;   // rgb = the sun's mean colour on screen (pre-exposed), a = the share of it in view
 Texture2D<float4> Measure;
 Texture2D CloudShadowTexture;
@@ -80,7 +82,9 @@ void MeasureCS(uint Index : SV_GroupIndex)
 	float2 P = Sun + Offset;
 	float2 Local = P - View.ViewRectMin.xy;
 	bool bInside = bFront && all(Local >= 0.0) && all(Local < View.ViewSizeAndInvSize.xy);
-	float3 C = bInside ? SceneColorTexture.SampleLevel(SceneColorSampler, P * SceneColorInvExtent, 0).rgb : 0.0;
+	// (Read inside the rect the picture was written in: its texture runs past it.)
+	float2 Read = DSL_InsideRect(P, SceneColorRect.xy, SceneColorRect.zw);
+	float3 C = bInside ? SceneColorTexture.SampleLevel(SceneColorSampler, Read * SceneColorInvExtent, 0).rgb : 0.0;
 	// (Summed across the group in shared memory.)
 	float4 Sample = float4(C, bInside ? 1.0 : 0.0);
 	GroupSum[Index] = Sample;
@@ -489,9 +493,10 @@ void FringePS(float4 SvPosition : SV_POSITION, out float4 Out : SV_Target0)
 	// (Pixels: some 4 at 1080p in the corner at Fringe 1, growing out from the middle.)
 	float2 Shift = Q / length(float2(Aspect, 1.0)) * Strength * (0.3 + 0.7 * G) * 4.0 * (View.ViewSizeAndInvSize.y / 1080.0);
 	float3 C;
-	// (Red drawn further out reads from further in.)
-	C.r = SceneColorTexture.SampleLevel(SceneColorSampler, (Pixel - Shift) * SceneColorInvExtent, 0).r;
-	C.g = SceneColorTexture.SampleLevel(SceneColorSampler, Pixel * SceneColorInvExtent, 0).g;
-	C.b = SceneColorTexture.SampleLevel(SceneColorSampler, (Pixel + Shift) * SceneColorInvExtent, 0).b;
+	// (Red drawn further out reads from further in; each read inside the rect the picture was written in.)
+	FDSL_FringeReads Reads = DSL_FringeReads(Pixel, Shift, SceneColorRect.xy, SceneColorRect.zw);
+	C.r = SceneColorTexture.SampleLevel(SceneColorSampler, Reads.Red * SceneColorInvExtent, 0).r;
+	C.g = SceneColorTexture.SampleLevel(SceneColorSampler, Reads.Green * SceneColorInvExtent, 0).g;
+	C.b = SceneColorTexture.SampleLevel(SceneColorSampler, Reads.Blue * SceneColorInvExtent, 0).b;
 	Out = float4(C, 1.0);
 }
