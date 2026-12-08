@@ -1266,7 +1266,8 @@ bool FDreamSkyShapeTowerTest::RunTest(const FString& Parameters)
 }
 
 // A deck's swells (UDreamSkyStyle::CloudDeckRelief, DDW_CloudShape.w): under an overcast its top changes, standing higher
-// in places (the swells) and about as much cloud as before; scattered cumulus, with no deck, are the same to the bit.
+// in places (the swells) and never lower: next to no point that was cloud is clear now (one in a thousand at the most, at
+// the edges of its cells), so the ground sees no thinner a deck; scattered cumulus, with no deck, are the same to the bit.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyShapeDeckReliefTest, "DreamSky.Shape.DeckRelief", DreamSky::ShapeTests::Flags)
 bool FDreamSkyShapeDeckReliefTest::RunTest(const FString& Parameters)
 {
@@ -1290,7 +1291,7 @@ bool FDreamSkyShapeDeckReliefTest::RunTest(const FString& Parameters)
 		if (Cover > 0.5f)
 		{
 			// (Over the highest a deck's top reached before: 0.32 of the layer, some 1.3 km.)
-			int32 Before = 0, After = 0, HighBefore = 0, HighAfter = 0;
+			int32 Before = 0, After = 0, HighBefore = 0, HighAfter = 0, Lost = 0;
 			for (int32 i = 0; i < Points.Num(); ++i)
 			{
 				const bool High = Points[i].Z > 0.32f * 400000.0f;
@@ -1298,11 +1299,12 @@ bool FDreamSkyShapeDeckReliefTest::RunTest(const FString& Parameters)
 				After += B.Shapes[i].X > 0.0f ? 1 : 0;
 				HighBefore += High && A.Shapes[i].X > 0.0f ? 1 : 0;
 				HighAfter += High && B.Shapes[i].X > 0.0f ? 1 : 0;
+				Lost += A.Shapes[i].X > 0.0f && B.Shapes[i].X <= 0.0f ? 1 : 0;
 			}
 			TestTrue(TEXT("under an overcast the deck's top changes -- ") + Moved.ToString(), Moved.NotBitwise > 0);
 			TestTrue(FString::Printf(TEXT("the swells stand over the old top (%d points, %d before)"), HighAfter, HighBefore), HighAfter > HighBefore);
-			TestTrue(FString::Printf(TEXT("about as much cloud (%d points, %d before)"), After, Before), Before > 0 && FMath::Abs(After - Before) <= Before / 4);
-			AddInfo(FString::Printf(TEXT("overcast: %s; cloud at %d with the swells, %d without; over 1.3 km %d, %d without"), *Moved.ToString(), After, Before, HighAfter, HighBefore));
+			TestTrue(FString::Printf(TEXT("next to no cloud is lost (%d points of %d)"), Lost, Before), Before > 0 && Lost <= Before / 1000);
+			AddInfo(FString::Printf(TEXT("overcast: %s; cloud at %d with the swells, %d without, %d lost; over 1.3 km %d, %d without"), *Moved.ToString(), After, Before, Lost, HighAfter, HighBefore));
 		}
 		else
 		{

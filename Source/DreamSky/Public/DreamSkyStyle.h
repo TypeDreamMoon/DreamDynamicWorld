@@ -2098,8 +2098,9 @@ public:
 
 	/**
 	 * How far a stratocumulus deck's top heaves in swells of two sizes: 1 = swells some 7 km across, their cells taller and
-	 * the top some 300 m higher over them, lower and flatter troughs between .. 0 = not at all, one size of cell all over
-	 * (a snowfield seen from above). Only a deck's top changes; its base, cumulus, rain decks and storms stay as they are.
+	 * the top some 300 m higher over them, the top between them as it was (only raised, never lowered, so an overcast
+	 * seen from below is no paler) .. 0 = not at all, one size of cell all over (a snowfield seen from above). Only a deck's
+	 * top changes; its base, cumulus, rain decks and storms stay as they are.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Clouds", meta = (ClampMin = "0", ClampMax = "1"))
 	float CloudDeckRelief = 0.0f;

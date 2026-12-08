@@ -408,12 +408,13 @@ struct FDCloudShape
 // inside it the point is: 1 at 200 m in, below 0 outside; how near a crack or an edge it is, 0..1; the deck's base and
 // top here, both in the layer). Dome (0..1: where a swell some 7 km across stands) and Relief (0..1, DDW_CloudShape.w)
 // heave a stratocumulus' top in swells of two sizes: under a swell its cells stand taller and the whole top some 300 m
-// higher, between them it lies lower and flatter, troughs; its base stays. (0: one size of cell all over, a snowfield
-// seen from above.)
+// higher; between them it stays as it was (only raised, never lowered, so no less cloud stands over the ground
+// to darken it), and its base stays. (0: one size of cell all over, a snowfield seen from above.)
 float4 DCS_Deck(float Cell, float Round, float Gap, float Shut, float Formed, float Thick, float Lift, float H, float Dome, float Relief)
 {
 	float Bottom = lerp(0.03 + 0.06 * pow(1.0 - Round, 1.5), 0.004 + 0.06 * pow(1.0 - Round, 1.5), Thick) + Lift;
-	float Thin = lerp(DCS_DECK_TOP + DCS_DECK_RELIEF * Round, DCS_DECK_TOP + (0.06 + 0.2 * Dome) * Round + 0.08 * Dome, Relief);
+	float Even = DCS_DECK_TOP + DCS_DECK_RELIEF * Round;
+	float Thin = lerp(Even, max(Even, DCS_DECK_TOP + (0.06 + 0.2 * Dome) * Round + 0.08 * Dome), Relief);
 	float Top = lerp(Thin, 0.5 + 0.25 * Round, Thick);
 	float Open = 0.26 * (1.0 - Shut);
 	float Emerge = 1.45 * (1.0 - Formed);
