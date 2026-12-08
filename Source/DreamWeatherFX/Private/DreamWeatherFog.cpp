@@ -42,7 +42,7 @@ void ADreamFogBank::ApplyVolumetric()
 	P.Radiation = 1.0f;
 	P.MistThickness = 2.0f * HeightFalloff;
 	P.PoolExtinction = 0.0f;
-	P.MistExtinction = DensityNow * DreamWeatherFX::GroundFog::ExtinctionPerDensity;
+	P.MistExtinction = DensityNow * DreamWeatherFX::GroundFog::ExtinctionPerDensity();
 	P.NoiseSize = 2.5f * PatchRadius;
 	P.NoiseAmount = 0.9f;
 	P.Churn = 0.01f * PatchRadius;

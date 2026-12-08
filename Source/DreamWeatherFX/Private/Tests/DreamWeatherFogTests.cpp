@@ -104,7 +104,7 @@ bool FDreamWeatherFogTest::RunTest(const FString& Parameters)
 		Bank->Tick(0.0f);
 		const FDreamGroundFogParams& P = Bank->FogVolume->GetFogParams();
 		TestTrue(TEXT("marched: the bank's fog draws"), Bank->FogVolume->IsVisible());
-		TestNearlyEqual(TEXT("marched: its mist as thick as the bank now"), P.MistExtinction, 0.1f * DreamWeatherFX::GroundFog::ExtinctionPerDensity, 1.0e-5f);
+		TestNearlyEqual(TEXT("marched: its mist as thick as the bank now"), P.MistExtinction, 0.1f * DreamWeatherFX::GroundFog::ExtinctionPerDensity(), 1.0e-5f);
 		TestNearlyEqual(TEXT("marched: on the box's floor, as high as the box"), P.BoxHigh - P.BoxLow, float(Bank->Extent.Z) + 10.0f, 0.5f);
 	}
 	// Its patches drift with the wind and stay in the box.

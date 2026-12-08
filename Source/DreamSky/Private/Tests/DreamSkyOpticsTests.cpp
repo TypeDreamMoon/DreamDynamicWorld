@@ -606,4 +606,62 @@ bool FDreamSkyPaintedSkySlotTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+// Where the style lets the rainbow show: under how high a light, through how much cloud, how soon after the rain begins.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyRainbowWindowTest, "DreamSky.Optics.RainbowWindow", DreamSky::OpticsTests::Flags)
+bool FDreamSkyRainbowWindowTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::OpticsTests;
+	const FDreamSkyRainbow Defaults;
+	TestNearlyEqual(TEXT("it fades from the old sine (0.5)"), FMath::Sin(FMath::DegreesToRadians(Defaults.FadesAboveElevation)), 0.5f, 1.0e-6f);
+	TestNearlyEqual(TEXT("it is gone at the old sine (0.67)"), FMath::Sin(FMath::DegreesToRadians(Defaults.GoneAboveElevation)), 0.67f, 1.0e-5f);
+	TestTrue(TEXT("the old cloud cover and appearing"), Defaults.CloudCoverFrom == 0.55f && Defaults.CloudCoverFull == 0.95f && Defaults.AppearSeconds == 5.0f);
+
+	// (A summer evening: the sun some 15 degrees up in the west.)
+	FOpticsWorld W(FDateTime(2026, 7, 20, 17, 30, 0), 35.68, 139.69, 9.0f);
+	if (!TestTrue(TEXT("summer evening world"), W.IsValid()))
+	{
+		return false;
+	}
+	UDreamSkyStyle* Style = NewObject<UDreamSkyStyle>(GetTransientPackage());
+	W.Sky->Style = Style;
+	W.Sky->RefreshOverrides();
+	W.Hold(0.6f, 0.0f, 0.3f, 10.0f);
+	if (W.Clock->GetEnvironment().Precipitation < 0.59f)
+	{
+		AddWarning(TEXT("the world's weather was set over the test's: the rainbow is not checked"));
+		return true;
+	}
+	const float Shown = W.SkySubsystem->GetRainbow();
+	TestTrue(FString::Printf(TEXT("a shower shows a bow (%.3f)"), Shown), Shown > 0.5f);
+
+	// The light too high for this style's bow.
+	Style->Rainbow.FadesAboveElevation = 5.0f;
+	Style->Rainbow.GoneAboveElevation = 10.0f;
+	W.Hold(0.6f, 0.0f, 0.3f, 1.0f);
+	TestEqual(TEXT("gone above 10 degrees"), W.SkySubsystem->GetRainbow(), 0.0f);
+	Style->Rainbow.FadesAboveElevation = 30.0f;
+	Style->Rainbow.GoneAboveElevation = 42.067f;
+
+	// A thin cover hiding the light.
+	Style->Rainbow.CloudCoverFrom = 0.1f;
+	Style->Rainbow.CloudCoverFull = 0.2f;
+	W.Hold(0.6f, 0.0f, 0.3f, 1.0f);
+	TestEqual(TEXT("hidden by a third of the sky's cloud"), W.SkySubsystem->GetRainbow(), 0.0f);
+	Style->Rainbow.CloudCoverFrom = 0.55f;
+	Style->Rainbow.CloudCoverFull = 0.95f;
+
+	// Dry, then rain beginning: half a second in, the old five seconds' bow against one at once.
+	auto AfterRainBegins = [&](float Seconds)
+	{
+		Style->Rainbow.AppearSeconds = Seconds;
+		W.Hold(0.0f, 0.0f, 0.3f, 1200.0f);
+		W.Hold(0.6f, 0.0f, 0.3f, 0.5f);
+		return W.SkySubsystem->GetRainbow();
+	};
+	const float Slow = AfterRainBegins(5.0f);
+	const float Quick = AfterRainBegins(0.05f);
+	TestTrue(FString::Printf(TEXT("it comes up sooner (%.3f against %.3f)"), Quick, Slow), Quick > Slow + 0.1f);
+	return true;
+}
+
 #endif

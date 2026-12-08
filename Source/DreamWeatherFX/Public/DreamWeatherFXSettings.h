@@ -180,6 +180,13 @@ public:
 	UPROPERTY(Config, EditAnywhere, Category = "Fog", meta = (ClampMin = "0", ClampMax = "0.95"))
 	float FogForwardScattering = 0.75f;
 
+	/**
+	 * How thick the fog actors' fog is for their Density: a Density of 1 is this much extinction per metre (0.04 sees some
+	 * 75 m). It scales the fog of every fog actor drawn as a volume (DreamWeather.Fog.Volumetric 1).
+	 */
+	UPROPERTY(Config, EditAnywhere, Category = "Fog", meta = (ClampMin = "0.001", UIMax = "0.2"))
+	float FogDensityScale = 0.04f;
+
 	/** Fall paths kept per kind of precipitation. More = less visible repetition, more traces. */
 	UPROPERTY(Config, EditAnywhere, Category = "Fall Paths", meta = (ClampMin = "16", UIMax = "8192"))
 	int32 PathCount = 1024;

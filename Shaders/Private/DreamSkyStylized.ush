@@ -267,8 +267,9 @@ float DSky_Eclipse(float3 V, float3 Sun, float RadiusDeg, float4 Eclipse, float3
 }
 
 // Points on a jittered 3D lattice the dome cuts through; Rotation turns them about the vertical (0..1 = a turn); Hidden:
-// the share of them, the dimmest first, left out.
-float DSky_Stars(float3 V, float Rotation, float Density, float Twinkle, float Seconds, float Hidden, float4 Look)
+// the share of them, the dimmest first, left out. Shape = (the lattice's cells across the dome's radius, the smallest and
+// largest star of a cell, -).
+float DSky_Stars(float3 V, float Rotation, float Density, float Twinkle, float Seconds, float Hidden, float4 Look, float4 Shape)
 {
 	if (V.z <= 0.0 || Density <= 0.0)
 	{
@@ -276,13 +277,13 @@ float DSky_Stars(float3 V, float Rotation, float Density, float Twinkle, float S
 	}
 	float A = Rotation * 6.2831853;
 	float3 P = float3(V.x * cos(A) - V.y * sin(A), V.x * sin(A) + V.y * cos(A), V.z);
-	float3 G = P * 70.0;
+	float3 G = P * Shape.x;
 	float3 Cell = floor(G);
 	float3 F = frac(G);
 	float3 R = DSky_Hash33(Cell);
 	float Present = step(1.0 - 0.12 * Density, R.x);
 	float Dist = length(F - (0.25 + 0.5 * R.zxy));
-	float Size = lerp(0.03, 0.09, R.y) * Look.x;
+	float Size = lerp(Shape.y, Shape.z, R.y) * Look.x;
 	// The pixel's footprint in lattice units, from the lattice coordinate itself, which runs on smoothly (the distance
 	// to a cell's star jumps where a pixel's neighbour lies in the next cell: its screen derivative there smeared the
 	// stars along the cells' faces into dashes, arcs and rings). A star is never drawn smaller than some 0.7 pixel
@@ -327,7 +328,8 @@ float3 DSky_StarColor(float BV)
 // in the world (Pole.xyz, Equinox.xyz); each cell of the map round the view's holds a star, drawn a point some pixel
 // across, brighter for each magnitude by Equinox.w (1 = as in the sky), the brightest a little larger, in its colour.
 // Hidden: the share of them, the dimmest first, left out (from how many stars are brighter than a magnitude).
-float3 DSky_CatalogueStars(float3 V, float4 Pole, float4 Equinox, Texture2D StarMap, float Twinkle, float Seconds, float Hidden, float4 Look)
+float3 DSky_CatalogueStars(float3 V, float4 Pole, float4 Equinox, Texture2D StarMap, float Twinkle, float Seconds, float Hidden, float4 Look,
+	float4 Shape)
 {
 	if (V.z <= 0.0)
 	{
@@ -363,7 +365,7 @@ float3 DSky_CatalogueStars(float3 V, float4 Pole, float4 Equinox, Texture2D Star
 				continue;
 			}
 			float3 S = DSky_OctDecode((float2(C) + 0.5 + T.rg * 3.0 - 1.5) / Size);
-			float Bright = min(pow(10.0, -0.4 * Equinox.w * (Magnitude - 2.0)), 6.0);
+			float Bright = min(pow(10.0, -0.4 * Equinox.w * (Magnitude - 2.0)), Shape.w);
 			float Radius = Pixel * (0.65 + (0.45 * saturate(Bright) + 0.35 * saturate((Bright - 1.0) / 3.0)) * Look.x);
 			float Point = 1.0 - smoothstep(Radius - 0.5 * Pixel, Radius + 0.5 * Pixel, length(E - S));
 			float Seed = frac(T.r * 7.13 + T.g * 3.71 + T.a * 1.37);
@@ -1507,8 +1509,9 @@ float4 DSky_PaintSurface(FDSkySurfaceWalk W, float3 V, FDSkyCloudField F, float3
 
 // High cloud: thin cirrus veils on a layer far above the cumulus (Cloud3.w cm up), lying along the wind and drifting
 // faster than the cumulus, in patches over Cloud3.z of the sky, gone under a closing overcast. The dome draws them
-// under either kind of cumulus (they are higher than any). Returns the colour (premultiplied) and the cover.
-float4 DSky_HighClouds(float3 V, float4 Cloud0, float4 Cloud1, float4 Cloud3, float3 Camera, float3 SkyBehind, float4 CloudLit,
+// under either kind of cumulus (they are higher than any). Detail.y scales the streaks (not the patches they lie in),
+// Detail.z is the thickest streaks' opacity. Returns the colour (premultiplied) and the cover.
+float4 DSky_HighClouds(float3 V, float4 Cloud0, float4 Cloud1, float4 Cloud3, float4 Detail, float3 Camera, float3 SkyBehind, float4 CloudLit,
 	float3 Halo, Texture3D Noise, SamplerState NoiseSampler)
 {
 	float Amount = saturate(Cloud3.z) * (1.0 - smoothstep(0.7, 0.95, Cloud0.x));
@@ -1528,13 +1531,15 @@ float4 DSky_HighClouds(float3 V, float4 Cloud0, float4 Cloud1, float4 Cloud3, fl
 	// strongest of a four-to-one noise was thin arcs: overhead, scratches radiating across the sky); fine fibres run along
 	// them, fainter still. Thin gauze, not lines. (Explicit levels, the coarser the further: the sky material is also
 	// built for ray tracing hits, which have no screen derivatives, and the finest level far below its texels shimmers.)
-	float2 S = float2(Q.x / 1600000.0, (Q.y + Bend * 300000.0) / 640000.0);
-	float Body = Noise.SampleLevel(NoiseSampler, float3(S, 0.53), DSky_NoiseLod(T, 640000.0)).r;
-	float Fibres = Noise.SampleLevel(NoiseSampler, float3(Q.x / 800000.0 + 0.37, Q.y / 60000.0, 0.11), DSky_NoiseLod(T, 60000.0)).r;
-	float Along = Noise.SampleLevel(NoiseSampler, float3(Q.x / 2500000.0, Q.y / 1200000.0, 0.87), DSky_NoiseLod(T, 1200000.0)).r;
+	float StreakScale = max(Detail.y, 0.1);
+	float2 QS = Q / StreakScale;
+	float2 S = float2(QS.x / 1600000.0, (QS.y + Bend * 300000.0 / StreakScale) / 640000.0);
+	float Body = Noise.SampleLevel(NoiseSampler, float3(S, 0.53), DSky_NoiseLod(T, 640000.0 * Detail.y)).r;
+	float Fibres = Noise.SampleLevel(NoiseSampler, float3(QS.x / 800000.0 + 0.37, QS.y / 60000.0, 0.11), DSky_NoiseLod(T, 60000.0 * Detail.y)).r;
+	float Along = Noise.SampleLevel(NoiseSampler, float3(QS.x / 2500000.0, QS.y / 1200000.0, 0.87), DSky_NoiseLod(T, 1200000.0 * Detail.y)).r;
 	float Fibre = smoothstep(0.4, 0.8, Body) * lerp(0.85, 1.0, Fibres) * smoothstep(0.35, 0.7, Along);
 	float Mask = saturate((Patch - (1.0 - Amount)) * 2.0);
-	float Alpha = Fibre * Mask * 0.3 * smoothstep(0.02, 0.15, V.z);
+	float Alpha = Fibre * Mask * Detail.z * smoothstep(0.02, 0.15, V.z);
 	// Thin ice: white in the sun and brightest toward it (it scatters forward), letting the sky through; far off,
 	// veiled like any cloud.
 	float3 Color = lerp(SkyBehind, CloudLit.rgb * 0.9 + Halo * 1.5, 0.75);
@@ -2054,6 +2059,9 @@ float3 DSky_SkyBackdrop(float3 V, float3 Sun, float3 Moon, float4 Zenith, float4
 // DSky_Eclipse; LunarEclipse: see DSky_Moon.
 // Cloud0, Cloud1, Cloud2: see DCS_Shape (and Cloud0.w: the tones),
 // Cloud3 = (visibility, cm; haze height, cm; high cloud cover; high cloud altitude, cm).
+// AfterglowLow, AfterglowHigh = the afterglow band's colours with the sun deep under and just under the horizon, and in
+// .a the sines of the sun's elevation it shows from and is whole from. SkyDetail = (the band's falloff up the sky, the
+// high cloud's streaks' size and opacity, -). StarShape: see DSky_Stars and DSky_CatalogueStars.
 // Capture is 1 while the dome is drawn into the sky light (reflection capture pass), 0 on screen.
 float3 DSky_Shade(float3 V, float4 SunDir, float4 MoonDir, float4 Time, float4 Zenith, float4 Horizon, float4 Ground,
 	float4 SunHalo, float4 SunDisk, float4 MoonDisk, float4 MoonHalo, float4 Stars, float4 Cloud0, float4 Cloud1,
@@ -2065,7 +2073,8 @@ float3 DSky_Shade(float3 V, float4 SunDir, float4 MoonDir, float4 Time, float4 Z
 	float4 MilkyWayDust, Texture2D Galaxy, SamplerState GalaxySampler, Texture2D MoonFace, SamplerState MoonFaceSampler, float3 Camera,
 	float2 ScreenUV, float Seconds, float Capture,
 	float4 SkyGrade0, float4 SkyGrade1, float4 SkyGrade2, float4 SkyGrade3, float4 AtmosphereSun, float4 AtmosphereMoon,
-	Texture3D SkyTable, SamplerState SkyTableSampler, float4 FlashColor, float4 BloodMoon)
+	Texture3D SkyTable, SamplerState SkyTableSampler, float4 FlashColor, float4 BloodMoon, float4 AfterglowLow, float4 AfterglowHigh,
+	float4 SkyDetail, float4 StarShape)
 {
 	V = normalize(V);
 	float3 Sun = normalize(SunDir.xyz);
@@ -2080,13 +2089,15 @@ float3 DSky_Shade(float3 V, float4 SunDir, float4 MoonDir, float4 Time, float4 Z
 	float3 Sky = Base + Halo;
 	Sky += MoonHalo.rgb * pow(saturate(dot(V, Moon)), max(MoonHalo.a, 1.0)) * GradientShare;
 	// The afterglow: once the sun is down the sky over where it set keeps a warm band along the horizon for a while (the
-	// style's halo is gone by 6 degrees under), rose going to violet as the sun sinks, gone by some 12 degrees under.
-	float Dusk = smoothstep(-0.21, -0.03, Sun.z) * (1.0 - smoothstep(-0.03, 0.03, Sun.z));
+	// style's halo is gone by 6 degrees under), rose going to violet as the sun sinks, gone by some 12 degrees under
+	// (AfterglowLow.a; whole from AfterglowHigh.a, gone again as the sun comes up over the horizon). Its colour turns from
+	// a third of the way from where it shows to where it is whole.
+	float Dusk = smoothstep(AfterglowLow.a, AfterglowHigh.a, Sun.z) * (1.0 - smoothstep(AfterglowHigh.a, AfterglowHigh.a + 0.06, Sun.z));
 	if (Dusk > 0.0 && dot(V.xy, V.xy) > 1.0e-6 && dot(Sun.xy, Sun.xy) > 1.0e-6)
 	{
 		float Side = saturate(dot(normalize(V.xy), normalize(Sun.xy)) * 0.5 + 0.5);
-		float Band = exp(-max(V.z, 0.0) * 7.0) * smoothstep(-0.03, 0.0, V.z);
-		float3 Afterglow = lerp(float3(0.16, 0.06, 0.13), float3(0.55, 0.24, 0.12), smoothstep(-0.15, -0.03, Sun.z));
+		float Band = exp(-max(V.z, 0.0) * SkyDetail.x) * smoothstep(-0.03, 0.0, V.z);
+		float3 Afterglow = lerp(AfterglowLow.rgb, AfterglowHigh.rgb, smoothstep(lerp(AfterglowLow.a, AfterglowHigh.a, 1.0 / 3.0), AfterglowHigh.a, Sun.z));
 		Sky += Afterglow * Dusk * Side * Side * Side * Band * GradientShare;
 	}
 	Sky = DSky_EarthShadow(V, Sun, Sky, EarthShadow, EarthBelt, GradientShare);
@@ -2117,7 +2128,7 @@ float3 DSky_Shade(float3 V, float4 SunDir, float4 MoonDir, float4 Time, float4 Z
 	{
 		VC = Panorama.SampleLevel(PanoramaSampler, DSky_PanoramaUV(V), 0) * DSky_PanoramaShare(V);
 	}
-	float4 High = DSky_HighClouds(V, Cloud0, Cloud1, Cloud3, Camera, Behind, CloudLit, Halo, Noise, NoiseSampler);
+	float4 High = DSky_HighClouds(V, Cloud0, Cloud1, Cloud3, SkyDetail, Camera, Behind, CloudLit, Halo, Noise, NoiseSampler);
 	// (The clouds clearing round the sun and the moon: the high cloud fainter there.)
 	float Thin = DSky_Clearing(V, Sun, Moon, CloudClearing);
 	High *= 1.0 - 0.85 * Thin;
@@ -2148,8 +2159,8 @@ float3 DSky_Shade(float3 V, float4 SunDir, float4 MoonDir, float4 Time, float4 Z
 	// The sky light sees no stars.
 	if (Capture < 0.5 && Stars.x > 0.0)
 	{
-		float3 StarLight = StarPole.w > 0.5 ? DSky_CatalogueStars(V, StarPole, StarEquinox, StarMap, Stars.z, Seconds, Stars.w, StarLook)
-			: DSky_Stars(V, Time.z, Stars.y, Stars.z, Seconds, Stars.w, StarLook);
+		float3 StarLight = StarPole.w > 0.5 ? DSky_CatalogueStars(V, StarPole, StarEquinox, StarMap, Stars.z, Seconds, Stars.w, StarLook, StarShape)
+			: DSky_Stars(V, Time.z, Stars.y, Stars.z, Seconds, Stars.w, StarLook, StarShape);
 		Sky += Stars.x * StarLight * (1.0 - MoonCover) * Clear;
 	}
 	if (Capture < 0.5 && any(MilkyWay.rgb > 0.0))

@@ -17,7 +17,7 @@ class UDreamTuningSettings : public UObject
 	GENERATED_BODY()
 
 public:
-	/** The settings with a star, as "Member.Property" of the style. */
+	/** The settings with a star: "Member.Property" of the style, "DreamSky:..." of the sky, "SettingsClass:..." of the project. */
 	UPROPERTY(config)
 	TArray<FString> Favourites;
 
@@ -25,9 +25,13 @@ public:
 	UPROPERTY(config)
 	TMap<FString, EDreamSkyLensFlarePreset> FlarePresets;
 
-	/** The cards folded down to their title, by the style's member that holds their settings. */
+	/** The cards folded down to their title, by their name in the code (the style's member that holds their settings). */
 	UPROPERTY(config)
 	TArray<FString> CollapsedCards;
+
+	/** The cards that show the level's overrides of their settings, by their name in the code. */
+	UPROPERTY(config)
+	TArray<FString> ShownOverrides;
 
 	/** Writes them to the user's editor settings (only the class defaults are those; a test's own object stays in memory). */
 	void Save()

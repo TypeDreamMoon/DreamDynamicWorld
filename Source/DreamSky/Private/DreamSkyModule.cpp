@@ -104,6 +104,10 @@ void FDreamSkyModule::StartupModule()
 	FDreamWorldParameters::RegisterVector(Owner, MPC_Eclipse, FLinearColor(0.0f, 1000.0f, 0.0f, 0.0f));
 	FDreamWorldParameters::RegisterVector(Owner, MPC_LunarEclipse, FLinearColor(0.0f, 1000.0f, 0.0f, 2.7f));
 	FDreamWorldParameters::RegisterVector(Owner, MPC_BloodMoon, FLinearColor(0.42f, 0.12f, 0.06f, 1.0f));
+	FDreamWorldParameters::RegisterVector(Owner, MPC_AfterglowLow, FLinearColor(0.16f, 0.06f, 0.13f, -0.21f));
+	FDreamWorldParameters::RegisterVector(Owner, MPC_AfterglowHigh, FLinearColor(0.55f, 0.24f, 0.12f, -0.03f));
+	FDreamWorldParameters::RegisterVector(Owner, MPC_SkyDetail, FLinearColor(7.0f, 1.0f, 0.3f, 0.0f));
+	FDreamWorldParameters::RegisterVector(Owner, MPC_StarShape, FLinearColor(70.0f, 0.03f, 0.09f, 6.0f));
 	FDreamWorldParameters::RegisterVector(Owner, MPC_MainLight, FLinearColor(0.0f, 0.0f, 1.0f, 10.0f));
 	FDreamWorldParameters::RegisterVector(Owner, MPC_MainLightColor, FLinearColor(1.0f, 1.0f, 1.0f, 0.0f));
 	FDreamWorldParameters::RegisterVector(Owner, MPC_AmbientSky, FLinearColor(0.3f, 0.4f, 0.6f, 0.0f));

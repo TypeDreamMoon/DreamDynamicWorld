@@ -28,7 +28,7 @@ namespace DreamWorld::Tuning
 	/** Opens it, or brings it to the front, and has it work on a sky when one is given. */
 	void OpenPanel(ADreamSky* Sky = nullptr);
 
-	/** The panel: each card is a details view of the sky's source style with that card's settings alone. */
+	/** The panel: each card is a details view for each place its settings are kept, with that card's settings alone. */
 	class SDreamTuningPanel : public SCompoundWidget
 	{
 	public:
@@ -39,7 +39,8 @@ namespace DreamWorld::Tuning
 		void Construct(const FArguments& Args);
 		virtual ~SDreamTuningPanel() override;
 
-		/** Takes in which sky, style and level it is on now (a few times a second, and after an undo). */
+		/** Takes in which sky, style and level it is on now, and the look its clouds are drawn with (a few times a second, and
+		 *  after an undo). */
 		void Refresh();
 
 		void ChooseSky(ADreamSky* Sky);
@@ -52,16 +53,27 @@ namespace DreamWorld::Tuning
 		FModel& GetModel() const { return *Model; }
 		const FTarget& GetTarget() const { return Target; }
 
-		/** Whether a setting can be edited right now: the panel shows what it would edit, and that is not locked. */
+		/** Whether a setting of the style can be edited right now: the panel shows what it would edit, and that is not locked. */
 		bool IsEditingEnabled() const;
+		/** Whether a setting of a part can be edited right now. */
+		bool IsEditingEnabled(const FPart& Part) const;
 
 		/** What the entries of its menus do. A menu can outlast the panel: they then do nothing, and are not checked. */
 		FUIAction MakeCategoryAction(ECategory InCategory);
 		FUIAction MakeSkyAction(ADreamSky* Sky);
 
-		/** A card's details view and the settings in it; null and none while it is not shown. */
-		TSharedPtr<IDetailsView> FindView(FName Member) const;
-		TArray<FName> GetShown(FName Member) const;
+		/** The details view of a part of a card and the settings in it; null and none while it is not shown. */
+		TSharedPtr<IDetailsView> FindView(FName Member, int32 Part = 0) const;
+		/** The view of a part's advanced settings, under the card's Advanced; null while it is not shown. */
+		TSharedPtr<IDetailsView> FindAdvancedView(FName Member, int32 Part = 0) const;
+		TArray<FName> GetShown(FName Member, int32 Part = 0) const;
+		/** The settings of a part in its view, or in its advanced view. */
+		TArray<FName> GetRows(FName Member, int32 Part, bool bAdvanced) const;
+
+		/** Whether a card has an Advanced for its parts' advanced settings, and whether it is open (it opens folded). */
+		bool HasAdvanced(FName Member) const;
+		bool IsAdvancedOpen(FName Member) const;
+		void SetAdvancedOpen(FName Member, bool bOpen);
 
 		/** Whether a card shows its settings, not folded down to its title; false while it is not shown. */
 		bool IsCardOpen(FName Member) const;
@@ -74,14 +86,32 @@ namespace DreamWorld::Tuning
 	private:
 		friend class FCardLayout;
 
+		struct FPartView
+		{
+			TArray<FName> Shown;
+			/** Its common settings (all of them while a filter is on, and the level's overrides with their own Advanced). */
+			TSharedPtr<IDetailsView> View;
+			/** Its advanced settings, under the card's one Advanced with every other part's. */
+			TSharedPtr<IDetailsView> AdvancedView;
+		};
+
 		struct FCardView
 		{
 			const FCard* Card = nullptr;
-			TArray<FName> Shown;
+			/** A view for each of the card's parts. */
+			TArray<FPartView> Parts;
 			/** Its advanced settings are shown with the others (while a filter is on). */
 			bool bFlat = false;
-			TSharedPtr<IDetailsView> View;
+			/** The card's Advanced is open (it opens folded). */
+			bool bAdvancedOpen = false;
 			TSharedPtr<SWidget> Widget;
+
+			bool IsShown() const { return Parts.ContainsByPredicate([](const FPartView& Part) { return !Part.Shown.IsEmpty(); }); }
+			/** Whether a setting of a part goes under the card's Advanced. */
+			bool IsAdvanced(int32 Part, FName Name) const;
+			/** The settings of a part shown in its view, or in its advanced view. */
+			TArray<FName> RowsOf(int32 Part, bool bAdvanced) const;
+			bool HasAdvanced() const;
 		};
 
 		TSharedRef<SWidget> MakeSearchBar();
@@ -91,6 +121,9 @@ namespace DreamWorld::Tuning
 		TSharedRef<SWidget> MakeNotices();
 		TSharedRef<SWidget> MakeCategories();
 		TSharedRef<SWidget> MakeCard(TSharedRef<FCardView> Card);
+		TSharedPtr<IDetailsView> MakePartView(TSharedRef<FCardView> Card, int32 Part, bool bAdvanced);
+		TSharedRef<SWidget> MakeCardTitle(TSharedRef<FCardView> Card);
+		TSharedRef<SWidget> MakeLookMenu();
 		TSharedRef<SWidget> MakeVariableNotice(const FVariable& Variable);
 		TSharedRef<SWidget> MakeSkyMenu();
 		TSharedRef<SWidget> MakeCategoryMenu();
@@ -106,6 +139,8 @@ namespace DreamWorld::Tuning
 
 		TSharedPtr<FModel> Model;
 		FTarget Target;
+		/** The cloud look the cards were laid out for. */
+		TOptional<EDreamSkyCloudLook> ShownLook;
 		FFilter Filter;
 		ECategory Category = ECategory::Lens;
 		TArray<TSharedRef<FCardView>> Cards;

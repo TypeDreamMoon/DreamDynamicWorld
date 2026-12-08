@@ -47,10 +47,13 @@ namespace DreamWorld::Tuning
 		TWeakObjectPtr<UDreamSkyStyle> Style;
 		ELock Lock = ELock::NoSky;
 
+		/** A play session is running, and editing meanwhile was not allowed (the level's and the project's settings too). */
+		bool bPlaying = false;
+
 		bool operator==(const FTarget& Other) const
 		{
 			return World.HasSameIndexAndSerialNumber(Other.World) && Sky.HasSameIndexAndSerialNumber(Other.Sky)
-				&& Style.HasSameIndexAndSerialNumber(Other.Style) && Lock == Other.Lock;
+				&& Style.HasSameIndexAndSerialNumber(Other.Style) && Lock == Other.Lock && bPlaying == Other.bPlaying;
 		}
 	};
 
@@ -126,8 +129,19 @@ namespace DreamWorld::Tuning
 
 		UDreamSkyStyle* GetStyle() const { return SourceStyle(GetSky()); }
 		ELock GetLock() const;
+		/** Whether the style can be edited. */
 		bool CanEdit() const { return GetLock() == ELock::None; }
 		FTarget GetTarget() const;
+
+		/** What a part edits: the style, the settings' class defaults or the sky; null without a sky (or the settings' module). */
+		UObject* GetOwner(const FPart& Part) const;
+		/** Whether a part can be edited: the style's as CanEdit, the level's and the project's while there is a sky and
+		 *  nothing is being played (unless that was allowed). */
+		bool CanEdit(const FPart& Part) const;
+		static bool CanEdit(const FTarget& Target, const FPart& Part);
+
+		/** Writes project settings to the project's config (DefaultGame.ini); a test can have them kept in memory. */
+		TFunction<void(UObject& Settings)> SaveSettings;
 
 		bool IsPlaying() const;
 		/** Lets the style be edited until this play session ends (its changes stay afterwards). */
@@ -145,8 +159,25 @@ namespace DreamWorld::Tuning
 		/** The preset the flare goes on with. */
 		EDreamSkyLensFlarePreset GetFlarePresetToTurnOn(const UDreamSkyStyle& Style) const;
 
-		/** Whether a setting differs from its default (what Reset to Default puts it back to). */
+		/** Whether a setting of a card's first part differs from its default (what Reset to Default puts it back to). */
 		static bool IsModified(const UDreamSkyStyle& Style, const FCard& Card, FName Property);
+		/** Whether a setting differs from its default: the archetype's for the style and the sky. Project settings have none
+		 *  to tell (their class defaults are the settings), and are never modified here. */
+		bool IsModified(const FPart& Part, FName Property) const;
+
+		/** The look the sky draws its clouds with now (a session's look over its own), and the one it is saved with. */
+		TOptional<EDreamSkyCloudLook> GetShownCloudLook() const;
+		TOptional<EDreamSkyCloudLook> GetCloudLook() const;
+		/** Gives the sky another Cloud Look (undoable); false when it cannot be edited. */
+		bool SetCloudLook(const FTarget& On, EDreamSkyCloudLook Look);
+		/** Whether a part is shown with the sky's look (any part that is for no look is). */
+		bool IsLookShown(const FPart& Part) const;
+
+		/** Whether a card shows the level's overrides of its settings (kept in the user's settings). */
+		bool AreOverridesShown(const FCard& Card) const;
+		void SetOverridesShown(const FCard& Card, bool bShown);
+		/** How many of the card's overrides are on in the level (of the look shown). */
+		int32 CountOverrides(const FCard& Card) const;
 
 		bool IsFavourite(const FString& Path) const;
 		void SetFavourite(const FString& Path, bool bFavourite);
@@ -156,10 +187,11 @@ namespace DreamWorld::Tuning
 		void SetCollapsed(const FCard& Card, bool bCollapsed);
 
 		/**
-		 * The card's settings the filter leaves, in their order on the card. Its words are looked for in the names of the
-		 * settings and the card both as the editor shows them and in English, and in the settings' names in the code.
+		 * The settings of a part of the card the filter leaves, in their order on the card. Its words are looked for in the
+		 * names of the settings and the card both as the editor shows them and in English, and in the settings' names in the
+		 * code. None of a part for another cloud look, or of the overrides while the card does not show them.
 		 */
-		TArray<FName> GetShown(const FCard& Card, const FFilter& Filter) const;
+		TArray<FName> GetShown(const FCard& Card, const FFilter& Filter, int32 Part = 0) const;
 
 		/** A name for a copy of the style in /Game that nothing is called yet. */
 		FString SuggestCopyName() const;

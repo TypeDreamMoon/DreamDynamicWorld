@@ -14,8 +14,9 @@ namespace DreamWeatherFX::GroundFog
 	/** The ground fog's material, marched over the fog component's box. */
 	inline const TCHAR* MaterialPath = TEXT("/DreamDynamicWorld/Weather/M_DreamGroundFog.M_DreamGroundFog");
 
-	/** A fog actor's Density (and MistDensity) times this is the marched fog's extinction per metre: 1 sees some 75 m. */
-	constexpr float ExtinctionPerDensity = 0.04f;
+	/** A fog actor's Density (and MistDensity) times this is the marched fog's extinction per metre: the Weather Effects
+	 *  settings' FogDensityScale (0.04: a Density of 1 sees some 75 m). */
+	DREAMWEATHERFX_API float ExtinctionPerDensity();
 
 	/**
 	 * The fog actors draw their fog marched as a volume (DreamWeather.Fog.Volumetric 1, the default from the medium

@@ -82,6 +82,10 @@ namespace DreamSky::Names
 	inline const FName MPC_Eclipse(TEXT("DDW_Eclipse"));
 	inline const FName MPC_LunarEclipse(TEXT("DDW_LunarEclipse"));          // rgb = height fog colour, a = how much of the dome weather fog hides
 	inline const FName MPC_BloodMoon(TEXT("DDW_BloodMoon"));                // rgb = the eclipsed moon's copper in the umbra (the style's BloodMoonColor, taken to the disk); a -
+	inline const FName MPC_AfterglowLow(TEXT("DDW_AfterglowLow"));        // rgb = the afterglow band's colour with the sun deep under (the style's Grade.AfterglowLowColor); a = the sine of the sun's elevation it shows from
+	inline const FName MPC_AfterglowHigh(TEXT("DDW_AfterglowHigh"));      // rgb = its colour with the sun just under the horizon (Grade.AfterglowHighColor); a = the sine of the elevation it is whole from
+	inline const FName MPC_SkyDetail(TEXT("DDW_SkyDetail"));              // the afterglow band's falloff up the sky, the high cloud's streaks' size (1 = as drawn always) and their opacity; -
+	inline const FName MPC_StarShape(TEXT("DDW_StarShape"));              // the stylized scatter's cells across the radius, its smallest and largest stars of a cell; the catalogue's brightest star, of a second-magnitude one
 
 	// lighting, for every material
 	inline const FName MPC_MainLight(TEXT("DDW_MainLight"));            // direction toward the light, a = illuminance (lux)
