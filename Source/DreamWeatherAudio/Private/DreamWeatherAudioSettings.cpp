@@ -130,8 +130,12 @@ void FDreamAmbienceParams::SeasonWeights(const FDateTime& Date, bool bSouthernHe
 	const double DaysInYear = (FDateTime(Year + 1, 3, 1) - March).GetTotalDays();
 	OutYear = float(FMath::Clamp(Days / DaysInYear, 0.0, 1.0));
 
+	SeasonWeightsAt(double(OutYear) * 4.0 + (bSouthernHemisphere ? 2.0 : 0.0), OutWeights);
+}
+
+void FDreamAmbienceParams::SeasonWeightsAt(double Quarter, float OutWeights[4])
+{
 	// In quarters: each season is a quarter, whole in its middle, blending across the half month either side of a turn.
-	double Quarter = double(OutYear) * 4.0 + (bSouthernHemisphere ? 2.0 : 0.0);
 	constexpr double HalfBlend = 1.0 / 6.0;
 	float Sum = 0.0f;
 	for (int32 s = 0; s < 4; ++s)

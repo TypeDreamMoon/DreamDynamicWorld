@@ -1,10 +1,15 @@
 // Copyright DreamMoon. All Rights Reserved.
 
 #include "DDWInterfaceTestListener.h"
+#include "DDWInterfaceNames.h"
 #include "DreamDynamicWorldInterface.h"
 #include "DreamSkyModifier.h"
 #include "DreamSkySubsystem.h"
 #include "DreamSurfaceSubsystem.h"
+#include "DreamWeather.h"
+#include "DreamWeatherModule.h"
+#include "DreamWeatherPreset.h"
+#include "DreamWeatherSelector.h"
 #include "DreamWeatherSettings.h"
 #include "DreamWeatherSubsystem.h"
 #include "DreamWindSettings.h"
@@ -22,6 +27,7 @@
 #include "HAL/IConsoleManager.h"
 #include "Materials/MaterialFunction.h"
 #include "Materials/MaterialParameterCollection.h"
+#include "Materials/MaterialParameterCollectionInstance.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/ScopeExit.h"
 #include "UObject/UObjectIterator.h"
@@ -92,7 +98,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDDWInterfaceVersionTest, "DDW.Interface.Versio
 bool FDDWInterfaceVersionTest::RunTest(const FString& Parameters)
 {
 	TestEqual(TEXT("the version the headers say is the one the module runs"), UDDWInterfaceLibrary::GetInterfaceVersion(), DREAMDYNAMICWORLD_INTERFACE_VERSION);
-	TestEqual(TEXT("version 1"), DREAMDYNAMICWORLD_INTERFACE_VERSION, 1);
+	TestEqual(TEXT("version 2"), DREAMDYNAMICWORLD_INTERFACE_VERSION, 2);
 	DDWInterfaceTests::FTestWorld W;
 	if (!TestNotNull(TEXT("the interface lives in a game world"), W.Interface))
 	{
@@ -833,7 +839,7 @@ bool FDDWInterfaceAssetsTest::RunTest(const FString& Parameters)
 	static const TCHAR* Names[] = {
 		TEXT("DDW_Time"), TEXT("DDW_SunDir"), TEXT("DDW_Weather0"), TEXT("DDW_Weather1"),
 		TEXT("DreamWind_P0"), TEXT("DreamWind_P1"), TEXT("DreamWind_P2"),
-		TEXT("DDW_SurfaceNear"), TEXT("DDW_SurfaceFar"), TEXT("DDW_Interior"),
+		TEXT("DDW_SurfaceNear"), TEXT("DDW_SurfaceFar"), TEXT("DDW_Interior"), TEXT("DDW_Season"),
 	};
 	for (const TCHAR* Name : Names)
 	{
@@ -844,6 +850,336 @@ bool FDDWInterfaceAssetsTest::RunTest(const FString& Parameters)
 		}
 		TestTrue(FString::Printf(TEXT("%s registered"), Name), FDreamWorldParameters::IsRegistered(FName(Name)));
 	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDDWInterfaceForceWeatherTest, "DDW.Interface.ForceWeather", DDWInterfaceTests::Flags)
+bool FDDWInterfaceForceWeatherTest::RunTest(const FString& Parameters)
+{
+	DDWInterfaceTests::FTestWorld W;
+	UDreamWeatherSubsystem* Weather = W.Get<UDreamWeatherSubsystem>();
+	if (!TestNotNull(TEXT("interface"), W.Interface) || !TestNotNull(TEXT("weather"), Weather) || !W.Clock)
+	{
+		return false;
+	}
+	UDreamWeatherPreset* Rain = LoadObject<UDreamWeatherPreset>(nullptr, TEXT("/DreamDynamicWorld/Weather/Presets/WP_Rain.WP_Rain"));
+	UDreamWeatherPreset* Snow = LoadObject<UDreamWeatherPreset>(nullptr, TEXT("/DreamDynamicWorld/Weather/Presets/WP_Snow.WP_Snow"));
+	if (!TestNotNull(TEXT("WP_Rain"), Rain) || !TestNotNull(TEXT("WP_Snow"), Snow))
+	{
+		return false;
+	}
+	// The weather runs (an actor, its schedule a light drizzle).
+	UDreamWeatherPreset* Drizzle = NewObject<UDreamWeatherPreset>(GetTransientPackage(), MakeUniqueObjectName(GetTransientPackage(), UDreamWeatherPreset::StaticClass(), TEXT("Drizzle")));
+	Drizzle->Channels.Add(DreamWeather::Tags::Channel_CloudCoverage, 0.8f);
+	Drizzle->Channels.Add(DreamWeather::Tags::Channel_Precipitation, 0.2f);
+	UDreamWeatherSelector_Fixed* Fixed = NewObject<UDreamWeatherSelector_Fixed>();
+	Fixed->Preset = Drizzle;
+	FActorSpawnParameters Spawn;
+	Spawn.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	ADreamWeather* Actor = W.World->SpawnActor<ADreamWeather>(Spawn);
+	Fixed->Rename(nullptr, Actor);
+	Actor->Selector = Fixed;
+	const FVector Here(0.0, 0.0, 100.0);
+	auto Settle = [&W, Weather]()
+	{
+		Weather->TickForTest(*W.Clock, 0.1f);
+		W.Clock->Tick(0.0f);
+	};
+
+	Settle();
+	TestTrue(TEXT("the schedule's weather shows"), Weather->GetWeatherShown() == Drizzle);
+	TestFalse(TEXT("nothing forced at first"), W.Interface->IsWeatherForced());
+	TestFalse(TEXT("an unknown name is refused"), W.Interface->ForceWeather(TEXT("Scene"), TEXT("WP_NoSuchWeather"), 0.0f));
+	TestFalse(TEXT("and changes nothing"), W.Interface->IsWeatherForced());
+	TestNull(TEXT("the weather is not forced"), Weather->GetForcedWeather());
+
+	// By the asset's name: the plugin's own weather follows (what the sky, the effects, the surfaces and the water read).
+	TestTrue(TEXT("by name"), W.Interface->ForceWeather(TEXT("Scene"), TEXT("WP_Rain"), 0.0f));
+	TestTrue(TEXT("forced"), W.Interface->IsWeatherForced());
+	TestTrue(TEXT("the weather shows the rain"), Weather->GetWeatherShown() == Rain);
+	TestEqual(TEXT("and the interface says so"), W.Interface->GetWeatherName(), FName(TEXT("WP_Rain")));
+	Settle();
+	TestTrue(FString::Printf(TEXT("it rains (%.2f)"), W.Interface->SampleWeather(Here).Precipitation), W.Interface->SampleWeather(Here).Precipitation > 0.1f);
+
+	// None: no weather, every channel at its fair default.
+	TestTrue(TEXT("None"), W.Interface->ForceWeather(TEXT("Story"), NAME_None, 0.0f));
+	const UDreamWeatherPreset* Nothing = Weather->GetForcedWeather();
+	if (TestNotNull(TEXT("None forces a preset"), Nothing))
+	{
+		TestEqual(TEXT("that sets nothing"), Nothing->Channels.Num(), 0);
+	}
+	TestEqual(TEXT("no weather has no name"), W.Interface->GetWeatherName(), FName());
+	TestTrue(TEXT("nor one to show"), W.Interface->GetWeatherDisplayName().IsEmpty());
+	Settle();
+	const FDDWWeatherSample Fair = W.Interface->SampleWeather(Here);
+	TestEqual(TEXT("no rain or snow"), Fair.Precipitation, 0.0f);
+	TestEqual(TEXT("no fog"), Fair.Fog, 0.0f);
+	TestEqual(TEXT("no lightning"), Fair.Lightning, 0.0f);
+
+	// By object path; of several, the one set last shows.
+	TestTrue(TEXT("by path"), W.Interface->ForceWeather(TEXT("Spell"), TEXT("/DreamDynamicWorld/Weather/Presets/WP_Snow.WP_Snow"), 0.0f));
+	TestTrue(TEXT("the last set shows"), Weather->GetForcedWeather() == Snow);
+	TestTrue(TEXT("set again, a source is the last"), W.Interface->ForceWeather(TEXT("Scene"), TEXT("WP_Rain"), 0.0f));
+	TestTrue(TEXT("the rain again"), Weather->GetForcedWeather() == Rain);
+	TestTrue(TEXT("each source counts once"), W.Interface->ForceWeather(TEXT("Scene"), TEXT("WP_Rain"), 0.0f));
+
+	// Clearing gives back the one set before, then the schedule.
+	W.Interface->ClearForcedWeather(TEXT("Scene"), 0.0f);
+	TestTrue(TEXT("cleared: the snow set before"), Weather->GetForcedWeather() == Snow);
+	W.Interface->ClearForcedWeather(TEXT("Nobody"), 0.0f);
+	TestTrue(TEXT("clearing a source that never asked changes nothing"), Weather->GetForcedWeather() == Snow);
+	W.Interface->ClearForcedWeather(TEXT("Spell"), 0.0f);
+	TestTrue(TEXT("then no weather"), Weather->GetForcedWeather() == Nothing);
+	W.Interface->ClearForcedWeather(TEXT("Story"), 0.0f);
+	TestFalse(TEXT("all cleared"), W.Interface->IsWeatherForced());
+	TestNull(TEXT("not forced"), Weather->GetForcedWeather());
+	TestTrue(TEXT("the schedule's weather again"), Weather->GetWeatherShown() == Drizzle);
+
+	// Holding what shows: the schedule's, or what another source forces.
+	TestTrue(TEXT("hold the schedule's"), W.Interface->HoldWeather(TEXT("Hold")));
+	TestTrue(TEXT("held"), Weather->GetForcedWeather() == Drizzle);
+	W.Interface->ClearForcedWeather(TEXT("Hold"), 0.0f);
+	W.Interface->ForceWeather(TEXT("Scene"), TEXT("WP_Snow"), 0.0f);
+	TestTrue(TEXT("hold"), W.Interface->HoldWeather(TEXT("Hold")));
+	W.Interface->ClearForcedWeather(TEXT("Scene"), 0.0f);
+	TestTrue(TEXT("held after the source that forced it let go"), Weather->GetForcedWeather() == Snow);
+	W.Interface->ClearForcedWeather(TEXT("Hold"), 0.0f);
+	TestNull(TEXT("let go"), Weather->GetForcedWeather());
+
+	// What the interface never forced it leaves alone.
+	Weather->ForceWeather(Rain, 0.0f);
+	W.Interface->ClearForcedWeather(TEXT("Hold"), 0.0f);
+	TestTrue(TEXT("a forcing of the weather's own stays"), Weather->GetForcedWeather() == Rain);
+	Weather->ClearForcedWeather(0.0f);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDDWInterfaceWindModifiersTest, "DDW.Interface.WindModifiers", DDWInterfaceTests::Flags)
+bool FDDWInterfaceWindModifiersTest::RunTest(const FString& Parameters)
+{
+	DDWInterfaceTests::FTestWorld W;
+	UDreamWindSubsystem* Wind = W.Get<UDreamWindSubsystem>();
+	if (!TestNotNull(TEXT("interface"), W.Interface) || !TestNotNull(TEXT("wind"), Wind))
+	{
+		return false;
+	}
+	FDreamWindGlobalWind G;
+	G.Direction = FVector(1, 0.3, 0).GetSafeNormal();
+	G.Speed = 800.0f;
+	G.GustStrength = 0.6f;
+	G.TurbulenceStrength = 0.4f;
+	Wind->SetGlobalWind(G, 0.0f);
+	Wind->Tick(1.0f / 60.0f);
+	TestFalse(TEXT("not modified at first"), W.Interface->IsWindModified());
+	TestNearlyEqual(TEXT("the wind's speed"), W.Interface->GetGlobalWind().Speed, 800.0f, 1e-3f);
+
+	TArray<FVector> Points;
+	for (int32 i = 0; i < 128; ++i)
+	{
+		Points.Add(FVector(-5000.0 + 81.7 * i, 2500.0 * FMath::Cos(i * 0.41), 40.0 + 11.0 * (i % 13)));
+	}
+	auto SameAsSnapshot = [this, &W, &Points](const TCHAR* What)
+	{
+		const FDDWWindSnapshot Snapshot = W.Interface->CaptureWindSnapshot();
+		int32 Same = 0;
+		for (const FVector& P : Points)
+		{
+			const FDDWWindSample A = W.Interface->SampleWind(P);
+			const FDDWWindSample B = Snapshot.Sample(P);
+			Same += A.Velocity == B.Velocity && A.Speed == B.Speed && A.Gust == B.Gust ? 1 : 0;
+		}
+		TestEqual(FString::Printf(TEXT("%s: the snapshot answers exactly as SampleWind"), What), Same, Points.Num());
+	};
+
+	// Scales multiply, one per source.
+	W.Interface->SetWindScale(TEXT("Scene"), 0.5f);
+	W.Interface->SetWindScale(TEXT("Scene"), 0.5f);
+	W.Interface->SetWindScale(TEXT("Story"), 0.5f);
+	Wind->Tick(1.0f / 60.0f);
+	TestTrue(TEXT("modified"), W.Interface->IsWindModified());
+	TestNearlyEqual(TEXT("two halves: a quarter"), W.Interface->GetGlobalWind().Speed, 200.0f, 1e-3f);
+	TestNearlyEqual(TEXT("the wind's own is untouched"), Wind->GetBaseGlobalWind().Speed, 800.0f, 1e-3f);
+	SameAsSnapshot(TEXT("scaled"));
+
+	// A lock: its direction and speed, the scales on top; the last set wins.
+	const FVector North(0, 1, 0);
+	const FVector West(-1, 0, 0);
+	W.Interface->LockWind(TEXT("Spell"), North * 3.0, 600.0f);
+	W.Interface->LockWind(TEXT("Gate"), West, 1000.0f);
+	Wind->Tick(1.0f / 60.0f);
+	TestNearlyEqual(TEXT("the last lock's speed, scaled"), W.Interface->GetGlobalWind().Speed, 250.0f, 1e-3f);
+	TestTrue(TEXT("its direction"), W.Interface->GetGlobalWind().Direction.Equals(West, 1e-5));
+	SameAsSnapshot(TEXT("locked"));
+	W.Interface->ClearWindModifier(TEXT("Gate"));
+	Wind->Tick(1.0f / 60.0f);
+	TestNearlyEqual(TEXT("cleared: the lock before"), W.Interface->GetGlobalWind().Speed, 150.0f, 1e-3f);
+	TestTrue(TEXT("its direction, made unit"), W.Interface->GetGlobalWind().Direction.Equals(North, 1e-5));
+
+	// The weather may change the wind meanwhile: the lock holds, and the wind's own moves on underneath.
+	G.Speed = 300.0f;
+	Wind->SetGlobalWind(G, 0.0f);
+	Wind->Tick(1.0f / 60.0f);
+	TestNearlyEqual(TEXT("the lock holds over a new wind"), W.Interface->GetGlobalWind().Speed, 150.0f, 1e-3f);
+	TestNearlyEqual(TEXT("the wind's own took it"), Wind->GetBaseGlobalWind().Speed, 300.0f, 1e-3f);
+
+	// Off: no wind at any point.
+	W.Interface->SetWindScale(TEXT("Calm"), 0.0f);
+	Wind->Tick(1.0f / 60.0f);
+	float Fastest = 0.0f;
+	for (const FVector& P : Points)
+	{
+		Fastest = FMath::Max(Fastest, W.Interface->SampleWind(P).Speed);
+	}
+	TestEqual(TEXT("scale 0: calm everywhere"), Fastest, 0.0f);
+	SameAsSnapshot(TEXT("calm"));
+
+	// All let go: the wind as it was.
+	for (const TCHAR* Source : { TEXT("Scene"), TEXT("Story"), TEXT("Spell"), TEXT("Calm"), TEXT("Nobody") })
+	{
+		W.Interface->ClearWindModifier(Source);
+	}
+	Wind->Tick(1.0f / 60.0f);
+	TestFalse(TEXT("not modified"), W.Interface->IsWindModified());
+	TestNearlyEqual(TEXT("the wind's own speed"), W.Interface->GetGlobalWind().Speed, 300.0f, 1e-3f);
+	TestTrue(TEXT("and direction"), W.Interface->GetGlobalWind().Direction.Equals(G.Direction, 1e-5));
+	W.Interface->SetWindScale(TEXT("Odd"), 7.0f);
+	Wind->Tick(1.0f / 60.0f);
+	TestNearlyEqual(TEXT("a scale above 1 is 1"), W.Interface->GetGlobalWind().Speed, 300.0f, 1e-3f);
+	W.Interface->ClearWindModifier(TEXT("Odd"));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDDWInterfaceSeasonLooksTest, "DDW.Interface.SeasonLooks", DDWInterfaceTests::Flags)
+bool FDDWInterfaceSeasonLooksTest::RunTest(const FString& Parameters)
+{
+	DDWInterfaceTests::FTestWorld W;
+	if (!TestNotNull(TEXT("interface"), W.Interface) || !TestNotNull(TEXT("clock"), W.Clock))
+	{
+		return false;
+	}
+	W.Interface->SetDateTime(FDateTime(2026, 7, 15, 12, 0, 0));
+	W.Clock->Tick(0.0f);
+	const float Dated = DreamWorld::Season::At(W.Clock->GetDateTime(), W.Clock->GetCelestialSettings().Latitude);
+	TestNearlyEqual(TEXT("the clock's season is the date's"), W.Clock->GetSeason(), Dated, 1e-6f);
+
+	// Off by default: the override is the interface's alone (version 1).
+	TestFalse(TEXT("off by default"), W.Interface->GetSeasonOverrideDrivesLooks());
+	W.Interface->SetSeasonOverride(TEXT("Scene"), 2.5f);
+	TestNearlyEqual(TEXT("the interface reports the override"), W.Interface->GetSeason(), 2.5f, 1e-6f);
+	TestFalse(TEXT("the plugin's looks keep the date"), W.Clock->HasSeasonOverride());
+	TestNearlyEqual(TEXT("the clock's season is still the date's"), W.Clock->GetSeason(), Dated, 1e-6f);
+
+	// On: the plugin's own looks follow the override, the last set as it changes.
+	W.Interface->SetSeasonOverrideDrivesLooks(true);
+	TestTrue(TEXT("on"), W.Interface->GetSeasonOverrideDrivesLooks());
+	TestTrue(TEXT("the clock holds the season"), W.Clock->HasSeasonOverride());
+	TestNearlyEqual(TEXT("at the override"), W.Clock->GetSeason(), 2.5f, 1e-6f);
+	W.Interface->SetSeasonOverride(TEXT("Story"), 5.25f);
+	TestNearlyEqual(TEXT("the last set, wrapped"), W.Clock->GetSeason(), 1.25f, 1e-5f);
+	W.Interface->ClearSeasonOverride(TEXT("Story"));
+	TestNearlyEqual(TEXT("cleared: the one before"), W.Clock->GetSeason(), 2.5f, 1e-6f);
+	W.Interface->ClearSeasonOverride(TEXT("Scene"));
+	TestFalse(TEXT("all cleared: the date's again"), W.Clock->HasSeasonOverride());
+	TestNearlyEqual(TEXT("the date's season"), W.Clock->GetSeason(), Dated, 1e-6f);
+
+	// Turned off with an override set: the looks go back to the date, the interface keeps reporting the override.
+	W.Interface->SetSeasonOverride(TEXT("Scene"), 3.0f);
+	TestNearlyEqual(TEXT("held at winter"), W.Clock->GetSeason(), 3.0f, 1e-6f);
+	W.Interface->SetSeasonOverrideDrivesLooks(false);
+	TestFalse(TEXT("off: the clock lets go"), W.Clock->HasSeasonOverride());
+	TestNearlyEqual(TEXT("the interface still reports it"), W.Interface->GetSeason(), 3.0f, 1e-6f);
+	W.Interface->ClearSeasonOverride(TEXT("Scene"));
+
+	// A season the clock was given by someone else is not the interface's to clear.
+	W.Clock->SetSeasonOverride(0.5f);
+	W.Interface->SetSeasonOverrideDrivesLooks(true);
+	W.Interface->SetSeasonOverrideDrivesLooks(false);
+	TestTrue(TEXT("the clock's own override stays"), W.Clock->HasSeasonOverride());
+	TestNearlyEqual(TEXT("at its value"), W.Clock->GetSeason(), 0.5f, 1e-6f);
+	W.Clock->ClearSeasonOverride();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDDWInterfaceSeasonParameterTest, "DDW.Interface.SeasonParameter", DDWInterfaceTests::Flags)
+bool FDDWInterfaceSeasonParameterTest::RunTest(const FString& Parameters)
+{
+	DDWInterfaceTests::FTestWorld W;
+	const UMaterialParameterCollection* Collection = LoadObject<UMaterialParameterCollection>(nullptr, TEXT("/DreamDynamicWorld/MPC_DreamDynamicWorld.MPC_DreamDynamicWorld"));
+	if (!TestNotNull(TEXT("interface"), W.Interface) || !TestNotNull(TEXT("clock"), W.Clock) || !TestNotNull(TEXT("MPC_DreamDynamicWorld"), Collection))
+	{
+		return false;
+	}
+	auto Read = [&W, Collection]()
+	{
+		FLinearColor Value(-1.0f, -1.0f, -1.0f, -1.0f);
+		if (const UMaterialParameterCollectionInstance* Instance = W.World->GetParameterCollectionInstance(Collection))
+		{
+			Instance->GetVectorParameterValue(DDW::Interface::SeasonParameter, Value);
+		}
+		return Value;
+	};
+	const UDreamSurfaceSubsystem* Surface = W.Get<UDreamSurfaceSubsystem>();
+	W.Interface->SetDateTime(FDateTime(2026, 10, 15, 12, 0, 0));
+	W.Clock->Tick(0.016f);
+	FLinearColor Value = Read();
+	TestNearlyEqual(TEXT("x: the season the interface reports"), Value.R, W.Interface->GetSeason(), 1e-6f);
+	if (Surface)
+	{
+		const FDreamSurfaceState& Ground = Surface->GetViewState();
+		TestEqual(TEXT("y: the ground's wetness at the view"), Value.G, Ground.Wetness);
+		TestEqual(TEXT("z: its standing water"), Value.B, Ground.Water);
+		TestEqual(TEXT("w: its snow"), Value.A, Ground.Snow);
+	}
+	// The override shows whether or not it drives the looks.
+	W.Interface->SetSeasonOverride(TEXT("Scene"), 3.25f);
+	W.Clock->Tick(0.016f);
+	TestNearlyEqual(TEXT("the override"), Read().R, 3.25f, 1e-6f);
+	W.Interface->ClearSeasonOverride(TEXT("Scene"));
+	W.Clock->Tick(0.016f);
+	TestNearlyEqual(TEXT("the date's again"), Read().R, W.Interface->GetSeason(), 1e-6f);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDDWInterfaceWaterTest, "DDW.Interface.Water", DDWInterfaceTests::Flags)
+bool FDDWInterfaceWaterTest::RunTest(const FString& Parameters)
+{
+	DDWInterfaceTests::FTestWorld W;
+	if (!TestNotNull(TEXT("interface"), W.Interface) || !TestNotNull(TEXT("clock"), W.Clock))
+	{
+		return false;
+	}
+	// No water body in the world: no water anywhere (the water module's own query is DreamWater.Query).
+	const FDDWWater None = W.Interface->SampleWater(FVector(0, 0, 0));
+	TestFalse(TEXT("no water"), None.bWater);
+	TestEqual(TEXT("and nothing in it"), None.SurfaceHeight + None.Depth + None.BottomHeight + None.Turbidity + None.LevelOffset, 0.0f);
+
+	// What the clock's water query answers is what the interface gives, field for field.
+	FVector Asked = FVector::ZeroVector;
+	W.Clock->SetWaterQuery([&Asked](const FVector& Position, FDreamWorldWaterAt& Out)
+	{
+		Asked = Position;
+		if (Position.X > 0.0)
+		{
+			return false;
+		}
+		Out.SurfaceHeight = -50.0f;
+		Out.Depth = float(FMath::Max(-50.0 - Position.Z, 0.0));
+		Out.BottomHeight = -250.0f;
+		Out.Turbidity = 0.3f;
+		Out.LevelOffset = 12.5f;
+		return true;
+	});
+	const FDDWWater In = W.Interface->SampleWater(FVector(-100, 20, -80));
+	TestEqual(TEXT("asked at the point"), Asked, FVector(-100, 20, -80));
+	TestTrue(TEXT("water"), In.bWater);
+	TestEqual(TEXT("its surface"), In.SurfaceHeight, -50.0f);
+	TestEqual(TEXT("how deep the point is"), In.Depth, 30.0f);
+	TestEqual(TEXT("its bottom"), In.BottomHeight, -250.0f);
+	TestEqual(TEXT("its turbidity"), In.Turbidity, 0.3f);
+	TestEqual(TEXT("its level"), In.LevelOffset, 12.5f);
+	TestFalse(TEXT("none where the query finds none"), W.Interface->SampleWater(FVector(100, 0, 0)).bWater);
+	W.Clock->SetWaterQuery(nullptr);
+	TestFalse(TEXT("none without a query"), W.Interface->SampleWater(FVector(-100, 20, -80)).bWater);
 	return true;
 }
 
@@ -940,6 +1276,22 @@ namespace DDWInterfaceTests
 		TEXT("FDDWDisturbance.bSnowAndDust"), TEXT("FDDWDisturbance.bPuddles"),
 	};
 
+	/** What version 2 adds. */
+	static const TCHAR* const SurfaceV2[] = {
+		TEXT("UDDWInterfaceSubsystem.SetSeasonOverrideDrivesLooks(bDrive)"),
+		TEXT("UDDWInterfaceSubsystem.GetSeasonOverrideDrivesLooks()"),
+		TEXT("UDDWInterfaceSubsystem.ForceWeather(Source,Weather,TransitionSeconds)"),
+		TEXT("UDDWInterfaceSubsystem.HoldWeather(Source,TransitionSeconds)"),
+		TEXT("UDDWInterfaceSubsystem.ClearForcedWeather(Source,TransitionSeconds)"),
+		TEXT("UDDWInterfaceSubsystem.IsWeatherForced()"),
+		TEXT("UDDWInterfaceSubsystem.SampleWater(Position)"),
+		TEXT("UDDWInterfaceSubsystem.SetWindScale(Source,Scale)"),
+		TEXT("UDDWInterfaceSubsystem.LockWind(Source,Direction,Speed)"),
+		TEXT("UDDWInterfaceSubsystem.ClearWindModifier(Source)"),
+		TEXT("UDDWInterfaceSubsystem.IsWindModified()"),
+		TEXT("FDDWWater.bWater"), TEXT("FDDWWater.SurfaceHeight"), TEXT("FDDWWater.Depth"), TEXT("FDDWWater.BottomHeight"), TEXT("FDDWWater.Turbidity"), TEXT("FDDWWater.LevelOffset"),
+	};
+
 	void AddClass(const UClass* Class, TSet<FString>& Out)
 	{
 		const FString Owner = FString(Class->GetPrefixCPP()) + Class->GetName();
@@ -990,7 +1342,8 @@ bool FDDWInterfaceSurfaceTest::RunTest(const FString& Parameters)
 	AddEnum(StaticEnum<EDDWDisturbanceKind>(), Now);
 	for (const UScriptStruct* Struct : { FDDWHandle::StaticStruct(), FDDWDate::StaticStruct(), FDDWDayPhase::StaticStruct(), FDDWWeatherSample::StaticStruct(),
 		FDDWSurfaceSample::StaticStruct(), FDDWWindSample::StaticStruct(), FDDWWorldState::StaticStruct(), FDDWLightning::StaticStruct(), FDDWThunder::StaticStruct(),
-		FDDWShelterBox::StaticStruct(), FDDWRoom::StaticStruct(), FDDWOpening::StaticStruct(), FDDWMover::StaticStruct(), FDDWDisturbance::StaticStruct() })
+		FDDWShelterBox::StaticStruct(), FDDWRoom::StaticStruct(), FDDWOpening::StaticStruct(), FDDWMover::StaticStruct(), FDDWDisturbance::StaticStruct(),
+		FDDWWater::StaticStruct() })
 	{
 		AddStruct(Struct, Now);
 	}
@@ -1000,19 +1353,24 @@ bool FDDWInterfaceSurfaceTest::RunTest(const FString& Parameters)
 	{
 		V1.Add(Entry);
 	}
-	TArray<FString> Missing = V1.Difference(Now).Array();
-	TArray<FString> Added = Now.Difference(V1).Array();
+	TSet<FString> V2 = V1;
+	for (const TCHAR* Entry : SurfaceV2)
+	{
+		V2.Add(Entry);
+	}
+	TArray<FString> Missing = V2.Difference(Now).Array();
+	TArray<FString> Added = Now.Difference(V2).Array();
 	Missing.Sort();
 	Added.Sort();
 	for (const FString& Entry : Missing)
 	{
-		AddError(FString::Printf(TEXT("gone from version 1: %s"), *Entry));
+		AddError(FString::Printf(TEXT("gone from version %d: %s"), V1.Contains(Entry) ? 1 : 2, *Entry));
 	}
 	for (const FString& Entry : Added)
 	{
-		AddInfo(FString::Printf(TEXT("added since version 1: %s"), *Entry));
+		AddInfo(FString::Printf(TEXT("added since version 2: %s"), *Entry));
 	}
-	TestEqual(TEXT("everything of version 1 is there"), Missing.Num(), 0);
+	TestEqual(TEXT("everything of versions 1 and 2 is there"), Missing.Num(), 0);
 	return true;
 }
 

@@ -337,7 +337,8 @@ void UDreamWindSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	}
 
 	const UDreamWindSettings* Settings = UDreamWindSettings::Get();
-	CurrentWind = Settings->DefaultWind;
+	BaseWind = Settings->DefaultWind;
+	CurrentWind = BaseWind;
 	WindTime = 0.0;
 	TimeScale = 1.0f;
 
@@ -561,18 +562,56 @@ void UDreamWindSubsystem::UpdateQualityTier(float DeltaTime)
 
 void UDreamWindSubsystem::AdvanceGlobalWind(float DeltaTime)
 {
-	if (!bBlending)
+	if (bBlending)
 	{
-		return;
+		BlendElapsed += DeltaTime;
+		const float T = BlendDuration > 0.0f ? FMath::Clamp(BlendElapsed / BlendDuration, 0.0f, 1.0f) : 1.0f;
+		BaseWind = DreamWind::LerpWind(BlendFromWind, BlendToWind, FMath::SmoothStep(0.0f, 1.0f, T));
+		if (T >= 1.0f)
+		{
+			BaseWind = BlendToWind;
+			bBlending = false;
+		}
 	}
-	BlendElapsed += DeltaTime;
-	const float T = BlendDuration > 0.0f ? FMath::Clamp(BlendElapsed / BlendDuration, 0.0f, 1.0f) : 1.0f;
-	CurrentWind = DreamWind::LerpWind(BlendFromWind, BlendToWind, FMath::SmoothStep(0.0f, 1.0f, T));
-	if (T >= 1.0f)
+	ApplyWindModifiers();
+}
+
+void UDreamWindSubsystem::ApplyWindModifiers()
+{
+	CurrentWind = BaseWind;
+	if (WindLocks.Num() > 0)
 	{
-		CurrentWind = BlendToWind;
-		bBlending = false;
+		const FVector4& Lock = WindLocks.Last().Value;
+		CurrentWind.Direction = FVector(Lock.X, Lock.Y, Lock.Z);
+		CurrentWind.Speed = float(Lock.W);
 	}
+	float Scale = 1.0f;
+	for (const TPair<FName, float>& Entry : WindScales)
+	{
+		Scale *= Entry.Value;
+	}
+	CurrentWind.Speed *= Scale;
+}
+
+void UDreamWindSubsystem::SetWindScale(FName Source, float Scale)
+{
+	WindScales.Add(Source, FMath::IsFinite(Scale) ? FMath::Clamp(Scale, 0.0f, 1.0f) : 1.0f);
+	ApplyWindModifiers();
+}
+
+void UDreamWindSubsystem::LockWind(FName Source, FVector Direction, float Speed)
+{
+	WindLocks.RemoveAll([Source](const TPair<FName, FVector4>& Lock) { return Lock.Key == Source; });
+	const FVector Dir = DreamWind::SafeDirection(Direction);
+	WindLocks.Emplace(Source, FVector4(Dir.X, Dir.Y, Dir.Z, FMath::IsFinite(Speed) ? FMath::Max(Speed, 0.0f) : 0.0f));
+	ApplyWindModifiers();
+}
+
+void UDreamWindSubsystem::ClearWindModifier(FName Source)
+{
+	WindScales.Remove(Source);
+	WindLocks.RemoveAll([Source](const TPair<FName, FVector4>& Lock) { return Lock.Key == Source; });
+	ApplyWindModifiers();
 }
 
 void UDreamWindSubsystem::GatherSources()
@@ -1901,12 +1940,13 @@ void UDreamWindSubsystem::SetGlobalWind(const FDreamWindGlobalWind& Wind, float 
 {
 	if (BlendTime <= 0.0f)
 	{
-		CurrentWind = Wind;
+		BaseWind = Wind;
 		bBlending = false;
+		ApplyWindModifiers();
 	}
 	else
 	{
-		BlendFromWind = CurrentWind;
+		BlendFromWind = BaseWind;
 		BlendToWind = Wind;
 		BlendDuration = BlendTime;
 		BlendElapsed = 0.0f;
@@ -1916,7 +1956,7 @@ void UDreamWindSubsystem::SetGlobalWind(const FDreamWindGlobalWind& Wind, float 
 
 void UDreamWindSubsystem::SetGlobalWindDirectionAndSpeed(FVector Direction, float Speed, float BlendTime)
 {
-	FDreamWindGlobalWind Wind = bBlending ? BlendToWind : CurrentWind;
+	FDreamWindGlobalWind Wind = bBlending ? BlendToWind : BaseWind;
 	Wind.Direction = Direction;
 	Wind.Speed = FMath::Max(Speed, 0.0f);
 	SetGlobalWind(Wind, BlendTime);
@@ -1935,7 +1975,7 @@ void UDreamWindSubsystem::ApplyPresetKeepDirection(const UDreamWindPreset* Prese
 	if (Preset)
 	{
 		FDreamWindGlobalWind Wind = Preset->Wind;
-		Wind.Direction = BlendDuration > 0.0f ? BlendToWind.Direction : CurrentWind.Direction;
+		Wind.Direction = BlendDuration > 0.0f ? BlendToWind.Direction : BaseWind.Direction;
 		SetGlobalWind(Wind, BlendTime);
 	}
 }
@@ -2218,7 +2258,7 @@ static FAutoConsoleCommandWithWorldAndArgs GDreamWindSetWindCommand(
 		{
 			return;
 		}
-		FDreamWindGlobalWind W = Wind->GetGlobalWind();
+		FDreamWindGlobalWind W = Wind->GetBaseGlobalWind();
 		W.Speed = FMath::Max(FCString::Atof(*Args[0]), 0.0f);
 		if (Args.Num() > 1) { W.GustStrength = FMath::Max(FCString::Atof(*Args[1]), 0.0f); }
 		if (Args.Num() > 2) { W.TurbulenceStrength = FMath::Max(FCString::Atof(*Args[2]), 0.0f); }

@@ -247,6 +247,29 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "DreamWind")
 	void SetGlobalWindDirectionAndSpeed(FVector Direction, float Speed, float BlendTime = 0.0f);
 
+	/**
+	 * Holds the global wind down while Source asks: Scale 0..1 of its speed (0 calm), the gusts and turbulence with it
+	 * (they go by the speed). Each source counts once; every source's scale multiplies. What the wind sources, impulses
+	 * and moving bodies blow is left alone. SampleWind, its snapshots and the GPU read the wind as modified.
+	 */
+	void SetWindScale(FName Source, float Scale);
+
+	/**
+	 * Holds the global wind at this direction and speed (cm/s, its gusts and turbulence as they are set) while Source
+	 * asks, whatever the weather or SetGlobalWind say meanwhile. Of several sources the one set last wins; scales still
+	 * apply on top.
+	 */
+	void LockWind(FName Source, FVector Direction, float Speed);
+
+	/** Takes away what Source asked of the wind (its scale and its lock). */
+	void ClearWindModifier(FName Source);
+
+	/** Any source holds the wind down or still. */
+	bool IsWindModified() const { return WindScales.Num() > 0 || WindLocks.Num() > 0; }
+
+	/** The global wind before the modifiers (what SetGlobalWind and the weather set). */
+	const FDreamWindGlobalWind& GetBaseGlobalWind() const { return BaseWind; }
+
 	/** Blend to a preset's wind over BlendTime seconds (0 = snap). Null presets are ignored. */
 	UFUNCTION(BlueprintCallable, Category = "DreamWind")
 	void ApplyPreset(const UDreamWindPreset* Preset, float BlendTime = 2.0f);
@@ -258,7 +281,7 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "DreamWind")
 	void ApplyPresetKeepDirection(const UDreamWindPreset* Preset, float BlendTime = 2.0f);
 
-	/** The global wind currently in effect (mid-blend values included). */
+	/** The global wind in effect (mid-blend values and the modifiers included). */
 	UFUNCTION(BlueprintPure, Category = "DreamWind")
 	const FDreamWindGlobalWind& GetGlobalWind() const { return CurrentWind; }
 
@@ -507,7 +530,14 @@ private:
 	FVector ChooseVolumeCenter() const;
 
 private:
+	/** The wind in effect: BaseWind as the modifiers leave it. */
 	FDreamWindGlobalWind CurrentWind;
+	/** What SetGlobalWind and its blend make the wind, before the modifiers. */
+	FDreamWindGlobalWind BaseWind;
+	TMap<FName, float> WindScales;
+	/** Locks in the order set: direction (xyz), speed (w). */
+	TArray<TPair<FName, FVector4>> WindLocks;
+	void ApplyWindModifiers();
 	FDreamWindGlobalWind BlendFromWind;
 	FDreamWindGlobalWind BlendToWind;
 	float BlendDuration = 0.0f;

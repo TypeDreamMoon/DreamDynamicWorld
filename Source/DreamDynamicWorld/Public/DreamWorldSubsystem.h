@@ -15,6 +15,21 @@ class UMaterialParameterCollectionInstance;
 class FDreamWorldViewExtension;
 class UDreamWorldSubsystem;
 
+/** The water at a point, as the plugin's water bodies answer it (UDreamWorldSubsystem::QueryWater). */
+struct FDreamWorldWaterAt
+{
+	/** The surface's height, world cm. */
+	float SurfaceHeight = 0.0f;
+	/** How deep the point is under the surface, cm (0 above it or below the bottom). */
+	float Depth = 0.0f;
+	/** The bottom's height, world cm. */
+	float BottomHeight = 0.0f;
+	/** 0 clear .. 1 as muddy as it gets. */
+	float Turbidity = 0.0f;
+	/** The level against its usual one, cm (the rain has raised it, a dry spell lowered it). */
+	float LevelOffset = 0.0f;
+};
+
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FDreamWorldHourEvent, int32, Hour);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FDreamWorldDateEvent, FDateTime, Date);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FDreamWorldEvent);
@@ -116,6 +131,23 @@ public:
 	void AddPauseSource(FName Source) { PauseSources.Add(Source); }
 	void RemovePauseSource(FName Source) { PauseSources.Remove(Source); }
 	bool IsPausedBy(FName Source) const { return PauseSources.Contains(Source); }
+
+	/** Who answers QueryWater: the water module, while its subsystem lives (null takes it away). */
+	void SetWaterQuery(TFunction<bool(const FVector&, FDreamWorldWaterAt&)> Query) { WaterQuery = MoveTemp(Query); }
+
+	/** The water a point is over or in (of the bodies whose area it is in, the one whose surface is nearest it). False with none, or without the water module. */
+	bool QueryWater(const FVector& Position, FDreamWorldWaterAt& Out) const { return WaterQuery ? WaterQuery(Position, Out) : false; }
+
+	/**
+	 * The season the plugin's own seasonal looks go by (the blown leaves' amount and colour, the ambience's seasons):
+	 * the date's (DreamWorld::Season::At), or the one SetSeasonOverride holds. 0..4, never 4.
+	 */
+	float GetSeason() const;
+
+	/** Has the seasonal looks go by this season whatever the date (wrapped into [0, 4)), until ClearSeasonOverride. */
+	void SetSeasonOverride(float Season);
+	void ClearSeasonOverride() { bSeasonOverride = false; }
+	bool HasSeasonOverride() const { return bSeasonOverride; }
 
 	/** Whether the clock runs in this world right now (game worlds: bAnimate; editor worlds: bAnimateInEditor; never while paused). */
 	UFUNCTION(BlueprintPure, Category = "Dream World|Clock")
@@ -348,6 +380,9 @@ private:
 	int32 NextVortexId = 1;
 	bool bPaused = false;
 	TSet<FName> PauseSources;
+	bool bSeasonOverride = false;
+	TFunction<bool(const FVector&, FDreamWorldWaterAt&)> WaterQuery;
+	float SeasonOverride = 0.0f;
 
 	bool bTransitionActive = false;
 	double TransitionFrom = 0.0;

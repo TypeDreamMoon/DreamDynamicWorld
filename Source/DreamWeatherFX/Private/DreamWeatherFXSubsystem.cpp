@@ -366,7 +366,7 @@ void UDreamWeatherFXSubsystem::HandleWeatherFrame(UDreamWorldSubsystem& Clock, U
 	FLinearColor DebrisColor;
 	const bool bSouth = Clock.GetCelestialSettings().Latitude < 0.0;
 	const float Debris = FMath::SmoothStep(float(S->DebrisWindSpeed.X), float(FMath::Max(S->DebrisWindSpeed.Y, S->DebrisWindSpeed.X + 1.0)), float(Wind.Size2D()))
-		* SeasonDebris(Clock.GetDateTime(), bSouth, DebrisColor)
+		* SeasonDebrisAt(SeasonQuarter(Clock), DebrisColor)
 		* (Weather.IsWindDebrisSuppressed() ? 0.0f : 1.0f);
 	const float Dust = FMath::Clamp(View.Dust, 0.0f, 1.0f);
 	const float Blown = FMath::Max(Dust, FMath::Min(Debris, 1.0f)) * Under;
@@ -608,11 +608,29 @@ void UDreamWeatherFXSubsystem::UpdateLayer(int32 Index, const FDreamPrecipitatio
 
 float UDreamWeatherFXSubsystem::SeasonDebris(const FDateTime& Date, bool bSouthernHemisphere, FLinearColor& OutColor)
 {
-	const UDreamWeatherFXSettings* S = UDreamWeatherFXSettings::Get();
-	// Quarters of the year from 1 March, each season whole in its middle month, blending over the month at a turn.
+	// Quarters of the year from 1 March.
 	const int32 Year = Date.GetMonth() >= 3 ? Date.GetYear() : Date.GetYear() - 1;
 	const FDateTime March(Year, 3, 1);
 	const double Quarter = (Date - March).GetTotalDays() / (FDateTime(Year + 1, 3, 1) - March).GetTotalDays() * 4.0 + (bSouthernHemisphere ? 2.0 : 0.0);
+	return SeasonDebrisAt(Quarter, OutColor);
+}
+
+double UDreamWeatherFXSubsystem::SeasonQuarter(const UDreamWorldSubsystem& Clock)
+{
+	if (Clock.HasSeasonOverride())
+	{
+		return double(Clock.GetSeason()) + 0.5;
+	}
+	const FDateTime Date = Clock.GetDateTime();
+	const int32 Year = Date.GetMonth() >= 3 ? Date.GetYear() : Date.GetYear() - 1;
+	const FDateTime March(Year, 3, 1);
+	return (Date - March).GetTotalDays() / (FDateTime(Year + 1, 3, 1) - March).GetTotalDays() * 4.0 + (Clock.GetCelestialSettings().Latitude < 0.0 ? 2.0 : 0.0);
+}
+
+float UDreamWeatherFXSubsystem::SeasonDebrisAt(double Quarter, FLinearColor& OutColor)
+{
+	const UDreamWeatherFXSettings* S = UDreamWeatherFXSettings::Get();
+	// Each season whole in its middle month, blending over the month at a turn.
 	const float Amount[4] = { S->DebrisSeasonAmount.X, S->DebrisSeasonAmount.Y, S->DebrisSeasonAmount.Z, S->DebrisSeasonAmount.W };
 	const FLinearColor Colors[4] = { S->DebrisSpring, S->DebrisSummer, S->DebrisAutumn, S->DebrisWinter };
 	float Weights[4];
@@ -682,7 +700,7 @@ void UDreamWeatherFXSubsystem::UpdateDebris(UDreamWorldSubsystem& Clock, float S
 		DebrisUploaded = Blown.Paths.GetGeneration();
 	}
 	FLinearColor Color;
-	SeasonDebris(Clock.GetDateTime(), Clock.GetCelestialSettings().Latitude < 0.0, Color);
+	SeasonDebrisAt(SeasonQuarter(Clock), Color);
 	DebrisEffect->SetVariableFloat(TEXT("User.DebrisRate"), DebrisRate);
 	DebrisEffect->SetVariableLinearColor(TEXT("User.DebrisColor"), Color);
 	if (DebrisRate > 0.0f && !DebrisEffect->IsActive())

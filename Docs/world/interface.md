@@ -24,9 +24,12 @@ PrivateDependencyModuleNames.Add("DreamDynamicWorldInterface");
 #include "DreamDynamicWorldInterface.h"   // everything: the subsystem, the library, the types, the wind snapshot
 ```
 
-**Version.** `DREAMDYNAMICWORLD_INTERFACE_VERSION` (1) is what the headers you build against say;
+**Version.** `DREAMDYNAMICWORLD_INTERFACE_VERSION` (2) is what the headers you build against say;
 `UDDWInterfaceLibrary::GetInterfaceVersion()` is what the module running says. A version only grows: what version 1
 offers stays (the plugin's tests hold every function, parameter, event and field of it), and what is added is new.
+Version 2 adds forcing the weather, holding the wind down, the season override driving the plugin's own looks, the
+`DDW_Season` parameter and `SampleWater`; code that must also build against version 1 puts them under
+`#if DREAMDYNAMICWORLD_INTERFACE_VERSION >= 2`.
 
 **Without the plugin.** Code that should build with or without DreamDynamicWorld defines a macro of its own in its
 `Build.cs` when the plugin is there (how it finds out is the project's affair, for example whether the plugin's folder
@@ -57,10 +60,10 @@ worlds): ask for it from `BeginPlay` on, or from a world subsystem's `Initialize
 | :-- | :-- |
 | Time | `GetDateTime`, `GetTimeOfDay` (hours), `GetTimeScale`, `IsClockRunning`, `GetDate` (the calendar's year, month, day, week day and their names), `SetTimeOfDay`, `SetDateTime` (jumps), `SetTimeScale`, `PauseClock(Source)`, `ResumeClock(Source)` |
 | An outside clock (C++) | `BeginExternalDrive(Driver)`, `DriveWorldSeconds(Seconds)`, `EndExternalDrive(Driver)`, `GetWorldSeconds`: a cinematic or a game's own clock drives the time while any driver is on |
-| Sun and season | `GetSunDirection` (toward the sun), `GetSunElevation` (degrees), `IsDaytime`, `GetDayPhase` (day, twilight, night adding to 1), `GetSeason`, `SetSeasonOverride(Source, Season)`, `ClearSeasonOverride(Source)` |
-| Weather | `SampleWeather(Position)` (cover, rain, snow, hail, sleet, fog, dust, lightning, temperature, wetness, exposure…), `GetTemperatureAt`, `GetExposureAt` (1 open sky, 0 covered), `IsSheltered`, `GetWeatherName`, `GetWeatherDisplayName`, `IsWeatherActive`, `StrikeLightning(Location, Intensity)` (a strike a script or a story beat calls for, whatever the weather), `IsDrawingLeaves`, `SuppressLeaves(Source, bSuppress)` |
-| Ground | `SampleSurface(Position)` (wetness, water, snow, dust, ice, frost, rime, hail, flooding), `GetSnowDepthAt` (cm), `GetGripAt` (0 ice .. 1 dry) |
-| Wind | `SampleWind(Position)`, `SampleWindVisual(Key, Position)`, `GetGlobalWind`, `CaptureWindSnapshot` |
+| Sun and season | `GetSunDirection` (toward the sun), `GetSunElevation` (degrees), `IsDaytime`, `GetDayPhase` (day, twilight, night adding to 1), `GetSeason`, `SetSeasonOverride(Source, Season)`, `ClearSeasonOverride(Source)`, `SetSeasonOverrideDrivesLooks(bDrive)` |
+| Weather | `SampleWeather(Position)` (cover, rain, snow, hail, sleet, fog, dust, lightning, temperature, wetness, exposure…), `GetTemperatureAt`, `GetExposureAt` (1 open sky, 0 covered), `IsSheltered`, `GetWeatherName`, `GetWeatherDisplayName`, `IsWeatherActive`, `StrikeLightning(Location, Intensity)` (a strike a script or a story beat calls for, whatever the weather), `IsDrawingLeaves`, `SuppressLeaves(Source, bSuppress)`, `ForceWeather(Source, Weather, TransitionSeconds)`, `HoldWeather(Source, TransitionSeconds)`, `ClearForcedWeather(Source, TransitionSeconds)`, `IsWeatherForced` |
+| Ground | `SampleSurface(Position)` (wetness, water, snow, dust, ice, frost, rime, hail, flooding), `GetSnowDepthAt` (cm), `GetGripAt` (0 ice .. 1 dry), `SampleWater(Position)` (a lake, a pond: its surface, how deep the point is, its bottom, turbidity, level) |
+| Wind | `SampleWind(Position)`, `SampleWindVisual(Key, Position)`, `GetGlobalWind`, `CaptureWindSnapshot`, `SetWindScale(Source, Scale)`, `LockWind(Source, Direction, Speed)`, `ClearWindModifier(Source)`, `IsWindModified` |
 | All at once | `GetWorldState()`: the time, season, sun, the weather and the ground at the view, the global wind, how far the view is indoors; worked out on the first call of a frame and kept for the rest of it |
 
 **The clock.** `SetTimeScale(Scale)` is game seconds per real second (1 real time, 72 a 20-minute day), above 0 and at
@@ -80,10 +83,31 @@ numbers: holding a season over its middle, or any other shape of the turns, is t
 
 `SetSeasonOverride(Source, Season)` has `GetSeason` (and `GetWorldState`) give a season whatever the date, wrapped into
 [0, 4); of several sources the one set last wins, and setting one again makes it the last. `ClearSeasonOverride(Source)`
-takes it away: the one set before it, or the date's season, again. **The override changes only what the interface
-reports**: the plugin's own sky (the sun's path), its blown leaves and its other seasonal looks follow the date. A game
-that holds the season with an override will see the two disagree; to keep them together, set the date as well
-(`SetDateTime`) or hold back what does not fit (`SuppressLeaves`, for one).
+takes it away: the one set before it, or the date's season, again. **By default the override changes only what the
+interface reports** (as in version 1): the plugin's own seasonal looks follow the date. `SetSeasonOverrideDrivesLooks(true)`
+has them follow the override too -- the amount and colour of the blown leaves and the ambience's seasons -- for as long
+as an override is set; `false` gives them back to the date. The weather schedule, the temperature and the sun's path
+follow the date either way: to move those as well, set the date (`SetDateTime`).
+
+**Forcing the weather.** `ForceWeather(Source, Weather, TransitionSeconds)` makes the weather a preset while `Source`
+asks, whatever the schedule says: `Weather` is the preset's asset name (`WP_Rain`, as `GetWeatherName` gives it) or its
+object path, or `None` for no weather -- every channel at its fair default, no rain, snow, hail, fog or lightning (and
+`GetWeatherName` gives `None`). The plugin's own sky, weather effects, ground and water follow it. Each source counts
+once; of several, the one set last shows, and `ClearForcedWeather(Source)` brings back the one set before it, or the
+schedule. `HoldWeather(Source)` holds the weather showing now. Changes blend over `TransitionSeconds` (real seconds;
+0 at once). An unknown name returns `false` and changes nothing. The plugin's console command `DreamWeather.Set` forces
+the same way: whichever was last wins until the other is cleared.
+
+**Holding the wind.** `SetWindScale(Source, Scale)` holds the global wind at `Scale` (0..1) of its speed -- 0 is calm --
+while `Source` asks; every source's scale multiplies. `LockWind(Source, Direction, Speed)` holds its direction and
+speed (cm/s) whatever the weather says meanwhile; of several locks the one set last wins, and scales apply on top.
+`ClearWindModifier(Source)` takes away what that source asked. The gusts and turbulence go with the speed. From the
+next frame, `SampleWind`, `CaptureWindSnapshot` (still bit for bit), `GetGlobalWind`, `GetWorldState` and what the
+plugin draws all read the modified wind; wind sources, impulses and moving bodies still blow.
+
+**Water.** `SampleWater(Position)` says whether a point is over or in one of the plugin's water bodies (of those whose
+area it is in, the one whose surface is nearest), and if so its surface height, how deep the point is under it, its
+bottom, its turbidity and its level against the usual one. Without the plugin's water module there is no water.
 
 **Leaves.** In a strong wind the plugin's weather effects blow leaves round the view, more in autumn.
 `IsDrawingLeaves()` says whether they are being drawn now; `SuppressLeaves(Source, true)` keeps them away while any
@@ -167,14 +191,16 @@ These assets are part of the interface, kept by path and name:
 | :-- | :-- | :-- | :-- |
 | Wind | `/DreamDynamicWorld/Wind/MaterialFunctions/MF_DreamWindSample` | `WorldPosition` | `Velocity` (cm/s), `Gust`, `Speed`, `Direction` |
 | Ground | `/DreamDynamicWorld/Surface/MaterialFunctions/MF_DreamSurfaceSample` | `WorldPosition` | `Wet`, `Water`, `Snow`, `Dust`, `Exposure`, `Ice`, `Frost`, `Rime`, `FrozenWater`, `Hail` |
-| Parameters | `/DreamDynamicWorld/MPC_DreamDynamicWorld` | | `DDW_Time`, `DDW_SunDir`, `DDW_Weather0`, `DDW_Weather1`, `DDW_Interior`, `DDW_SurfaceNear`, `DDW_SurfaceFar`, `DreamWind_P0`..`P2` |
+| Parameters | `/DreamDynamicWorld/MPC_DreamDynamicWorld` | | `DDW_Time`, `DDW_SunDir`, `DDW_Weather0`, `DDW_Weather1`, `DDW_Interior`, `DDW_SurfaceNear`, `DDW_SurfaceFar`, `DDW_Season`, `DreamWind_P0`..`P2` |
 
 The collection's parameters keep their ids (made from their names), so a material that reads one keeps reading it.
+`DDW_Season` (version 2) is x the season `GetSeason` reports (0..4, the override included), y the ground's wetness, z its
+standing water and w its snow at the view (0..1 each), written every frame.
 In Niagara, the **Dream Wind** data interface (`UNiagaraDataInterfaceDreamWind`) offers `SampleWind(Position)` →
 `Velocity`, `Gust`; `GetGlobalWind()` → `Direction`, `Speed`; and `SampleWindDeviation(Position)` → `Deviation` (what
 the fluid adds, cm/s), `TopHeight` (the top surface under the point).
 
-## Not in version 1
+## Not in version 2
 
-Turning the weather dry or the wind still from outside, weather tags, the season and the ground's wetness for materials (in the collection), weather and ground data interfaces
-for Niagara, and the shelter boxes for `SampleWind` are not part of it yet.
+Weather tags, weather and ground data interfaces for Niagara, and the shelter boxes for `SampleWind` are not part of it
+yet.

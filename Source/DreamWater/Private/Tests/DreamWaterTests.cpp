@@ -190,4 +190,53 @@ bool FDreamWaterBodyTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamWaterQueryTest, "DreamWater.Query", DreamWater::Tests::Flags)
+bool FDreamWaterQueryTest::RunTest(const FString& Parameters)
+{
+	UWorld* World = UWorld::CreateWorld(EWorldType::Game, false);
+	if (!TestNotNull(TEXT("world"), World))
+	{
+		return false;
+	}
+	ON_SCOPE_EXIT { World->DestroyWorld(false); };
+	UDreamWorldSubsystem* Clock = World->GetSubsystem<UDreamWorldSubsystem>();
+	UDreamWaterSubsystem* Water = UDreamWaterSubsystem::Get(World);
+	if (!TestNotNull(TEXT("the clock"), Clock) || !TestNotNull(TEXT("the water subsystem"), Water))
+	{
+		return false;
+	}
+	FDreamWorldWaterAt At;
+	TestFalse(TEXT("no body: no water"), Clock->QueryWater(FVector(0, 0, -100), At));
+
+	// A pond 20 m square, its surface at -50, 2 m deep.
+	FActorSpawnParameters Spawn;
+	Spawn.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	AActor* Pond = World->SpawnActor<AActor>(AActor::StaticClass(), FTransform(FVector(0, 0, -50)), Spawn);
+	USceneComponent* Root = NewObject<USceneComponent>(Pond, TEXT("Root"));
+	Pond->SetRootComponent(Root);
+	Root->RegisterComponent();
+	Pond->SetActorLocation(FVector(0, 0, -50));
+	UDreamWaterBodyComponent* Body = NewObject<UDreamWaterBodyComponent>(Pond, TEXT("Water"));
+	Body->Extent = FVector2D(1000.0, 1000.0);
+	Body->Depth = 200.0f;
+	Body->SetupAttachment(Root);
+	Body->RegisterComponent();
+
+	// The clock's query is the water module's: the body there, field for field.
+	const FVector Under(300, -200, -120);
+	if (TestTrue(TEXT("in the pond"), Clock->QueryWater(Under, At)))
+	{
+		TestEqual(TEXT("its surface"), At.SurfaceHeight, Body->GetSurfaceHeight());
+		TestEqual(TEXT("how deep the point is"), At.Depth, Body->GetDepthBelowSurface(Under));
+		TestEqual(TEXT("its bottom"), At.BottomHeight, Body->GetBottomHeight());
+		TestEqual(TEXT("its turbidity"), At.Turbidity, Body->GetTurbidity());
+		TestEqual(TEXT("its level"), At.LevelOffset, Body->GetLevelOffset());
+		TestNearlyEqual(TEXT("the surface at -50"), At.SurfaceHeight, -50.0f, 0.01f);
+		TestNearlyEqual(TEXT("70 cm under it"), At.Depth, 70.0f, 0.01f);
+	}
+	TestTrue(TEXT("above the pond is over water too"), Clock->QueryWater(FVector(0, 0, 500), At));
+	TestFalse(TEXT("beside it, none"), Clock->QueryWater(FVector(2000, 0, -100), At));
+	return true;
+}
+
 #endif // WITH_DEV_AUTOMATION_TESTS

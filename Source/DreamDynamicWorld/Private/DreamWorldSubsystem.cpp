@@ -3,6 +3,7 @@
 #include "DreamWorldSubsystem.h"
 #include "DreamWorldInterior.h"
 #include "DreamWorldQuality.h"
+#include "DreamWorldSeason.h"
 #include "DreamDynamicWorldModule.h"
 #include "DreamWorldCelestial.h"
 #include "DreamWorldSettings.h"
@@ -388,6 +389,18 @@ void UDreamWorldSubsystem::ResolveParameterCollection()
 	{
 		UE_LOG(LogDreamWorld, Warning, TEXT("Parameter collection '%s' not found; materials get no time or sky values until the DreamDynamicWorldSetup step has run."), *Path.ToString());
 	}
+}
+
+float UDreamWorldSubsystem::GetSeason() const
+{
+	return bSeasonOverride ? SeasonOverride : DreamWorld::Season::At(GetDateTime(), GetCelestialSettings().Latitude);
+}
+
+void UDreamWorldSubsystem::SetSeasonOverride(float Season)
+{
+	const float Wrapped = FMath::IsFinite(Season) ? FMath::Fmod(FMath::Fmod(Season, 4.0f) + 4.0f, 4.0f) : 0.0f;
+	SeasonOverride = Wrapped >= 4.0f ? 0.0f : FMath::Min(Wrapped, 3.9999998f);
+	bSeasonOverride = true;
 }
 
 void UDreamWorldSubsystem::SetVectorParameter(FName Name, const FLinearColor& Value)

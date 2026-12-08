@@ -40,6 +40,22 @@ void UDreamWaterSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 		ClockSubsystem = Clock;
 		CaptureHandle = Clock->OnCaptureSnapshot.AddWeakLambda(this, [this](FDreamWorldSnapshot& Snapshot) { CaptureSnapshot(Snapshot); });
 		ApplyHandle = Clock->OnApplySnapshot.AddWeakLambda(this, [this](const FDreamWorldSnapshot& Snapshot) { ApplySnapshot(Snapshot); });
+		TWeakObjectPtr<UDreamWaterSubsystem> Self(this);
+		Clock->SetWaterQuery([Self](const FVector& Position, FDreamWorldWaterAt& Out)
+		{
+			const UDreamWaterSubsystem* Water = Self.Get();
+			const UDreamWaterBodyComponent* Body = Water ? Water->FindWaterAt(Position) : nullptr;
+			if (!Body)
+			{
+				return false;
+			}
+			Out.SurfaceHeight = Body->GetSurfaceHeight();
+			Out.Depth = Body->GetDepthBelowSurface(Position);
+			Out.BottomHeight = Body->GetBottomHeight();
+			Out.Turbidity = Body->GetTurbidity();
+			Out.LevelOffset = Body->GetLevelOffset();
+			return true;
+		});
 	}
 	if (UDreamWeatherSubsystem* Weather = Collection.InitializeDependency<UDreamWeatherSubsystem>())
 	{
@@ -52,6 +68,7 @@ void UDreamWaterSubsystem::Deinitialize()
 {
 	if (UDreamWorldSubsystem* Clock = ClockSubsystem.Get())
 	{
+		Clock->SetWaterQuery(nullptr);
 		Clock->OnCaptureSnapshot.Remove(CaptureHandle);
 		Clock->OnApplySnapshot.Remove(ApplyHandle);
 	}

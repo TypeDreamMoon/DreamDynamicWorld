@@ -456,4 +456,34 @@ bool FDreamWeatherAudioSurfacesTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamWeatherAudioSeasonOverrideTest, "DreamWeather.Audio.SeasonOverride", DreamWeatherAudio::Tests::Flags)
+bool FDreamWeatherAudioSeasonOverrideTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamWeatherAudio::Tests;
+	using namespace DreamWeather::Tags;
+	float W4[4];
+	FDreamAmbienceParams::SeasonWeightsAt(0.5, W4);
+	TestNearlyEqual(TEXT("a quarter of 0.5 from 1 March: spring"), W4[0], 1.0f, 1.0e-4f);
+	FDreamAmbienceParams::SeasonWeightsAt(3.5, W4);
+	TestNearlyEqual(TEXT("3.5: winter"), W4[3], 1.0f, 1.0e-4f);
+
+	// The world in June: summer, until the clock is held at autumn.
+	FWorld W(MakePreset(TEXT("Calm"), { { Channel_CloudCoverage, 0.2f } }));
+	if (!TestTrue(TEXT("world"), W.IsValid()))
+	{
+		return false;
+	}
+	W.Settle(2);
+	const float DateYear = W.Audio->GetAmbienceParams().Year;
+	TestTrue(FString::Printf(TEXT("June: summer (%.2f)"), W.Audio->GetAmbienceParams().Seasons[1]), W.Audio->GetAmbienceParams().Seasons[1] > 0.5f);
+	W.Clock->SetSeasonOverride(2.0f);
+	W.Settle(2);
+	TestNearlyEqual(TEXT("held at autumn: autumn"), W.Audio->GetAmbienceParams().Seasons[2], 1.0f, 1.0e-4f);
+	TestNearlyEqual(TEXT("its year position"), W.Audio->GetAmbienceParams().Year, 2.5f / 4.0f, 1.0e-6f);
+	W.Clock->ClearSeasonOverride();
+	W.Settle(2);
+	TestNearlyEqual(TEXT("let go: the date's"), W.Audio->GetAmbienceParams().Year, DateYear, 1.0e-6f);
+	return true;
+}
+
 #endif
