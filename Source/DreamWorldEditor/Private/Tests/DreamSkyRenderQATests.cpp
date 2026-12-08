@@ -679,7 +679,14 @@ bool FDreamQASkyCrashSceneCaptureTest::RunTest(const FString& Parameters)
 	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
 	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([PlayWorld]() { return PlayWorld() != nullptr; }));
 	WaitFrames(30);
-	Then([Restore, PlayWorld]() { SetWorld(*Restore, PlayWorld()); GShaderCompilingManager->FinishAllCompilation(); });
+	// Overcast: the cloudy sky has none of its clouds over the camera, nor higher than some 20 degrees round it, and a
+	// capture there has nothing for its upward face to show.
+	Then([Restore, PlayWorld]()
+	{
+		SetWorld(*Restore, PlayWorld());
+		GEngine->Exec(PlayWorld(), TEXT("DreamWeather.Set WP_Overcast 0"));
+		GShaderCompilingManager->FinishAllCompilation();
+	});
 	// A 2D scene capture looking up the way the camera looks, a cube one at the camera.
 	Then([State, PlayWorld]()
 	{
@@ -742,8 +749,7 @@ bool FDreamQASkyCrashSceneCaptureTest::RunTest(const FString& Parameters)
 		for (const TCHAR* Kind : { TEXT("Capture2D_"), TEXT("CaptureCubeUp_"), TEXT("CaptureCubeSide_") })
 		{
 			// The 2D capture and the cube's upward face are judged whole. A side face is stored turned on its side, the ground
-			// on the left and the sky on the right: only its far right is taken (some 22 to 45 degrees up), clear of the
-			// ground, whose cloud shadows go with the clouds too, and of what stands on the horizon.
+			// on the left and the sky on the right: only the sky is taken, the ground's cloud shadows going with the clouds too.
 			const bool bSide = FString(Kind) == TEXT("CaptureCubeSide_");
 			for (const TCHAR* Name : { TEXT("RT"), TEXT("RR") })
 			{
@@ -754,7 +760,7 @@ bool FDreamQASkyCrashSceneCaptureTest::RunTest(const FString& Parameters)
 				{
 					continue;
 				}
-				const FIntRect R = bSide ? FIntRect(On.Size.X * 7 / 10, 0, On.Size.X, On.Size.Y) : FIntRect(0, 0, On.Size.X, On.Size.Y);
+				const FIntRect R = bSide ? FIntRect(On.Size.X / 2 + 2, 0, On.Size.X, On.Size.Y) : FIntRect(0, 0, On.Size.X, On.Size.Y);
 				const float Clouds = Change(On, Off, R);
 				const float Itself = Change(On, Again, R);
 				AddInfo(FString::Printf(TEXT("%s%s: %s | with the clouds and without them %.2f levels apart, read again %.2f"), Kind, Name,
@@ -764,9 +770,11 @@ bool FDreamQASkyCrashSceneCaptureTest::RunTest(const FString& Parameters)
 			}
 			const FPicture& A = State->Pictures[FString(Kind) + TEXT("RT")];
 			const FPicture& B = State->Pictures[FString(Kind) + TEXT("RR")];
-			if (A.IsValid() && B.IsValid())
+			// (Not overhead: there the overcast is one deck, its gaps a toon look's flat tone and a realistic one's sunlit
+			// glow, with no shapes of their own to match.)
+			if (A.IsValid() && B.IsValid() && FString(Kind) != TEXT("CaptureCubeUp_"))
 			{
-				const FIntRect R = bSide ? FIntRect(A.Size.X * 7 / 10, 0, A.Size.X, A.Size.Y) : FIntRect(0, 0, A.Size.X, A.Size.Y);
+				const FIntRect R = bSide ? FIntRect(A.Size.X / 2 + 2, 0, A.Size.X, A.Size.Y) : FIntRect(0, 0, A.Size.X, A.Size.Y);
 				const float Corr = Correlation(A, B, R);
 				AddInfo(FString::Printf(TEXT("%s: toon and realistic correlate %.3f"), Kind, Corr));
 				TestTrue(FString::Printf(TEXT("%s: the same clouds in either look"), Kind), Corr > 0.5f);
