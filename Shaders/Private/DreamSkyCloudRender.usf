@@ -672,6 +672,32 @@ float3 DSkyR_AirTransmittance(float Height, float LightZ)
 	return exp(-(Rayleigh + Mie + Ozone) * Air);
 }
 
+// The light at a cloud at a height (cm over the ground): the light component's illuminance (the light at the ground: a
+// low sun's already through the air), its hue the air's between the light and that height. (Times the air's
+// transmittance at the cloud as well, the air's colour was taken twice: a low sun's orange went a deep red, and a
+// golden-hour cloud came out magenta against its lavender glow.)
+float3 DSkyR_LightAt(float3 Light, float Height, float LightZ)
+{
+	const float3 Luma = float3(0.2126, 0.7152, 0.0722);
+	float3 Here = DSkyR_AirTransmittance(Height, LightZ);
+	return dot(Light, Luma) * Here / max(dot(Here, Luma), 1.0e-4);
+}
+
+// The sun's light on a cloud at a height (cm over the ground) round sunset, as much as the style asks
+// (CloudAfterglow, LookParameters[162].y): the sun above the air (DDW_AtmosphereSun) through the air to that height,
+// from some 2 degrees up until the sun is under the cloud's own horizon -- what lights a cloud's base orange, then red,
+// after the ground has lost the sun. Black when the style has none or the sky's tables are not built.
+float3 DSkyR_Afterglow(float Height)
+{
+	float SunZ = normalize(P_SunDir.xyz).z;
+	float Strength = LookParameters[162].y * (1.0 - smoothstep(-0.005, 0.035, SunZ));
+	if (Strength <= 0.0 || P_AtmosphereSun.w < 0.5)
+	{
+		return 0.0;
+	}
+	return P_AtmosphereSun.rgb * DSkyR_AirTransmittance(Height, SunZ) * Strength;
+}
+
 // A colour's hue taken a share (Toward) of the way to another's, its luminance kept.
 float3 DSkyR_TowardHue(float3 C, float3 Other, float Toward)
 {
@@ -867,6 +893,10 @@ float4 DSkyR_Toon(float3 V, int2 Ray, float SceneT, out float SurfaceDepth)
 	SurfaceDepth = VC.a > 0.0 ? W.SurfaceT : -1.0;
 	// A city's light from below on the cloud's base (DSkyR_UnderLight).
 	VC.rgb += DSkyR_UnderLight(W.Here.Height) * VC.a;
+	// The sun round sunset on the base and the lower side (DSkyR_Afterglow): a band of the lit tone's scale, its colour the
+	// air's.
+	float3 After = DSkyR_Afterglow(CameraWorld.z + V.z * W.SurfaceT);
+	VC.rgb += After * LookParameters[157].rgb * smoothstep(0.45, 0.6, 1.0 - saturate(W.Here.Height)) * VC.a;
 	return VC * P_CloudShadow.a;
 }
 
@@ -958,7 +988,8 @@ float4 DSkyR_Realistic(float3 V, int2 Ray, float SceneT, out float SurfaceDepth)
 	float Cos = dot(V, LightDir);
 	float Day = smoothstep(-0.12, -0.02, normalize(P_SunDir.xyz).z);
 	float Scale = max(P_Cloud0.z, 0.05);
-	// The light as the engine's clouds take it -- the light component's colour (a low sun's deep red) and illuminance --
+	// The light as the engine's clouds take it -- the light component's colour (a low sun's orange, its hue the air's at
+	// the cloud: DSkyR_LightAt) and illuminance --
 	// times CloudSunScattering; the engine material's lobes, and its multiple scattering: the single scattering and
 	// two octaves over it, as the engine's (with one octave the body of a cloud kilometres deep went grey: a backlit
 	// tower flat, a moonlit one dark but for its top).
@@ -1202,6 +1233,8 @@ float4 DSkyR_Realistic(float3 V, int2 Ray, float SceneT, out float SurfaceDepth)
 			float FromBase = 1.0 - saturate(C.Height);
 			Paint = max(Paint, Shade * LookParameters[17].y * lerp(1.0, PA3.y, FromBase * FromBase * FromBase) * (1.0 - PA3.z * Storm));
 			Paint += DSkyR_UnderLight(C.Height);
+			// The sun round sunset on the base and the lower side (DSkyR_Afterglow), in the lit tone's tint.
+			Paint += DSkyR_Afterglow(World.z) * LP_PaintLitTint * LookParameters[159].rgb * FromBase * FromBase;
 			// (A funnel, its wall cloud and its dust in the shade tone, darker than the cloud over them -- rain, dust and the
 			// storm's shade -- the side toward the light a little lighter, the foot darkest.)
 			Paint = lerp(Paint, Shade * lerp(0.34, 0.52, saturate(Key)) * lerp(0.85, 1.0, saturate(C.Height)), max(C.Funnel, FunnelHere));
@@ -1214,7 +1247,7 @@ float4 DSkyR_Realistic(float3 V, int2 Ray, float SceneT, out float SurfaceDepth)
 			Multiple = Multiple == 2u && P_MainLightColor.a > 0.5 ? 3u : Multiple;
 			if (Multiple == 0u)
 			{
-				Sun = SunColor * DSkyR_AirTransmittance(World.z, LightDir.z) * DCL_SunScatter(Tau, Cos, L) * EarthLit;
+				Sun = DSkyR_LightAt(SunColor, World.z, LightDir.z) * DCL_SunScatter(Tau, Cos, L) * EarthLit;
 			}
 			else
 			{
@@ -1225,7 +1258,7 @@ float4 DSkyR_Realistic(float3 V, int2 Ray, float SceneT, out float SurfaceDepth)
 				float Field = DSkyR_MultipleScattering(Multiple, Tau, Coarse, DSkyR_Extinction(C) * 10000.0, C.Height, Lee,
 					Seg, Mid, TapHeight);
 				float Lobes = 4.0 * DCL_PI * DCL_DualHG(Cos, L.G1 * L.MsEccentricity, L.G2 * L.MsEccentricity, L.Blend);
-				Sun = LP_LightIlluminance * DSkyR_AirTransmittance(World.z, LightDir.z) * EarthLit
+				Sun = DSkyR_LightAt(LP_LightIlluminance, World.z, LightDir.z) * EarthLit
 					* (DCL_DualHG(Cos, L.G1, L.G2, L.Blend) * exp(-Tau) + Field * Lobes / DCL_PI);
 			}
 			// A storm's cloud absorbs (rain and graupel), its lit top less so; a deck a little.
@@ -1242,6 +1275,10 @@ float4 DSkyR_Realistic(float3 V, int2 Ray, float SceneT, out float SurfaceDepth)
 				Shade01 *= 1.0 + (Patch - 0.5) * 2.0 * LP_DeckMottle * C.Deck;
 			}
 			float3 Glow = P_CloudShadow.rgb * LP_ShadeTint * LP_Glow * Shade01 * (1.0 - 0.8 * Storm) + DSkyR_UnderLight(C.Height);
+			// The sun round sunset on the base and the lower side (DSkyR_Afterglow), by its own lobes; unshadowed: the
+			// cloud's depth in front of it hides the inside.
+			Sun += DSkyR_Afterglow(World.z) * LP_SunScattering * DCL_DualHG(dot(V, normalize(P_SunDir.xyz)), L.G1, L.G2, L.Blend)
+				* FromBase * FromBase;
 			// A funnel, its wall cloud and its dust: a grey to dark grey column under the storm's shade, lit by the sky as a
 			// cloud's base is (whatever its height), darkest low down; the light catches only the side toward it, a little.
 			// (By where the column is, its extinction's smooth inside, as well as by the sample's weight, which depends on where
@@ -1424,7 +1461,7 @@ float4 DSkyR_Rain(float3 V, int2 Ray, float MaxT, out float Depth)
 		// (The sun where the clouds over it let it through: their depth toward it from the base straight above toward it.)
 		float3 AtBase = P + LightDir * (Below / max(LightDir.z, 0.05));
 		float Sun = exp(-DSkyR_SunTauOr(AtBase, 0.0, 0.0)) * Day;
-		float3 Here = 0.9 * SunColor * DSkyR_AirTransmittance(P.z, LightDir.z) * (Sun * Phase) + Ambient;
+		float3 Here = 0.9 * DSkyR_LightAt(SunColor, P.z, LightDir.z) * (Sun * Phase) + Ambient;
 #else
 		float3 Here = ToonShade.rgb * 0.35;
 #endif
