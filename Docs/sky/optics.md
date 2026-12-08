@@ -267,7 +267,9 @@ fogbow, 0.01 ms.
 ## The glow beside the sun
 
 A round glow in the sky beside the sun, over the physical sky: as bright at the same angle from the sun every way. It is
-off by default (the style's `SunGlow.Strength`, 0); then nothing of the sky changes.
+on by default, lightly (the style's `SunGlow.Strength`, 0.25); at 0 it is off, and then nothing of the sky changes.
+**Upgrading from a version without it on:** a style that never set it now has the glow at 0.25; set `SunGlow.Strength` to
+0 to keep the sky as it was.
 
 - `Strength`: how bright it is at its middle, of `SunHaloColor` (1 is strong; 0.25 a light touch).
 - `Radius`: how far from the sun it has faded to 37% (degrees, 14).
@@ -282,8 +284,9 @@ the sun's disk (`DustSunDimming`); the weather's haze covers it with the rest of
 own halo instead: the glow shows as far as the physical sky does (none without a sky table). It is the sun's alone.
 
 It lights nothing. Clouds do not take it into their own colour: the high cloud, the rain shafts and the flat clouds
-show it behind them. (**For now the sky cloud renderer's far clouds fade into a sky without it**, so beside the sun they can
-read dark against it.) The sky light sees as much of it as of the disk (`SunDiskInSkyLight`); one that captures only when
+show it behind them, and the sky cloud renderer's far clouds fade into it as they fade into the dome (near clouds hide it as
+far as they are thick); from over the clouds, the stretch under the eye's level it fills with the sky's haze has it too, by
+the true angle to the sun. The sky light sees as much of it as of the disk (`SunDiskInSkyLight`); one that captures only when
 the sky changes does not capture again for a change to the glow alone.
 
 `DreamSky.SunGlow <strength>` draws it at that strength whatever the style says, its height curve, radius and falloff the
