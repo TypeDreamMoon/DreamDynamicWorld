@@ -1242,7 +1242,7 @@ namespace DreamWorld::Tuning::PanelTests
 		const UClass* Style = UDreamSkyStyle::StaticClass();
 		const TArray<FCard>& Cards = GetCards();
 
-		// Every setting of the style is on one card, once (but the weather page's, still to come).
+		// Every setting of the style is on one card, once.
 		for (const FString& Fault : FindFaults(Cards, Style))
 		{
 			AddError(Fault);
@@ -1263,11 +1263,40 @@ namespace DreamWorld::Tuning::PanelTests
 		AddInfo(FString::Printf(TEXT("connected: %d settings on %d cards (style %d, project %d, level %d, the level's overrides %d); not connected: %s"),
 			Settings, Cards.Num(), ByLayer.FindRef(ELayer::Style), ByLayer.FindRef(ELayer::Project), ByLayer.FindRef(ELayer::Level), ByLayer.FindRef(ELayer(255)),
 			*FString::JoinBy(Unconnected, TEXT(" "), [](const FName& Name) { return Name.ToString(); })));
-		TestTrue(TEXT("what is not connected is the weather page's alone"), TSet<FName>(Unconnected).Difference(TSet<FName>(GetLaterMembers())).IsEmpty());
-		TestTrue(TEXT("and none of it is connected after all (the baked sky is no setting to show)"), TSet<FName>(GetLaterMembers()).Difference(TSet<FName>(Unconnected)).Difference(TSet<FName>({ FName(TEXT("BakedSky")) })).IsEmpty());
+		TestTrue(TEXT("every setting of the style is connected"), Unconnected.IsEmpty());
+		// And every setting of the project's and the level's some card shows, but those left off on purpose.
+		for (const FString& Fault : FindUncovered(Cards))
+		{
+			AddError(Fault);
+		}
+		for (const FString& Off : GetNotOnPanel())
+		{
+			FString Owner, Path;
+			Off.Split(TEXT(":"), &Owner, &Path);
+			const bool bShown = Cards.ContainsByPredicate([&](const FCard& Each)
+			{
+				return Each.Parts.ContainsByPredicate([&](const FPart& Part)
+				{
+					const UClass* Class = Part.Layer == ELayer::Style ? nullptr : Part.OwnerClass();
+					return Class && Class->GetName() == Owner && FindByPath(Class, Path) && Part.All().ContainsByPredicate([&](const FName& Name) { return Part.PathOf(Name) == Path; });
+				});
+			});
+			const UClass* Class = nullptr;
+			for (const FCard& Each : Cards)
+			{
+				for (const FPart& Part : Each.Parts)
+				{
+					const UClass* PartClass = Part.Layer == ELayer::Style ? nullptr : Part.OwnerClass();
+					Class = PartClass && PartClass->GetName() == Owner ? PartClass : Class;
+				}
+			}
+			TestTrue(FString::Printf(TEXT("%s, left off, is a setting of a class some card shows"), *Off), Class && FindByPath(Class, Path) && IsEditable(*FindByPath(Class, Path)));
+			TestFalse(FString::Printf(TEXT("%s, left off, is on no card"), *Off), bShown);
+		}
 
 		TestEqual(TEXT("the categories"), int32(ECategory::Count), 13);
-		const TSet<ECategory> Connected = { ECategory::Time, ECategory::Sky, ECategory::Clouds, ECategory::Fog, ECategory::Optics, ECategory::Lens, ECategory::NightSky };
+		const TSet<ECategory> Connected = { ECategory::Time, ECategory::Sky, ECategory::Clouds, ECategory::Weather, ECategory::Fog, ECategory::Optics, ECategory::Lens,
+			ECategory::NightSky, ECategory::Wind, ECategory::Ground, ECategory::Sound, ECategory::Quality };
 		for (int32 Index = 0; Index < int32(ECategory::Count); ++Index)
 		{
 			const ECategory Category = ECategory(Index);
@@ -1316,6 +1345,37 @@ namespace DreamWorld::Tuning::PanelTests
 			Card(C, TEXT("Clouds")).Parts[1].Common.Add(FName(TEXT("bOverride_Coverage")));
 		});
 		Finds(TEXT("looks without their menu"), TEXT("CloudLook has a Cloud Look menu only with settings of a look"), [&Card](TArray<FCard>& C) { Card(C, TEXT("CloudLook")).bLookMenu = false; });
+		Finds(TEXT("a wrong actor"), TEXT("LevelWind: /Script/DreamWind.NoSuchActor is no settings class"), [&Card](TArray<FCard>& C)
+		{
+			Card(C, TEXT("LevelWind")).Parts[0].Actor = TEXT("/Script/DreamWind.NoSuchActor");
+		});
+		auto Uncovers = [this, &Cards](const TCHAR* What, const TCHAR* Fault, TFunctionRef<void(TArray<FCard>&)> Break)
+		{
+			TArray<FCard> Broken = Cards;
+			Break(Broken);
+			const TArray<FString> Faults = FindUncovered(Broken);
+			TestTrue(FString::Printf(TEXT("%s: \"%s\" is found (%s)"), What, Fault, *FString::Join(Faults, TEXT("; "))), Faults.Contains(Fault));
+		};
+		Uncovers(TEXT("a project's setting left out"), TEXT("DreamWeatherAudioSettings:MaxThunders is on no card"), [&Card](TArray<FCard>& C)
+		{
+			Card(C, TEXT("Thunder")).Parts[0].Advanced.Remove(FName(TEXT("MaxThunders")));
+		});
+		Uncovers(TEXT("a setting of a project's struct left out"), TEXT("DreamSurfaceSettings:Grip.Hail is on no card"), [&Card](TArray<FCard>& C)
+		{
+			Card(C, TEXT("Grip")).Parts[0].Advanced.Remove(FName(TEXT("Hail")));
+		});
+		Uncovers(TEXT("a project's struct left out"), TEXT("DreamSurfaceSettings:Grip is on no card"), [](TArray<FCard>& C)
+		{
+			C.RemoveAll([](const FCard& Each) { return Each.Member == FName(TEXT("Grip")); });
+		});
+		Uncovers(TEXT("a setting of a level's actor left out"), TEXT("DreamWindGlobal:BlendTime is on no card"), [&Card](TArray<FCard>& C)
+		{
+			Card(C, TEXT("LevelWind")).Parts[1].Advanced.Remove(FName(TEXT("BlendTime")));
+		});
+		Uncovers(TEXT("a setting of the sky left out"), TEXT("DreamSky:bRealTimeSkyCapture is on no card"), [&Card](TArray<FCard>& C)
+		{
+			Card(C, TEXT("SkyTables")).Parts[0].Common.Remove(FName(TEXT("bRealTimeSkyCapture")));
+		});
 
 		// What is kept where: each card's tags, and the stars' keys of each place.
 		TestTrue(TEXT("the lens' are the style's alone"), CardOf(TEXT("LensFlare")).GetLayers() == TArray<ELayer>{ ELayer::Style });
@@ -1325,6 +1385,9 @@ namespace DreamWorld::Tuning::PanelTests
 		TestEqual(TEXT("a style's star"), CardOf(TEXT("LensFlare")).Parts[0].KeyOf(TEXT("Intensity")), FString(TEXT("LensFlare.Intensity")));
 		TestEqual(TEXT("a sky's star"), CardOf(TEXT("Celestial")).Parts[0].KeyOf(TEXT("Latitude")), FString(TEXT("DreamSky:Clock.Celestial.Latitude")));
 		TestEqual(TEXT("a project's star"), CardOf(TEXT("AtmosphereLights")).Parts[0].KeyOf(TEXT("SunIlluminance")), FString(TEXT("DreamAtmosphereSettings:SunIlluminance")));
+		TestTrue(TEXT("the level's wind is the level's"), CardOf(TEXT("LevelWind")).GetLayers() == TArray<ELayer>{ ELayer::Level });
+		TestEqual(TEXT("a level actor's star"), CardOf(TEXT("LevelWind")).Parts[0].KeyOf(TEXT("Speed")), FString(TEXT("DreamWindGlobal:Wind.Speed")));
+		TestEqual(TEXT("a project struct's star"), CardOf(TEXT("Grip")).Parts[0].KeyOf(TEXT("Ice")), FString(TEXT("DreamSurfaceSettings:Grip.Ice")));
 		for (const FCard& Each : Cards)
 		{
 			for (const FPart& Part : Each.Parts)
@@ -2237,6 +2300,8 @@ namespace DreamWorld::Tuning::PanelTests
 			}
 		}
 
+		// (The common page: no cards of its own yet.)
+		Panel->ShowCategory(ECategory::Common);
 		// Searching, in every category: names of settings and of cards, every word; what is not connected is not found.
 		auto Search = [&Panel](const TCHAR* Text)
 		{
@@ -2255,14 +2320,16 @@ namespace DreamWorld::Tuning::PanelTests
 		Search(TEXT("flare halo radius"));
 		TestTrue(TEXT("every word has to be found"), CountShown() == 1 && Join(Panel->GetShown(TEXT("LensFlare"))) == TEXT("HaloRadius"));
 		Search(TEXT("thunder"));
-		TestEqual(TEXT("thunder is not connected"), CountAll(), 0);
+		TestTrue(TEXT("thunder: the sound page's card too"), Panel->GetShown(TEXT("Thunder")).Contains(TEXT("ThunderMaxDistance")));
+		Search(TEXT("xylophone"));
+		TestEqual(TEXT("a word on no card finds nothing"), CountAll(), 0);
 		Search(TEXT("   "));
 		TestTrue(TEXT("nothing to search: the category again"), !Panel->GetFilter().IsActive() && CountAll() == 0);
 
 		// A category picked while searching ends the search: it is shown, not more results.
 		Search(TEXT("halo"));
-		Panel->ShowCategory(ECategory::Weather);
-		TestTrue(TEXT("searching, then a category that is not connected: it, and no results"), Panel->GetCategory() == ECategory::Weather
+		Panel->ShowCategory(ECategory::Common);
+		TestTrue(TEXT("searching, then a category that is not connected: it, and no results"), Panel->GetCategory() == ECategory::Common
 			&& !Panel->GetFilter().IsActive() && Panel->GetFilter().Search.IsEmpty() && CountAll() == 0);
 		Search(TEXT("halo"));
 		Panel->ShowCategory(ECategory::Lens);
@@ -2641,6 +2708,28 @@ namespace DreamWorld::Tuning::PanelTests
 			&& !Panel->HasAdvanced(TEXT("WeatherFog")));
 		Panel->SetFilter(FFilter());
 		TestEqual(TEXT("nothing is written to the project's config by opening it"), Saved, 0);
+
+		// Another actor of the level's: its settings are there only with one in the level, and are that one's.
+		const FCard& LevelWind = CardOf(TEXT("LevelWind"));
+		UClass* WindClass = FindObject<UClass>(FTopLevelAssetPath(TEXT("/Script/DreamWind.DreamWindGlobal")));
+		TestTrue(TEXT("with no wind actor, its part has nothing to show"), Model->GetOwner(LevelWind.Parts[0]) == nullptr && Model->GetShown(LevelWind, FFilter(), 0).IsEmpty()
+			&& !Model->CanEdit(LevelWind.Parts[0]));
+		TestTrue(TEXT("but the project's default wind does"), Model->GetShown(CardOf(TEXT("DefaultWind")), FFilter(), 0).Contains(TEXT("Speed")));
+		if (TestNotNull(TEXT("the wind actor's class"), WindClass))
+		{
+			FActorSpawnParameters SpawnParameters;
+			SpawnParameters.ObjectFlags |= RF_Transactional;
+			AActor* Wind = Sky->GetWorld()->SpawnActor(WindClass, nullptr, nullptr, SpawnParameters);
+			TestTrue(TEXT("with one, its part is that one's"), Wind && Model->GetOwner(LevelWind.Parts[0]) == Wind && Model->CanEdit(LevelWind.Parts[0])
+				&& Model->GetShown(LevelWind, FFilter(), 0).Contains(TEXT("Speed")) && Model->GetShown(LevelWind, FFilter(), 1).Contains(TEXT("Preset")));
+			Panel->ShowCategory(ECategory::Wind);
+			TestTrue(TEXT("and on the panel, under its one Advanced"), Panel->GetRows(TEXT("LevelWind"), 0, false).Contains(TEXT("Speed"))
+				&& Panel->GetRows(TEXT("LevelWind"), 0, true).Contains(TEXT("GustWavelength")) && Panel->HasAdvanced(TEXT("LevelWind")));
+			if (Wind)
+			{
+				Sky->GetWorld()->EditorDestroyActor(Wind, false);
+			}
+		}
 
 		// The Cloud Look: the card shows the parts of the sky's look alone, and changes it.
 		TestTrue(TEXT("the look card has its menu"), Look.bLookMenu);

@@ -4,8 +4,10 @@
 #include "DreamSky.h"
 #include "DreamSkyStyle.h"
 
+#include "Algo/AnyOf.h"
 #include "Misc/PackageName.h"
 #include "UObject/EnumProperty.h"
+#include "UObject/UObjectHash.h"
 #include "UObject/UnrealType.h"
 
 #define LOCTEXT_NAMESPACE "DreamTuning"
@@ -14,6 +16,13 @@ namespace DreamWorld::Tuning::CatalogImpl
 {
 	static const TCHAR* const AtmosphereSettings = TEXT("/Script/DreamAtmosphere.DreamAtmosphereSettings");
 	static const TCHAR* const WeatherEffectsSettings = TEXT("/Script/DreamWeatherFX.DreamWeatherFXSettings");
+	static const TCHAR* const WeatherSettings = TEXT("/Script/DreamWeather.DreamWeatherSettings");
+	static const TCHAR* const WindSettings = TEXT("/Script/DreamWind.DreamWindSettings");
+	static const TCHAR* const SurfaceSettings = TEXT("/Script/DreamSurface.DreamSurfaceSettings");
+	static const TCHAR* const AudioSettings = TEXT("/Script/DreamWeatherAudio.DreamWeatherAudioSettings");
+	static const TCHAR* const WorldSettings = TEXT("/Script/DreamDynamicWorld.DreamWorldSettings");
+	static const TCHAR* const WindGlobalActor = TEXT("/Script/DreamWind.DreamWindGlobal");
+	static const TCHAR* const WeatherActor = TEXT("/Script/DreamWeather.DreamWeather");
 
 	static FVariable MakeVariable(const TCHAR* Name, EVariableUse Use, const FText& Effect)
 	{
@@ -66,6 +75,22 @@ namespace DreamWorld::Tuning::CatalogImpl
 		FPart Part = StyleOwn(MoveTemp(Common), MoveTemp(Advanced));
 		Part.Layer = ELayer::Project;
 		Part.Settings = Settings;
+		return Part;
+	}
+
+	/** Project settings in a struct of the settings ("Rates"). */
+	static FPart ProjectStruct(const TCHAR* Settings, const TCHAR* Struct, TArray<FName> Common, TArray<FName> Advanced = {})
+	{
+		FPart Part = Project(Settings, MoveTemp(Common), MoveTemp(Advanced));
+		Part.Struct = Struct;
+		return Part;
+	}
+
+	/** Settings of an actor in the level other than the Dream Sky, its own or in a struct of it. */
+	static FPart InLevel(const TCHAR* Actor, const TCHAR* Struct, TArray<FName> Common, TArray<FName> Advanced = {})
+	{
+		FPart Part = Sky(Struct, MoveTemp(Common), MoveTemp(Advanced));
+		Part.Actor = Actor;
 		return Part;
 	}
 
@@ -290,6 +315,120 @@ namespace DreamWorld::Tuning::CatalogImpl
 		AddStruct(ECategory::NightSky, "NightGlow", LOCTEXT("NightGlowCard", "Airglow and Light Pollution"), NAME_None, { "Airglow", "LightPollution", "LightPollutionColor" });
 		AddStruct(ECategory::NightSky, "Meteors", LOCTEXT("MeteorsCard", "Meteors"), "bEnabled", { "bEnabled", "SporadicPerHour", "Brightness" });
 		AddStruct(ECategory::NightSky, "Noctilucent", LOCTEXT("NoctilucentCard", "Noctilucent Clouds"), "bEnabled", { "bEnabled", "Brightness", "Color", "ArtisticPresence" });
+
+		// Weather and particles.
+		Add(ECategory::Weather, "WeatherPreview", LOCTEXT("WeatherPreviewCard", "Weather in This Level"), NAME_None,
+			{
+				InLevel(WeatherActor, TEXT(""), { "EditorPreview", "Selector" }),
+				Project(WeatherSettings, { "DefaultPreset" }, { "bRunWithoutWeatherActor" }),
+			});
+		Add(ECategory::Weather, "Temperature", LOCTEXT("TemperatureCard", "Temperature"), NAME_None,
+			{ Project(WeatherSettings, { "MeanTemperature", "SeasonalAmplitude", "DiurnalAmplitude" }, { "WarmestHour", "LapseRatePer100m", "BaseHeight", "AllSnowBelow", "AllRainAbove" }) });
+		Add(ECategory::Weather, "Precipitation", LOCTEXT("PrecipitationCard", "Rain and Snow"), NAME_None,
+			{
+				Project(WeatherEffectsSettings, { "bPrecipitation", "Rain", "Snow" }, { "bPrecipitationInEditor", "Hail", "Sleet" }),
+				Project(WeatherSettings, {}, { "PrecipitationCloudCover", "PrecipitationStart", "PrecipitationStop", "RainFallSpeed", "RoofClearance" }),
+			});
+		Add(ECategory::Weather, "Lightning", LOCTEXT("LightningCard", "Lightning and Thunder"), NAME_None,
+			{
+				StyleOwn({ "LightningColor", "LightningLightIlluminance" }, { "LightningAmbient", "bLightningCastsShadows", "LightningExposureCompensation", "LightningReferenceEV" }),
+				Project(WeatherSettings, { "StrikesPerMinute" },
+					{ "StrikeRange", "StrikeViewBias", "FlashDuration", "FlashStrokes", "StrokeDecay", "FlashAfterglow", "ThunderSecondsPerKm", "LightningCloudDarkness", "LightningCloudCover" }),
+				Project(WeatherEffectsSettings, { "bLightningBolts" }, { "LightningBolt", "BoltHeight", "BoltMaxDistance" }),
+			});
+		Add(ECategory::Weather, "DustDebris", LOCTEXT("DustDebrisCard", "Dust and Blown Leaves"), NAME_None,
+			{
+				StyleOwn({ "DustColor", "DustSunDimming" }),
+				Project(WeatherEffectsSettings, { "DebrisPerSecond" },
+					{ "Dust", "WindDebris", "DebrisWindSpeed", "DebrisSeasonAmount", "DebrisSpring", "DebrisSummer", "DebrisAutumn", "DebrisWinter" }),
+			});
+		Add(ECategory::Weather, "DiamondDust", LOCTEXT("DiamondDustCard", "Diamond Dust"), NAME_None,
+			{ Project(WeatherEffectsSettings, { "DiamondDustPerSecond" }, { "DiamondDust", "DiamondDustTemperature", "DiamondDustMaxCloud" }) });
+
+		// Wind.
+		const TArray<FName> WindCommon = { "Direction", "Speed", "GustStrength", "TurbulenceStrength" };
+		const TArray<FName> WindAdvanced = { "GustWavelength", "GustSpeedScale", "GustFrequency", "TurbulenceWavelength" };
+		Add(ECategory::Wind, "LevelWind", LOCTEXT("LevelWindCard", "Wind in This Level"), NAME_None,
+			{
+				InLevel(WindGlobalActor, TEXT("Wind"), WindCommon, WindAdvanced),
+				InLevel(WindGlobalActor, TEXT(""), { "Preset" }, { "BlendTime" }),
+			});
+		Add(ECategory::Wind, "DefaultWind", LOCTEXT("DefaultWindCard", "Default Wind"), NAME_None,
+			{
+				ProjectStruct(WindSettings, TEXT("DefaultWind"), WindCommon, WindAdvanced),
+				Project(WindSettings, { "bEnabled" }, { "bTickInEditor", "Seed", "bShowDebugText" }),
+			});
+		Add(ECategory::Wind, "WeatherWind", LOCTEXT("WeatherWindCard", "Wind by the Weather"), NAME_None,
+			{ Project(WeatherSettings, { "bDriveWind", "WindSpeedRange", "WindGustRange" }, { "bUseWindTerrainHeights" }) });
+		Add(ECategory::Wind, "EngineWind", LOCTEXT("EngineWindCard", "Engine Wind and Camera Shake"), NAME_None,
+			{
+				Project(WindSettings, { "bDriveEngineWindSource" }, { "EngineWindSpeedScale", "EngineWindStrength" }),
+				Project(WeatherEffectsSettings, { "bWindCameraShake" }),
+			});
+		Add(ECategory::Wind, "WindTerrain", LOCTEXT("WindTerrainCard", "Wind and Terrain"), NAME_None,
+			{
+				Project(WindSettings, { "bTerrainEnabled", "OcclusionStrength" }, { "TerrainSteerScale", "TerrainSpeedScale", "OcclusionRange", "OcclusionSlope", "DefaultTerrainMap" }),
+				InLevel(WindGlobalActor, TEXT(""), {}, { "TerrainMap", "TerrainBakeBounds", "TerrainBakeSettings" }),
+			});
+		Add(ECategory::Wind, "WindFluid", LOCTEXT("WindFluidCard", "Wind Around Things"), NAME_None,
+			{
+				Project(WindSettings, { "bVolumeEnabled", "bFluid" },
+					{ "FluidVorticity", "VolumeDecayTime", "bVolumeAdvect", "FluidMaxSpeed", "FluidNudgeTime", "VolumeBorderFade", "bVolumeSnapToVoxels",
+						"FluidPressureRelaxation", "FluidCheckerboardDamping", "bFluidMacCormack", "FluidSpongeCells", "FluidSpongeTime", "bFluidDistanceField",
+						"FluidWallThickness", "bFluidProbes", "FluidCellsBelowGround" }),
+			});
+
+		// Ground and water.
+		Add(ECategory::Ground, "Surface", LOCTEXT("SurfaceCard", "Wet, Snowy and Dusty Ground"), NAME_None,
+			{ Project(SurfaceSettings, { "bEnabled", "MaxSnowDepth", "PuddleScale", "bWindDrift" }, { "LowRadius", "MemoryHours", "StepMinutes" }) });
+		Add(ECategory::Ground, "Wetting", LOCTEXT("WettingCard", "Getting Wet and Drying"), NAME_None,
+			{ ProjectStruct(SurfaceSettings, TEXT("Rates"), { "WetHours", "DryHours", "FillHours", "DrainHours" }) });
+		Add(ECategory::Ground, "SnowDust", LOCTEXT("SnowDustCard", "Snow and Dust Settling"), NAME_None,
+			{ ProjectStruct(SurfaceSettings, TEXT("Rates"), { "SettleHours", "MeltHours", "DustHours" },
+				{ "MeltToWater", "DustWashHours", "DustClearHours", "HailSettleHours", "HailMeltHours", "HailMeltToWater" }) });
+		Add(ECategory::Ground, "IceFrost", LOCTEXT("IceFrostCard", "Ice and Frost"), NAME_None,
+			{ ProjectStruct(SurfaceSettings, TEXT("Rates"), { "FreezeHours", "ThawHours" }, { "PuddleFreezeHours", "FrostHours", "RimeHours", "SunWarming", "SkyCooling" }) });
+		Add(ECategory::Ground, "Grip", LOCTEXT("GripCard", "Grip Underfoot"), NAME_None,
+			{ ProjectStruct(SurfaceSettings, TEXT("Grip"), { "Ice", "Snow", "Wet" }, { "FrozenPuddle", "Frost", "Puddle", "Hail" }) });
+		Add(ECategory::Ground, "Trails", LOCTEXT("TrailsCard", "Footprints and Ripples"), NAME_None,
+			{ Project(SurfaceSettings, { "PrintFadeHours", "RippleSeconds" }, { "PrintFillHours", "PrintWindHours", "WaveSpeed", "WaveSeconds", "FlowBackSeconds" }) });
+		Add(ECategory::Ground, "GlassCaustics", LOCTEXT("GlassCausticsCard", "Light Through Wet Glass"), NAME_None,
+			{ Project(SurfaceSettings, { "bGlassCaustics", "CausticSurfaceAlbedo" }, { "CausticReach", "CausticMaxWidth", "CausticFootprint", "CausticDepthRange" }) });
+
+		// Sound.
+		Add(ECategory::Sound, "SoundMaster", LOCTEXT("SoundMasterCard", "Weather Sound"), NAME_None,
+			{ Project(AudioSettings, { "bEnabled", "bInEditor", "MasterVolume", "AmbienceVolume" },
+				{ "SoundSet", "DefaultAmbience", "WeatherSoundClass", "OutdoorSoundClass", "VoiceGraph", "Sounds" }) });
+		Add(ECategory::Sound, "Loudness", LOCTEXT("LoudnessCard", "Wind and Rain Loudness"), NAME_None,
+			{ Project(AudioSettings, { "WindLoudSpeed" }, { "FullGust", "RainHeavyFrom", "RainHeavyFull", "FadeOutSeconds", "SurfaceRadius" }) });
+		Add(ECategory::Sound, "SoundIndoors", LOCTEXT("SoundIndoorsCard", "Indoors"), NAME_None,
+			{ Project(AudioSettings, { "InteriorMinVolume" }, { "MinCutoffHz" }) });
+		Add(ECategory::Sound, "Thunder", LOCTEXT("ThunderCard", "Thunder"), NAME_None,
+			{ Project(AudioSettings, { "ThunderMaxDistance", "bThunderDucking" },
+				{ "ThunderNearDistance", "ThunderEdgeVolume", "ThunderInteriorMuffle", "MaxThunders", "ThunderDuckDb", "ThunderDuckSeconds" }) });
+
+		// Quality and performance.
+		Add(ECategory::Quality, "WorldUpdate", LOCTEXT("WorldUpdateCard", "Updates and the View Probe"), NAME_None,
+			{ Project(WorldSettings, { "SchedulerBudgetMs" },
+				{ "bTickInEditor", "DefaultClock", "bProbeViewOcclusion", "ProbeChannel", "ProbeDistance", "ProbeRoundSeconds", "ProbeResponseSeconds", "ProbeInteriorRange", "ProbeTeleportDistance" }) });
+		Add(ECategory::Quality, "SkyTables", LOCTEXT("SkyTablesCard", "Sky Tables and Capture"), NAME_None,
+			{
+				Sky(TEXT(""), { "bRealTimeSkyCapture" }),
+				Project(AtmosphereSettings, { "bEnabled" }, { "TransmittanceSize", "MultiScatteringSize", "SkySize", "SkySteps", "AerialVolumeSize", "AerialSteps", "Parameters" }),
+			});
+		Add(ECategory::Quality, "WindVolume", LOCTEXT("WindVolumeCard", "Wind Volume"), NAME_None,
+			{ Project(WindSettings, { "VolumeResolution" },
+				{ "VolumeVoxelSize", "MaxGpuSources", "FluidPressureIterations", "FluidFarPressureIterations", "FluidFarStepInterval", "MaxMovers", "MaxFluidShelters",
+					"bVolumeFarLevel", "VolumeFarVoxelScale", "bRuntimeTerrain", "RuntimeNearExtent", "RuntimeNearResolution", "RuntimeFarExtent", "RuntimeFarResolution",
+					"RuntimeFarShadowRange", "RuntimeShadowFadeBand", "RuntimeCaptureAltitude", "RuntimeRefreshStrips", "RuntimeRefreshInterval", "RuntimeShape" }) });
+		Add(ECategory::Quality, "SurfaceMaps", LOCTEXT("SurfaceMapsCard", "Ground Maps"), NAME_None,
+			{ Project(SurfaceSettings, { "bSurfaceMaps" },
+				{ "NearMapExtent", "MapInterval", "IntegrateSlices", "CoverInterval", "CoverSoftness", "TrailExtent",
+					"CausticMaxCasters", "CausticResolution", "CausticMaxDistance", "CausticRefreshSeconds" }) });
+		Add(ECategory::Quality, "FallPaths", LOCTEXT("FallPathsCard", "Rain Fall Paths"), NAME_None,
+			{ Project(WeatherEffectsSettings, { "PathCount" }, { "PathRefreshSeconds", "PathRadius", "PathForwardBias", "PathStartHeight", "PathMaxLength", "PathChannel", "UploadInterval" }) });
+		Add(ECategory::Quality, "WeatherMap", LOCTEXT("WeatherMapCard", "Weather Map"), NAME_None,
+			{ Project(WeatherSettings, { "bWeatherMap", "WeatherMapResolution" }, { "WeatherMapExtent", "WeatherMapInterval", "MaxMapZones" }) });
 		return Cards;
 	}
 
@@ -350,7 +489,7 @@ FText DreamWorld::Tuning::LayerToolTip(ELayer Layer)
 	{
 	case ELayer::Style: return LOCTEXT("StyleLayerTip", "Saved in the sky's style. Every sky with this style shares these settings, and Dream World Configs do not hold them.");
 	case ELayer::Project: return LOCTEXT("ProjectLayerTip", "Project settings: they change the whole project and are written to DefaultGame.ini at once.");
-	case ELayer::Level: return LOCTEXT("LevelLayerTip", "Saved on the Dream Sky in this level, with the level.");
+	case ELayer::Level: return LOCTEXT("LevelLayerTip", "Saved on an actor in this level (the Dream Sky, the Dream Weather or the Dream Wind Global), with the level.");
 	default: return FText::GetEmpty();
 	}
 }
@@ -377,7 +516,7 @@ FString DreamWorld::Tuning::FPart::KeyOf(FName Property) const
 	switch (Layer)
 	{
 	case ELayer::Project: return FString::Printf(TEXT("%s:%s"), *FPackageName::ObjectPathToObjectName(Settings), *PathOf(Property));
-	case ELayer::Level: return FString::Printf(TEXT("DreamSky:%s"), *PathOf(Property));
+	case ELayer::Level: return FString::Printf(TEXT("%s:%s"), Actor.IsEmpty() ? TEXT("DreamSky") : *FPackageName::ObjectPathToObjectName(Actor), *PathOf(Property));
 	default: return PathOf(Property);
 	}
 }
@@ -387,7 +526,7 @@ const UClass* DreamWorld::Tuning::FPart::OwnerClass() const
 	switch (Layer)
 	{
 	case ELayer::Style: return UDreamSkyStyle::StaticClass();
-	case ELayer::Level: return ADreamSky::StaticClass();
+	case ELayer::Level: return Actor.IsEmpty() ? ADreamSky::StaticClass() : FindObject<UClass>(FTopLevelAssetPath(Actor));
 	case ELayer::Project: return FindObject<UClass>(FTopLevelAssetPath(Settings));
 	default: return nullptr;
 	}
@@ -505,14 +644,101 @@ TArray<FName> DreamWorld::Tuning::FindUnsorted(const FPart& Part)
 	return Out;
 }
 
-const TArray<FName>& DreamWorld::Tuning::GetLaterMembers()
+const TArray<FString>& DreamWorld::Tuning::GetNotOnPanel()
 {
-	// The lightning and the dust go with the weather's page. The baked sky table is made by its own bake, never by hand.
-	static const TArray<FName> Later = {
-		"LightningColor", "LightningAmbient", "LightningLightIlluminance", "bLightningCastsShadows", "LightningExposureCompensation", "LightningReferenceEV",
-		"DustColor", "DustSunDimming", "BakedSky",
+	// What the sky is made of, the menu's look, and the tables and render targets the modules make and fill themselves.
+	static const TArray<FString> Off = {
+		TEXT("DreamSky:Style"), TEXT("DreamSky:SkyMaterial"), TEXT("DreamSky:DomeRadius"), TEXT("DreamSky:CloudLook"), TEXT("DreamSky:PostProcesses"),
+		TEXT("DreamSky:ConditionalModifiers"),
+		TEXT("DreamWeatherSettings:BuiltInChannels"), TEXT("DreamWeatherSettings:CustomChannels"), TEXT("DreamWeatherSettings:WeatherMapTexture"),
+		TEXT("DreamWindSettings:VolumeTexture"), TEXT("DreamWindSettings:VolumeFarTexture"), TEXT("DreamWindSettings:TerrainTexture"),
+		TEXT("DreamWindSettings:TerrainNearTexture"), TEXT("DreamWindSettings:TerrainFarTexture"), TEXT("DreamWindSettings:HeightNearTexture"),
+		TEXT("DreamWindSettings:HeightFarTexture"),
+		TEXT("DreamSurfaceSettings:NearMapTexture"), TEXT("DreamSurfaceSettings:FarMapTexture"), TEXT("DreamSurfaceSettings:NearIceMapTexture"),
+		TEXT("DreamSurfaceSettings:FarIceMapTexture"), TEXT("DreamSurfaceSettings:NearHailMapTexture"), TEXT("DreamSurfaceSettings:FarHailMapTexture"),
+		TEXT("DreamSurfaceSettings:CoverMapTexture"), TEXT("DreamSurfaceSettings:TrailMapTexture"), TEXT("DreamSurfaceSettings:MaskMapTexture"),
+		TEXT("DreamWorldSettings:ParameterCollection"),
 	};
-	return Later;
+	return Off;
+}
+
+TArray<FString> DreamWorld::Tuning::FindUncovered(TConstArrayView<FCard> Cards)
+{
+	struct FOwner
+	{
+		const UClass* Class = nullptr;
+		TSet<FString> Shown;
+		TSet<FString> Opened;
+	};
+	TMap<FString, FOwner> Owners;
+	for (const FCard& Card : Cards)
+	{
+		for (const FPart& Part : Card.Parts)
+		{
+			const UClass* Class = Part.Layer == ELayer::Style ? nullptr : Part.OwnerClass();
+			if (!Class)
+			{
+				continue;
+			}
+			FOwner& Owner = Owners.FindOrAdd(Class->GetName());
+			Owner.Class = Class;
+			if (Part.bOverrides)
+			{
+				Owner.Shown.Add(Part.Struct);
+				continue;
+			}
+			for (const FName& Name : Part.All())
+			{
+				Owner.Shown.Add(Part.PathOf(Name));
+			}
+			if (!Part.Struct.IsEmpty())
+			{
+				Owner.Opened.Add(Part.Struct);
+			}
+		}
+	}
+
+	TArray<FString> Faults;
+	for (const TPair<FString, FOwner>& Entry : Owners)
+	{
+		const FOwner& Owner = Entry.Value;
+		auto IsOpened = [&Owner](const FString& Path)
+		{
+			const FString Prefix = Path + TEXT(".");
+			auto Under = [&](const FString& Other) { return Other == Path || Other.StartsWith(Prefix); };
+			return Algo::AnyOf(Owner.Opened, Under) || Algo::AnyOf(Owner.Shown, [&](const FString& Other) { return Other.StartsWith(Prefix); });
+		};
+		TArray<TPair<FString, const UStruct*>> Open = { { FString(), Owner.Class } };
+		while (!Open.IsEmpty())
+		{
+			const TPair<FString, const UStruct*> Next = Open.Pop();
+			for (TFieldIterator<FProperty> It(Next.Value); It; ++It)
+			{
+				const UClass* Declarer = It->GetOwnerClass();
+				if (!IsEditable(**It) || (Declarer && !Declarer->GetOutermost()->GetName().StartsWith(TEXT("/Script/Dream"))))
+				{
+					continue;
+				}
+				const FString Path = Next.Key.IsEmpty() ? It->GetName() : Next.Key + TEXT(".") + It->GetName();
+				const FString Key = Entry.Key + TEXT(":") + Path;
+				if (Owner.Shown.Contains(Path) || GetNotOnPanel().Contains(Key))
+				{
+					continue;
+				}
+				const FStructProperty* AsStruct = CastField<FStructProperty>(*It);
+				if (AsStruct && IsOpened(Path))
+				{
+					Open.Add({ Path, AsStruct->Struct.Get() });
+				}
+				else
+				{
+					Faults.Add(FString::Printf(TEXT("%s is on no card"), *Key));
+				}
+			}
+		}
+	}
+	Faults.Sort();
+	return Faults;
 }
 
 TArray<FString> DreamWorld::Tuning::FindFaults(TConstArrayView<FCard> Cards, const UStruct* Style)
@@ -539,7 +765,7 @@ TArray<FString> DreamWorld::Tuning::FindFaults(TConstArrayView<FCard> Cards, con
 			const UClass* Owner = Part.Layer == ELayer::Style ? Cast<UClass>(Style) : Part.OwnerClass();
 			if (!Owner)
 			{
-				Faults.Add(FString::Printf(TEXT("%s: %s is no settings class"), *Card.Member.ToString(), *Part.Settings));
+				Faults.Add(FString::Printf(TEXT("%s: %s is no settings class"), *Card.Member.ToString(), Part.Actor.IsEmpty() ? *Part.Settings : *Part.Actor));
 				continue;
 			}
 			const UStruct* Struct = Part.Struct.IsEmpty() ? Owner : nullptr;
@@ -613,7 +839,7 @@ TArray<FString> DreamWorld::Tuning::FindFaults(TConstArrayView<FCard> Cards, con
 			continue;
 		}
 		const int32* Count = Members.Find(It->GetFName());
-		if (!Count && !GetLaterMembers().Contains(It->GetFName()))
+		if (!Count)
 		{
 			Faults.Add(FString::Printf(TEXT("%s has no card"), *It->GetName()));
 		}
@@ -668,6 +894,93 @@ TArray<DreamWorld::Tuning::FFieldText> DreamWorld::Tuning::GatherFieldTexts(TCon
 
 	TMap<TPair<FString, FString>, FString> Found;
 	TSet<const UEnum*> Enums;
+	TSet<const UStruct*> Opened;
+	TFunction<void(const FProperty&)> AddProperty;
+	auto IsOurs = [](const UObject* Type) { return Type && Type->GetOutermost()->GetName().StartsWith(TEXT("/Script/Dream")); };
+	// What shows its settings under a row: a struct of ours, the one of each element of an array, an object of ours made in place
+	// (of whichever of its classes).
+	TFunction<void(const FProperty&)> Open = [&](const FProperty& Property)
+	{
+		auto OpenType = [&](const UStruct* Type)
+		{
+			if (!IsOurs(Type) || Opened.Contains(Type))
+			{
+				return;
+			}
+			Opened.Add(Type);
+			if (Type->IsA<UClass>())
+			{
+				// (As UField::GetDisplayNameText and GetToolTipText look them up, for the class picker.)
+				Found.Add({ Names, Type->GetFullGroupName(false) }, SourceOf(Type->GetDisplayNameText()));
+				if (const FString ToolTip = Type->GetMetaData(NAME_ToolTip); !ToolTip.IsEmpty())
+				{
+					Found.Add({ ToolTips, Type->GetFullGroupName(false) }, ToolTip);
+				}
+			}
+			for (TFieldIterator<FProperty> It(Type); It; ++It)
+			{
+				if (IsEditable(**It) && IsOurs(It->GetOwnerStruct()))
+				{
+					AddProperty(**It);
+				}
+			}
+		};
+		if (const FStructProperty* AsStruct = CastField<FStructProperty>(&Property))
+		{
+			OpenType(AsStruct->Struct);
+		}
+		else if (const FArrayProperty* AsArray = CastField<FArrayProperty>(&Property))
+		{
+			Open(*AsArray->Inner);
+		}
+		else if (const FObjectProperty* AsObject = CastField<FObjectProperty>(&Property);
+			AsObject && AsObject->PropertyClass && Property.HasAnyPropertyFlags(CPF_InstancedReference | CPF_PersistentInstance))
+		{
+			TArray<UClass*> Classes = { AsObject->PropertyClass.Get() };
+			GetDerivedClasses(AsObject->PropertyClass, Classes, true);
+			for (const UClass* Class : Classes)
+			{
+				if (!Class->HasAnyClassFlags(CLASS_Abstract | CLASS_Deprecated | CLASS_NewerVersionExists | CLASS_Hidden | CLASS_HideDropDown))
+				{
+					OpenType(Class);
+				}
+			}
+		}
+	};
+	AddProperty = [&](const FProperty& Property)
+	{
+		// (As FField::GetDisplayNameText and GetToolTipText look them up.)
+		const FString Key = Property.GetFullGroupName(false);
+		Found.Add({ Names, Key }, SourceOf(Property.GetDisplayNameText()));
+		if (const FString ToolTip = Property.GetMetaData(NAME_ToolTip); !ToolTip.IsEmpty())
+		{
+			Found.Add({ ToolTips, Key }, ToolTip);
+		}
+		Open(Property);
+		const FEnumProperty* EnumProperty = CastField<FEnumProperty>(&Property);
+		const FByteProperty* ByteProperty = CastField<FByteProperty>(&Property);
+		const UEnum* Enum = EnumProperty ? EnumProperty->GetEnum() : ByteProperty ? ByteProperty->Enum.Get() : nullptr;
+		if (!Enum || Enums.Contains(Enum))
+		{
+			return;
+		}
+		Enums.Add(Enum);
+		const int32 Count = Enum->ContainsExistingMax() ? Enum->NumEnums() - 1 : Enum->NumEnums();
+		for (int32 Index = 0; Index < Count; ++Index)
+		{
+			if (Enum->HasMetaData(*NAME_Hidden.ToString(), Index))
+			{
+				continue;
+			}
+			// (As UEnum::GetDisplayNameTextByIndex and GetToolTipTextByIndex look them up.)
+			const FString ValueKey = Enum->GetFullGroupName(false) + TEXT(".") + Enum->GetNameStringByIndex(Index);
+			Found.Add({ Names, ValueKey }, SourceOf(Enum->GetDisplayNameTextByIndex(Index)));
+			if (const FString ToolTip = Enum->GetMetaData(*NAME_ToolTip.ToString(), Index); !ToolTip.IsEmpty())
+			{
+				Found.Add({ ToolTips, ValueKey }, ToolTip);
+			}
+		}
+	};
 	for (const FCard& Card : Cards)
 	{
 		for (const FPart& Part : Card.Parts)
@@ -680,40 +993,9 @@ TArray<DreamWorld::Tuning::FFieldText> DreamWorld::Tuning::GatherFieldTexts(TCon
 			for (const FName& Name : Part.All())
 			{
 				const FProperty* Shown = Struct->FindPropertyByName(Name);
-				if (!Shown || !IsEditable(*Shown))
+				if (Shown && IsEditable(*Shown))
 				{
-					continue;
-				}
-				const FProperty& Property = *Shown;
-				// (As FField::GetDisplayNameText and GetToolTipText look them up.)
-				const FString Key = Property.GetFullGroupName(false);
-				Found.Add({ Names, Key }, SourceOf(Property.GetDisplayNameText()));
-				if (const FString ToolTip = Property.GetMetaData(NAME_ToolTip); !ToolTip.IsEmpty())
-				{
-					Found.Add({ ToolTips, Key }, ToolTip);
-				}
-				const FEnumProperty* EnumProperty = CastField<FEnumProperty>(&Property);
-				const FByteProperty* ByteProperty = CastField<FByteProperty>(&Property);
-				const UEnum* Enum = EnumProperty ? EnumProperty->GetEnum() : ByteProperty ? ByteProperty->Enum.Get() : nullptr;
-				if (!Enum || Enums.Contains(Enum))
-				{
-					continue;
-				}
-				Enums.Add(Enum);
-				const int32 Count = Enum->ContainsExistingMax() ? Enum->NumEnums() - 1 : Enum->NumEnums();
-				for (int32 Index = 0; Index < Count; ++Index)
-				{
-					if (Enum->HasMetaData(*NAME_Hidden.ToString(), Index))
-					{
-						continue;
-					}
-					// (As UEnum::GetDisplayNameTextByIndex and GetToolTipTextByIndex look them up.)
-					const FString ValueKey = Enum->GetFullGroupName(false) + TEXT(".") + Enum->GetNameStringByIndex(Index);
-					Found.Add({ Names, ValueKey }, SourceOf(Enum->GetDisplayNameTextByIndex(Index)));
-					if (const FString ToolTip = Enum->GetMetaData(*NAME_ToolTip.ToString(), Index); !ToolTip.IsEmpty())
-					{
-						Found.Add({ ToolTips, ValueKey }, ToolTip);
-					}
+					AddProperty(*Shown);
 				}
 			}
 		}

@@ -207,11 +207,14 @@ struct DREAMWEATHERAUDIO_API FDreamWeatherAudioTuning
 {
 	float WindLoudSpeed = 1800.0f;
 	float FullGust = 0.8f;
+	float RainHeavyFrom = 0.25f;
+	float RainHeavyFull = 0.95f;
 	float InteriorMinVolume = 0.2f;
 	float MinCutoffHz = 600.0f;
 	float ThunderNearDistance = 300000.0f;
 	float ThunderMaxDistance = 1500000.0f;
 	float ThunderInteriorMuffle = 0.6f;
+	float ThunderEdgeVolume = 0.15f;
 	/** The slots' volumes, by voice. */
 	float SlotVolume[(int32)EDreamWeatherVoice::Num] = { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f };
 	float ThunderNearVolume = 1.0f;

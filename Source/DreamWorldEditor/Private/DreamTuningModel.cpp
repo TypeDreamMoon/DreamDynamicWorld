@@ -322,7 +322,18 @@ namespace DreamWorld::Tuning
 		switch (Part.Layer)
 		{
 		case ELayer::Style: return SourceStyle(Sky);
-		case ELayer::Level: return Sky;
+		case ELayer::Level:
+			if (Part.Actor.IsEmpty())
+			{
+				return Sky;
+			}
+			if (const UClass* Class = Part.OwnerClass(); Class && Class->IsChildOf<AActor>() && Sky->GetWorld())
+			{
+				// The level's first one (the others of it are edited on their own, in the Details panel).
+				TActorIterator<AActor> It(Sky->GetWorld(), const_cast<UClass*>(Class));
+				return It ? *It : nullptr;
+			}
+			return nullptr;
 		case ELayer::Project:
 			if (const UClass* Class = Part.OwnerClass())
 			{
@@ -793,7 +804,23 @@ namespace DreamWorld::Tuning
 	{
 		return TransactionObjectContexts.ContainsByPredicate([](const TPair<UObject*, FTransactionObjectEvent>& Changed)
 		{
-			return Changed.Key && (Changed.Key->IsA<ADreamSky>() || Changed.Key->IsA<UDreamSkyStyle>() || Changed.Key->IsA<UDeveloperSettings>());
+			if (!Changed.Key)
+			{
+				return false;
+			}
+			if (Changed.Key->IsA<ADreamSky>() || Changed.Key->IsA<UDreamSkyStyle>() || Changed.Key->IsA<UDeveloperSettings>())
+			{
+				return true;
+			}
+			// The level's other actors some card shows settings of.
+			return GetCards().ContainsByPredicate([&Changed](const FCard& Card)
+			{
+				return Card.Parts.ContainsByPredicate([&Changed](const FPart& Part)
+				{
+					const UClass* Class = Part.Actor.IsEmpty() ? nullptr : Part.OwnerClass();
+					return Class && Changed.Key->IsA(Class);
+				});
+			});
 		});
 	}
 

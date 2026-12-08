@@ -79,6 +79,9 @@ namespace DreamWorld::Tuning
 		ELayer Layer = ELayer::Style;
 		/** Project: the settings class (its class defaults are what is edited), as "/Script/Module.Class". */
 		FString Settings;
+		/** Level: the class of the actor in the level whose settings these are, as "/Script/Module.Class"; none: the
+		 *  Dream Sky. A level without one shows none of them. */
+		FString Actor;
 		/** The members, from the owner, that lead to the struct the settings are in ("Clock.Celestial"); none: they are
 		 *  the owner's own. */
 		FString Struct;
@@ -147,13 +150,21 @@ namespace DreamWorld::Tuning
 	TArray<FName> FindUnsorted(const FPart& Part);
 
 	/**
-	 * What is wrong with the cards, a line each: a setting of the style on no card (but those of Later), or on two; one
-	 * that is not sorted or on a card twice; a name that is no setting; a part of nothing.
+	 * What is wrong with the cards, a line each: a setting of the style on no card, or on two; one that is not sorted or
+	 * on a card twice; a name that is no setting; a part of nothing.
 	 */
 	TArray<FString> FindFaults(TConstArrayView<FCard> Cards, const UStruct* Style);
 
-	/** The style's members that are to be connected with the next categories, which FindFaults leaves out. */
-	const TArray<FName>& GetLaterMembers();
+	/**
+	 * The settings of the project's and the level's that are on no card, a line each ("DreamWeatherSettings:Rates.WetHours
+	 * is on no card"): every editable setting of a settings class or actor some card shows, and of every struct of it a
+	 * card shows settings of, is on a card (a struct's on the cards together), or under one shown whole, or among
+	 * GetNotOnPanel. The level's overrides are the style's settings again, and are not counted.
+	 */
+	TArray<FString> FindUncovered(TConstArrayView<FCard> Cards);
+
+	/** The project's and the level's settings left off the panel, by where and path ("DreamSky:SkyMaterial"). */
+	const TArray<FString>& GetNotOnPanel();
 
 	/** The style's editable members that are on no card. */
 	TArray<FName> FindUnconnected(TConstArrayView<FCard> Cards, const UStruct* Style);
