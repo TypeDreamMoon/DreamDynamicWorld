@@ -469,7 +469,10 @@ FDreamWeatherSample UDreamWeatherSubsystem::MakeSample(const FVector& Position, 
 	// What falls turns to snow near freezing, whatever the weather says (a mountain top snows in the rain), all but the
 	// supercooled part of the rain: freezing rain stays rain below freezing.
 	S.FreezingRain = FMath::Clamp(Values.Get(C::FreezingRain), 0.0f, 1.0f);
-	S.SnowRatio = FMath::Max(Values.Get(C::SnowRatio), (1.0f - FMath::SmoothStep(-1.0f, 2.0f, S.Temperature)) * (1.0f - S.FreezingRain));
+	const UDreamWeatherSettings* Turns = UDreamWeatherSettings::Get();
+	const float AllSnowBelow = Turns ? Turns->AllSnowBelow : -1.0f;
+	const float AllRainAbove = FMath::Max(Turns ? Turns->AllRainAbove : 2.0f, AllSnowBelow + 0.01f);
+	S.SnowRatio = FMath::Max(Values.Get(C::SnowRatio), (1.0f - FMath::SmoothStep(AllSnowBelow, AllRainAbove, S.Temperature)) * (1.0f - S.FreezingRain));
 	// The precipitation's kinds: its hail share first (at any temperature), the sleet's of what is left, the rest rain
 	// and snow by the snow ratio.
 	// (DreamWeatherShared.h: the surfaces split what lands on them the same way.)
@@ -966,8 +969,9 @@ float UDreamWeatherSubsystem::FlashEnvelope(float Seconds, float Duration, int32
 	}
 	// Each stroke is a sharp spike that dies in a tenth of a second; under them, an afterglow fades over the
 	// whole flash (the lit cloud).
-	constexpr float StrokeDecay = 0.07f;
-	float Level = 0.25f * FMath::Square(1.0f - Seconds / Duration);
+	const UDreamWeatherSettings* Settings = UDreamWeatherSettings::Get();
+	const float StrokeDecay = FMath::Max(Settings ? Settings->StrokeDecay : 0.07f, 0.01f);
+	float Level = FMath::Clamp(Settings ? Settings->FlashAfterglow : 0.25f, 0.0f, 1.0f) * FMath::Square(1.0f - Seconds / Duration);
 	for (int32 i = 0; i < FMath::Min(Strokes, 4); ++i)
 	{
 		const float Since = Seconds - StrokeTimes[i];

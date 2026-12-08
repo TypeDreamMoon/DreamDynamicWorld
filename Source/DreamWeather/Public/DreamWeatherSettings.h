@@ -69,6 +69,17 @@ public:
 	UPROPERTY(Config, EditAnywhere, Category = "Temperature")
 	float BaseHeight = 0.0f;
 
+	/**
+	 * What falls turns from rain to snow over this span of temperatures (degrees): all snow at the first, all rain at
+	 * the second, whatever the weather says (a mountain top snows in the rain). The supercooled part of the rain, the
+	 * freezing rain, stays rain.
+	 */
+	UPROPERTY(Config, EditAnywhere, Category = "Temperature", meta = (UIMin = "-10", UIMax = "5"))
+	float AllSnowBelow = -1.0f;
+
+	UPROPERTY(Config, EditAnywhere, Category = "Temperature", meta = (UIMin = "-5", UIMax = "10"))
+	float AllRainAbove = 2.0f;
+
 	// ---- Wind -----------------------------------------------------------------------------------
 
 	/** The weather sets the global wind's speed and gusts from its Wind channel (direction is left alone). */
@@ -144,6 +155,14 @@ public:
 	/** Thunder delay per km of distance, seconds. Sound takes 2.9 s/km; games often shorten it. */
 	UPROPERTY(Config, EditAnywhere, Category = "Lightning", meta = (ClampMin = "0", UIMax = "3"))
 	float ThunderSecondsPerKm = 2.9155f;
+
+	/** How fast a stroke's spike of light dies, seconds (to a third of it): short and sharp, or a slower blink. */
+	UPROPERTY(Config, EditAnywhere, Category = "Lightning", meta = (ClampMin = "0.01", UIMax = "0.5"))
+	float StrokeDecay = 0.07f;
+
+	/** The lit cloud's glow under the strokes, of a stroke's brightness at the flash's start: it fades over the whole flash. */
+	UPROPERTY(Config, EditAnywhere, Category = "Lightning", meta = (ClampMin = "0", ClampMax = "1"))
+	float FlashAfterglow = 0.25f;
 
 	// ---- Events ---------------------------------------------------------------------------------
 
