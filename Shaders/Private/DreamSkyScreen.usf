@@ -26,18 +26,20 @@ float4 RainbowRange;    // x/y the distance (cm) the rain that shows it starts /
 float4 RainbowRain;     // the rain it stands in: x in the air at the view (or fog), y 1 to ask the weather map too, z the rain off the map
 float4 RainMap;         // the weather map's placing: xy offset (cm), z 1 / its size (cm), w 1 in use
 float4 OpticsTone;      // x how much colour the bows and the glory keep, y how much darker the sky between the bows
+float4 RainHeight;      // the rain's height: x the view's (world cm), y the cloud base's, z how far under the base the rain thins out (cm), w how much a cloud the view looks down through hides the rain beyond
 float2 ViewPlace;       // the view's place (world cm, x y) -- RainAroundCS
 Texture2D WeatherMap;   // x cover, y darkness, z rain -- RainAroundCS
 SamplerState WeatherMapSampler;
-Texture2D<float> RainAround;  // the rain each way round the view, RAIN_AROUND texels from +x toward +y (RainAroundCS)
+Texture2D<float2> RainAround; // the rain (x) and the cloud cover (y) round the view: RAIN_AROUND texels from +x toward +y, a row for each of RAIN_STEPS distances out (RainAroundCS)
 SamplerState RainAroundSampler;
-RWTexture2D<float> OutRainAround;
+RWTexture2D<float2> OutRainAround;
 Texture2D FrostLayer;   // the frost at half the picture's resolution: x how thick, yz its bend, w its sheen (FrostCS)
 SamplerState FrostLayerSampler;
 float2 FrostSize;       // FrostCS: the layer's size (texels)
 RWTexture2D<float4> OutFrostLayer;
 
 #define RAIN_AROUND 64
+#define RAIN_STEPS 8
 float4 Fogbow;          // x how fine the drops are (0 rain .. 1 fog), y where a fogbow is brightest (degrees), z how much wider, w how white
 float4 Glory;           // x the glory's strength on fog, y on the clouds below, z the first red ring's radius (degrees), w how far its rings reach (radii)
 float4 GloryAxis;       // xyz away from the main light, w its illuminance (lux)
@@ -251,50 +253,91 @@ float3 DSkyS_Tone(float3 C)
 	return lerp(dot(C, float3(0.2126, 0.7152, 0.0722)), C, OpticsTone.x);
 }
 
-// The rain one way round the view (Dir, level), out over the ground: the most of it the weather map has along it from
-// 1.5 to 30 km off (off the map, the rain the view's weather has), each distance read a little either side too -- a
-// shower's edge thins the bow out over some degrees rather than cutting it.
-float DSkyS_RainAlong(float2 Dir)
+// The rain one way round the view (Dir, level) at Far cm out over the ground, and the clouds there: from the weather map
+// (off the map, the rain the view's weather has), read a little either side too -- a shower's edge thins the bow out
+// over some degrees rather than cutting it.
+float2 DSkyS_RainAt(float2 Dir, float Far)
 {
 	float2 Side = float2(-Dir.y, Dir.x);
-	float Rain = 0.0;
-	const float Probes[5] = { 150000.0, 400000.0, 800000.0, 1500000.0, 3000000.0 };
+	float2 Here = 0.0;
 	UNROLL
-	for (int i = 0; i < 5; ++i)
+	for (int s = -2; s <= 2; ++s)
 	{
-		float Here = 0.0;
-		UNROLL
-		for (int s = -2; s <= 2; ++s)
-		{
-			// (Some 6 degrees apart.)
-			float2 Point = ViewPlace + (Dir + Side * (0.1 * float(s))) * Probes[i];
-			float2 UV = (RainMap.xy + Point) * RainMap.z + 0.5;
-			float Inside = RainMap.w < 0.5 ? 0.0 : saturate(min(min(UV.x, 1.0 - UV.x), min(UV.y, 1.0 - UV.y)) * 8.0);
-			Here += lerp(RainbowRain.z, WeatherMap.SampleLevel(WeatherMapSampler, saturate(UV), 0).z, Inside) * (3.0 - abs(float(s)));
-		}
-		Rain = max(Rain, Here / 9.0);
+		// (Some 6 degrees apart.)
+		float2 Point = ViewPlace + (Dir + Side * (0.1 * float(s))) * Far;
+		float2 UV = (RainMap.xy + Point) * RainMap.z + 0.5;
+		float Inside = RainMap.w < 0.5 ? 0.0 : saturate(min(min(UV.x, 1.0 - UV.x), min(UV.y, 1.0 - UV.y)) * 8.0);
+		float3 Map = WeatherMap.SampleLevel(WeatherMapSampler, saturate(UV), 0).xyz;
+		Here += float2(lerp(RainbowRain.z, Map.z, Inside), Map.x * Inside) * (3.0 - abs(float(s)));
 	}
-	return smoothstep(0.0, 0.6, Rain);
+	Here /= 9.0;
+	return float2(smoothstep(0.0, 0.6, Here.x), Here.y);
 }
 
-// Once a frame, the rain every way round the view into a small table (RAIN_AROUND directions), so the bow's pixels read
-// it once each rather than the weather map 25 times.
+// How far out (cm, over the ground) each of the table's rows is read: close in as well as far off -- under a cloud base
+// of 1.5 km the top of a bow 42 degrees up stands in rain no more than some 1.7 km off.
+static const float DSkyS_RainFar[RAIN_STEPS] = { 50000.0, 100000.0, 170000.0, 270000.0, 420000.0, 700000.0, 1300000.0, 3000000.0 };
+
+// Once a frame, the rain every way round the view and at each distance out into a small table (RAIN_AROUND directions by
+// RAIN_STEPS distances: x the rain, y the cloud cover), so the bow's pixels read it rather than the weather map.
 [numthreads(RAIN_AROUND, 1, 1)]
 void RainAroundCS(uint3 Id : SV_DispatchThreadID)
 {
 	float Angle = (float(Id.x) + 0.5) / float(RAIN_AROUND) * 2.0 * PI;
-	OutRainAround[uint2(Id.x, 0)] = DSkyS_RainAlong(float2(cos(Angle), sin(Angle)));
+	OutRainAround[Id.xy] = DSkyS_RainAt(float2(cos(Angle), sin(Angle)), DSkyS_RainFar[min(Id.y, uint(RAIN_STEPS - 1))]);
 }
 
-// The rain the way Ray looks, from the table.
-float DSkyS_RainToward(float3 Ray)
+// The table at Around (0..1 round the view) and the row Row.
+float2 DSkyS_RainRow(float Around, int Row)
+{
+	return RainAround.SampleLevel(RainAroundSampler, float2(Around, (float(Row) + 0.5) / float(RAIN_STEPS)), 0);
+}
+
+// The rain the way Ray looks that the ray itself goes through (Distance: how far, cm, to what the pixel shows): only
+// where it is still under the cloud base, in front of what the pixel shows, and not behind a cloud it went through on
+// its way there -- from a view over the base, the clouds it goes down through.
+float DSkyS_RainToward(float3 Ray, float Distance)
 {
 	if (RainbowRain.y <= 0.0 || dot(Ray.xy, Ray.xy) < 1.0e-6)
 	{
 		return 0.0;
 	}
 	float Around = frac(atan2(Ray.y, Ray.x) / (2.0 * PI) + 1.0);
-	return RainAround.SampleLevel(RainAroundSampler, float2(Around, 0.5), 0);
+	float Level = length(Ray.xy);
+	float Climb = Ray.z / Level;
+	float Base = RainHeight.y;
+	// (Where a view over the base goes down through it, and the clouds there: what is left of the light from beyond.)
+	float Through = 1.0;
+	if (RainHeight.x > Base && Climb < 0.0)
+	{
+		float Cross = (RainHeight.x - Base) / -Climb;
+		float Cover = 0.0;
+		float2 Last = DSkyS_RainRow(Around, 0);
+		Cover = Last.y;
+		UNROLL
+		for (int i = 1; i < RAIN_STEPS; ++i)
+		{
+			float2 Next = DSkyS_RainRow(Around, i);
+			float A = DSkyS_RainFar[i - 1];
+			float B = DSkyS_RainFar[i];
+			Cover = Cross >= A ? lerp(Last.y, Next.y, saturate((Cross - A) / (B - A))) : Cover;
+			Last = Next;
+		}
+		Through = 1.0 - RainHeight.w * smoothstep(0.2, 0.7, Cover);
+	}
+	float Rain = 0.0;
+	UNROLL
+	for (int i = 0; i < RAIN_STEPS; ++i)
+	{
+		float Far = DSkyS_RainFar[i];
+		float Along = Far / Level;
+		float Z = RainHeight.x + Far * Climb;
+		// (Under the base, thinning out over the last of it; and before what the pixel shows.)
+		float Under = smoothstep(Base, Base - RainHeight.z, Z);
+		float Before = smoothstep(Distance, 0.8 * Distance, Along);
+		Rain = max(Rain, DSkyS_RainRow(Around, i).x * Under * Before);
+	}
+	return Rain * Through;
 }
 
 // What the rain beyond adds to the picture for the rainbow (the light it sends back), and how much darker the sky
@@ -318,7 +361,7 @@ float3 DSkyS_Rainbow(float3 Ray, float Distance, inout float Shade, out float Bo
 	float2 Round = float2(dot(Side, Across), dot(Side, Up)) / max(length(Side), 1.0e-4);
 	float Whole = lerp(1.0, smoothstep(0.2, 0.65, DSkyS_Noise(Round * 2.5 + 7.1)), Rainbow.z * (1.0 - Fine));
 	// (Where there is rain to show it: in the air here, or the way it stands.)
-	float Strength = Rainbow.x * Reach * Whole * max(RainbowRain.x, DSkyS_RainToward(Ray));
+	float Strength = Rainbow.x * Reach * Whole * max(RainbowRain.x, DSkyS_RainToward(Ray, Distance));
 	if (Strength <= 0.0)
 	{
 		return 0.0;

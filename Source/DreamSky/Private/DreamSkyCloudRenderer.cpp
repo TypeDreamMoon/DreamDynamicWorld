@@ -936,6 +936,8 @@ void FDreamSkyCloudViewExtension::SetupViewFamily(FSceneViewFamily& InViewFamily
 			Settings.Screen.RainbowRain = FVector4f(bFollowRain ? Sky->GetRainbowRainHere() : 1.0f, bFollowRain ? 1.0f : 0.0f,
 				FMath::Clamp(Settings.Parameters[13].Y * 1.5f - 0.3f, 0.0f, 1.0f), 0.0f);
 			Settings.Screen.RainMap = Settings.Parameters[14];
+			// (The rain under the layer's base it falls from, the clouds of the map hiding it from a view over them.)
+			Settings.Screen.RainHeight = FVector4f(0.0f, Settings.Parameters[13].X, 10000.0f, Settings.bClouds ? 1.0f : 0.0f);
 			Settings.Screen.RainbowAxis = FVector4f(float(Away.X), float(Away.Y), float(Away.Z), FMath::Max(L.MainLightIlluminance, 0.0f));
 			Settings.Screen.RainbowLight = FVector4f(L.MainLightColor.R, L.MainLightColor.G, L.MainLightColor.B, FMath::Max(Rb.Supernumerary, 0.0f));
 			const float Near = FMath::Max(Rb.NearDistance, 0.0f) * 100.0f;

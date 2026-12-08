@@ -78,8 +78,8 @@ shot LOOK_GoldenHour_Painted
 DreamSky.LensFlare.Preset -1
 
 # 3. After the rain: the late sun out, a shower drifting off over the sea (the showcase's PassingShower), its rain
-#    curtain under the cloud and the rainbow standing over it -- only the way the rain is -- seen from the shore some
-#    4 m up.
+#    curtain under its dark base close off the shore and the whole rainbow standing before it -- only in the rain under
+#    the base -- seen from the shore some 4 m up.
 DreamWeather.Set WP_Clear 0
 time 16.8
 settle 20
