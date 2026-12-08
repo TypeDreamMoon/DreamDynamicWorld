@@ -2,6 +2,7 @@
 
 #include "DreamSky.h"
 #include "DreamSkyLensFlare.h"
+#include "DreamSkyLensShim.h"
 #include "DreamSkyLensGlare.h"
 #include "DreamSkyLensFog.h"
 #include "DreamSkyLensSplash.h"
@@ -898,6 +899,84 @@ bool FDreamQALensSameSettingsTest::RunTest(const FString& Parameters)
 	}
 	TestEqual(TEXT("cameras in the setup"), Cameras, 10);
 	FFileHelper::SaveStringArrayToFile(Leaks, *LeakFile, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
+	return true;
+}
+
+namespace DreamSky::LensReadTests
+{
+	/** How far (texels) a bilinear read at Pixel reaches past the rect [Min, Max): 0 when it takes only texels inside. */
+	float Overreach(DreamWind::Hlsl::float2 Pixel, DreamWind::Hlsl::float2 Min, DreamWind::Hlsl::float2 Max)
+	{
+		const float Low = FMath::Max(Min.x - (Pixel.x - 0.5f), Min.y - (Pixel.y - 0.5f));
+		const float High = FMath::Max((Pixel.x + 0.5f) - Max.x, (Pixel.y + 0.5f) - Max.y);
+		return FMath::Max(FMath::Max(Low, High), 0.0f);
+	}
+}
+
+// The lens passes (FringePS, MeasureCS) read the picture only inside the rect its pass wrote, never the texels past it in
+// a larger texture: the render resolution's rect rounded up to the texture (1400 x 788 in 1400 x 792 at a 1080p window's
+// default resolution), a view on the right half of a shared texture. The reads as the passes once made them (Pixel and
+// Pixel +- Shift, as is) reach past the rect in each case: the checks that they do keep the cases at the edges.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyLensReadsInsideTest, "DreamSky.LensFlare.ReadsInsideView", DreamSky::LensTests::Flags)
+bool FDreamSkyLensReadsInsideTest::RunTest(const FString& Parameters)
+{
+	using DreamWind::Hlsl::float2;
+	using DreamSky::LensReadTests::Overreach;
+	struct FRect { const TCHAR* Name; float2 Min; float2 Max; };
+	const FRect Rects[] = {
+		{ TEXT("1400 x 788 in a 1400 x 792 texture"), float2(0.0f, 0.0f), float2(1400.0f, 788.0f) },
+		{ TEXT("the right half of a shared 1920 x 1080"), float2(960.0f, 0.0f), float2(1920.0f, 1080.0f) },
+		{ TEXT("50 percent of 1920 x 1080 in a full-size texture"), float2(0.0f, 0.0f), float2(960.0f, 540.0f) },
+	};
+	for (const FRect& R : Rects)
+	{
+		const float2 Size = R.Max - R.Min;
+		// Every pixel round the rect's rim, with the fringe's shift outward from the middle: faint (the default, under a
+		// texel in the corners) and strong (some 40 pixels).
+		float OldWorst = 0.0f;
+		float NewWorst = 0.0f;
+		int32 Pixels = 0;
+		for (const float Strength : { 0.2f, 10.0f })
+		{
+			for (int32 Side = 0; Side < 4; ++Side)
+			{
+				const int32 Count = Side < 2 ? int32(Size.x) : int32(Size.y);
+				for (int32 I = 0; I < Count; ++I)
+				{
+					const float2 Pixel = Side == 0 ? float2(R.Min.x + I + 0.5f, R.Min.y + 0.5f)
+						: Side == 1 ? float2(R.Min.x + I + 0.5f, R.Max.y - 0.5f)
+						: Side == 2 ? float2(R.Min.x + 0.5f, R.Min.y + I + 0.5f)
+						: float2(R.Max.x - 0.5f, R.Min.y + I + 0.5f);
+					// (FringePS's shift: from the middle, some 4 pixels at Fringe 1 in the corner at 1080p.)
+					const float2 Q = (Pixel - (R.Min + Size * 0.5f)) / (Size.y * 0.5f);
+					const float Aspect = Size.x / Size.y;
+					const float2 Shift = Q / FMath::Sqrt(Aspect * Aspect + 1.0f) * Strength * 4.0f * (Size.y / 1080.0f);
+					const DreamWind::Hlsl::FDSL_FringeReads Reads = DreamWind::Hlsl::DSL_FringeReads(Pixel, Shift, R.Min, R.Max);
+					NewWorst = FMath::Max(NewWorst, FMath::Max(Overreach(Reads.Red, R.Min, R.Max),
+						FMath::Max(Overreach(Reads.Green, R.Min, R.Max), Overreach(Reads.Blue, R.Min, R.Max))));
+					OldWorst = FMath::Max(OldWorst, FMath::Max(Overreach(Pixel - Shift, R.Min, R.Max), Overreach(Pixel + Shift, R.Min, R.Max)));
+					++Pixels;
+				}
+			}
+		}
+		TestTrue(FString::Printf(TEXT("%s: the cases reach the rim (as read before, %.2f texels past it)"), R.Name, OldWorst), OldWorst > 0.25f);
+		TestEqual(FString::Printf(TEXT("%s: the fringe's reads stay inside the rect (%d pixels round it)"), R.Name, Pixels), NewWorst, 0.0f);
+
+		// The sun's measure: points on the disk anywhere inside the rect, its last texels too.
+		float OldMeasure = 0.0f;
+		float NewMeasure = 0.0f;
+		for (const float2 P : { R.Min + float2(0.1f, 0.1f), R.Max - float2(0.1f, 0.1f), float2(R.Min.x + 0.2f, R.Max.y - 0.3f), R.Min + Size * 0.5f })
+		{
+			OldMeasure = FMath::Max(OldMeasure, Overreach(P, R.Min, R.Max));
+			NewMeasure = FMath::Max(NewMeasure, Overreach(DreamWind::Hlsl::DSL_InsideRect(P, R.Min, R.Max), R.Min, R.Max));
+		}
+		TestTrue(FString::Printf(TEXT("%s: the sun's measure reached past the rim (%.2f)"), R.Name, OldMeasure), OldMeasure > 0.25f);
+		TestEqual(FString::Printf(TEXT("%s: the sun's measure reads inside the rect"), R.Name), NewMeasure, 0.0f);
+		// (Inside, away from the rim, a read stays where it is.)
+		const float2 Middle = R.Min + Size * 0.5f + float2(0.5f, 0.5f);
+		const float2 Kept = DreamWind::Hlsl::DSL_InsideRect(Middle, R.Min, R.Max);
+		TestTrue(FString::Printf(TEXT("%s: a read inside is left as it is"), R.Name), Kept.x == Middle.x && Kept.y == Middle.y);
+	}
 	return true;
 }
 

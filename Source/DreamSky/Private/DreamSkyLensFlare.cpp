@@ -66,6 +66,7 @@ class FDreamSkyLensFlareMeasureCS : public FGlobalShader
 		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, SceneColorTexture)
 		SHADER_PARAMETER_SAMPLER(SamplerState, SceneColorSampler)
 		SHADER_PARAMETER(FVector2f, SceneColorInvExtent)
+		SHADER_PARAMETER(FVector4f, SceneColorRect)
 		SHADER_PARAMETER(float, SunSquash)
 		SHADER_PARAMETER_RDG_TEXTURE_UAV(RWTexture2D<float4>, OutMeasure)
 	END_SHADER_PARAMETER_STRUCT()
@@ -129,6 +130,7 @@ class FDreamSkyLensFringePS : public FGlobalShader
 		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, SceneColorTexture)
 		SHADER_PARAMETER_SAMPLER(SamplerState, SceneColorSampler)
 		SHADER_PARAMETER(FVector2f, SceneColorInvExtent)
+		SHADER_PARAMETER(FVector4f, SceneColorRect)
 		RENDER_TARGET_BINDING_SLOTS()
 	END_SHADER_PARAMETER_STRUCT()
 
@@ -279,6 +281,15 @@ DreamSky::LensFlare::FLeakGeometry DreamSky::LensFlare::EvaluateLeak(const FVect
 	return L;
 }
 
+namespace DreamSkyLensFlarePrivate
+{
+	/** The rect of the picture its pass wrote (texture pixels: min xy, max xy): the lens passes read only inside it. */
+	FVector4f RectOf(const FScreenPassTexture& Picture)
+	{
+		return FVector4f(float(Picture.ViewRect.Min.X), float(Picture.ViewRect.Min.Y), float(Picture.ViewRect.Max.X), float(Picture.ViewRect.Max.Y));
+	}
+}
+
 FScreenPassTexture DreamSky::LensFlare::AddPasses(FRDGBuilder& GraphBuilder, const FSceneView& View, const FScreenPassTexture& SceneColor, const FSettings& Settings)
 {
 	if (!Settings.bEnabled || !SceneColor.IsValid())
@@ -297,6 +308,7 @@ FScreenPassTexture DreamSky::LensFlare::AddPasses(FRDGBuilder& GraphBuilder, con
 		Params->SceneColorSampler = TStaticSamplerState<SF_Bilinear, AM_Clamp, AM_Clamp, AM_Clamp>::GetRHI();
 		const FIntPoint Extent = SceneColor.Texture->Desc.Extent;
 		Params->SceneColorInvExtent = FVector2f(1.0f / Extent.X, 1.0f / Extent.Y);
+		Params->SceneColorRect = DreamSkyLensFlarePrivate::RectOf(SceneColor);
 		Params->SunSquash = FMath::Clamp(Settings.SunSquash, 0.2f, 1.0f);
 		Params->OutMeasure = GraphBuilder.CreateUAV(Measure);
 		TShaderMapRef<FDreamSkyLensFlareMeasureCS> Shader(ShaderMap);
@@ -388,6 +400,7 @@ FScreenPassTexture DreamSky::LensFlare::AddPasses(FRDGBuilder& GraphBuilder, con
 	Fringe->SceneColorSampler = TStaticSamplerState<SF_Bilinear, AM_Clamp, AM_Clamp, AM_Clamp>::GetRHI();
 	const FIntPoint Extent = SceneColor.Texture->Desc.Extent;
 	Fringe->SceneColorInvExtent = FVector2f(1.0f / Extent.X, 1.0f / Extent.Y);
+	Fringe->SceneColorRect = DreamSkyLensFlarePrivate::RectOf(SceneColor);
 	Fringe->RenderTargets[0] = Output.GetRenderTargetBinding();
 	TShaderMapRef<FDreamSkyLensFringePS> FringeShader(ShaderMap);
 	FPixelShaderUtils::AddFullscreenPass(GraphBuilder, ShaderMap, RDG_EVENT_NAME("Fringe"), FringeShader, Fringe, Output.ViewRect);
