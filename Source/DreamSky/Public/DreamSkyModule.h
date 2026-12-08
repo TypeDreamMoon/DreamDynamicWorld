@@ -80,6 +80,7 @@ namespace DreamSky::Names
 	// much of the moon the umbra covers, its centre on the moon (moon radii), its radius (moon radii).
 	inline const FName MPC_Eclipse(TEXT("DDW_Eclipse"));
 	inline const FName MPC_LunarEclipse(TEXT("DDW_LunarEclipse"));          // rgb = height fog colour, a = how much of the dome weather fog hides
+	inline const FName MPC_BloodMoon(TEXT("DDW_BloodMoon"));                // rgb = the eclipsed moon's copper in the umbra (the style's BloodMoonColor, taken to the disk); a -
 
 	// lighting, for every material
 	inline const FName MPC_MainLight(TEXT("DDW_MainLight"));            // direction toward the light, a = illuminance (lux)

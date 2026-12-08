@@ -976,6 +976,11 @@ void UDreamSkySubsystem::WriteParameters(UDreamWorldSubsystem& Clock, const UDre
 		Clock.SetVectorParameter(MPC_Eclipse, FLinearColor(Look.SolarEclipse, float(Look.SolarEclipseOffset.X), float(Look.SolarEclipseOffset.Y), Corona));
 		Clock.SetVectorParameter(MPC_LunarEclipse, FLinearColor(Look.LunarEclipse, float(Look.LunarEclipseOffset.X), float(Look.LunarEclipseOffset.Y),
 			float(DreamSky::Eclipse::UmbraRadius / DreamSky::Eclipse::MoonRadius)));
+		// The disk in the umbra in BloodMoonColor, darker and redder than the light it sends down (the eye sees the
+		// deepest of the copper): the default's disk copper times the colour against the default's, channel by channel,
+		// so the default style's moon is as it was to the bit.
+		const FLinearColor& Blood = Style.Eclipse.BloodMoonColor;
+		Clock.SetVectorParameter(MPC_BloodMoon, FLinearColor(0.42f * (Blood.R / 1.0f), 0.12f * (Blood.G / 0.42f), 0.06f * (Blood.B / 0.25f), 1.0f));
 	}
 	// The night's own glow, and a city's light from the horizon (weather haze spreading it further up and brighter).
 	{

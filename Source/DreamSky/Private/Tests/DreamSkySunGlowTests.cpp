@@ -52,10 +52,10 @@ namespace DreamSky::SunGlowTests
 		TEXT("DDW_AuroraShape"), TEXT("DDW_AuroraShape2"), TEXT("DDW_AuroraShape3"), TEXT("DDW_MoonLook"), TEXT("DDW_StarLook"),
 		TEXT("DDW_StarPole"), TEXT("DDW_StarEquinox"), TEXT("DDW_MilkyWay"), TEXT("DDW_MilkyWayDust"), TEXT("DDW_SkyGrade0"),
 		TEXT("DDW_SkyGrade1"), TEXT("DDW_SkyGrade2"), TEXT("DDW_SkyGrade3"), TEXT("DDW_AtmosphereSun"), TEXT("DDW_AtmosphereMoon"),
-		TEXT("DDW_FlashColor"),
+		TEXT("DDW_FlashColor"), TEXT("DDW_BloodMoon"),
 	};
 	constexpr int32 NumVectors = UE_ARRAY_COUNT(DomeVectors);
-	static_assert(NumVectors == 65);
+	static_assert(NumVectors == 66);
 
 	/** The glow's vectors: its strength, radius (degrees) and falloff in the spare component of each. */
 	const FName GlowStrength(TEXT("DDW_SkyZenith"));   // .a
@@ -811,6 +811,59 @@ bool FDreamSkyLightningColorTest::RunTest(const FString& Parameters)
 			TestNearlyEqual(FString::Printf(TEXT("view %d channel %d in the style's colour"), i, c), B[c], Expected, FMath::Max(1.0e-3f * FMath::Abs(Expected), 1.0e-6f));
 		}
 	}
+	return true;
+}
+
+// The eclipsed moon's disk in the style's BloodMoonColor, as the moonlight is: the copper the shaders get (the
+// default's to the bit), and the disk in the umbra taking it, at the total lunar eclipse of 2026-03-03 from Tokyo.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyBloodMoonTest, "DreamSky.Gpu.BloodMoon", DreamSky::SunGlowTests::Flags)
+bool FDreamSkyBloodMoonTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::SunGlowTests;
+	using namespace DreamSky::Names;
+	UDreamSkyStyle* Style = NewObject<UDreamSkyStyle>(GetTransientPackage());
+	FGlowWorld W(FDateTime(2026, 3, 3, 20, 33, 0), Style);
+	if (!TestTrue(TEXT("world"), W.IsValid()))
+	{
+		return false;
+	}
+	const FLinearColor Default = W.Parameter(MPC_BloodMoon);
+	TestTrue(FString::Printf(TEXT("the default style's disk copper (%s) is the old (0.42, 0.12, 0.06)"), *Default.ToString()),
+		Default.R == 0.42f && Default.G == 0.12f && Default.B == 0.06f);
+	// Twice as red, half as green, as blue as the default: the disk's copper the same way.
+	Style->Eclipse.BloodMoonColor = FLinearColor(2.0f, 0.21f, 0.25f, 1.0f);
+	W.Clock->Tick(0.0f);
+	const FLinearColor Now = W.Parameter(MPC_BloodMoon);
+	TestNearlyEqual(TEXT("red with it"), Now.R, 0.84f, 1.0e-6f);
+	TestNearlyEqual(TEXT("green with it"), Now.G, 0.06f, 1.0e-6f);
+	TestNearlyEqual(TEXT("blue as it was"), Now.B, 0.06f, 1.0e-6f);
+	if (!CanRender())
+	{
+		AddInfo(TEXT("no renderer: the dome not drawn"));
+		return true;
+	}
+
+	// The middle of the disk, deep in the umbra: green copper turns it green, against the default's.
+	FDome Dome = FDome::From(W);
+	const FVector4f MoonDir = Dome[TEXT("DDW_MoonDir")];
+	if (!TestTrue(FString::Printf(TEXT("the moon up (%.3f) and in the umbra (%.3f)"), MoonDir.Z, Dome[TEXT("DDW_LunarEclipse")].X), MoonDir.Z > 0.1f && Dome[TEXT("DDW_LunarEclipse")].X > 0.5f))
+	{
+		return false;
+	}
+	Dome[TEXT("DDW_DiskRefraction")] = FVector4f(0.0f, 1.0f, 0.0f, 1.0f);
+	const FVector Toward = FVector(MoonDir.X, MoonDir.Y, MoonDir.Z).GetSafeNormal();
+	const TArray<FVector4f> Views = { View(Toward) };
+	Dome[TEXT("DDW_BloodMoon")] = FVector4f(0.42f, 0.12f, 0.06f, 1.0f);
+	const TArray<FVector4f> Copper = Shade(Dome, Views, false);
+	Dome[TEXT("DDW_BloodMoon")] = FVector4f(0.06f, 0.42f, 0.06f, 1.0f);
+	const TArray<FVector4f> Green = Shade(Dome, Views, false);
+	if (!TestTrue(TEXT("drawn"), Copper.Num() == 1 && Green.Num() == 1))
+	{
+		return false;
+	}
+	AddInfo(FString::Printf(TEXT("the disk's middle: %s with the default's copper, %s with green"), *Copper[0].ToString(), *Green[0].ToString()));
+	TestTrue(TEXT("greener with green copper"), Green[0].Y > Copper[0].Y);
+	TestTrue(TEXT("less red"), Green[0].X < Copper[0].X);
 	return true;
 }
 
