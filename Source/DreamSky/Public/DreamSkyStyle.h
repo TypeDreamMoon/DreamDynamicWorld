@@ -2112,7 +2112,7 @@ public:
 	 * curtains most of it .. 0 = none, only the far curtains the sky draws.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Clouds", meta = (ClampMin = "0", ClampMax = "2"))
-	float CloudRainCurtains = 0.0f;
+	float CloudRainCurtains = 1.0f;
 
 	/**
 	 * How far the near rain leans downwind as it falls, in metres sideways for every metre down (0 = straight down; 0.3
