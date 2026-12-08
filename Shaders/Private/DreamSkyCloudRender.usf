@@ -551,6 +551,21 @@ FDSkyCloudSample DSkyR_Sample(float3 V, float T, FDSkyCloudField F, FDCloudAncho
 		1.0 - smoothstep(DSkyR_DetailEnd * 0.5, DSkyR_DetailEnd, T));
 }
 
+// The level way along V's bearing to the sky at the horizon, for what lies under the eye's level seen from over the
+// clouds: a hair over the level, a row and a half of the sky table up (DSA_SkyUvw: its rows go by the square root of the
+// elevation's sine; at 64 the two either side of the horizon stand 0.014 degrees under and over it, the next 0.13 over).
+// Read at the level itself, half of it came from the row under the horizon, darker, and what filled under the eye's level
+// met the dome over it in a step all along the view. (The same way with no table: the gradient has no edge there.)
+float3 DSkyR_HorizonWay(float3 V)
+{
+	float3 Size;
+	SkyTable.GetDimensions(Size.x, Size.y, Size.z);
+	float Up = 3.0 / max(Size.x - 1.0, 2.0);
+	float Z = Up * Up;
+	float2 Level = dot(V.xy, V.xy) > 1.0e-12 ? normalize(V.xy) : float2(1.0, 0.0);
+	return float3(Level * sqrt(1.0 - Z * Z), Z);
+}
+
 // The sky along V the way the dome sees it: Base (the gradient), its sun halo, Tone (the gradient against its mean: what
 // tints the clouds) and SkyBehind (the colour the air between takes; looking down, the low sky's). GlowV is the true
 // view's direction where V is a level one: the round glow beside the sun goes by the true angle to the sun (on a level
@@ -576,7 +591,7 @@ void DSkyR_Sky(float3 V, float3 GlowV, out float3 Halo, out float3 Tone, out flo
 	// (From over the clouds what lies under the eye's level out to the round planet's horizon is the sky's own haze at
 	// the horizon -- the composite fills that stretch with it -- and the far deck and towers sink into the same colour;
 	// veiled toward the haze under the horizon instead, the towers far off stood out against it, a row of grey stems.)
-	float3 HazeV = CameraWorld.z > P_CloudLayer.x - 20000.0 ? normalize(float3(V.xy, 1.0e-4)) : DSky_HazeDirection(V);
+	float3 HazeV = CameraWorld.z > P_CloudLayer.x - 20000.0 ? DSkyR_HorizonWay(V) : DSky_HazeDirection(V);
 	float3 Haze = V.z >= 0.0 ? Base : DSky_SkyBackdrop(HazeV, Sun, Moon, P_Zenith, P_Horizon, P_Ground, P_SunHalo,
 		P_SkyGrade0, P_SkyGrade1, P_SkyGrade2, P_SkyGrade3, P_AtmosphereSun, P_AtmosphereMoon, SkyTable, SkyTableSampler, HazeHalo, Share);
 	SkyBehind = Haze + HazeHalo + DSky_SunGlow(GlowV, Sun, P_Zenith, P_Ground, P_SunHalo, P_SkyGrade3, Share);
@@ -783,7 +798,7 @@ float4 DSkyR_Toon(float3 V, int2 Ray, float SceneT, out float SurfaceDepth)
 				float3 FarSky;
 				// (The sky at the horizon on this bearing: under it the haze of a far deck meets the sky over it without
 				// an edge.)
-				DSkyR_Sky(normalize(float3(V.xy, 0.0) + float3(0.0, 0.0, 1.0e-4)), V, FarHalo, FarTone, FarSky);
+				DSkyR_Sky(DSkyR_HorizonWay(V), V, FarHalo, FarTone, FarSky);
 				SurfaceDepth = T1;
 				return float4(FarSky, 1.0) * Fill * P_CloudShadow.a;
 			}
@@ -1675,16 +1690,18 @@ void CompositePS(float4 SvPosition : SV_POSITION, out float4 Out : SV_Target0)
 	// (the style's ground colour) only where it lies near enough -- looking steeply down. (Under a clear sky nothing else
 	// stood there, and the dome's ground below its horizon lay as a black band under the haze.) (Only over the clouds'
 	// base: from the ground the dip is a hair, and whatever stands at the horizon there is the scene's.)
+	// (It reaches up to where it reads the sky, a hair over the level: the dome's last rows under that read the sky
+	// table's row under the horizon too, and drew a broken dark line along the eye's level.)
 	{
 		float3 Vd = DSkyR_ViewDir(Pixel);
 		float Altitude = max(CameraWorld.z, 0.0);
 		float Dip = sqrt(2.0 * Altitude / DSky_PlanetRadius);
-		if (CameraWorld.z > P_CloudLayer.x - 20000.0 && Vd.z < 0.0)
+		if (CameraWorld.z > P_CloudLayer.x - 20000.0 && Vd.z < DSkyR_HorizonWay(Vd).z)
 		{
 			float3 Halo;
 			float3 Tone;
 			float3 SkyBehind;
-			DSkyR_Sky(normalize(float3(Vd.xy, 1.0e-4)), Vd, Halo, Tone, SkyBehind);
+			DSkyR_Sky(DSkyR_HorizonWay(Vd), Vd, Halo, Tone, SkyBehind);
 			// (Where the ray meets the round ground, h + d Vz + d^2 / 2R = 0, its nearer root; past the planet's horizon it
 			// meets none. The ground shows through the haze by the visibility: 3 / visibility the extinction.)
 			float Root = Vd.z * Vd.z - Dip * Dip;
