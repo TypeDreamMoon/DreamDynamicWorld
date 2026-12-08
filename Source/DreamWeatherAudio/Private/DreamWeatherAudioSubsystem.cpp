@@ -330,7 +330,7 @@ void UDreamWeatherAudioSubsystem::UpdateVoices(float DeltaTime)
 	const float FadeOut = UDreamWeatherAudioSettings::Get()->FadeOutSeconds;
 	// A near clap ducks the wind and the rain for a moment.
 	const float Duck = GetThunderDuck();
-	const float Gust = FMath::Clamp((LastInputs.WindGust - 1.0f) / 0.8f, 0.0f, 1.0f);
+	const float Gust = DreamWeatherAudio::GustAmount(LastInputs.WindGust, Tuning.FullGust);
 	const uint32 Seed = uint32(UDreamWorldSubsystem::Get(this) ? UDreamWorldSubsystem::Get(this)->GetSeed() : 0);
 	for (const EDreamWeatherVoice VoiceId : TEnumRange<EDreamWeatherVoice>())
 	{
@@ -491,7 +491,7 @@ void UDreamWeatherAudioSubsystem::UpdateAmbience(UDreamWorldSubsystem& Clock, co
 	P.Dust = View.Dust;
 	P.Lightning = View.Lightning;
 	P.Wind = DreamWeatherAudio::WindAmount(LastInputs.WindSpeed, Tuning.WindLoudSpeed);
-	P.Gust = FMath::Clamp((LastInputs.WindGust - 1.0f) / 0.8f, 0.0f, 1.0f);
+	P.Gust = DreamWeatherAudio::GustAmount(LastInputs.WindGust, Tuning.FullGust);
 	P.Interior = LastInputs.Occlusion.bValid ? LastInputs.Occlusion.Interior : 0.0f;
 
 	if (!bAmbienceChosen && !AmbiencePreset)

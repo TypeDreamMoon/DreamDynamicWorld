@@ -95,6 +95,13 @@ public:
 	UPROPERTY(Config, EditAnywhere, Category = "Loudness", meta = (ClampMin = "100"))
 	float WindLoudSpeed = 1800.0f;
 
+	/**
+	 * How strong a gust (how far the wind's gust multiplier goes over 1, 1 the steady wind) makes the gust sound full: a gust
+	 * half as strong is half as loud. The wind's gust fronts swing it by up to some 1.25 times its GustStrength.
+	 */
+	UPROPERTY(Config, EditAnywhere, Category = "Loudness", meta = (ClampMin = "0.05", UIMax = "2"))
+	float FullGust = 0.8f;
+
 	/** Seconds a voice takes to fade out before it is stopped. */
 	UPROPERTY(Config, EditAnywhere, Category = "Loudness", meta = (ClampMin = "0"))
 	float FadeOutSeconds = 2.0f;
