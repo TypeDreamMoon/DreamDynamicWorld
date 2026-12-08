@@ -116,6 +116,25 @@ struct DREAMSKY_API FDreamSkyGrade
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Grade", meta = (ClampMin = "0", UIMax = "4"))
 	float Afterglow = 1.0f;
 
+	/**
+	 * The afterglow band along the horizon over where the sun set (of the style's sky colours): its colour with the sun
+	 * deep under (rose going to violet), and just under the horizon (orange).
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Grade|Afterglow", meta = (HideAlphaChannel))
+	FLinearColor AfterglowLowColor = FLinearColor(0.16f, 0.06f, 0.13f, 1.0f);
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Grade|Afterglow", meta = (HideAlphaChannel))
+	FLinearColor AfterglowHighColor = FLinearColor(0.55f, 0.24f, 0.12f, 1.0f);
+
+	/** How fast the band fades up the sky: higher is a thinner band along the horizon. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Grade|Afterglow", meta = (ClampMin = "0.5", UIMax = "30"))
+	float AfterglowHeight = 7.0f;
+
+	/** The sun's elevation (degrees) at which the band starts to show as it sets, and the one from which it is whole (it goes again as the sun comes up over the horizon). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Grade|Afterglow", meta = (ClampMin = "-30", ClampMax = "0"))
+	float AfterglowFrom = -12.1222f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Grade|Afterglow", meta = (ClampMin = "-30", ClampMax = "0"))
+	float AfterglowTo = -1.7191f;
+
 	/** The saturation an overcast leaves (multiplied in at full cover). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Grade|Weather", meta = (ClampMin = "0", ClampMax = "1"))
 	float OvercastSaturation = 0.35f;

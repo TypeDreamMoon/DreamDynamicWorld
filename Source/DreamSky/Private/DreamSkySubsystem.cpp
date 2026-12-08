@@ -370,11 +370,14 @@ void UDreamSkySubsystem::UpdateScreen(const UDreamWorldSubsystem& Clock, const U
 	// The rainbow: rain in the air, the light low and out of the clouds. (Below the horizon its top would be too.)
 	const FDreamSkyRainbow& Rb = Style.Rainbow;
 	const float Step = FMath::Max(DeltaTime, 0.0f);
-	const float RainSeconds = Rain > RainInAir ? 5.0f : FMath::Max(Rb.LingerSeconds, 0.01f);
+	const float RainSeconds = Rain > RainInAir ? FMath::Max(Rb.AppearSeconds, 0.01f) : FMath::Max(Rb.LingerSeconds, 0.01f);
 	RainInAir = bAtOnce ? Rain : FMath::Lerp(RainInAir, Rain, 1.0f - FMath::Exp(-Step / RainSeconds));
 	const float LightZ = float(Applied.MainLightDirection.Z);
-	const float Low = (1.0f - FMath::SmoothStep(0.5f, 0.67f, LightZ)) * FMath::SmoothStep(-0.02f, 0.03f, LightZ);
-	const float LightOut = (1.0f - FMath::SmoothStep(0.55f, 0.95f, Env.bActive ? Env.CloudCoverage : 0.0f)) * (Applied.bMainLightIsMoon ? 1.0f : Applied.SunOvercastScale);
+	const float FadesAbove = FMath::Sin(FMath::DegreesToRadians(FMath::Clamp(Rb.FadesAboveElevation, 0.0f, 89.0f)));
+	const float GoneAbove = FMath::Max(FMath::Sin(FMath::DegreesToRadians(FMath::Clamp(Rb.GoneAboveElevation, 0.0f, 90.0f))), FadesAbove + 0.01f);
+	const float Low = (1.0f - FMath::SmoothStep(FadesAbove, GoneAbove, LightZ)) * FMath::SmoothStep(-0.02f, 0.03f, LightZ);
+	const float CloudFull = FMath::Max(Rb.CloudCoverFull, Rb.CloudCoverFrom + 0.01f);
+	const float LightOut = (1.0f - FMath::SmoothStep(Rb.CloudCoverFrom, CloudFull, Env.bActive ? Env.CloudCoverage : 0.0f)) * (Applied.bMainLightIsMoon ? 1.0f : Applied.SunOvercastScale);
 	// (And the fog's: its drops are too small to part the colours -- a broad white fogbow; a drizzle's in between.)
 	const float RainAir = FMath::Min(2.0f * RainInAir, 1.0f);
 	const float FogAir = Env.bActive ? Rb.FogInAir(Env.Fog) : 0.0f;
@@ -927,6 +930,21 @@ void UDreamSkySubsystem::WriteParameters(UDreamWorldSubsystem& Clock, const UDre
 		FMath::Clamp(Style.MoonMaria, 0.0f, 1.0f), FMath::Clamp(Style.MoonFace, 0.0f, 1.0f)));
 	Clock.SetVectorParameter(MPC_Stars, FLinearColor(Look.StarIntensity * NightThrough, Style.StarDensity, Style.StarTwinkle, FMath::Clamp(Look.StarsHidden, 0.0f, 1.0f)));
 	Clock.SetVectorParameter(MPC_StarLook, FLinearColor(FMath::Max(Style.StarSize, 0.1f), FMath::Max(Style.StarTwinkleSpeed, 0.0f), FMath::Clamp(Style.StarDimmest, 0.0f, 1.0f), 0.0f));
+	{
+		const float SmallStar = FMath::Clamp(Style.StylizedStarSizeMin, 0.005f, 0.5f);
+		Clock.SetVectorParameter(MPC_StarShape, FLinearColor(FMath::Max(Style.StylizedStarCells, 10.0f), SmallStar,
+			FMath::Clamp(Style.StylizedStarSizeMax, SmallStar, 0.5f), FMath::Max(Style.CatalogueStarBrightest, 1.0f)));
+	}
+	// The afterglow band (from where the sun is under the horizon, as sines of its elevation: the dome compares the sun's
+	// direction), and the high cloud's streaks.
+	{
+		const FDreamSkyGrade& G = Style.Grade;
+		const float From = FMath::Clamp(G.AfterglowFrom, -30.0f, -0.1f);
+		const float To = FMath::Clamp(G.AfterglowTo, From + 0.1f, 0.0f);
+		Clock.SetVectorParameter(MPC_AfterglowLow, FLinearColor(G.AfterglowLowColor.R, G.AfterglowLowColor.G, G.AfterglowLowColor.B, FMath::Sin(FMath::DegreesToRadians(From))));
+		Clock.SetVectorParameter(MPC_AfterglowHigh, FLinearColor(G.AfterglowHighColor.R, G.AfterglowHighColor.G, G.AfterglowHighColor.B, FMath::Sin(FMath::DegreesToRadians(To))));
+		Clock.SetVectorParameter(MPC_SkyDetail, FLinearColor(FMath::Max(G.AfterglowHeight, 0.5f), FMath::Max(Style.CloudHighScale, 0.1f), FMath::Clamp(Style.CloudHighOpacity, 0.0f, 1.0f), 0.0f));
+	}
 	// The celestial sphere: its north pole as high as the latitude, toward north; the March equinox on the celestial
 	// equator, as far west of the meridian (its hour angle) as the local sidereal time.
 	{

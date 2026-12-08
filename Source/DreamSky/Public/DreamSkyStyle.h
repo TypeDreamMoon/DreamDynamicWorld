@@ -860,6 +860,25 @@ struct DREAMSKY_API FDreamSkyRainbow
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rainbow", meta = (ClampMin = "0", UIMax = "600"))
 	float LingerSeconds = 90.0f;
 
+	/** How long (s) the rain takes to fill the air once it starts falling: the bow comes up over about this long. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rainbow", meta = (ClampMin = "0.01", UIMax = "60"))
+	float AppearSeconds = 5.0f;
+
+	/**
+	 * The light's elevation (degrees) above which the bow starts to sink out of sight, and the one above which it is gone
+	 * (its top under the horizon: a primary bow is 42 degrees round the point opposite the light).
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rainbow", meta = (ClampMin = "0", ClampMax = "90"))
+	float FadesAboveElevation = 30.0f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rainbow", meta = (ClampMin = "0", ClampMax = "90"))
+	float GoneAboveElevation = 42.067f;
+
+	/** The cloud cover at which clouds start to hide the light the bow needs, and the one at which they hide it fully. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rainbow", meta = (ClampMin = "0", ClampMax = "1"))
+	float CloudCoverFrom = 0.55f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rainbow", meta = (ClampMin = "0", ClampMax = "1"))
+	float CloudCoverFull = 0.95f;
+
 	/** How far off (m) the rain that shows it starts, and where it shows fully. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rainbow", meta = (ClampMin = "0", UIMax = "1000"))
 	float NearDistance = 20.0f;
@@ -1972,6 +1991,20 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Stars", meta = (ClampMin = "0", ClampMax = "1", EditCondition = "StarField == EDreamSkyStarField::Stylized"))
 	float StarDimmest = 0.35f;
 
+	/** How finely the stylized scatter is laid out: cells across the sky's radius, each with at most one star (more: more, smaller-spaced stars). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Stars", meta = (ClampMin = "10", UIMax = "200", EditCondition = "StarField == EDreamSkyStarField::Stylized"))
+	float StylizedStarCells = 70.0f;
+
+	/** The stylized scatter's smallest and largest stars, of a cell. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Stars", meta = (ClampMin = "0.005", ClampMax = "0.5", EditCondition = "StarField == EDreamSkyStarField::Stylized"))
+	float StylizedStarSizeMin = 0.03f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Stars", meta = (ClampMin = "0.005", ClampMax = "0.5", EditCondition = "StarField == EDreamSkyStarField::Stylized"))
+	float StylizedStarSizeMax = 0.09f;
+
+	/** The brightest a star of the catalogue is drawn, of a second-magnitude star's brightness: the few brightest are held to it. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Stars", meta = (ClampMin = "1", UIMax = "40"))
+	float CatalogueStarBrightest = 6.0f;
+
 	// ---- Clouds -------------------------------------------------------------------------------
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Clouds", meta = (XAxisName = "Sun elevation", YAxisName = "Colour"))
@@ -2077,6 +2110,14 @@ public:
 	/** Altitude of the high cloud above the ground, cm. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Clouds", meta = (ClampMin = "300000", UIMax = "1500000"))
 	float CloudHighAltitude = 900000.0f;
+
+	/** How big the high cloud's streaks are drawn (1 = some 6 km wide veils; the patches they lie in keep their size). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Clouds", meta = (ClampMin = "0.1", UIMax = "4"))
+	float CloudHighScale = 1.0f;
+
+	/** How opaque the high cloud's thickest streaks are. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Clouds", meta = (ClampMin = "0", ClampMax = "1"))
+	float CloudHighOpacity = 0.3f;
 
 	/** Bright rim where a cloud edge is lit from behind (near the sun). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Clouds", meta = (ClampMin = "0", UIMax = "2"))
