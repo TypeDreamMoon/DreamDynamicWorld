@@ -129,6 +129,26 @@ struct DREAMDYNAMICWORLDINTERFACE_API FDDWSurfaceSample
 	UPROPERTY(BlueprintReadOnly, Category = "DDW") float Flooded = 0.0f;
 };
 
+/** The water at a point (a lake, a pond, a river the plugin's water bodies hold). */
+USTRUCT(BlueprintType)
+struct DREAMDYNAMICWORLDINTERFACE_API FDDWWater
+{
+	GENERATED_BODY()
+
+	/** There is a water body here: the point is over or in its area. */
+	UPROPERTY(BlueprintReadOnly, Category = "DDW") bool bWater = false;
+	/** The surface's height, world cm. */
+	UPROPERTY(BlueprintReadOnly, Category = "DDW") float SurfaceHeight = 0.0f;
+	/** How deep the point is under the surface, cm (0 above it, or below the bottom). */
+	UPROPERTY(BlueprintReadOnly, Category = "DDW") float Depth = 0.0f;
+	/** The bottom's height, world cm. */
+	UPROPERTY(BlueprintReadOnly, Category = "DDW") float BottomHeight = 0.0f;
+	/** 0 clear .. 1 as muddy as it gets. */
+	UPROPERTY(BlueprintReadOnly, Category = "DDW") float Turbidity = 0.0f;
+	/** The level against its usual one, cm (raised by rain, lowered by a dry spell). */
+	UPROPERTY(BlueprintReadOnly, Category = "DDW") float LevelOffset = 0.0f;
+};
+
 /** The wind at a point. */
 USTRUCT(BlueprintType)
 struct DREAMDYNAMICWORLDINTERFACE_API FDDWWindSample

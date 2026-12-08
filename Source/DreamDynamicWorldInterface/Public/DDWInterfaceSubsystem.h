@@ -114,7 +114,7 @@ public:
 	/**
 	 * Has GetSeason (and the frame's state) give this season whatever the date (a dream, a scene, a preview), wrapped into
 	 * [0, 4). Of several sources the one set last wins; setting one again makes it the last. What the interface reports
-	 * only: the plugin's own seasonal looks follow the date.
+	 * only, unless SetSeasonOverrideDrivesLooks: by default the plugin's own seasonal looks follow the date.
 	 */
 	UFUNCTION(BlueprintCallable, Category = "DDW|Time")
 	void SetSeasonOverride(FName Source, float Season);
@@ -122,6 +122,17 @@ public:
 	/** Takes a source's override away (the one set before it, or the date's season, again). */
 	UFUNCTION(BlueprintCallable, Category = "DDW|Time")
 	void ClearSeasonOverride(FName Source);
+
+	/**
+	 * Whether the season override also drives the plugin's own seasonal looks (the amount and colour of the blown leaves,
+	 * the ambience's seasons), so the two agree. Off by default (version 1's behaviour): they follow the date. The weather
+	 * schedule, the temperature and the sun follow the date either way.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "DDW|Time")
+	void SetSeasonOverrideDrivesLooks(bool bDrive);
+
+	UFUNCTION(BlueprintPure, Category = "DDW|Time")
+	bool GetSeasonOverrideDrivesLooks() const { return bSeasonDrivesLooks; }
 
 	/** Toward the sun. */
 	UFUNCTION(BlueprintPure, Category = "DDW|Time")
@@ -155,7 +166,7 @@ public:
 	UFUNCTION(BlueprintPure, Category = "DDW|Weather")
 	bool IsSheltered(FVector Position) const;
 
-	/** The weather showing, by its asset's name (None without weather). */
+	/** The weather showing, by its asset's name (None without weather, or while ForceWeather holds no weather). */
 	UFUNCTION(BlueprintPure, Category = "DDW|Weather")
 	FName GetWeatherName() const;
 
@@ -178,6 +189,28 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "DDW|Weather")
 	void SuppressLeaves(FName Source, bool bSuppress);
 
+	/**
+	 * Forces the weather while Source asks: Weather is a preset by its asset's name (WP_Rain, as GetWeatherName gives it)
+	 * or object path, or None for no weather (every channel at its fair default: no rain, snow, hail, fog or lightning).
+	 * The plugin's own sky, weather effects, surfaces and water follow it. Each source counts once; of several the one
+	 * set last shows, and clearing it brings back the one set before it, or the schedule. Blends over TransitionSeconds
+	 * (real seconds). False, changing nothing, when no preset has that name.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "DDW|Weather")
+	bool ForceWeather(FName Source, FName Weather, float TransitionSeconds = 10.0f);
+
+	/** Holds the weather showing now while Source asks (ForceWeather with its preset). False without weather. */
+	UFUNCTION(BlueprintCallable, Category = "DDW|Weather")
+	bool HoldWeather(FName Source, float TransitionSeconds = 0.0f);
+
+	/** Takes a source's forcing away (the one set before it, or the schedule, again). */
+	UFUNCTION(BlueprintCallable, Category = "DDW|Weather")
+	void ClearForcedWeather(FName Source, float TransitionSeconds = 10.0f);
+
+	/** Any source forces the weather. */
+	UFUNCTION(BlueprintPure, Category = "DDW|Weather")
+	bool IsWeatherForced() const { return ForcedWeatherSources.Num() > 0; }
+
 	UFUNCTION(BlueprintPure, Category = "DDW|Ground")
 	FDDWSurfaceSample SampleSurface(FVector Position) const;
 
@@ -188,6 +221,10 @@ public:
 	/** How well a foot or a tyre holds there, 0 ice .. 1 dry ground. */
 	UFUNCTION(BlueprintPure, Category = "DDW|Ground")
 	float GetGripAt(FVector Position) const;
+
+	/** The water a point is over or in: of the plugin's water bodies whose area it is in, the one whose surface is nearest it. */
+	UFUNCTION(BlueprintPure, Category = "DDW|Ground")
+	FDDWWater SampleWater(FVector Position) const;
 
 	// ---- Wind ---------------------------------------------------------------------------------
 
@@ -212,6 +249,30 @@ public:
 
 	/** This frame's wind, to sample on any thread (see FDDWWindSnapshot). */
 	FDDWWindSnapshot CaptureWindSnapshot() const;
+
+	/**
+	 * Holds the global wind down while Source asks: Scale 0..1 of its speed (0 calm), its gusts and turbulence with it.
+	 * Each source counts once; every source's scale multiplies. Wind sources, impulses and moving bodies still blow.
+	 * SampleWind, CaptureWindSnapshot, the global wind and what the plugin draws read the wind as modified, from the next
+	 * frame.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "DDW|Wind")
+	void SetWindScale(FName Source, float Scale);
+
+	/**
+	 * Holds the global wind at this direction and speed (cm/s; its gusts and turbulence as they are) while Source asks,
+	 * whatever the weather says meanwhile. Of several sources the one set last wins; scales still apply on top.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "DDW|Wind")
+	void LockWind(FName Source, FVector Direction, float Speed);
+
+	/** Takes away what Source asked of the wind (its scale and its lock). */
+	UFUNCTION(BlueprintCallable, Category = "DDW|Wind")
+	void ClearWindModifier(FName Source);
+
+	/** Any source holds the wind down or still. */
+	UFUNCTION(BlueprintPure, Category = "DDW|Wind")
+	bool IsWindModified() const;
 
 	// ---- This frame, in one go ------------------------------------------------------------------
 
@@ -350,6 +411,22 @@ private:
 
 	/** Season overrides by source, the last set last. */
 	TArray<TPair<FName, float>> SeasonOverrides;
+	bool bSeasonDrivesLooks = false;
+	/** This interface holds the clock's season override (SetSeasonOverrideDrivesLooks). */
+	bool bSeasonPushed = false;
+	void PushSeasonToClock();
+
+	/** ForceWeather's sources in the order set, and their presets (the weather module's, by the same index). */
+	TArray<FName> ForcedWeatherSources;
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UObject>> ForcedWeatherPresets;
+	/** What ForceWeather's None forces: a preset that sets nothing (every channel at its default). */
+	UPROPERTY(Transient)
+	TObjectPtr<UObject> NoWeatherPreset;
+	/** The preset this interface last forced on the weather module (null when it forces nothing). */
+	TWeakObjectPtr<UObject> AppliedForcedPreset;
+	void PushForcedWeather(FName Source, UObject* Preset, float TransitionSeconds);
+	void ApplyForcedWeather(float TransitionSeconds);
 	TMap<int64, FRoomSet> RoomSets;
 	TMap<int64, FDelegateHandle> MoverProviders;
 	/** Shelter registrations by handle (their boxes live in the shelter field). */

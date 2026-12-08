@@ -2,6 +2,7 @@
 
 #include "DDWInterfaceSubsystem.h"
 #include "DDWEventRelay.h"
+#include "DDWInterfaceNames.h"
 #include "DDWShelterField.h"
 #include "DreamDynamicWorldInterface.h"
 #include "DreamSkyModifier.h"
@@ -18,6 +19,7 @@
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
+#include "UObject/UObjectIterator.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(DDWInterfaceSubsystem)
 
@@ -101,6 +103,32 @@ namespace DDWInterfaceSubsystemPrivate
 	}
 
 	/** Into [0, 4), never 4. */
+	/** A weather preset by object path, or by name: the weather showing, a loaded preset, or one of the plugin's own. */
+	UDreamWeatherPreset* FindWeatherPreset(const UWorld* World, FName Name)
+	{
+		const FString Text = Name.ToString();
+		if (Text.StartsWith(TEXT("/")))
+		{
+			return LoadObject<UDreamWeatherPreset>(nullptr, *Text, nullptr, LOAD_NoWarn | LOAD_Quiet);
+		}
+		if (const UDreamWeatherSubsystem* Weather = World ? World->GetSubsystem<UDreamWeatherSubsystem>() : nullptr)
+		{
+			UDreamWeatherPreset* Shown = Weather->GetWeatherShown();
+			if (Shown && Shown->GetFName() == Name)
+			{
+				return Shown;
+			}
+		}
+		for (TObjectIterator<UDreamWeatherPreset> It; It; ++It)
+		{
+			if (It->GetFName() == Name && !It->HasAnyFlags(RF_ClassDefaultObject | RF_Transient))
+			{
+				return *It;
+			}
+		}
+		return LoadObject<UDreamWeatherPreset>(nullptr, *FString::Printf(TEXT("/DreamDynamicWorld/Weather/Presets/%s.%s"), *Text, *Text), nullptr, LOAD_NoWarn | LOAD_Quiet);
+	}
+
 	float WrapSeason(float Season)
 	{
 		if (!FMath::IsFinite(Season))
@@ -188,6 +216,24 @@ void UDDWInterfaceSubsystem::Deinitialize()
 		Weather->UnregisterShelter(Shelters);
 	}
 	ClearSkyGlow();
+	if (bSeasonPushed)
+	{
+		if (UDreamWorldSubsystem* Clock = DDWInterfaceSubsystemPrivate::Find<UDreamWorldSubsystem>(World))
+		{
+			Clock->ClearSeasonOverride();
+		}
+		bSeasonPushed = false;
+	}
+	ForcedWeatherSources.Reset();
+	ForcedWeatherPresets.Reset();
+	if (AppliedForcedPreset.IsValid())
+	{
+		if (UDreamWeatherSubsystem* Weather = DDWInterfaceSubsystemPrivate::Find<UDreamWeatherSubsystem>(World))
+		{
+			Weather->ClearForcedWeather(0.0f);
+		}
+		AppliedForcedPreset.Reset();
+	}
 	if (Relay)
 	{
 		Relay->Unbind();
@@ -317,11 +363,38 @@ void UDDWInterfaceSubsystem::SetSeasonOverride(FName Source, float Season)
 {
 	SeasonOverrides.RemoveAll([Source](const TPair<FName, float>& O) { return O.Key == Source; });
 	SeasonOverrides.Emplace(Source, DDWInterfaceSubsystemPrivate::WrapSeason(Season));
+	PushSeasonToClock();
 }
 
 void UDDWInterfaceSubsystem::ClearSeasonOverride(FName Source)
 {
 	SeasonOverrides.RemoveAll([Source](const TPair<FName, float>& O) { return O.Key == Source; });
+	PushSeasonToClock();
+}
+
+void UDDWInterfaceSubsystem::SetSeasonOverrideDrivesLooks(bool bDrive)
+{
+	bSeasonDrivesLooks = bDrive;
+	PushSeasonToClock();
+}
+
+void UDDWInterfaceSubsystem::PushSeasonToClock()
+{
+	UDreamWorldSubsystem* Clock = DDWInterfaceSubsystemPrivate::Find<UDreamWorldSubsystem>(GetWorld());
+	if (!Clock)
+	{
+		return;
+	}
+	if (bSeasonDrivesLooks && SeasonOverrides.Num() > 0)
+	{
+		Clock->SetSeasonOverride(SeasonOverrides.Last().Value);
+		bSeasonPushed = true;
+	}
+	else if (bSeasonPushed)
+	{
+		Clock->ClearSeasonOverride();
+		bSeasonPushed = false;
+	}
 }
 
 void UDDWInterfaceSubsystem::PauseClock(FName Source)
@@ -405,13 +478,18 @@ FName UDDWInterfaceSubsystem::GetWeatherName() const
 {
 	const UDreamWeatherSubsystem* Weather = DDWInterfaceSubsystemPrivate::Find<UDreamWeatherSubsystem>(GetWorld());
 	const UDreamWeatherPreset* Shown = Weather ? Weather->GetWeatherShown() : nullptr;
-	return Shown ? Shown->GetFName() : NAME_None;
+	return Shown && Shown != NoWeatherPreset ? Shown->GetFName() : NAME_None;
 }
 
 FText UDDWInterfaceSubsystem::GetWeatherDisplayName() const
 {
 	const UDreamWeatherSubsystem* Weather = DDWInterfaceSubsystemPrivate::Find<UDreamWeatherSubsystem>(GetWorld());
-	return Weather ? Weather->GetCurrentWeatherDisplayName() : FText::GetEmpty();
+	const UDreamWeatherPreset* Shown = Weather ? Weather->GetWeatherShown() : nullptr;
+	if (!Shown || Shown == NoWeatherPreset)
+	{
+		return FText::GetEmpty();
+	}
+	return Shown->DisplayName.IsEmpty() ? FText::FromName(Shown->GetFName()) : Shown->DisplayName;
 }
 
 void UDDWInterfaceSubsystem::StrikeLightning(FVector Location, float Intensity)
@@ -436,6 +514,89 @@ void UDDWInterfaceSubsystem::SuppressLeaves(FName Source, bool bSuppress)
 	}
 }
 
+bool UDDWInterfaceSubsystem::ForceWeather(FName Source, FName Weather, float TransitionSeconds)
+{
+	UDreamWeatherPreset* Preset = nullptr;
+	if (Weather.IsNone())
+	{
+		if (!NoWeatherPreset)
+		{
+			NoWeatherPreset = NewObject<UDreamWeatherPreset>(this, TEXT("NoWeather"), RF_Transient);
+		}
+		Preset = Cast<UDreamWeatherPreset>(NoWeatherPreset);
+	}
+	else
+	{
+		Preset = DDWInterfaceSubsystemPrivate::FindWeatherPreset(GetWorld(), Weather);
+	}
+	if (!Preset)
+	{
+		return false;
+	}
+	PushForcedWeather(Source, Preset, TransitionSeconds);
+	return true;
+}
+
+void UDDWInterfaceSubsystem::PushForcedWeather(FName Source, UObject* Preset, float TransitionSeconds)
+{
+	const int32 Index = ForcedWeatherSources.IndexOfByKey(Source);
+	if (Index != INDEX_NONE)
+	{
+		ForcedWeatherSources.RemoveAt(Index);
+		ForcedWeatherPresets.RemoveAt(Index);
+	}
+	ForcedWeatherSources.Add(Source);
+	ForcedWeatherPresets.Add(Preset);
+	ApplyForcedWeather(TransitionSeconds);
+}
+
+bool UDDWInterfaceSubsystem::HoldWeather(FName Source, float TransitionSeconds)
+{
+	const UDreamWeatherSubsystem* Weather = DDWInterfaceSubsystemPrivate::Find<UDreamWeatherSubsystem>(GetWorld());
+	UDreamWeatherPreset* Shown = Weather ? Weather->GetWeatherShown() : nullptr;
+	if (!Shown)
+	{
+		return false;
+	}
+	PushForcedWeather(Source, Shown, TransitionSeconds);
+	return true;
+}
+
+void UDDWInterfaceSubsystem::ClearForcedWeather(FName Source, float TransitionSeconds)
+{
+	const int32 Index = ForcedWeatherSources.IndexOfByKey(Source);
+	if (Index == INDEX_NONE)
+	{
+		return;
+	}
+	ForcedWeatherSources.RemoveAt(Index);
+	ForcedWeatherPresets.RemoveAt(Index);
+	ApplyForcedWeather(TransitionSeconds);
+}
+
+void UDDWInterfaceSubsystem::ApplyForcedWeather(float TransitionSeconds)
+{
+	UDreamWeatherSubsystem* Weather = DDWInterfaceSubsystemPrivate::Find<UDreamWeatherSubsystem>(GetWorld());
+	if (!Weather)
+	{
+		return;
+	}
+	UObject* Top = ForcedWeatherPresets.Num() > 0 ? ForcedWeatherPresets.Last().Get() : nullptr;
+	if (Top == AppliedForcedPreset.Get() && (Top == nullptr || Weather->GetForcedWeather() == Top))
+	{
+		return;
+	}
+	if (UDreamWeatherPreset* Preset = Cast<UDreamWeatherPreset>(Top))
+	{
+		Weather->ForceWeather(Preset, FMath::Max(TransitionSeconds, 0.0f));
+	}
+	else
+	{
+		Weather->ClearForcedWeather(FMath::Max(TransitionSeconds, 0.0f));
+	}
+	AppliedForcedPreset = Top;
+}
+
 FDDWSurfaceSample UDDWInterfaceSubsystem::SampleSurface(FVector Position) const
 {
 	const UDreamSurfaceSubsystem* Surface = DDWInterfaceSubsystemPrivate::Find<UDreamSurfaceSubsystem>(GetWorld());
@@ -452,6 +613,23 @@ float UDDWInterfaceSubsystem::GetGripAt(FVector Position) const
 {
 	const UDreamSurfaceSubsystem* Surface = DDWInterfaceSubsystemPrivate::Find<UDreamSurfaceSubsystem>(GetWorld());
 	return Surface ? Surface->GetGripAt(Position) : 1.0f;
+}
+
+FDDWWater UDDWInterfaceSubsystem::SampleWater(FVector Position) const
+{
+	FDDWWater Out;
+	const UDreamWorldSubsystem* Clock = DDWInterfaceSubsystemPrivate::Find<UDreamWorldSubsystem>(GetWorld());
+	FDreamWorldWaterAt At;
+	if (Clock && Clock->QueryWater(Position, At))
+	{
+		Out.bWater = true;
+		Out.SurfaceHeight = At.SurfaceHeight;
+		Out.Depth = At.Depth;
+		Out.BottomHeight = At.BottomHeight;
+		Out.Turbidity = At.Turbidity;
+		Out.LevelOffset = At.LevelOffset;
+	}
+	return Out;
 }
 
 // ---- Wind -----------------------------------------------------------------------------------------
@@ -490,6 +668,36 @@ FDDWWindSnapshot UDDWInterfaceSubsystem::CaptureWindSnapshot() const
 		Snapshot.Data = Data;
 	}
 	return Snapshot;
+}
+
+void UDDWInterfaceSubsystem::SetWindScale(FName Source, float Scale)
+{
+	if (UDreamWindSubsystem* Wind = DDWInterfaceSubsystemPrivate::Find<UDreamWindSubsystem>(GetWorld()))
+	{
+		Wind->SetWindScale(Source, Scale);
+	}
+}
+
+void UDDWInterfaceSubsystem::LockWind(FName Source, FVector Direction, float Speed)
+{
+	if (UDreamWindSubsystem* Wind = DDWInterfaceSubsystemPrivate::Find<UDreamWindSubsystem>(GetWorld()))
+	{
+		Wind->LockWind(Source, Direction, Speed);
+	}
+}
+
+void UDDWInterfaceSubsystem::ClearWindModifier(FName Source)
+{
+	if (UDreamWindSubsystem* Wind = DDWInterfaceSubsystemPrivate::Find<UDreamWindSubsystem>(GetWorld()))
+	{
+		Wind->ClearWindModifier(Source);
+	}
+}
+
+bool UDDWInterfaceSubsystem::IsWindModified() const
+{
+	const UDreamWindSubsystem* Wind = DDWInterfaceSubsystemPrivate::Find<UDreamWindSubsystem>(GetWorld());
+	return Wind && Wind->IsWindModified();
 }
 
 FDDWWindSample FDDWWindSnapshot::Sample(const FVector& WorldPosition) const
@@ -617,6 +825,19 @@ void UDDWInterfaceSubsystem::QueueThunder(const FDDWLightning& Strike)
 void UDDWInterfaceSubsystem::HandleWorldTick(float RealDeltaSeconds)
 {
 	TickSeconds += FMath::Max(double(RealDeltaSeconds), 0.0);
+	if (UDreamWorldSubsystem* Clock = DDWInterfaceSubsystemPrivate::Find<UDreamWorldSubsystem>(GetWorld()))
+	{
+		// DDW_Season: the season this interface reports, and the ground at the view.
+		FLinearColor Value(GetSeason(), 0.0f, 0.0f, 0.0f);
+		if (const UDreamSurfaceSubsystem* Surface = DDWInterfaceSubsystemPrivate::Find<UDreamSurfaceSubsystem>(GetWorld()))
+		{
+			const FDreamSurfaceState& Ground = Surface->GetViewState();
+			Value.G = Ground.Wetness;
+			Value.B = Ground.Water;
+			Value.A = Ground.Snow;
+		}
+		Clock->SetVectorParameter(DDW::Interface::SeasonParameter, Value);
+	}
 	if (PendingThunder.Num() == 0)
 	{
 		return;
