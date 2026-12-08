@@ -48,6 +48,7 @@ void FDreamWeatherModule::StartupModule()
 	FDreamWorldParameters::RegisterVector(Owner, MPC_Weather1, FLinearColor(0.0f, 0.0f, 0.3f, 0.0f));
 	FDreamWorldParameters::RegisterVector(Owner, MPC_WeatherMap, FLinearColor(0.0f, 0.0f, 0.0f, 0.0f));
 	FDreamWorldParameters::RegisterVector(Owner, MPC_Flash, FLinearColor(0.0f, 0.0f, 1.0f, 0.0f));
+	FDreamWorldParameters::RegisterVector(Owner, MPC_WeatherFar, FLinearColor(0.0f, 0.0f, 0.0f, 0.0f));
 
 	// A config keeps the weather showing; applying it forces that weather (ClearForcedWeather hands it back to the
 	// schedule).

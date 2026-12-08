@@ -42,7 +42,7 @@ SamplerState SkyTableSampler;
 
 // The shared parameter collection's vectors (FDreamSkyCloudViewExtension::GetParameterNames). (Before the cloud shape:
 // its every read of the weather map takes the sky modifiers' change to it, DCS_MAP_ADJUST.)
-float4 Parameters[43];
+float4 Parameters[44];
 #define P_SunDir       Parameters[0]
 #define P_Zenith       Parameters[1]
 #define P_Horizon      Parameters[2]
@@ -80,8 +80,10 @@ float4 Parameters[43];
 #define DSKY_FUNNEL_DECAY(i) Parameters[39][(i)]
 #define P_Iridescence  Parameters[40]
 #define P_FlashColor   Parameters[41]
-#define P_CloudShape   Parameters[42]
+#define P_WeatherFar   Parameters[42]
+#define P_CloudShape   Parameters[43]
 #define DCS_MAP_ADJUST P_SkyModClouds
+#define DCS_WEATHER_FAR P_WeatherFar
 
 // The realistic, painted and toon looks' settings (FDreamSkyCloudViewExtension::PackLookParameters): the volumetric cloud
 // materials' parameters, the sky's overrides over them; the toon tones and their ramps (FDreamSkyToonClouds, baked), which
@@ -773,7 +775,7 @@ float4 DSkyR_Toon(float3 V, int2 Ray, float SceneT, out float SurfaceDepth)
 		if (V.z < 0.0 && T1 > 3000000.0)
 		{
 			FDSkyCloudSample End = DSkyR_Sample(V, T1 * 0.999, F, Anchor);
-			float Fill = End.Signed > F.Iso ? 1.0 : (S.M.T < 0.98 * T1 ? smoothstep(0.55, 0.85, P_Cloud0.x) : 0.0);
+			float Fill = End.Signed > F.Iso ? 1.0 : (S.M.T < 0.98 * T1 ? smoothstep(0.55, 0.85, DCS_ViewWeather(P_Cloud0, P_CloudLayer).x) : 0.0);
 			if (Fill > 0.0)
 			{
 				float3 FarHalo;

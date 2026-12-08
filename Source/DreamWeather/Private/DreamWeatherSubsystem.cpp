@@ -802,6 +802,7 @@ void UDreamWeatherSubsystem::PreTick(UDreamWorldSubsystem& Clock, float DeltaTim
 			// Hand the sky back to its own style and the materials a neutral weather.
 			Clock.SetEnvironment(FDreamWorldEnvironment());
 			Clock.SetVectorParameter(DreamWeather::Names::MPC_WeatherMap, FLinearColor(0.0f, 0.0f, 0.0f, 0.0f));
+			Clock.SetVectorParameter(DreamWeather::Names::MPC_WeatherFar, FLinearColor(0.0f, 0.0f, 0.0f, 0.0f));
 			OnWeatherStopped.Broadcast();
 		}
 		bWasActive = false;
@@ -845,6 +846,12 @@ void UDreamWeatherSubsystem::PreTick(UDreamWorldSubsystem& Clock, float DeltaTim
 	Clock.SetVectorParameter(MPC_Weather0, FLinearColor(ViewSample.CloudCoverage, ViewSample.CloudDarkness, ViewSample.Precipitation, ViewSample.SnowRatio));
 	Clock.SetVectorParameter(MPC_Weather1, FLinearColor(ViewSample.Fog, ViewSample.Dust, ViewSample.Wind, ViewSample.Lightning));
 	Clock.SetVectorParameter(MPC_Flash, FLinearColor(float(FlashDirection.X), float(FlashDirection.Y), float(FlashDirection.Z), Flash));
+	// The weather where none of the influences reaches, as the clouds far off the weather map have it (not the view's: under
+	// a storm or a shower that put a ring of thick cloud round the map's edge, a step where the map ends).
+	{
+		const FDreamWeatherSample Far = SampleRegionalWeatherAt(ViewLocation, GlobalValues, NowSeconds());
+		Clock.SetVectorParameter(MPC_WeatherFar, FLinearColor(Far.CloudCoverage, Far.CloudDarkness, Far.Precipitation, 1.0f));
+	}
 
 	UpdateWind(ViewSample);
 	UpdateWeatherMap(Clock);

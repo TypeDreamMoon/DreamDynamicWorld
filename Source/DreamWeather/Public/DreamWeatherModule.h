@@ -15,6 +15,7 @@ namespace DreamWeather::Names
 	inline const FName MPC_Weather1(TEXT("DDW_Weather1"));     // fog, dust, wind, lightning (at the view)
 	inline const FName MPC_WeatherMap(TEXT("DDW_WeatherMap")); // minus the drawn map's centre x, y (cm: add a world position), 1 / extent (1/cm), 1 when the map is live
 	inline const FName MPC_Flash(TEXT("DDW_Flash"));           // toward the lightning flash xyz, flash 0..1
+	inline const FName MPC_WeatherFar(TEXT("DDW_WeatherFar")); // the region's weather where no influence reaches, as far off the weather map: cloud coverage, cloud darkness, precipitation, 1 when written (0: the weather is not running; read the view's)
 }
 
 /** The built-in weather channels. A project adds its own in Project Settings > Dream Weather. */

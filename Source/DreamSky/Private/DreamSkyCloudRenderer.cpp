@@ -632,6 +632,7 @@ const TArray<FName>& FDreamSkyCloudViewExtension::GetParameterNames()
 		TEXT("DDW_FunnelDecay"),
 		TEXT("DDW_Iridescence"),
 		TEXT("DDW_FlashColor"),
+		TEXT("DDW_WeatherFar"),
 		TEXT("DDW_CloudShape"),
 	};
 	check(Names.Num() == NumParameters);

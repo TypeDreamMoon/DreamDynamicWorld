@@ -74,10 +74,20 @@ float4 DCS_MapAt4(float2 Point, float4 Fallback, float4 MapParams, Texture2D Map
 	return lerp(Fallback, Weather, Inside);
 }
 
-// The weather at the view itself, for points off the map: (cover, darkness, and rain going with the darkness).
+// The weather off the map (DDW_WeatherFar, the region's where none of the influences reaches: cover, darkness,
+// precipitation, 1 when written). A shader that has it defines DCS_WEATHER_FAR before this file; elsewhere, or when the
+// weather is not running, the points off the map take the view's own.
+#ifndef DCS_WEATHER_FAR
+#define DCS_WEATHER_FAR float4(0.0, 0.0, 0.0, 0.0)
+#endif
+
+// The weather for points off the map: (cover, darkness, rain). The region's, as the sky modifiers change the map, where the
+// weather writes it; otherwise the view's own (rain going with its darkness). (The view's under a storm or a shower put a
+// ring of thick cloud round the map's edge, a step where the map ends.)
 float3 DCS_ViewWeather(float4 Cloud0, float4 CloudLayer)
 {
-	return float3(Cloud0.x, CloudLayer.y, saturate(CloudLayer.y * 1.5 - 0.3));
+	float4 Far = DCS_WEATHER_FAR;
+	return Far.w >= 0.5 ? DCS_AdjustMap(Far.xyz) : float3(Cloud0.x, CloudLayer.y, saturate(CloudLayer.y * 1.5 - 0.3));
 }
 
 // The noise across x and y read through a cubic B-spline (z as the sampler has it): smooth to its second derivative, where
