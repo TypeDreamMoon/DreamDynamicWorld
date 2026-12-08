@@ -52,10 +52,11 @@ namespace DreamSky::SunGlowTests
 		TEXT("DDW_AuroraShape"), TEXT("DDW_AuroraShape2"), TEXT("DDW_AuroraShape3"), TEXT("DDW_MoonLook"), TEXT("DDW_StarLook"),
 		TEXT("DDW_StarPole"), TEXT("DDW_StarEquinox"), TEXT("DDW_MilkyWay"), TEXT("DDW_MilkyWayDust"), TEXT("DDW_SkyGrade0"),
 		TEXT("DDW_SkyGrade1"), TEXT("DDW_SkyGrade2"), TEXT("DDW_SkyGrade3"), TEXT("DDW_AtmosphereSun"), TEXT("DDW_AtmosphereMoon"),
-		TEXT("DDW_FlashColor"), TEXT("DDW_BloodMoon"),
+		TEXT("DDW_FlashColor"), TEXT("DDW_BloodMoon"), TEXT("DDW_AfterglowLow"), TEXT("DDW_AfterglowHigh"), TEXT("DDW_SkyDetail"),
+		TEXT("DDW_StarShape"),
 	};
 	constexpr int32 NumVectors = UE_ARRAY_COUNT(DomeVectors);
-	static_assert(NumVectors == 66);
+	static_assert(NumVectors == 70);
 
 	/** The glow's vectors: its strength, radius (degrees) and falloff in the spare component of each. */
 	const FName GlowStrength(TEXT("DDW_SkyZenith"));   // .a
@@ -864,6 +865,106 @@ bool FDreamSkyBloodMoonTest::RunTest(const FString& Parameters)
 	AddInfo(FString::Printf(TEXT("the disk's middle: %s with the default's copper, %s with green"), *Copper[0].ToString(), *Green[0].ToString()));
 	TestTrue(TEXT("greener with green copper"), Green[0].Y > Copper[0].Y);
 	TestTrue(TEXT("less red"), Green[0].X < Copper[0].X);
+	return true;
+}
+
+// What the style says of the afterglow band, the high cloud's streaks and the stars, as the shaders get it (the defaults
+// the values the shaders had written in), and the dome taking the band's colours and the stars' layout.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyShapesTest, "DreamSky.Gpu.SkyShapes", DreamSky::SunGlowTests::Flags)
+bool FDreamSkyShapesTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::SunGlowTests;
+	using namespace DreamSky::Names;
+	UDreamSkyStyle* Style = NewObject<UDreamSkyStyle>(GetTransientPackage());
+	FGlowWorld W(FDateTime(2026, 6, 21, 22, 0, 0), Style);
+	if (!TestTrue(TEXT("world"), W.IsValid()))
+	{
+		return false;
+	}
+	const FLinearColor Low = W.Parameter(MPC_AfterglowLow), High = W.Parameter(MPC_AfterglowHigh);
+	TestTrue(FString::Printf(TEXT("the band's colours are the old ones (%s, %s)"), *Low.ToString(), *High.ToString()),
+		Low.R == 0.16f && Low.G == 0.06f && Low.B == 0.13f && High.R == 0.55f && High.G == 0.24f && High.B == 0.12f);
+	TestNearlyEqual(TEXT("it shows from the old sine (-0.21)"), Low.A, -0.21f, 1.0e-5f);
+	TestNearlyEqual(TEXT("whole from the old sine (-0.03)"), High.A, -0.03f, 1.0e-5f);
+	TestEqual(TEXT("the band's falloff, the streaks' size and opacity as they were"), W.Parameter(MPC_SkyDetail), FLinearColor(7.0f, 1.0f, 0.3f, 0.0f));
+	TestEqual(TEXT("the stars' cells, sizes and brightest as they were"), W.Parameter(MPC_StarShape), FLinearColor(70.0f, 0.03f, 0.09f, 6.0f));
+
+	Style->Grade.AfterglowLowColor = FLinearColor(0.0f, 0.3f, 0.0f, 1.0f);
+	Style->Grade.AfterglowHighColor = FLinearColor(0.0f, 0.6f, 0.0f, 1.0f);
+	Style->Grade.AfterglowHeight = 3.0f;
+	Style->Grade.AfterglowFrom = -18.0f;
+	Style->Grade.AfterglowTo = -4.0f;
+	Style->CloudHighScale = 2.0f;
+	Style->CloudHighOpacity = 0.6f;
+	Style->StylizedStarCells = 30.0f;
+	Style->StylizedStarSizeMin = 0.1f;
+	Style->StylizedStarSizeMax = 0.05f;   // (under the smallest: held to it)
+	Style->CatalogueStarBrightest = 12.0f;
+	W.Clock->Tick(0.0f);
+	const FLinearColor Low2 = W.Parameter(MPC_AfterglowLow), High2 = W.Parameter(MPC_AfterglowHigh);
+	TestTrue(TEXT("the style's colours"), Low2.G == 0.3f && High2.G == 0.6f && Low2.R == 0.0f);
+	TestNearlyEqual(TEXT("and its elevations' sines"), Low2.A, FMath::Sin(FMath::DegreesToRadians(-18.0f)), 1.0e-6f);
+	TestNearlyEqual(TEXT("(whole)"), High2.A, FMath::Sin(FMath::DegreesToRadians(-4.0f)), 1.0e-6f);
+	TestEqual(TEXT("the style's falloff and streaks"), W.Parameter(MPC_SkyDetail), FLinearColor(3.0f, 2.0f, 0.6f, 0.0f));
+	TestEqual(TEXT("the style's stars"), W.Parameter(MPC_StarShape), FLinearColor(30.0f, 0.1f, 0.1f, 12.0f));
+	if (!CanRender())
+	{
+		AddInfo(TEXT("no renderer: the dome not drawn"));
+		return true;
+	}
+
+	// The band: the sun 5 degrees under in the west, the style's gradient sky; low over where it set, and opposite.
+	FDome Dome = FDome::From(W);
+	Dome[TEXT("DDW_AtmosphereSun")].W = 0.0f;
+	Dome[TEXT("DDW_SunDir")] = View(Direction(270.0, -5.0));
+	Dome[TEXT("DDW_Stars")] = FVector4f(0.0f, 0.0f, 0.0f, 0.0f);
+	const TArray<FVector4f> Views = { View(Direction(270.0, 3.0)), View(Direction(90.0, 3.0)) };
+	auto Band = [&](const FLinearColor& L, const FLinearColor& H)
+	{
+		Dome[TEXT("DDW_AfterglowLow")] = FVector4f(L.R, L.G, L.B, -0.21f);
+		Dome[TEXT("DDW_AfterglowHigh")] = FVector4f(H.R, H.G, H.B, -0.03f);
+		Dome[TEXT("DDW_SkyDetail")] = FVector4f(7.0f, 1.0f, 0.3f, 0.0f);
+		return Shade(Dome, Views, false);
+	};
+	const TArray<FVector4f> None = Band(FLinearColor::Black, FLinearColor::Black);
+	const TArray<FVector4f> Old = Band(FLinearColor(0.16f, 0.06f, 0.13f), FLinearColor(0.55f, 0.24f, 0.12f));
+	const TArray<FVector4f> Green = Band(FLinearColor(0.0f, 0.3f, 0.0f), FLinearColor(0.0f, 0.6f, 0.0f));
+	if (!TestTrue(TEXT("drawn"), None.Num() == 2 && Old.Num() == 2 && Green.Num() == 2))
+	{
+		return false;
+	}
+	const FVector4f Warm = Old[0] - None[0], Greened = Green[0] - None[0];
+	AddInfo(FString::Printf(TEXT("the band over the sunset: %s with the old colours, %s with green"), *Warm.ToString(), *Greened.ToString()));
+	TestTrue(TEXT("the old band is warm"), Warm.X > Warm.Y && Warm.X > 1.0e-4f);
+	TestTrue(TEXT("the style's is green"), Greened.Y > 1.0e-4f && FMath::Abs(Greened.X) < 1.0e-5f);
+	TestTrue(TEXT("over the sunset more than opposite"), (Old[0] - None[0]).X > (Old[1] - None[1]).X);
+
+	// The stars: a dark, clear sky; the stylized scatter on its old lattice and on a coarser one.
+	FDome Night = FDome::From(W);
+	Night[TEXT("DDW_StarPole")].W = 0.0f;
+	Night[TEXT("DDW_Stars")] = FVector4f(1.0f, 1.0f, 0.0f, 0.0f);
+	TArray<FVector4f> Sky;
+	for (int32 i = 0; i < 40000; ++i)
+	{
+		Sky.Add(View(Direction((i % 400) * 0.9, 20.0 + (i / 400) * 0.6)));
+	}
+	auto Stars = [&](const FVector4f& Shape)
+	{
+		Night[TEXT("DDW_StarShape")] = Shape;
+		const TArray<FVector4f> Colors = Shade(Night, Sky, false);
+		double Sum = 0.0;
+		for (const FVector4f& C : Colors)
+		{
+			Sum += C.X + C.Y + C.Z;
+		}
+		return Sum;
+	};
+	const double Fine = Stars(FVector4f(70.0f, 0.03f, 0.09f, 6.0f));
+	const double Coarse = Stars(FVector4f(20.0f, 0.03f, 0.09f, 6.0f));
+	const double Big = Stars(FVector4f(70.0f, 0.2f, 0.3f, 6.0f));
+	AddInfo(FString::Printf(TEXT("the sky's light along 40000 views: %.5g on the old lattice, %.5g on a coarser one, %.5g with bigger stars"), Fine, Coarse, Big));
+	TestTrue(TEXT("another lattice, other stars"), !FMath::IsNearlyEqual(Fine, Coarse, 1.0e-6 * FMath::Max(Fine, 1.0)));
+	TestTrue(TEXT("bigger stars, more light"), Big > Fine);
 	return true;
 }
 
