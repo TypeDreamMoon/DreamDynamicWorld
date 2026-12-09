@@ -338,6 +338,8 @@ void FDreamSurfaceMaps::ForgetDrawn()
 {
 	Near.bLive = false;
 	Far.bLive = false;
+	Near.SliceCount = 0;
+	Far.SliceCount = 0;
 	CoverCenter = FVector2D(1.0e30, 1.0e30);
 	CoverExtent = 0.0f;
 	LastCoverDraw = -1.0e30;
@@ -351,6 +353,8 @@ void FDreamSurfaceMaps::Stop(UDreamWorldSubsystem* Clock)
 	Far.bLive = false;
 	Near.Step = TNumericLimits<int64>::Min();
 	Far.Step = TNumericLimits<int64>::Min();
+	Near.SliceCount = 0;
+	Far.SliceCount = 0;
 	if (Clock)
 	{
 		using namespace DreamSurface::Names;
@@ -519,6 +523,12 @@ bool FDreamSurfaceMaps::DrawState(int32 Slot, FMap& Map, const FVector2D& Center
 	if (!EnqueueState(Slot, Map, Center, Extent, bIntegrate, 0, 0, Surface))
 	{
 		return false;
+	}
+	if (bIntegrate)
+	{
+		// A whole integration wrote the step start: an integration spread over frames that was under way is done with
+		// (its slices left would go on from that, counting their steps twice).
+		Map.SliceCount = 0;
 	}
 	Map.bOwesIntegrate = false;
 	Map.Center = Center;
