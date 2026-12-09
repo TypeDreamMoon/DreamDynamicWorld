@@ -13,6 +13,7 @@
 #include "DreamWeatherSubsystem.h"
 #include "DreamWorldCelestial.h"
 #include "DreamWorldSubsystem.h"
+#include "DreamWorldTestVariables.h"
 
 #include "Engine/World.h"
 #include "HAL/IConsoleManager.h"
@@ -117,9 +118,8 @@ bool FDreamWorldClockDriveTest::RunTest(const FString& Parameters)
 	if (TestNotNull(TEXT("DreamWorld.CinematicMode"), Mode))
 	{
 		TestFalse(TEXT("not cinematic outside a render"), W.Clock->IsCinematicMode());
-		const int32 Old = Mode->GetInt();
-		ON_SCOPE_EXIT { Mode->Set(Old, ECVF_SetByCode); };
-		Mode->Set(1, ECVF_SetByCode);
+		DreamWorld::Tests::FScopedVariables Variables;
+		Variables.Set(Mode, 1);
 		const uint32 Before = W.Clock->GetTimeJumpSerial();
 		W.Clock->Tick(0.016f);
 		W.Clock->Tick(0.016f);

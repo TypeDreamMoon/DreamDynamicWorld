@@ -20,6 +20,7 @@
 #include "DreamWorldParameters.h"
 #include "DreamWorldSeason.h"
 #include "DreamWorldSubsystem.h"
+#include "DreamWorldTestVariables.h"
 
 #include "Async/ParallelFor.h"
 #include "Engine/World.h"
@@ -343,19 +344,8 @@ bool FDDWInterfaceWindSnapshotTerrainTest::RunTest(const FString& Parameters)
 		return false;
 	}
 	// The runtime terrain on for this test whatever the console says, and back as it was after.
-	IConsoleVariable* RuntimeTerrain = IConsoleManager::Get().FindConsoleVariable(TEXT("DreamWind.RuntimeTerrain"));
-	const int32 RuntimeTerrainWas = RuntimeTerrain ? RuntimeTerrain->GetInt() : -1;
-	if (RuntimeTerrain)
-	{
-		RuntimeTerrain->Set(1, ECVF_SetByCode);
-	}
-	ON_SCOPE_EXIT
-	{
-		if (RuntimeTerrain)
-		{
-			RuntimeTerrain->Set(RuntimeTerrainWas, ECVF_SetByCode);
-		}
-	};
+	DreamWorld::Tests::FScopedVariables Variables;
+	Variables.Set(TEXT("DreamWind.RuntimeTerrain"), 1);
 
 	// A steady wind along +X (no gusts, no turbulence), so a lee shows as a slower wind than the open beside it.
 	FDreamWindGlobalWind G;

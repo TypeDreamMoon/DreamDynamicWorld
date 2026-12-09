@@ -8,6 +8,7 @@
 #include "DreamWeatherSelector.h"
 #include "DreamWindSubsystem.h"
 #include "DreamWorldSubsystem.h"
+#include "DreamWorldTestVariables.h"
 
 #include "Engine/Texture2D.h"
 #include "Engine/World.h"
@@ -193,14 +194,10 @@ bool FDreamTerrainFogActorTest::RunTest(const FString& Parameters)
 
 	// Drawn marched (the default): the fog volume shows, its layer the grid, its box round the fog.
 	IConsoleVariable* Volumetric = IConsoleManager::Get().FindConsoleVariable(TEXT("DreamWeather.Fog.Volumetric"));
-	const int32 WasVolumetric = Volumetric ? Volumetric->GetInt() : 1;
-	ON_SCOPE_EXIT { if (Volumetric) { Volumetric->Set(WasVolumetric, ECVF_SetByScalability); } };
-	auto SetVolumetric = [Volumetric, Fog](bool bOn)
+	DreamWorld::Tests::FScopedVariables Variables;
+	auto SetVolumetric = [&Variables, Volumetric, Fog](bool bOn)
 	{
-		if (Volumetric)
-		{
-			Volumetric->Set(bOn ? 1 : 0, ECVF_SetByScalability);
-		}
+		Variables.Set(Volumetric, bOn ? 1 : 0, ECVF_SetByScalability);
 		Fog->Settle();
 	};
 	SetVolumetric(true);
