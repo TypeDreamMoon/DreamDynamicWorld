@@ -151,9 +151,9 @@ DWX_FN float3 DWX_ApplyZone(float3 V, float2 P, float4 Z0, float4 Z1, float4 Z2,
 // How much of a channel the clouds let through: nothing below Lo, all of it from Hi (Hi <= Lo: no limit). Rain needs
 // a closed cloud cover and lightning a dark one, whatever the channels say on their own: a change of weather that
 // blends every channel at once would otherwise rain from a sky already breaking up, or flash from a clearing one.
-// The cover over the region round a point: its own and that of a ring of DWX_REGIONAL_POINTS some 8 km off, averaged
-// (the weather map's fourth channel; UDreamWeatherSubsystem::SampleRegionalCover). A shower drifting through a clear
-// sky stands out of it; an overcast over the whole region does not.
+// The cover over the region round a point: its own and that of a ring of DWX_REGIONAL_POINTS some 8 km off, taken
+// together (DWX_RegionalCover; the weather map's fourth channel; UDreamWeatherSubsystem::SampleRegionalCover). A shower
+// drifting through a clear sky stands out of it; an overcast over the whole region, or the edge of one, does not.
 #define DWX_REGIONAL_RADIUS 800000.0f
 #define DWX_REGIONAL_POINTS 8
 
@@ -162,6 +162,22 @@ DWX_FN float2 DWX_RegionalOffset(int Index)
 {
 	float A = 6.2831853f * (float(Index) + 0.5f) / float(DWX_REGIONAL_POINTS);
 	return float2(cos(A) * DWX_REGIONAL_RADIUS, sin(A) * DWX_REGIONAL_RADIUS);
+}
+
+// The three highest covers of the ring so far (x >= y >= z, from 0), with one more of its points.
+DWX_FN float3 DWX_RegionalHighest(float3 Top, float Cover)
+{
+	return float3(max(Top.x, Cover), max(Top.y, min(Top.x, Cover)), max(Top.z, min(Top.y, Cover)));
+}
+
+// The region's cover from the sum of the point's own and the ring's (DWX_REGIONAL_POINTS + 1 of them) and the ring's
+// three highest: the mean, but no less than the third highest. A patch a few kilometres across has the ring all round
+// it under it; a wide zone's edge has half its ring in the zone, which the mean read as a patch there, so the zone's
+// rim stood as a ring of towers some kilometres wide over its deck. Three of the ring as high as that have it read as
+// in the zone; a shower up to some 6 km round still has fewer.
+DWX_FN float DWX_RegionalCover(float Sum, float3 Top)
+{
+	return max(Sum / float(DWX_REGIONAL_POINTS + 1), Top.z);
 }
 
 // The cover the clouds close into a deck by: no more than the region's (a little over it, so an overcast's edge closes

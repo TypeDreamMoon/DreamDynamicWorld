@@ -538,14 +538,17 @@ FDreamWeatherSample UDreamWeatherSubsystem::SampleWeather(FVector Position) cons
 
 float UDreamWeatherSubsystem::SampleRegionalCover(FVector Position) const
 {
-	// (As the weather map's pass sums it: DWX_RegionalOffset.)
+	// (As the weather map's pass takes it: DWX_RegionalOffset, DWX_RegionalCover.)
 	float Sum = SampleWeather(Position).CloudCoverage;
+	DreamWind::Hlsl::float3 Top(0.0f, 0.0f, 0.0f);
 	for (int32 Index = 0; Index < DWX_REGIONAL_POINTS; ++Index)
 	{
 		const DreamWind::Hlsl::float2 Offset = DreamWind::Hlsl::DWX_RegionalOffset(Index);
-		Sum += SampleWeather(Position + FVector(Offset.x, Offset.y, 0.0)).CloudCoverage;
+		const float Ring = SampleWeather(Position + FVector(Offset.x, Offset.y, 0.0)).CloudCoverage;
+		Sum += Ring;
+		Top = DreamWind::Hlsl::DWX_RegionalHighest(Top, Ring);
 	}
-	const float Regional = Sum / float(DWX_REGIONAL_POINTS + 1);
+	const float Regional = DreamWind::Hlsl::DWX_RegionalCover(Sum, Top);
 	// (Where the painting holds its clouds to their own cover -- painted as a sheet or a bank, not convective -- the
 	// region is the point's own: they close as painted.)
 	const UDreamCloudPaintComponent* Paint = GetActiveCloudPaint();

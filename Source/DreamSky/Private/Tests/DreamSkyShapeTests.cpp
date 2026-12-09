@@ -365,8 +365,12 @@ namespace DreamSky::ShapeTests
 		}
 	};
 
-	/** The weather map of the pale weather whose cover Under gives at a place, a painting over it. */
-	FShapeScene DrawMap(TFunctionRef<float(const FVector2D&)> Under, const FPainting& Painting)
+	/**
+	 * The weather map of the pale weather whose cover Under gives at a place, a painting over it. The region's cover as
+	 * the map's pass takes it (DWX_RegionalCover: the mean of the point and its ring, no less than the ring's third
+	 * highest), or, with bMeanRegion, the mean alone as it was before.
+	 */
+	FShapeScene DrawMap(TFunctionRef<float(const FVector2D&)> Under, const FPainting& Painting, bool bMeanRegion = false)
 	{
 		FShapeScene Scene = FShapeScene::Even(0.15f, 0.0f);
 		auto CoverAt = [&](const FVector2D& P)
@@ -379,14 +383,20 @@ namespace DreamSky::ShapeTests
 			const FVector2D P = (FVector2D(I % FShapeScene::MapSize + 0.5, I / FShapeScene::MapSize + 0.5) / FShapeScene::MapSize - FVector2D(0.5, 0.5))
 				* FShapeScene::MapExtent;
 			const float Cover = CoverAt(P);
-			float Region = Cover;
+			float Sum = Cover;
+			float Top[3] = { 0.0f, 0.0f, 0.0f };
 			for (int32 i = 0; i < 8; ++i)
 			{
 				const double Angle = UE_TWO_PI * (i + 0.5) / 8.0;
-				Region += CoverAt(P + FVector2D(FMath::Cos(Angle), FMath::Sin(Angle)) * 800000.0);
+				const float Ring = CoverAt(P + FVector2D(FMath::Cos(Angle), FMath::Sin(Angle)) * 800000.0);
+				Sum += Ring;
+				Top[2] = FMath::Max(Top[2], FMath::Min(Top[1], Ring));
+				Top[1] = FMath::Max(Top[1], FMath::Min(Top[0], Ring));
+				Top[0] = FMath::Max(Top[0], Ring);
 			}
+			const float Mean = Sum / 9.0f;
 			const FVector3f Paint = Painting.At(P);
-			Region = FMath::Lerp(Region / 9.0f, Cover, Paint.Y * (1.0f - Paint.Z));
+			const float Region = FMath::Lerp(bMeanRegion ? Mean : FMath::Max(Mean, Top[2]), Cover, Paint.Y * (1.0f - Paint.Z));
 			Scene.Map[I] = FFloat16Color(FLinearColor(Cover, 0.0f, 0.0f, Region));
 		});
 		return Scene;
@@ -1322,6 +1332,130 @@ bool FDreamSkyShapeDeckReliefTest::RunTest(const FString& Parameters)
 		{
 			TestTrue(TEXT("scattered cumulus the same -- ") + Moved.ToString(), Moved.NotBitwise == 0);
 		}
+	}
+	return true;
+}
+
+// A wide zone's edge in a clear sky (the zone's cover fading out over its blend distance as the weather draws a zone,
+// DWX_ZoneWeight) stands no ring of towers over the zone's deck: its rim (the fade and the first 1.5 km in) no taller
+// than the tallest cloud any even weather between the clear sky and the zone's cover stands, and where the fade is
+// short, little over the zone's inside (4 km in and further). With the region's cover the mean of its ring, as it was,
+// the rim of an overcast's zone stood 2.7 to 2.9 times as tall as its deck, which the measure must see. And a shower
+// (a disc of high cover a few kilometres round) still stands as its towers: as tall as with the mean.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyShapeWideZoneTest, "DreamSky.Shape.WideZone", DreamSky::ShapeTests::Flags)
+bool FDreamSkyShapeWideZoneTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::ShapeTests;
+	if (!CanSample(*this))
+	{
+		return true;
+	}
+	// The tops (95% under) of the columns a predicate sorts (0 .. Kinds - 1; others left out), over the phases, with the
+	// style's shower towers on (as by default).
+	auto Tops = [](FShapeScene Scene, float Cover, TFunctionRef<int32(const FVector2f&)> Kind, int32 Kinds)
+	{
+		Scene.Cloud0.X = Cover;
+		Scene.Cloud0.Y = 100000.0f;
+		Scene.CloudShape.Y = 1.0f;
+		TArray<TArray<float>> Sets;
+		Sets.SetNum(Kinds);
+		for (const float Phase : Phases)
+		{
+			Scene.Cloud1.Z = Phase;
+			const FColumns Columns(Scene);
+			for (int32 I = 0; I < Columns.Top.Num(); ++I)
+			{
+				const int32 K = Kind(FColumns::At(I));
+				if (K >= 0 && K < Kinds && Columns.Top[I] > 0.0f)
+				{
+					Sets[K].Add(Columns.Top[I]);
+				}
+			}
+		}
+		TArray<float> Out;
+		for (TArray<float>& Set : Sets)
+		{
+			Out.Add(Set.Num() > 1000 ? Percentile95(Set) : -1.0f);
+		}
+		return Out;
+	};
+	auto Everywhere = [](const FVector2f&) { return 0; };
+
+	// The tallest even weather from the clear sky up to each zone's cover.
+	TMap<int32, float> Tallest;
+	{
+		float Highest = 0.0f;
+		for (int32 Step = 0; Step <= 15; ++Step)
+		{
+			const float Cover = 0.15f + 0.05f * Step;
+			Highest = FMath::Max(Highest, Tops(FShapeScene::Even(Cover, 0.0f), Cover, Everywhere, 1)[0]);
+			Tallest.Add(FMath::RoundToInt(Cover * 100.0f), Highest);
+		}
+	}
+
+	// The zone from x = 8 km east; the columns from 2 km to 20 km.
+	constexpr float Edge = 800000.0f;
+	for (const bool bMean : { false, true })
+	{
+		for (const float Cover : { 0.45f, 0.6f, 0.75f, 0.9f })
+		{
+			for (const float Blend : { 30000.0f, 200000.0f, 600000.0f })
+			{
+				const FShapeScene Scene = DrawMap([&](const FVector2D& P)
+				{
+					return FMath::Lerp(0.15f, Cover, 1.0f - FMath::SmoothStep(0.0f, Blend, FMath::Max(0.0f, Edge - float(P.X))));
+				}, FPainting(), bMean);
+				const TArray<float> T = Tops(Scene, Cover, [&](const FVector2f& P)
+				{
+					return P.X >= Edge - Blend && P.X < Edge + 150000.0f ? 0 : (P.X >= Edge + 400000.0f ? 1 : -1);
+				}, 2);
+				const float Rim = T[0], Inside = T[1], Even = Tallest.FindRef(FMath::RoundToInt(Cover * 100.0f));
+				const FString What = FString::Printf(TEXT("%s, cover %.2f, blend %.1f km: rim %.0f m, inside %.0f m, the tallest even weather up to it %.0f m"),
+					bMean ? TEXT("the mean (as it was)") : TEXT("the region"), Cover, Blend * 1.0e-5f, Rim * 0.01f, Inside * 0.01f, Even * 0.01f);
+				AddInfo(What);
+				if (!TestTrue(What + TEXT(": both there"), Rim > 0.0f && Inside > 0.0f))
+				{
+					continue;
+				}
+				if (!bMean)
+				{
+					// (Within a sample of the columns, 100 m: a pale zone's rim one over its even weather either way.)
+					TestTrue(What + TEXT(": no taller than the even weather"), Rim <= Even + 10000.0f);
+					if (Blend <= 200000.0f)
+					{
+						TestTrue(What + TEXT(": no more than 1.25 times the inside"), Rim <= 1.25f * Inside);
+					}
+				}
+				else if (Cover >= 0.9f && Blend <= 200000.0f)
+				{
+					TestTrue(What + TEXT(": a ring of towers"), Rim > 2.0f * Inside && Rim > Even);
+				}
+			}
+		}
+	}
+
+	// Showers: a disc of 0.9 (radius, fade) at x = 11 km in a clear sky, the tops within it.
+	for (const FVector2f& Shower : { FVector2f(150000.0f, 100000.0f), FVector2f(250000.0f, 300000.0f), FVector2f(400000.0f, 200000.0f),
+		FVector2f(600000.0f, 200000.0f) })
+	{
+		float Top[2];
+		for (const bool bMean : { false, true })
+		{
+			const FShapeScene Scene = DrawMap([&](const FVector2D& P)
+			{
+				const float R = float(FVector2D::Distance(P, FVector2D(1100000.0, 0.0)));
+				return FMath::Lerp(0.9f, 0.15f, FMath::SmoothStep(0.0f, Shower.Y, R - Shower.X));
+			}, FPainting(), bMean);
+			Top[bMean ? 1 : 0] = Tops(Scene, 0.15f, [&](const FVector2f& P)
+			{
+				return FVector2f::Distance(P, FVector2f(1100000.0f, 0.0f)) < Shower.X + Shower.Y ? 0 : -1;
+			}, 1)[0];
+		}
+		const FString What = FString::Printf(TEXT("a shower %.1f km round, fading over %.1f km: its towers %.0f m, %.0f m with the mean"),
+			Shower.X * 1.0e-5f, Shower.Y * 1.0e-5f, Top[0] * 0.01f, Top[1] * 0.01f);
+		AddInfo(What);
+		TestTrue(What + TEXT(": towers with the mean"), Top[1] > Tallest.FindRef(90));
+		TestTrue(What + TEXT(": and still"), Top[0] >= 0.9f * Top[1]);
 	}
 	return true;
 }
