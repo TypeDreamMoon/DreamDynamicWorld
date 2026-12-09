@@ -32,6 +32,17 @@
 #include "/Engine/Private/Common.ush"
 #include "/Plugin/DreamDynamicWorld/Shared/DreamAtmosphereShared.h"
 
+// The frame the marches turn their offsets by: the view's, for the history to average; the first, always, where no history
+// does (the panorama).
+#ifndef DSKYR_STILL_JITTER
+#define DSKYR_STILL_JITTER 0
+#endif
+#if DSKYR_STILL_JITTER
+#define DSKYR_FRAME 0u
+#else
+#define DSKYR_FRAME View.StateFrameIndex
+#endif
+
 // The atmosphere (DreamAtmosphere): its transmittance table (TransmittanceSize 0 until it is built) and its air.
 Texture2D TransmittanceLut;
 SamplerState TransmittanceSampler;
@@ -794,8 +805,8 @@ float4 DSkyR_Toon(float3 V, int2 Ray, float SceneT, out float SurfaceDepth)
 	{
 		return float4(0, 0, 0, 0);
 	}
-	float Jitter = MarchDebug == 2u ? 0.5 : DCM_InterleavedGradientNoise(float2(Ray), View.StateFrameIndex);
-	float SkipJitter = frac(Jitter + 0.618034 * float(View.StateFrameIndex % 97u) + 0.5);
+	float Jitter = MarchDebug == 2u ? 0.5 : DCM_InterleavedGradientNoise(float2(Ray), DSKYR_FRAME);
+	float SkipJitter = frac(Jitter + 0.618034 * float(DSKYR_FRAME % 97u) + 0.5);
 	FDCloudSurface S = DCM_SurfaceBegin(T0, T1, 5);
 	FDCloudAnchor Anchor = (FDCloudAnchor)0;
 	float AnchorSigned = -1.0e9;
@@ -1043,8 +1054,8 @@ float4 DSkyR_Realistic(float3 V, int2 Ray, float SceneT, out float SurfaceDepth)
 	// each frame, so each pixel's offsets over a few frames spread evenly over the step and the history averages a surface
 	// falling between two samples into its true depth. The noise shifted across the screen each frame instead, a pixel's
 	// offsets bunched, and a cloud's side seen aslant in long steps kept a woven waffle of its terraces.)
-	float Jitter = MarchDebug == 2u ? 0.5 : frac(DCM_InterleavedGradientNoise(float2(Ray), 0) + 0.618034 * float(View.StateFrameIndex % 97u));
-	float SkipJitter = frac(Jitter + 0.618034 * float(View.StateFrameIndex % 97u) + 0.5);
+	float Jitter = MarchDebug == 2u ? 0.5 : frac(DCM_InterleavedGradientNoise(float2(Ray), 0) + 0.618034 * float(DSKYR_FRAME % 97u));
+	float SkipJitter = frac(Jitter + 0.618034 * float(DSKYR_FRAME % 97u) + 0.5);
 	FDCloudMarchParams P0 = DSkyR_Params(V, T0, T1, MaxSamples, Jitter, F, false);
 	FDCloudMarch M = DCM_Begin(T0, T1, P0);
 	FDCloudAnchor Anchor = (FDCloudAnchor)0;
@@ -1416,7 +1427,7 @@ float4 DSkyR_Rain(float3 V, int2 Ray, float MaxT, out float Depth)
 	DSkyR_CloudColours(ToonLit, ToonShade);
 #endif
 	// (Its own offset within a step, turned each frame: the history averages the steps into the whole stretch.)
-	float Jitter = frac(DCM_InterleavedGradientNoise(float2(Ray), 0) + 0.618034 * float(View.StateFrameIndex % 97u) + 0.25);
+	float Jitter = frac(DCM_InterleavedGradientNoise(float2(Ray), 0) + 0.618034 * float(DSKYR_FRAME % 97u) + 0.25);
 	const int Steps = 20;
 	float Dt = (B - A) / float(Steps);
 	float Through = 1.0;

@@ -431,6 +431,9 @@ class FDreamSkyCloudPanoramaCS : public FGlobalShader
 	{
 		FGlobalShader::ModifyCompilationEnvironment(Parameters, OutEnvironment);
 		OutEnvironment.SetDefine(TEXT("THREADGROUP_SIZE"), FDreamSkyCloudMarchCS::GroupSize);
+		// (No history averages the panorama's rays: their offsets turned each frame would leave it, and the sky light
+		// captured from it, a little different every update under a sky that has not changed.)
+		OutEnvironment.SetDefine(TEXT("DSKYR_STILL_JITTER"), 1);
 	}
 };
 
