@@ -4,6 +4,7 @@
 // it was (each card says where: the sky style, the project settings or the level's Dream Sky).
 
 #include "DreamTuningPanel.h"
+#include "DreamTuningMoments.h"
 #include "DreamTuningSettings.h"
 #include "DreamTuningSunWays.h"
 #include "DreamWorldEditorUI.h"
@@ -1889,12 +1890,15 @@ namespace DreamWorld::Tuning
 	{
 		const UDreamSkySubsystem* Sky = GetSkySubsystem();
 		const FName Moment = Sky && Layer < EDreamSkyLayer::Num ? Sky->GetLayerLookMoment(Layer) : NAME_None;
+		// (A dissolve shows whoever set it: a moment fading in, or one gone, the style's look coming back.)
+		const FText Dissolve = Sky ? Moments::DescribeDissolve(*Sky, Layer) : FText::GetEmpty();
 		if (Moment.IsNone())
 		{
-			return FText::GetEmpty();
+			return Dissolve;
 		}
 		// In the words of the card's own choices (EDreamSkyLayerLook), which are translated with the settings.
-		return FText::Format(LOCTEXT("LookFromMoment", "Now {0}, from the moment {1}"), UEnum::GetDisplayValueAsText(Sky->GetLayerLook(Layer)), FText::FromName(Moment));
+		const FText Now = FText::Format(LOCTEXT("LookFromMoment", "Now {0}, from the moment {1}"), UEnum::GetDisplayValueAsText(Sky->GetLayerLook(Layer)), FText::FromName(Moment));
+		return Dissolve.IsEmpty() ? Now : FText::Format(LOCTEXT("LookFromMomentDissolving", "{0}. {1}"), Now, Dissolve);
 	}
 
 	void SDreamTuningPanel::RefreshMomentRows()
@@ -2004,6 +2008,27 @@ namespace DreamWorld::Tuning
 						.OnClicked_Lambda([Modifier]
 						{
 							Locate(Modifier.Get());
+							return FReply::Handled();
+						})
+					]
+					// (A region's: the volume that brings it, in the level.)
+					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(4.0f, 0.0f, 0.0f, 0.0f)
+					[
+						SNew(SButton)
+						.Visibility(EDreamSkyModifierSource(Source) == EDreamSkyModifierSource::Region ? EVisibility::Visible : EVisibility::Collapsed)
+						.Text(LOCTEXT("MomentInScene", "In the Scene"))
+						.ToolTipText(LOCTEXT("MomentInSceneTip", "Selects the moment volume that brings it (each, where several do) and moves the viewports to it."))
+						.IsEnabled_Lambda([Weak, Modifier]
+						{
+							const TSharedPtr<SDreamTuningPanel> Pinned = Weak.Pin();
+							return Pinned && !Moments::VolumesOf(Pinned->Model->GetWorld(), Modifier.Get()).IsEmpty();
+						})
+						.OnClicked_Lambda([Weak, Modifier]
+						{
+							if (const TSharedPtr<SDreamTuningPanel> Pinned = Weak.Pin())
+							{
+								Moments::ShowVolumes(Pinned->Model->GetWorld(), Modifier.Get());
+							}
 							return FReply::Handled();
 						})
 					]
