@@ -40,10 +40,10 @@ weather's name for a player is its preset's `DisplayName`, localizable (the buil
 
 ## The view
 
-Much of the plugin stands round where the world is watched from (`GetViewLocation`, `GetViewRotation`): the weather, its
-effects and its sound, the surface maps, the sky's dome, the clouds' shadow on the ground and whether the view is
-indoors. That is a player's view (in split screen the one drawn last), or an editor viewport's in a world that has had no
-game view.
+Much of the plugin stands round where the world is watched from (`GetViewLocation`, `GetViewRotation`): the sky's dome,
+the clouds' shadow on the ground, the drops on the lens, the lightning and its thunder, whether the view is indoors, and,
+unless a view focus is pushed (below), the weather, its effects and its sound and the surface maps. That is a player's
+view (in split screen the one drawn last), or an editor viewport's in a world that has had no game view.
 
 What all views' clouds read (their sun maps, which that shadow is made from, and the panorama the sky light shows)
 stands round the view that is drawn, an editor viewport's in a world that has had a game view as well (ejected from the
@@ -56,14 +56,53 @@ Captures never count -- 2D and cube scene captures, planar reflections, reflecti
 While there is a local player, that is the player's camera, **even with the world's rendering off**
 (`bDisableWorldRendering`, as behind a loading screen or a full-screen menu): the engine still sets the player's view up
 every frame, and so after a teleport the weather and the surface maps are already in place when the world is shown
-again. A game that shows its world through captures then moves the player's camera (its view target) to where it is
-watched from. `ReportView` does not help there: the player's next view replaces what it says.
+again. `ReportView` does not move it there: the player's next view replaces what it says. To have the simulations
+somewhere else, push a view focus.
 
 Only a project with no local player and no view of the world (no player's or editor's view draws it) says itself where
 it is watched from, whenever that place moves: `UDreamWorldSubsystem::ReportView(Location, Rotation, true)`, in C++, on
 the game thread. It counts at once. (Where a view watched the world before, what all views' clouds read follows it once
-there has been none for three frames.) The wind's volume follows the player's camera, and where there is none (as in the
+there has been none for three frames.) The wind follows the player's camera, and where there is none (as in the
 editor) the view; such a project tells it the same: `UDreamWindSubsystem::ReportViewOrigin(Location, true)`.
+
+### The view focus
+
+The simulations' windows centre on the **view focus** (`GetFocusLocation`), which is the camera's location until the
+project pushes one of its own: the weather map, the weather sampled for the sky, the effects and the sound, the weather
+zones that apply, the near, far and footprint surface maps and the surface's own state, the drips that stir puddles,
+the rain's, snow's and dust's fall paths, the wind's volume and terrain maps, and the interface's `ViewSnowDepth` and
+`PushDisturbances`. What is drawn or heard from the camera stays with the camera: the dome, the clouds, the lens, the
+lightning and its thunder, the funnel clouds, the water round the eye, the indoor probe, the sky's moment volumes, and
+the weather's sound (unless `bListenAtViewFocus` in the weather sound's settings: then it listens at the focus, the
+indoor muffling still the camera's).
+
+Push one where the camera is not where things happen:
+
+- a loading screen or a cut that should find the place it goes to ready (the weather and the ground already there);
+- a top-down or strategy camera high over a character, the simulations round the character;
+- a split screen that should follow one player rather than the one drawn last.
+
+```cpp
+UDreamWorldSubsystem* World = UDreamWorldSubsystem::Get(this);
+const int32 Id = World->PushViewFocus(Destination, /*Priority*/ 10, TEXT("Loading"));
+// ... while it moves:
+World->UpdateViewFocus(Id, Destination);
+// ... done:
+World->PopViewFocus(Id);
+
+// Follow the second local player's view in split screen:
+const int32 Second = World->PushViewFocusPlayer(1);
+```
+
+All of them are Blueprint-callable too (Dream World | View Focus). Each push returns an id: whoever pushes pops. Of the
+focuses pushed, the one of the highest priority holds, of equal ones the last pushed, so a loading screen can push over a
+top-down camera's focus and pop back to it. A player's focus follows that player's view (`GetPlayerViewPoint`, the
+camera of the frame before, as the view location is); while that player is not there it gives way to the next one
+down. `GetViewFocusId` and `GetViewFocusReason` say which holds (0 and none while it is the camera's).
+
+The camera's own surroundings have no surface maps or weather effects of their own while the focus is elsewhere: a focus
+farther than `ViewFocusWarnDistance` (World settings, 100 m by default, 0 never) from the camera is logged once as a
+warning, and again only after it came back within the distance. Nothing moves the focus back by itself.
 
 ## Shared render targets
 
