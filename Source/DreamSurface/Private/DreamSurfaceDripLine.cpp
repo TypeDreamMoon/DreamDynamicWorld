@@ -166,7 +166,7 @@ void UDreamSurfaceDripLineComponent::TickComponent(float DeltaTime, ELevelTick T
 		return;
 	}
 	const UDreamWorldSubsystem* Clock = World->GetSubsystem<UDreamWorldSubsystem>();
-	const FVector View = Clock && Clock->HasViewLocation() ? Clock->GetViewLocation() : GetComponentLocation();
+	const FVector View = Clock && Clock->HasFocusLocation() ? Clock->GetFocusLocation() : GetComponentLocation();
 	if (FVector::Dist2D(View, (Start + End) * 0.5) > DreamSurface::Drips::StirReach + Length)
 	{
 		PendingStirs = 0.0f;

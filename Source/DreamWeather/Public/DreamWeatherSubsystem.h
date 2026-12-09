@@ -370,7 +370,10 @@ private:
 
 	FDreamWeatherValues GlobalValues;
 	FDreamWeatherSample ViewSample;
+	/** The camera (lightning strikes round it, its flash and thunder are seen and heard from it). */
 	FVector ViewLocation = FVector::ZeroVector;
+	/** Where the simulations centre (UDreamWorldSubsystem::GetFocusLocation): the weather map, the sample of the weather, the zones. */
+	FVector FocusLocation = FVector::ZeroVector;
 	/** Where the view looks (zero before the first view report). */
 	FVector ViewForward = FVector::ZeroVector;
 	bool bWasActive = false;

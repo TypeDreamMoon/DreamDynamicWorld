@@ -59,6 +59,9 @@ public:
 	/** Drops the last fill put in the air at once (when the effect started or the view jumped). */
 	float GetFillCount(int32 Layer) const { return States[FMath::Clamp(Layer, 0, NumLayers - 1)].FillCount; }
 
+	/** Where the layer's fall paths were last laid round: the view focus (UDreamWorldSubsystem::GetFocusLocation) then. */
+	FVector GetPathOrigin(int32 Layer) const { return States[FMath::Clamp(Layer, 0, NumLayers - 1)].PathOrigin; }
+
 	/**
 	 * How much of the precipitation falls round a view at ViewZ (world cm), 0..1: all of it under the clouds' base
 	 * (CloudBase, world cm), none from the base up -- a view over the clouds has no rain or snow round it (it falls under

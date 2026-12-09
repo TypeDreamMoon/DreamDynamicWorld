@@ -827,8 +827,9 @@ void UDreamWeatherSubsystem::PreTick(UDreamWorldSubsystem& Clock, float DeltaTim
 	ApplyModifiers(GlobalValues);
 
 	ViewLocation = Clock.HasViewLocation() ? Clock.GetViewLocation() : FVector::ZeroVector;
+	FocusLocation = Clock.HasFocusLocation() ? Clock.GetFocusLocation() : FVector::ZeroVector;
 	ViewForward = Clock.HasViewRotation() ? Clock.GetViewRotation().Vector() : FVector::ZeroVector;
-	ViewSample = SampleWeather(ViewLocation);
+	ViewSample = SampleWeather(FocusLocation);
 
 	ProcessLightning(DeltaTime);
 
@@ -855,7 +856,7 @@ void UDreamWeatherSubsystem::PreTick(UDreamWorldSubsystem& Clock, float DeltaTim
 	// The weather where none of the influences reaches, as the clouds far off the weather map have it (not the view's: under
 	// a storm or a shower that put a ring of thick cloud round the map's edge, a step where the map ends).
 	{
-		const FDreamWeatherSample Far = SampleRegionalWeatherAt(ViewLocation, GlobalValues, NowSeconds());
+		const FDreamWeatherSample Far = SampleRegionalWeatherAt(FocusLocation, GlobalValues, NowSeconds());
 		Clock.SetVectorParameter(MPC_WeatherFar, FLinearColor(Far.CloudCoverage, Far.CloudDarkness, Far.Precipitation, 1.0f));
 	}
 
@@ -916,7 +917,7 @@ void UDreamWeatherSubsystem::GatherSkyModifiers(TArray<FDreamWorldWeightedObject
 	{
 		float Weight = 0.0f;
 		EDreamWeatherBlend Blend = EDreamWeatherBlend::Override;
-		if (const UDreamWeatherPreset* Preset = Influence->GetWeatherInfluencePreset(ViewLocation, Weight, Blend))
+		if (const UDreamWeatherPreset* Preset = Influence->GetWeatherInfluencePreset(FocusLocation, Weight, Blend))
 		{
 			Layer(Preset, Blend, Weight);
 		}
@@ -1228,7 +1229,7 @@ void UDreamWeatherSubsystem::UpdateWeatherMap(UDreamWorldSubsystem& Clock)
 	const int32 Resolution = FMath::Max(1, WeatherMap->SizeX);
 	const double Extent = FMath::Max(10000.0, double(S->WeatherMapExtent));
 	const double Texel = Extent / Resolution;
-	MapCenter = FVector2D(FMath::GridSnap(ViewLocation.X, Texel), FMath::GridSnap(ViewLocation.Y, Texel));
+	MapCenter = FVector2D(FMath::GridSnap(FocusLocation.X, Texel), FMath::GridSnap(FocusLocation.Y, Texel));
 
 	using C = FDreamWeatherChannels;
 	const FVector4f Global(GlobalValues.Get(C::CloudCoverage), GlobalValues.Get(C::CloudDarkness), GlobalValues.Get(C::Precipitation), 0.0f);

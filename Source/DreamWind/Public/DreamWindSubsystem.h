@@ -541,6 +541,8 @@ private:
 	void DrawDebugField(UWorld* World);
 	/** Player camera in game worlds, the last reported view origin in the editor. */
 	FVector FindCameraLocation() const;
+	/** Where the volume and the terrain maps centre: a view focus the project pushed (UDreamWorldSubsystem::PushViewFocus), else the camera. */
+	FVector FindFocusLocation() const;
 	void ResolveAssets();
 	FVector ChooseVolumeCenter() const;
 

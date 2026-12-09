@@ -796,9 +796,9 @@ const FDDWWorldState& UDDWInterfaceSubsystem::GetWorldState() const
 		S.ViewWetness = Ground.Wetness;
 		S.ViewWater = Ground.Water;
 		S.ViewSnow = Ground.Snow;
-		if (Clock->HasViewLocation())
+		if (Clock->HasFocusLocation())
 		{
-			S.ViewSnowDepth = Surface->GetSnowDepthAt(Clock->GetViewLocation());
+			S.ViewSnowDepth = Surface->GetSnowDepthAt(Clock->GetFocusLocation());
 		}
 	}
 	return S;
@@ -1046,7 +1046,7 @@ void UDDWInterfaceSubsystem::PushDisturbances(TConstArrayView<FDDWDisturbance> D
 	{
 		return;
 	}
-	const FVector View = Clock->GetViewLocation();
+	const FVector View = Clock->GetFocusLocation();
 	// Those in the footprint map's reach, the nearest first, as many as the ground still takes this frame.
 	TArray<TPair<double, int32>> Near;
 	for (int32 Index = 0; Index < Disturbances.Num(); ++Index)
