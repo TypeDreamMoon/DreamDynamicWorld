@@ -92,6 +92,13 @@ namespace DreamSky::Subsystem
 		return (FMath::Cos(Dec) * (FMath::Cos(Ra) * X + FMath::Sin(Ra) * Y) + FMath::Sin(Dec) * Pole).GetSafeNormal();
 	}
 
+	/** A float console variable's value (-1, as those that force an effect read "the style's", when there is none). */
+	static float ForcedFloat(const TCHAR* Name)
+	{
+		const IConsoleVariable* Variable = IConsoleManager::Get().FindConsoleVariable(Name);
+		return Variable ? Variable->GetFloat() : -1.0f;
+	}
+
 	/** For a disk at a true elevation (degrees): how far to draw it higher and how tall, by the style's HorizonRefraction or DreamSky.HorizonRefraction. */
 	static FVector2f DiskAir(const UDreamSkyStyle& Style, float Elevation)
 	{
@@ -373,12 +380,17 @@ void UDreamSkySubsystem::Update(UDreamWorldSubsystem& Clock, float DeltaTime)
 		const FDreamSkyDirecting& Moon = Directed[int32(EDreamSkyDirected::Moon)];
 		float Size = FMath::Max(Moon.Size, 0.1f);
 		float Bright = FMath::Max(Moon.Strength, 0.0f);
-		if (!Moon.IsPhysical() && Style->MoonByDay != EDreamSkyMoonByDay::AsDirected)
+		FDreamSkyWhy& W = Why[int32(EDreamSkyDirected::Moon)];
+		W.Begin();
+		// (A preview shows it by day as directed.)
+		const EDreamSkyMoonByDay ByDay = W.bPreview ? EDreamSkyMoonByDay::AsDirected : Style->MoonByDay;
+		if (!Moon.IsPhysical() && ByDay != EDreamSkyMoonByDay::AsDirected)
 		{
 			const float Dusk = UDreamSkyStyle::MoonDusk(Celestial.SunElevation);
-			if (Style->MoonByDay == EDreamSkyMoonByDay::Hidden)
+			if (ByDay == EDreamSkyMoonByDay::Hidden)
 			{
 				Bright *= Dusk;
+				W.Set(EDreamSkyWhy::MoonByDay, Dusk);
 			}
 			else
 			{
@@ -386,6 +398,11 @@ void UDreamSkySubsystem::Update(UDreamWorldSubsystem& Clock, float DeltaTime)
 				Bright = FMath::Lerp(1.0f, Bright, Dusk);
 			}
 		}
+		// (Where the sun and the moon were read -- held where its directing holds it --, and how much of it is lit.)
+		W.Set(EDreamSkyWhy::BelowHorizon, FMath::SmoothStep(-1.0f, 0.0f, Celestial.MoonElevation));
+		W.Set(EDreamSkyWhy::Phase, 20.0f * Celestial.MoonIllumination);
+		W.Set(EDreamSkyWhy::Switch, Bright > 0.0f || ByDay == EDreamSkyMoonByDay::Hidden ? 1.0f : 0.0f);
+		W.Shown = W.Get(EDreamSkyWhy::BelowHorizon) * W.Get(EDreamSkyWhy::Phase) * W.Get(EDreamSkyWhy::MoonByDay) * W.Get(EDreamSkyWhy::Switch);
 		Look.MoonDiskScale *= Size;
 		Look.MoonDisk *= Bright;
 		Look.MoonHalo *= Bright;
@@ -462,6 +479,26 @@ void UDreamSkySubsystem::UpdateScreen(const UDreamWorldSubsystem& Clock, const U
 	RainbowLight = Low * FMath::Lerp(FMath::Min(LightOut * FMath::Max(Bow.Gain, 1.0f), 1.0f), 1.0f, FMath::Clamp(Bow.Waive, 0.0f, 1.0f));
 	RainbowRainHere = Bow.Gate(FMath::Max(RainAir, FogAir));
 	Rainbow = RainbowRainHere * RainbowLight;
+	{
+		// (What held it back, as reckoned here; its switch and the console's as the cloud renderer reads them.)
+		FDreamSkyWhy& W = Why[int32(EDreamSkyDirected::Rainbow)];
+		W.Begin();
+		const float Forced = DreamSky::Subsystem::ForcedFloat(TEXT("DreamSky.Rainbow"));
+		if (Forced >= 0.0f)
+		{
+			W.Set(EDreamSkyWhy::Forced, Forced > 0.0f ? 1.0f : 0.0f);
+		}
+		else
+		{
+			W.Set(EDreamSkyWhy::Switch, Rb.bEnabled && Rb.Intensity * Bow.Strength > 0.0f ? 1.0f : 0.0f);
+		}
+		W.Set(EDreamSkyWhy::LightHigh, 1.0f - FMath::SmoothStep(FadesAbove, GoneAbove, -CentreZ));
+		W.Set(EDreamSkyWhy::Hours, Bow.bKeepSeeable ? FMath::SmoothStep(-0.02f, 0.03f, LightZ) : 1.0f);
+		W.Set(EDreamSkyWhy::CloudsOnLight, FMath::Lerp(FMath::Min(LightOut * FMath::Max(Bow.Gain, 1.0f), 1.0f), 1.0f, FMath::Clamp(Bow.Waive, 0.0f, 1.0f)));
+		W.Set(EDreamSkyWhy::Rain, RainbowRainHere);
+		W.bRainOnMap = Rb.bFollowRain;
+		W.Shown = Rainbow * W.Get(EDreamSkyWhy::Switch) * W.Get(EDreamSkyWhy::Forced);
+	}
 
 	// The glory: the light up, round the point away from it -- on the fog it lights, or on the clouds' tops with the view
 	// over their base (the light on their tops is not behind them).
@@ -832,6 +869,7 @@ void UDreamSkySubsystem::UpdateDirected(const UDreamSkyStyle& Style)
 	for (int32 Index = 0; Index < int32(EDreamSkyDirected::Num); ++Index)
 	{
 		Directed[Index] = Style.Directed(EDreamSkyDirected(Index));
+		Why[Index].bModified = false;
 	}
 	// (The modifiers directing any, in the order they go on: ApplyModifiers.)
 	TArray<const FDreamSkyActiveModifier*> Sorted;
@@ -855,8 +893,38 @@ void UDreamSkySubsystem::UpdateDirected(const UDreamSkyStyle& Style)
 			{
 				FDreamSkyDirecting& D = Directed[int32(Over.Effect)];
 				D = FDreamSkyDirecting::Blend(D, Over.Directing.Resolve(Over.Effect), Alpha);
+				Why[int32(Over.Effect)].bModified |= Alpha > 0.0f;
 			}
 		}
+	}
+	// (A preview over them all: the conditions and the hours not asked, placed as the Artistic tier would where the world
+	// would put it.)
+	for (int32 Index = 0; Index < int32(EDreamSkyDirected::Num); ++Index)
+	{
+		Why[Index].bPreview = IsPreviewing(EDreamSkyDirected(Index));
+		if (Why[Index].bPreview)
+		{
+			FDreamSkyDirecting& D = Directed[Index];
+			if (D.Frame == EDreamSkyPlaceFrame::Physical)
+			{
+				const FDreamSkyDirecting Art = FDreamSkyDirecting::Preset(EDreamSkyDirected(Index), EDreamSkyEffectMode::Art);
+				D.Frame = Art.Frame;
+				D.Azimuth = Art.Azimuth;
+				D.Elevation = Art.Elevation;
+			}
+			D.Waive = 1.0f;
+			D.Presence = 1.0f;
+			D.bKeepSeeable = false;
+		}
+	}
+}
+
+void UDreamSkySubsystem::SetPreview(EDreamSkyDirected Effect, bool bOn)
+{
+	if (Effect < EDreamSkyDirected::Num)
+	{
+		const uint32 Bit = 1u << uint32(Effect);
+		Previews = bOn ? Previews | Bit : Previews & ~Bit;
 	}
 }
 
@@ -1112,6 +1180,19 @@ void UDreamSkySubsystem::WriteParameters(UDreamWorldSubsystem& Clock, const UDre
 		const FDreamSkyDirecting& Mw = Directed[int32(EDreamSkyDirected::MilkyWay)];
 		MilkyWayVisibility = Mw.IsPhysical() ? Dark * Moon * City * NightThrough : (Mw.bKeepSeeable ? Dark : 1.0f) * Mw.Gate(Moon * City * NightThrough);
 		const float Shows = FMath::Max(Look.MilkyWay, 0.0f) * FMath::Max(Look.StarIntensity, 0.0f) * MilkyWayVisibility * FMath::Max(Mw.Strength, 0.0f);
+		{
+			FDreamSkyWhy& W = Why[int32(EDreamSkyDirected::MilkyWay)];
+			W.Begin();
+			// (Directed, the washes went through the gate together: theirs only where the gate held it back.)
+			const bool bHeld = Mw.IsPhysical() || Mw.Gate(Moon * City * NightThrough) < 0.05f;
+			W.Set(EDreamSkyWhy::Hours, Mw.IsPhysical() || Mw.bKeepSeeable ? Dark : 1.0f);
+			W.Set(EDreamSkyWhy::Moonlight, bHeld ? Moon : 1.0f);
+			W.Set(EDreamSkyWhy::CityLight, bHeld ? City : 1.0f);
+			W.Set(EDreamSkyWhy::NightThrough, bHeld ? NightThrough : 1.0f);
+			W.Set(EDreamSkyWhy::Switch, MW.bEnabled && MW.Intensity * Mw.Strength > 0.0f ? 1.0f : 0.0f);
+			W.Set(EDreamSkyWhy::SkyBright, MW.bEnabled ? 4.0f * Look.StarIntensity : 1.0f);
+			W.Shown = MilkyWayVisibility * W.Get(EDreamSkyWhy::Switch) * W.Get(EDreamSkyWhy::SkyBright);
+		}
 		const FLinearColor Light = MW.Tint * Shows;
 		Clock.SetVectorParameter(MPC_MilkyWay, FLinearColor(Light.R, Light.G, Light.B, FMath::Max(MW.Contrast, 0.25f)));
 		Clock.SetVectorParameter(MPC_MilkyWayDust, FLinearColor(FMath::Max(MW.Dust, 0.0f), FMath::Max(MW.Saturation, 0.0f), 0.0f, 0.0f));
@@ -1140,6 +1221,16 @@ void UDreamSkySubsystem::WriteParameters(UDreamWorldSubsystem& Clock, const UDre
 		const float Strength = (CVarDreamSkySkyDetail.GetValueOnGameThread() >= 1 ? 1.0f : 0.0f)
 			* FMath::Max(Look.Aurora, 0.0f) * Night * FMath::Max(Style.Aurora.Brightness * Au.Strength, 0.0f) * Through
 			* (Style.Aurora.bStylizedTones && bStylizedClouds ? -1.0f : 1.0f);
+		{
+			FDreamSkyWhy& W = Why[int32(EDreamSkyDirected::Aurora)];
+			W.Begin();
+			W.Set(EDreamSkyWhy::Quality, CVarDreamSkySkyDetail.GetValueOnGameThread() >= 1 ? 1.0f : 0.0f);
+			W.Set(EDreamSkyWhy::Presence, Look.Aurora);
+			W.Set(EDreamSkyWhy::Hours, Night);
+			W.Set(EDreamSkyWhy::NightThrough, Through);
+			W.Set(EDreamSkyWhy::Switch, Style.Aurora.Brightness * Au.Strength > 0.0f ? 1.0f : 0.0f);
+			W.Shown = W.Get(EDreamSkyWhy::Quality) * W.Get(EDreamSkyWhy::Presence) * Night * Through * W.Get(EDreamSkyWhy::Switch);
+		}
 		Clock.SetVectorParameter(MPC_Aurora, FLinearColor(Strength, Style.Aurora.Speed, float(Pole.X), float(Pole.Y)));
 		Clock.SetVectorParameter(MPC_AuroraLow, With(Style.Aurora.LowColor, ArcDistance));
 		Clock.SetVectorParameter(MPC_AuroraHigh, With(Style.Aurora.HighColor, FMath::Max(Style.Aurora.ArcWidth * Au.Size, 1.0f)));
@@ -1292,6 +1383,26 @@ void UDreamSkySubsystem::WriteParameters(UDreamWorldSubsystem& Clock, const UDre
 		const float Sporadic = FMath::Max(MS.SporadicPerHour, 0.0f) * Scale;
 		const float Shower = MeteorShower.ZenithalHourlyRate * FMath::Max(float(Radiant.Z), 0.0f) * Scale;
 		MeteorRate = Sporadic + Shower;
+		{
+			FDreamSkyWhy& W = Why[int32(EDreamSkyDirected::Meteors)];
+			W.Begin();
+			if (Forced >= 0.0f)
+			{
+				W.Set(EDreamSkyWhy::Forced, Forced > 0.0f ? 1.0f : 0.0f);
+			}
+			else
+			{
+				W.Set(EDreamSkyWhy::Switch, MS.bEnabled && MS.RateScale * Md.Strength > 0.0f ? 1.0f : 0.0f);
+			}
+			W.Set(EDreamSkyWhy::Quality, Detail);
+			W.Set(EDreamSkyWhy::Presence, Look.Meteors);
+			W.Set(EDreamSkyWhy::Hours, Night);
+			W.Set(EDreamSkyWhy::NightThrough, Through);
+			// (They are drawn as bright as the stars are: MPC_Meteors.z.)
+			W.Set(EDreamSkyWhy::SkyBright, 4.0f * Look.StarIntensity);
+			W.Shown = W.Get(EDreamSkyWhy::Forced) * W.Get(EDreamSkyWhy::Switch) * Detail * W.Get(EDreamSkyWhy::Presence) * Night * Through
+				* W.Get(EDreamSkyWhy::SkyBright);
+		}
 		const float Satellites = MS.bEnabled ? FMath::Max(MS.SatellitesPerHour, 0.0f) * FMath::Max(Look.Meteors, 0.0f) * (Forced >= 0.0f ? Forced : 1.0f) * Detail * Through : 0.0f;
 		Clock.SetVectorParameter(MPC_Meteors, FLinearColor(Sporadic, Shower, FMath::Max(MS.Brightness, 0.0f) * FMath::Max(Look.StarIntensity, 0.0f), Satellites));
 		Clock.SetVectorParameter(MPC_MeteorRadiant, FLinearColor(float(Radiant.X), float(Radiant.Y), float(Radiant.Z), FMath::Max(MS.SatelliteBrightness, 0.0f) * FMath::Max(Look.StarIntensity, 0.0f)));
@@ -1336,8 +1447,20 @@ void UDreamSkySubsystem::WriteParameters(UDreamWorldSubsystem& Clock, const UDre
 		const FDreamSkyDirecting& Ha = Directed[int32(EDreamSkyDirected::Halos)];
 		FVector2f Shows = Style.EvaluateHaloPresence(Look.HighCover);
 		Shows = H.bEnabled ? FVector2f(Ha.Gate(Shows.X), Ha.Gate(Shows.Y)) : Shows;
+		const FVector2f Gated = Shows;
 		Shows *= (CVarDreamSkySkyDetail.GetValueOnGameThread() >= 1 ? 1.0f : 0.0f);
 		auto Today = [this, &Ha](EOptic Which) { return Ha.Today(GetOpticsToday(Which)); };
+		{
+			FDreamSkyWhy& W = Why[int32(EDreamSkyDirected::Halos)];
+			W.Begin();
+			W.Set(EDreamSkyWhy::Switch, H.bEnabled && Ha.Strength > 0.0f ? 1.0f : 0.0f);
+			W.Set(EDreamSkyWhy::Quality, CVarDreamSkySkyDetail.GetValueOnGameThread() >= 1 ? 1.0f : 0.0f);
+			W.Set(EDreamSkyWhy::HighCloud, FMath::Max(Gated.X, Gated.Y));
+			// (Any of them the day brings.)
+			W.Set(EDreamSkyWhy::Today, FMath::Max(FMath::Max3(Today(EOptic::Halo22), Today(EOptic::SunDogs), Today(EOptic::Corona)),
+				FMath::Max(Today(EOptic::Halo46), Today(EOptic::CircumzenithalArc))));
+			W.Shown = W.Get(EDreamSkyWhy::Switch) * W.Get(EDreamSkyWhy::Quality) * W.Get(EDreamSkyWhy::HighCloud) * W.Get(EDreamSkyWhy::Today);
+		}
 		const float Bright = FMath::Max(Ha.Strength, 0.0f);
 		const float Wide = FMath::Max(Ha.Size, 0.1f);
 		Clock.SetVectorParameter(MPC_Halo, FLinearColor(FMath::Max(H.Intensity, 0.0f) * Bright * Shows.X * Today(EOptic::Halo22),
@@ -1369,12 +1492,25 @@ void UDreamSkySubsystem::WriteParameters(UDreamWorldSubsystem& Clock, const UDre
 		const FDreamWorldEnvironment& Env = Clock.GetEnvironment();
 		const float Elevation = FMath::RadiansToDegrees(FMath::Asin(FMath::Clamp(float(Applied.MainLightDirection.Z), -1.0f, 1.0f)));
 		const FDreamSkyDirecting& Pd = Directed[int32(EDreamSkyDirected::SunPillar)];
+		FDreamSkyWhy& W = Why[int32(EDreamSkyDirected::SunPillar)];
+		W.Begin();
 		SunPillar = Env.bActive
-			? P.Evaluate(Elevation, Look.HighCover, Env.Temperature, Env.Fog, Env.Precipitation * Env.SnowRatio, Env.CloudCoverage, &Pd)
-			: P.Evaluate(Elevation, Look.HighCover, 15.0f, 0.0f, 0.0f, Look.CloudCoverage, &Pd);
+			? P.Evaluate(Elevation, Look.HighCover, Env.Temperature, Env.Fog, Env.Precipitation * Env.SnowRatio, Env.CloudCoverage, &Pd, &W)
+			: P.Evaluate(Elevation, Look.HighCover, 15.0f, 0.0f, 0.0f, Look.CloudCoverage, &Pd, &W);
 		const float Shown = SunPillar * (CVarDreamSkySkyDetail.GetValueOnGameThread() >= 1 ? 1.0f : 0.0f);
 		const float Forced = CVarDreamSkySunPillar.GetValueOnGameThread();
 		const float Intensity = Forced >= 0.0f ? Forced : FMath::Max(P.Intensity * Pd.Strength, 0.0f);
+		W.Set(EDreamSkyWhy::Quality, CVarDreamSkySkyDetail.GetValueOnGameThread() >= 1 ? 1.0f : 0.0f);
+		if (Forced >= 0.0f)
+		{
+			W.Set(EDreamSkyWhy::Forced, Forced > 0.0f ? 1.0f : 0.0f);
+		}
+		else if (P.bEnabled)
+		{
+			W.Set(EDreamSkyWhy::Switch, Intensity > 0.0f ? 1.0f : 0.0f);
+		}
+		W.Set(EDreamSkyWhy::Today, Pd.Today(GetOpticsToday(EOptic::SunPillar)));
+		W.Shown = Shown * W.Get(EDreamSkyWhy::Forced) * W.Get(EDreamSkyWhy::Switch) * W.Get(EDreamSkyWhy::Today);
 		Clock.SetVectorParameter(MPC_SunPillar, FLinearColor(Intensity * Shown * Pd.Today(GetOpticsToday(EOptic::SunPillar)), FMath::Max(P.Height * Pd.Size, 0.5f),
 			FMath::Max(P.Depth, 0.0f), FMath::Max(P.Width, 0.1f)));
 	}

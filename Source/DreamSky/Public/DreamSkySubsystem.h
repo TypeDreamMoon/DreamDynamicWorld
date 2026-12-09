@@ -6,6 +6,7 @@
 #include "Subsystems/WorldSubsystem.h"
 #include "DreamSkyTypes.h"
 #include "DreamSkyStyle.h"
+#include "DreamSkyWhy.h"
 #include "DreamWorldSharedTargets.h"
 #include "DreamSkySubsystem.generated.h"
 
@@ -248,6 +249,25 @@ public:
 		return Effect < EDreamSkyDirected::Num ? Directed[int32(Effect)] : FDreamSkyDirecting();
 	}
 
+	/**
+	 * Why a directed effect shows as much as it does now: the shares this update let it through by, as it reckoned them
+	 * (not known before the sky's first update, nor for an effect no update has reached).
+	 */
+	const FDreamSkyWhy& GetWhy(EDreamSkyDirected Effect) const
+	{
+		static const FDreamSkyWhy None;
+		return Effect < EDreamSkyDirected::Num ? Why[int32(Effect)] : None;
+	}
+
+	/**
+	 * Shows an effect for a preview while it is on: its conditions and its hours not asked, and where the world would
+	 * put it out of sight (its place not directed) placed as its Artistic tier places it -- its size and brightness as
+	 * they are. Nothing of it is saved; ClearPreviews ends them all.
+	 */
+	void SetPreview(EDreamSkyDirected Effect, bool bOn);
+	bool IsPreviewing(EDreamSkyDirected Effect) const { return Effect < EDreamSkyDirected::Num && (Previews & (1u << uint32(Effect))) != 0; }
+	void ClearPreviews() { Previews = 0; }
+
 	/** Of the rainbow's: the light's share (low, out of the clouds) and the rain's (or the fog's) in the air at the view. */
 	float GetRainbowLight() const { return RainbowLight; }
 	float GetRainbowRainHere() const { return RainbowRainHere; }
@@ -380,6 +400,10 @@ private:
 	float RainbowRainHere = 0.0f;
 	float RainbowFineness = 0.0f;
 	FDreamSkyDirecting Directed[int32(EDreamSkyDirected::Num)];
+	/** Why each directed effect shows as much as it does (GetWhy). */
+	FDreamSkyWhy Why[int32(EDreamSkyDirected::Num)];
+	/** The effects shown for a preview, a bit each (SetPreview). */
+	uint32 Previews = 0;
 	float OpticsToday[int32(FDreamSkyOpticsDays::EWhich::Num)] = { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f };
 	float GloryInFog = 0.0f;
 	float GloryOnClouds = 0.0f;

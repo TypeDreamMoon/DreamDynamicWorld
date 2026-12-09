@@ -624,6 +624,54 @@ bool DreamWorld::Tuning::IsDirecting(const FProperty& Property)
 	return AsStruct && AsStruct->Struct == FDreamSkyDirecting::StaticStruct();
 }
 
+FDreamSkyDirecting* DreamWorld::Tuning::DirectingOf(UDreamSkyStyle& Style, const FCard& Card)
+{
+	TArray<FProperty*> Chain;
+	if (!Card.IsDirected() || !FindByPath(UDreamSkyStyle::StaticClass(), Card.PathOf(Card.Directing), &Chain) || !IsDirecting(*Chain.Last()))
+	{
+		return nullptr;
+	}
+	void* Value = &Style;
+	for (const FProperty* Member : Chain)
+	{
+		Value = Member->ContainerPtrToValuePtr<void>(Value);
+	}
+	return static_cast<FDreamSkyDirecting*>(Value);
+}
+
+EDreamSkyDirected DreamWorld::Tuning::EffectOf(const FCard& Card)
+{
+	// (Found once on a style of its own: the effect a card's directing, turned Artistic, has the style direct so.)
+	static TMap<FName, EDreamSkyDirected> Effects;
+	static bool bFound = false;
+	if (!bFound)
+	{
+		bFound = true;
+		UDreamSkyStyle* Probe = NewObject<UDreamSkyStyle>(GetTransientPackage());
+		for (const FCard& Each : GetCards())
+		{
+			FDreamSkyDirecting* Directing = DirectingOf(*Probe, Each);
+			if (!Directing)
+			{
+				continue;
+			}
+			const FDreamSkyDirecting Was = *Directing;
+			Directing->Mode = EDreamSkyEffectMode::Art;
+			for (int32 Index = 0; Index < int32(EDreamSkyDirected::Num); ++Index)
+			{
+				if (Probe->Directed(EDreamSkyDirected(Index)).Mode == EDreamSkyEffectMode::Art)
+				{
+					Effects.Add(Each.Member, EDreamSkyDirected(Index));
+					break;
+				}
+			}
+			*Directing = Was;
+		}
+	}
+	const EDreamSkyDirected* Found = Effects.Find(Card.Member);
+	return Found ? *Found : EDreamSkyDirected::Num;
+}
+
 const UScriptStruct* DreamWorld::Tuning::StructOf(const FCard& Card, const UStruct* Style)
 {
 	if (Card.Parts.IsEmpty() || Card.Parts[0].Struct.IsEmpty())

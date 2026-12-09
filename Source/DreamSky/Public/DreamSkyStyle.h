@@ -1300,10 +1300,11 @@ struct DREAMSKY_API FDreamSkySunPillar
 	/**
 	 * How strongly it shows, 0..1: the light's height (degrees), the high cloud's cover, and the weather's temperature
 	 * (C), fog, snow (precipitation times the snow share) and cloud cover (a closing overcast hides the light) -- the
-	 * ice and the overcast as far as Directed (resolved) asks them, the light's height kept while it keeps seeable.
+	 * ice and the overcast as far as Directed (resolved) asks them, the light's height kept while it keeps seeable. Why,
+	 * if given, gets the shares it was let through by (FDreamSkyWhy).
 	 */
 	float Evaluate(float LightElevation, float HighCover, float Temperature, float Fog, float Snow, float CloudCover,
-		const FDreamSkyDirecting* Directed = nullptr) const;
+		const FDreamSkyDirecting* Directed = nullptr, struct FDreamSkyWhy* Why = nullptr) const;
 
 	/**
 	 * How far the pillar keeps to the world. The gate is the ice in the air and the overcast (and the day's draw); kept
