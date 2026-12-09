@@ -5,6 +5,7 @@
 
 #include "DreamSkyStyle.h"
 #include "DreamSkySubsystem.h"
+#include "DreamSkyWhy.h"
 #include "DreamWorldSubsystem.h"
 
 #include "DataDrivenShaderPlatformInfo.h"
@@ -78,6 +79,8 @@ class FDreamSkyLensGlareStreakCS : public FGlobalShader
 		SHADER_PARAMETER(float, Step)
 		SHADER_PARAMETER(float, Falloff)
 		SHADER_PARAMETER(float, FalloffBack)
+		SHADER_PARAMETER(int32, FirstTap)
+		SHADER_PARAMETER(int32, LastTap)
 		SHADER_PARAMETER_RDG_TEXTURE_UAV(RWTexture2D<float4>, OutGlare)
 	END_SHADER_PARAMETER_STRUCT()
 
@@ -95,8 +98,11 @@ class FDreamSkyLensGlareAccumulateCS : public FGlobalShader
 	BEGIN_SHADER_PARAMETER_STRUCT(FParameters, )
 		SHADER_PARAMETER_STRUCT_INCLUDE(DreamSkyLensGlare::FCommonParameters, Common)
 		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, InputTexture)
+		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, BackTexture)
+		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, SourceTexture)
 		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, GlareTexture)
 		SHADER_PARAMETER(FVector4f, Tint)
+		SHADER_PARAMETER(FVector4f, Scales)
 		SHADER_PARAMETER_RDG_TEXTURE_UAV(RWTexture2D<float4>, OutGlare)
 	END_SHADER_PARAMETER_STRUCT()
 
@@ -153,26 +159,32 @@ float DreamSky::LensGlare::IceNearGround(const UDreamSkyStyle& Style, const UDre
 	return FMath::Clamp(Ice.Evaluate(Ice.LowFull, 0.0f, Env.Temperature, Env.Fog, Env.Precipitation * Env.SnowRatio, 0.0f), 0.0f, 1.0f);
 }
 
-float DreamSky::LensGlare::PillarStrength(const UDreamSkyStyle& Style, const UDreamWorldSubsystem& Clock, const FDreamSkyDirecting* Directed)
+float DreamSky::LensGlare::PillarStrength(const UDreamSkyStyle& Style, const UDreamWorldSubsystem& Clock, const FDreamSkyDirecting* Directed, FDreamSkyWhy* Why)
 {
 	const float Forced = CVarDreamSkyLightPillars.GetValueOnAnyThread();
 	const FDreamSkyLightPillars& P = Style.LightPillars;
 	const float Intensity = Forced >= 0.0f ? Forced : (P.bEnabled ? FMath::Max(P.Intensity, 0.0f) : 0.0f);
-	if (Intensity <= 0.0f)
-	{
-		return 0.0f;
-	}
 	// (A lamp's pillar is a sight of the dark: by day the sky outshines it. From the sun's setting, as the sky's twilight
 	// goes, to the night.)
 	const float SunElevation = Clock.GetCelestial().SunElevation;
 	const float Dark = 1.0f - FMath::SmoothStep(FMath::Min(P.DarkBelow, P.DarkFrom - 0.1f), P.DarkFrom, SunElevation);
-	if (!Directed || Directed->IsPhysical())
-	{
-		return Intensity * Dark * IceNearGround(Style, Clock);
-	}
+	const bool bPhysical = !Directed || Directed->IsPhysical();
 	// (Directed: the ice gated, kept to the dark or not; the console's intensity as told.)
-	const float Strength = Forced >= 0.0f ? 1.0f : Directed->Strength;
-	return Intensity * Strength * (Directed->bKeepSeeable ? Dark : 1.0f) * Directed->Gate(IceNearGround(Style, Clock));
+	const float Strength = bPhysical || Forced >= 0.0f ? 1.0f : Directed->Strength;
+	const float Night = bPhysical || Directed->bKeepSeeable ? Dark : 1.0f;
+	const float Ice = Intensity > 0.0f || Why ? IceNearGround(Style, Clock) : 0.0f;
+	const float Gated = bPhysical ? Ice : Directed->Gate(Ice);
+	if (Why)
+	{
+		// (What held them back, as reckoned here. The lights they stand over are the glare pass's to find.)
+		Why->Begin();
+		Why->Set(Forced >= 0.0f ? EDreamSkyWhy::Forced : EDreamSkyWhy::Switch, Intensity * Strength > 0.0f ? 1.0f : 0.0f);
+		Why->Set(EDreamSkyWhy::Hours, Night);
+		Why->Set(EDreamSkyWhy::GroundIce, Gated);
+		Why->bLightsInShader = true;
+		Why->Shown = (Intensity * Strength > 0.0f ? 1.0f : 0.0f) * Night * Gated;
+	}
+	return Intensity > 0.0f ? Intensity * Strength * Night * Gated : 0.0f;
 }
 
 int32 DreamSky::LensGlare::SpikeCount(int32 Blades)
@@ -213,6 +225,47 @@ void DreamSky::LensGlare::MakeSettings(FSettings& Out, const UDreamSkyStyle& Sty
 	}
 }
 
+float DreamSky::LensGlare::StreakFalloff(float Length)
+{
+	return 1.0f / FMath::Max(Length, 0.25f);
+}
+
+TArray<float, TInlineAllocator<4>> DreamSky::LensGlare::StreakSteps(float Length)
+{
+	TArray<float, TInlineAllocator<4>> Steps;
+	int32 Reach = 0;
+	for (int32 Step = 1; Steps.Num() < 4 && (Steps.Num() == 0 || float(Reach) < 6.0f * Length); Step *= StreakTaps)
+	{
+		Steps.Add(float(Step));
+		Reach += (StreakTaps - 1) * Step;
+	}
+	return Steps;
+}
+
+float DreamSky::LensGlare::StreakPassSum(float Length, float Step)
+{
+	float Sum = 0.0f;
+	for (int32 Tap = 0; Tap < StreakTaps; ++Tap)
+	{
+		Sum += FMath::Exp(-StreakFalloff(Length) * Step * float(Tap));
+	}
+	return Sum;
+}
+
+float DreamSky::LensGlare::StreakResponse(float Length, int32 Offset)
+{
+	// (Each pass takes one digit of the offset, in steps of its own: the taps' weights multiplied.)
+	float Response = 1.0f;
+	int32 Left = FMath::Max(Offset, 0);
+	for (const float Step : StreakSteps(Length))
+	{
+		const int32 Digit = Left % StreakTaps;
+		Left /= StreakTaps;
+		Response *= FMath::Exp(-StreakFalloff(Length) * Step * float(Digit));
+	}
+	return Left == 0 ? Response : 0.0f;
+}
+
 void DreamSky::LensGlare::AddPasses(FRDGBuilder& GraphBuilder, const FSceneView& View, const FScreenPassTexture& SceneColor, const FSettings& Settings)
 {
 	if (!Settings.bEnabled || !SceneColor.IsValid())
@@ -247,32 +300,54 @@ void DreamSky::LensGlare::AddPasses(FRDGBuilder& GraphBuilder, const FSceneView&
 
 	// One streak along Direction, Length texels long, added into the glare at Weight in Tint.
 	FRDGTextureRef Glare = nullptr;
-	auto AddStreak = [&](const FVector2f& Direction, float Length, const FVector3f& Tint, float Weight, float BackLength, FRDGTextureRef From = nullptr)
+	// One way of a streak from Source along Direction, falling off over Length texels: normalised, and the sum its weights
+	// come to (the point itself at 1).
+	auto AddWay = [&](FRDGTextureRef Source, const FVector2f& Direction, float Length, float& OutSum)
 	{
-		FRDGTextureRef Input = From ? From : Bright;
-		// (Steps of 1, 4, 16, 64 texels: each pass reaches 3 steps each way, so a few reach out to the length three times.)
-		const int32 Passes = FMath::Clamp(FMath::CeilToInt(FMath::LogX(4.0f, 3.0f * Length + 1.0f)), 1, 4);
-		for (int32 Pass = 0; Pass < Passes; ++Pass)
+		FRDGTextureRef Input = Source;
+		OutSum = 1.0f;
+		for (const float Step : DreamSky::LensGlare::StreakSteps(Length))
 		{
 			FRDGTextureRef Output = GraphBuilder.CreateTexture(Desc, TEXT("DreamSky.LensGlareStreak"));
 			FDreamSkyLensGlareStreakCS::FParameters* Params = GraphBuilder.AllocParameters<FDreamSkyLensGlareStreakCS::FParameters>();
 			FillCommon(Params->Common);
 			Params->InputTexture = Input;
 			Params->Direction = Direction;
-			Params->Step = float(1 << (2 * Pass));
-			Params->Falloff = 1.0f / FMath::Max(Length, 1.0f);
-			Params->FalloffBack = BackLength > 0.0f ? 1.0f / FMath::Max(BackLength, 0.25f) : 1000.0f;
+			Params->Step = Step;
+			Params->Falloff = DreamSky::LensGlare::StreakFalloff(Length);
+			Params->FalloffBack = Params->Falloff;
+			Params->FirstTap = 0;
+			Params->LastTap = DreamSky::LensGlare::StreakTaps - 1;
 			Params->OutGlare = GraphBuilder.CreateUAV(Output);
 			TShaderMapRef<FDreamSkyLensGlareStreakCS> Shader(ShaderMap);
-			FComputeShaderUtils::AddPass(GraphBuilder, RDG_EVENT_NAME("Streak %d", int32(Params->Step)), Shader, Params, Groups);
+			FComputeShaderUtils::AddPass(GraphBuilder, RDG_EVENT_NAME("Streak %d", int32(Step)), Shader, Params, Groups);
+			OutSum *= DreamSky::LensGlare::StreakPassSum(Length, Step);
 			Input = Output;
+		}
+		return Input;
+	};
+	auto AddStreak = [&](const FVector2f& Direction, float Length, const FVector3f& Tint, float Weight, float BackLength, FRDGTextureRef From = nullptr)
+	{
+		FRDGTextureRef Source = From ? From : Bright;
+		// (Out along it and back the other way, each a falloff to the bit: StreakResponse.)
+		float OutSum = 1.0f;
+		FRDGTextureRef Out = AddWay(Source, Direction, Length, OutSum);
+		float BackSum = 0.0f;
+		FRDGTextureRef Back = nullptr;
+		if (BackLength > 0.0f)
+		{
+			Back = AddWay(Source, -Direction, BackLength, BackSum);
 		}
 		FRDGTextureRef Sum = GraphBuilder.CreateTexture(Desc, TEXT("DreamSky.LensGlare"));
 		FDreamSkyLensGlareAccumulateCS::FParameters* Params = GraphBuilder.AllocParameters<FDreamSkyLensGlareAccumulateCS::FParameters>();
 		FillCommon(Params->Common);
-		Params->InputTexture = Input;
+		Params->InputTexture = Out;
+		Params->BackTexture = Back ? Back : GSystemTextures.GetBlackDummy(GraphBuilder);
+		Params->SourceTexture = Source;
+		Params->Scales = FVector4f(OutSum, Back ? BackSum : 0.0f, Back ? 1.0f : 0.0f, 0.0f);
 		Params->GlareTexture = Glare ? Glare : GSystemTextures.GetBlackDummy(GraphBuilder);
-		Params->Tint = FVector4f(Tint.X, Tint.Y, Tint.Z, Weight * DreamSkyLensGlare::Gain * 0.5f * (FMath::Max(Length, 1.0f) + FMath::Max(BackLength, 1.0f)));
+		// (The falloff's sum is about the lengths out and back: as much light as the streak spread before, a point's.)
+		Params->Tint = FVector4f(Tint.X, Tint.Y, Tint.Z, Weight * DreamSkyLensGlare::Gain * 0.5f);
 		Params->OutGlare = GraphBuilder.CreateUAV(Sum);
 		TShaderMapRef<FDreamSkyLensGlareAccumulateCS> Shader(ShaderMap);
 		FComputeShaderUtils::AddPass(GraphBuilder, RDG_EVENT_NAME("Accumulate"), Shader, Params, Groups);
@@ -314,6 +389,8 @@ void DreamSky::LensGlare::AddPasses(FRDGBuilder& GraphBuilder, const FSceneView&
 			Params->Step = FMath::Max(Across / 3.0f, 0.5f);
 			Params->Falloff = 1.0f / Across;
 			Params->FalloffBack = Params->Falloff;
+			Params->FirstTap = -3;
+			Params->LastTap = 3;
 			Params->OutGlare = GraphBuilder.CreateUAV(Wide);
 			TShaderMapRef<FDreamSkyLensGlareStreakCS> Shader(ShaderMap);
 			FComputeShaderUtils::AddPass(GraphBuilder, RDG_EVENT_NAME("PillarWidth"), Shader, Params, Groups);

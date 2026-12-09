@@ -313,6 +313,26 @@ bool FDreamSkyLensGlareTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("seven blades, fourteen"), DreamSky::LensGlare::SpikeCount(7), 14);
 	TestEqual(TEXT("held to 4..8 blades"), DreamSky::LensGlare::SpikeCount(2), 4);
 
+	// A streak falls off smoothly all the way out: every texel reached once, none brighter than the one before it, each
+	// what one long blur would give it (no steps every few texels, no bumps where a pass's reach ends).
+	for (const float Length : { 0.5f, 3.0f, 20.0f, 60.0f, 96.0f, 240.0f, 600.0f })
+	{
+		const int32 Reach = FMath::Min(FMath::CeilToInt(6.0f * Length), 4095);
+		float Worst = 0.0f;
+		int32 Rises = 0;
+		for (int32 X = 1; X <= Reach; ++X)
+		{
+			const float Was = DreamSky::LensGlare::StreakResponse(Length, X - 1);
+			const float Is = DreamSky::LensGlare::StreakResponse(Length, X);
+			Rises += Is > Was * (1.0f + 1.0e-5f) ? 1 : 0;
+			const float Want = FMath::Exp(-float(X) * DreamSky::LensGlare::StreakFalloff(Length));
+			Worst = FMath::Max(Worst, FMath::Abs(Is - Want) / FMath::Max(Want, 1.0e-30f));
+		}
+		TestEqual(*FString::Printf(TEXT("streak %.1f texels: no texel brighter than the one before it, out to %d"), Length, Reach), Rises, 0);
+		TestTrue(*FString::Printf(TEXT("streak %.1f texels: each texel as one long blur would give it (most off %.2g)"), Length, Worst), Worst < 1.0e-3f);
+		TestTrue(*FString::Printf(TEXT("streak %.1f texels: at most four passes"), Length), DreamSky::LensGlare::StreakSteps(Length).Num() <= 4);
+	}
+
 	FLensWorld W;
 	if (!TestTrue(TEXT("noon world"), W.IsValid()))
 	{

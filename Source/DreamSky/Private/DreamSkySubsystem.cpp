@@ -7,6 +7,7 @@
 #include "DreamSkyEclipse.h"
 #include "DreamSkyFunnels.h"
 #include "DreamSkyLensFlare.h"
+#include "DreamSkyLensGlare.h"
 #include "DreamSkyModifier.h"
 #include "DreamSkyModule.h"
 #include "DreamSkyStyle.h"
@@ -322,7 +323,8 @@ void UDreamSkySubsystem::Update(UDreamWorldSubsystem& Clock, float DeltaTime)
 	Look.Aurora = Directed[int32(EDreamSkyDirected::Aurora)].Gate(Style->EvaluateAuroraPresence(Clock.GetCelestialSettings()));
 	Look.Noctilucent = Directed[int32(EDreamSkyDirected::Noctilucent)].Gate(Style->EvaluateNoctilucentPresence(Clock.GetCelestialSettings(), Clock.GetDateTime()));
 	// (Not with the moon held elsewhere: the date's eclipses go with the date's moon.)
-	if (Style->Eclipse.bFromSunAndMoon && Clock.GetCelestialSettings().Mode == EDreamCelestialMode::Realistic && !Clock.GetMoonPin().IsSet())
+	const bool bDateEclipses = Style->Eclipse.bFromSunAndMoon && Clock.GetCelestialSettings().Mode == EDreamCelestialMode::Realistic && !Clock.GetMoonPin().IsSet();
+	if (bDateEclipses)
 	{
 		FVector2D Offset;
 		Look.SolarEclipse = DreamSky::Eclipse::Solar(Celestial.SunDirection, Celestial.MoonDirection, Offset);
@@ -376,7 +378,13 @@ void UDreamSkySubsystem::Update(UDreamWorldSubsystem& Clock, float DeltaTime)
 	Applied = Eased;
 	// (In cinematic updates every frame stands on its own: the fades are where they are heading.)
 	ApplyModifiers(Applied, Look, DeltaTime, Clock.IsCinematicMode());
-	ApplyEclipses(Applied, Look, *Style, Celestial);
+	ApplyEclipses(Applied, Look, *Style, Celestial, &Why[int32(EDreamSkyDirected::Eclipse)]);
+	// (No eclipse now, and none to come from the date: not from the sun and the moon, not a Realistic clock, or the moon
+	// held elsewhere. A modifier's comes all the same.)
+	if (!bDateEclipses && Why[int32(EDreamSkyDirected::Eclipse)].Get(EDreamSkyWhy::EclipseNow) <= 0.0f)
+	{
+		Why[int32(EDreamSkyDirected::Eclipse)].Set(EDreamSkyWhy::Switch, 0.0f);
+	}
 	// (The moon's disk as large and as bright as its directing makes it, its glow with it -- by day as the style's
 	// MoonByDay says, the dusk taking it over.)
 	{
@@ -465,6 +473,27 @@ void UDreamSkySubsystem::UpdateScreen(const UDreamWorldSubsystem& Clock, const U
 		const float Seen = HazeDirected.bKeepSeeable ? SunUp * Clear * Dry : 1.0f;
 		HeatHaze = HazeDirected.Gate(Hot) * Seen * (1.0f - 0.5f * Wind);
 		Mirage = HazeDirected.Gate(HotGround) * Seen;
+	}
+	{
+		// (What held them back, as reckoned here; the switches and the console's as the cloud renderer reads them. The
+		// console's shimmer is a strength still gated by the heat; its mirage is as told, whatever the weather.)
+		FDreamSkyWhy& W = Why[int32(EDreamSkyDirected::HeatHaze)];
+		W.Begin();
+		const bool bPhysical = HazeDirected.IsPhysical();
+		const bool bSeen = bPhysical || HazeDirected.bKeepSeeable;
+		W.Set(EDreamSkyWhy::AirHeat, bPhysical ? Hot : HazeDirected.Gate(Hot));
+		W.Set(EDreamSkyWhy::GroundHeat, bPhysical ? HotGround : HazeDirected.Gate(HotGround));
+		W.Set(EDreamSkyWhy::SunHigh, bSeen ? SunUp : 1.0f);
+		W.Set(EDreamSkyWhy::ClearDry, bSeen ? Clear * Dry : 1.0f);
+		const float ForcedHaze = DreamSky::Subsystem::ForcedFloat(TEXT("DreamSky.HeatHaze"));
+		const float ForcedMirage = DreamSky::Subsystem::ForcedFloat(TEXT("DreamSky.Mirage"));
+		const bool bHazeOn = ForcedHaze >= 0.0f ? ForcedHaze > 0.0f : Hz.bEnabled && Hz.Intensity * HazeDirected.Strength > 0.0f;
+		const bool bMirageOn = ForcedMirage >= 0.0f ? ForcedMirage > 0.0f : Hz.bEnabled && Hz.Mirage * HazeDirected.Strength > 0.0f;
+		if (!bHazeOn && !bMirageOn)
+		{
+			W.Set(ForcedHaze >= 0.0f || ForcedMirage >= 0.0f ? EDreamSkyWhy::Forced : EDreamSkyWhy::Switch, 0.0f);
+		}
+		W.Shown = FMath::Max(bHazeOn ? HeatHaze : 0.0f, ForcedMirage >= 0.0f ? (bMirageOn ? 1.0f : 0.0f) : (bMirageOn ? Mirage : 0.0f));
 	}
 
 	// The rainbow: rain in the air, the light low and out of the clouds. (Below the horizon its top would be too.)
@@ -716,7 +745,7 @@ float UDreamSkySubsystem::GetLightShaftStrength() const
 	return FMath::Max(Look.LightShafts, 0.0f) * Broken * Up;
 }
 
-void UDreamSkySubsystem::ApplyEclipses(FDreamSkyLighting& L, FDreamSkyLook& K, const UDreamSkyStyle& Style, const FDreamCelestialState& Celestial) const
+void UDreamSkySubsystem::ApplyEclipses(FDreamSkyLighting& L, FDreamSkyLook& K, const UDreamSkyStyle& Style, const FDreamCelestialState& Celestial, FDreamSkyWhy* OutWhy) const
 {
 	using namespace DreamSky::Eclipse;
 	// A coverage a modifier set (or turned) gets the moon, or the umbra, a place where it covers that much: along the
@@ -734,6 +763,8 @@ void UDreamSkySubsystem::ApplyEclipses(FDreamSkyLighting& L, FDreamSkyLook& K, c
 	K.LunarEclipse = FMath::Clamp(K.LunarEclipse, 0.0f, 1.0f);
 	Place(K.SolarEclipse, K.SolarEclipseOffset, float(MoonToSun));
 	Place(K.LunarEclipse, K.LunarEclipseOffset, float(UmbraRadius / MoonRadius));
+	float Darkened = 0.0f;
+	float Coppered = 0.0f;
 
 	// The sun's light goes with its disk. The sky, its light and the exposure hold (the eye makes up for the failing light)
 	// until DarkensFrom, then go toward a deep twilight -- the style's own with the sun TotalityTwilight under the
@@ -745,6 +776,7 @@ void UDreamSkySubsystem::ApplyEclipses(FDreamSkyLighting& L, FDreamSkyLook& K, c
 		L.SunIlluminance *= 1.0f - K.SolarEclipse;
 		const float Physical = FMath::SmoothStep(FMath::Min(E.DarkensFrom, 0.99f), 1.0f, K.SolarEclipse);
 		const float Dark = Ec.IsPhysical() ? Physical : Ec.Gate(Physical);
+		Darkened = Dark;
 		if (Dark > 0.0f)
 		{
 			FDreamCelestialState Dusk = Celestial;
@@ -779,6 +811,7 @@ void UDreamSkySubsystem::ApplyEclipses(FDreamSkyLighting& L, FDreamSkyLook& K, c
 		// (Directed: the copper from less of the moon in the umbra. The umbra drawn on the disk stays where it is.)
 		const FDreamSkyDirecting& Ec = Directed[int32(EDreamSkyDirected::Eclipse)];
 		const float Copper = Ec.IsPhysical() ? K.LunarEclipse : Ec.Gate(K.LunarEclipse);
+		Coppered = Copper;
 		L.MoonIlluminance *= FMath::Lerp(1.0f, FMath::Clamp(Style.Eclipse.BloodMoonLight, 0.0f, 1.0f), Copper);
 		L.MoonColor = FMath::Lerp(L.MoonColor, L.MoonColor * Style.Eclipse.BloodMoonColor, Copper);
 		K.MoonHalo *= FMath::Lerp(1.0f, 0.05f, Copper);
@@ -787,6 +820,24 @@ void UDreamSkySubsystem::ApplyEclipses(FDreamSkyLighting& L, FDreamSkyLook& K, c
 	{
 		L.MainLightColor = L.bMainLightIsMoon ? L.MoonColor : L.SunColor;
 		L.MainLightIlluminance = L.bMainLightIsMoon ? L.MoonIlluminance : L.SunIlluminance;
+	}
+	// (What the directing let through, as reckoned here: how dark the sky went, how far the moon turned copper. The
+	// date's eclipses and the switch for them are Update's.)
+	if (OutWhy)
+	{
+		FDreamSkyWhy& W = *OutWhy;
+		W.Begin();
+		const bool bAny = K.SolarEclipse > 0.0f || K.LunarEclipse > 0.0f;
+		W.Set(EDreamSkyWhy::EclipseNow, bAny ? 1.0f : 0.0f);
+		if (bAny)
+		{
+			W.Set(EDreamSkyWhy::Covered, FMath::Max(Darkened, Coppered));
+			if (K.SolarEclipse > K.LunarEclipse)
+			{
+				W.Set(EDreamSkyWhy::Totality, FMath::SmoothStep(0.96f, 1.0f, K.SolarEclipse));
+			}
+		}
+		W.Shown = FMath::Max(Darkened, Coppered);
 	}
 }
 
@@ -1614,6 +1665,8 @@ void UDreamSkySubsystem::WriteParameters(UDreamWorldSubsystem& Clock, const UDre
 		Clock.SetVectorParameter(MPC_SunPillar, FLinearColor(Intensity * Shown * Pd.Today(GetOpticsToday(EOptic::SunPillar)), FMath::Max(P.Height * Pd.Size, 0.5f),
 			FMath::Max(P.Depth, 0.0f), FMath::Max(P.Width, 0.1f)));
 	}
+	// The light pillars over the lamps: drawn in the glare pass, which reckons them each frame as here.
+	DreamSky::LensGlare::PillarStrength(Style, Clock, &Directed[int32(EDreamSkyDirected::LightPillars)], &Why[int32(EDreamSkyDirected::LightPillars)]);
 	Clock.SetVectorParameter(MPC_CloudLit, With(Look.CloudLit, Style.CloudRim));
 	Clock.SetVectorParameter(MPC_CloudShadow, With(Look.CloudShadow, Style.CloudOpacity));
 	// w: 1 while the sky cloud renderer draws the clouds (the dome's sky light capture then shows its panorama), 0 while
