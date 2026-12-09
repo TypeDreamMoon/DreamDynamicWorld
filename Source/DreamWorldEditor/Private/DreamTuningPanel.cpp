@@ -1542,7 +1542,8 @@ namespace DreamWorld::Tuning
 		case EDreamSkyWhy::Quality: return LOCTEXT("WhyQuality", "the sky's detail level (DreamSky.SkyDetail) leaves it out");
 		case EDreamSkyWhy::Today: return LOCTEXT("WhyToday", "the day's draw of the rarer optics (Optics Days) did not bring it today");
 		case EDreamSkyWhy::Hours:
-			return bNight ? LOCTEXT("WhyHoursNight", "the sky is not dark yet (it keeps to its hours)")
+			return Effect == EDreamSkyDirected::Noctilucent ? LOCTEXT("WhyHoursTwilight", "it is not the deep twilight (it keeps to its hours)")
+				: bNight ?LOCTEXT("WhyHoursNight", "the sky is not dark yet (it keeps to its hours)")
 				: LOCTEXT("WhyHoursLight", "the light is under the horizon (it keeps to its hours)");
 		case EDreamSkyWhy::LightHigh: return LOCTEXT("WhyLightHigh", "the light stands too high: the bow's centre, opposite it, is too far under the horizon");
 		case EDreamSkyWhy::LightNotLow: return LOCTEXT("WhyLightNotLow", "the light is not low enough, or has set too far");
@@ -1563,6 +1564,11 @@ namespace DreamWorld::Tuning
 		case EDreamSkyWhy::BelowHorizon: return LOCTEXT("WhyBelowHorizon", "it is under the horizon");
 		case EDreamSkyWhy::MoonByDay: return LOCTEXT("WhyMoonByDay", "the sun is up, and Moon by Day hides it");
 		case EDreamSkyWhy::Phase: return LOCTEXT("WhyPhase", "little of it is lit (about new moon)");
+		case EDreamSkyWhy::Fog: return LOCTEXT("WhyFog", "there is no fog to show it on");
+		case EDreamSkyWhy::CloudsBelow: return LOCTEXT("WhyCloudsBelow", "there are no clouds below, or the view is not over their base");
+		case EDreamSkyWhy::CleanAir: return LOCTEXT("WhyCleanAir", "the air is not clean enough (fog, dust, haze or cloud)");
+		case EDreamSkyWhy::SeaHorizon: return LOCTEXT("WhySeaHorizon", "the sky has no sea horizon (Sea Horizon on the Dream Sky)");
+		case EDreamSkyWhy::SunsetWindow: return LOCTEXT("WhySunsetWindow", "it is not the moment the sun's last or first sliver shows (and the clock has to be running)");
 		default: return FText::GetEmpty();
 		}
 	}
@@ -1596,7 +1602,8 @@ namespace DreamWorld::Tuning
 		const FText Head = FText::Join(LOCTEXT("WhyPartSeparator", " · "), Parts);
 		if (Record->Shown >= 0.02f)
 		{
-			return FText::Format(LOCTEXT("WhyShows", "{0}. Showing now."), Head);
+			return Record->bThinCloudInShader ? FText::Format(LOCTEXT("WhyMayShow", "{0}. It may show now: it still needs thin cloud near the sun, which the shader finds."), Head)
+				: FText::Format(LOCTEXT("WhyShows", "{0}. Showing now."), Head);
 		}
 		// (Only what held it back on its own: where several each took some of it, no one reason is the reason.)
 		TArray<FText> Reasons;
