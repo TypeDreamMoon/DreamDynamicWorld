@@ -86,6 +86,7 @@ namespace DreamSkyModifierDetails
 		GET_MEMBER_NAME_CHECKED(UDreamSkyModifier, FadeOutSeconds),
 		GET_MEMBER_NAME_CHECKED(UDreamSkyModifier, Easing),
 		GET_MEMBER_NAME_CHECKED(UDreamSkyModifier, EasingExponent),
+		GET_MEMBER_NAME_CHECKED(UDreamSkyModifier, LookDissolveSeconds),
 	};
 	static const FName PostProcess[] = {
 		GET_MEMBER_NAME_CHECKED(UDreamSkyModifier, bUsePostProcess),
