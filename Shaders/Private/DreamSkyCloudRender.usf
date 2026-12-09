@@ -254,7 +254,7 @@ Texture2D<float4> HistoryColor;
 Texture2D<float> HistoryDepth;
 SamplerState HistorySampler;
 float2 HistoryInvExtent;
-StructuredBuffer<uint2> HistoryRaySize;   // the ray grid the history was drawn at
+StructuredBuffer<uint2> HistoryRaySize;   // the ray grid the history was drawn at, [0]; the view then, in pixels, [1]
 RWStructuredBuffer<uint2> OutRaySize;
 float HistoryWeight;
 float2 CloudDrift;                        // how far the wind has carried the clouds since the history (cm, world x, y)
@@ -1857,6 +1857,7 @@ void TemporalCS(uint3 Id : SV_DispatchThreadID)
 	if (all(Texel == 0))
 	{
 		OutRaySize[0] = uint2(Size);
+		OutRaySize[1] = uint2(View.ViewSizeAndInvSize.xy + 0.5);
 	}
 	int2 Ray = min(Texel, Size - 1);
 	float4 Current = CurrentColor[Ray];
@@ -1902,9 +1903,13 @@ void TemporalCS(uint3 Id : SV_DispatchThreadID)
 	float4 Clip = Depth > 0.0 ? mul(float4(Was, 1.0), View.TranslatedWorldToClip) : mul(float4(V, 0.0), View.TranslatedWorldToClip);
 	float4 Prev = mul(Clip, View.ClipToPrevClip);
 	float2 PrevUV = (Prev.xy / max(Prev.w, 1.0e-6)) * float2(0.5, -0.5) + 0.5;
-	// (At the ray grid the history was drawn at: the screen percentage may have changed since.)
+	// (At the ray grid the history was drawn at: the screen percentage may have changed since. A ray stands in the middle
+	// of its Downsample pixels, so where the view is no whole number of them the grid reaches past the view's edge, by
+	// PrevSize * Downsample - its pixels then: the place on screen counts in the view's own pixels. Read against the grid
+	// alone it fell short by up to a ray toward the bottom right, the clouds slid to the top left and smeared, and the last
+	// rays read off the grid and kept no history. Where the view is a whole number of them, as it is the place.)
 	float2 PrevSize = float2(HistoryRaySize[0]);
-	float2 PrevRay = PrevUV * PrevSize;
+	float2 PrevRay = PrevUV * (PrevSize - (PrevSize * float(Downsample) - float2(HistoryRaySize[1])) / float(Downsample));
 	if (Prev.w <= 0.0 || any(PrevRay < 0.0) || any(PrevRay > PrevSize))
 	{
 		DSkyR_TemporalOut(Texel, Mean, float3(1.0, 0.15, 0.1));
