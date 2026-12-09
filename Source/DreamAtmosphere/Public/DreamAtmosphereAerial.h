@@ -63,7 +63,7 @@ namespace DreamAtmosphere::Aerial
 	/** Where the far slice Z ends, km of the world: past MaxDistanceKm, evenly in ratio out to SkyDistanceKm. */
 	DREAMATMOSPHERE_API float FarSliceDistanceKm(const FFrame& Frame, int32 Z);
 
-	/** The steps along a far slice's ray: twice the volume's (up to 32). */
+	/** The steps along a far slice's ray: the volume's. */
 	DREAMATMOSPHERE_API int32 FarSliceSteps(const FFrame& Frame);
 
 	/**

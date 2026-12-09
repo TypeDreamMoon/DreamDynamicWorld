@@ -100,8 +100,8 @@ public:
 	int32 AerialSteps = 8;
 
 	/**
-	 * Slices past Aerial Max Distance out to Sky Distance, evenly in ratio, each walked with twice Aerial Steps: the
-	 * air over far land, hundreds of kilometres of it. 0: none (farther than the volume takes its last slice).
+	 * Slices past Aerial Max Distance out to Sky Distance, evenly in ratio, each walked with Aerial Steps: the air over
+	 * far land, hundreds of kilometres of it. 0: none (farther than the volume takes its last slice).
 	 */
 	UPROPERTY(Config, EditAnywhere, Category = "Aerial Perspective", meta = (ClampMin = "0", ClampMax = "16"))
 	int32 AerialFarSlices = 4;

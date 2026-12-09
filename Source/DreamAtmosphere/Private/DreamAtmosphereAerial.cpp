@@ -199,8 +199,8 @@ namespace DreamAtmosphere::Aerial
 
 	int32 FarSliceSteps(const FFrame& Frame)
 	{
-		// (A far slice's ray is hundreds of kilometres, grazing: twice the volume's steps.)
-		return FMath::Clamp(Frame.Steps * 2, 2, 32);
+		// (As many as the volume's: twice as many looked the same over the far sea and at dusk, at twice the cost.)
+		return FMath::Clamp(Frame.Steps, 2, 32);
 	}
 
 	FRDGTexture* AddVolumePass(FRDGBuilder& GraphBuilder, const FFrame& Frame, const FCamera& Camera, bool bFar)
