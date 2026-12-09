@@ -1573,6 +1573,15 @@ struct DREAMSKY_API FDreamSkyMeteors
 	float SatellitesPerHour = 12.0f;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Meteors", meta = (ClampMin = "0", UIMax = "2"))
 	float SatelliteBrightness = 0.25f;
+
+	/**
+	 * How far the meteors keep to the world. The gate is how much of the night sky the air and the cloud let through;
+	 * kept seeable, they still need the dark. Waived (by Waive and Presence), a shower falls whatever the date, as
+	 * strong as the year's strongest. Placed, the shower's radiant stands toward Azimuth (from north, or from the sun's
+	 * bearing) Elevation degrees up. Strength multiplies their rate; Size lengthens their trails.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Meteors")
+	FDreamSkyDirecting Directing;
 };
 
 /**

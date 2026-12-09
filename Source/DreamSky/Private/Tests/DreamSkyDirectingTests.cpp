@@ -404,6 +404,49 @@ bool FDreamSkyDirectingIceTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyDirectingMeteorsTest, "DreamSky.Directing.Meteors", DreamSky::DirectingTests::Flags)
+bool FDreamSkyDirectingMeteorsTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::DirectingTests;
+	using namespace DreamSky::Names;
+	// (A clear night in March: no shower on the calendar.)
+	FDirectingWorld W(FDateTime(2026, 3, 10, 23, 0, 0));
+	if (!TestTrue(TEXT("March night world"), W.IsValid()))
+	{
+		return false;
+	}
+	W.Hold(0.0f, 0.0f, 0.0f, 1.0f);
+	const FLinearColor Real = W.Parameter(MPC_Meteors);
+	TestTrue(FString::Printf(TEXT("realistic: sporadic ones (%.3f)"), Real.R), Real.R > 0.0f);
+	TestEqual(TEXT("realistic: no shower"), Real.G, 0.0f);
+	const float Trail = W.Parameter(MPC_MeteorLook).A;
+
+	W.Style->Meteors.Directing.Mode = EDreamSkyEffectMode::Enhanced;
+	W.Hold(0.0f, 0.0f, 0.0f, 1.0f);
+	TestNearlyEqual(TEXT("enhanced: twice as many"), W.Parameter(MPC_Meteors).R, 2.0f * Real.R, 1e-4f);
+	TestEqual(TEXT("enhanced: still no shower"), W.Parameter(MPC_Meteors).G, 0.0f);
+
+	W.Style->Meteors.Directing.Mode = EDreamSkyEffectMode::Art;
+	W.Hold(0.0f, 0.0f, 0.0f, 1.0f);
+	const FDreamSkyDirecting Art = FDreamSkyDirecting::Preset(EDreamSkyDirected::Meteors, EDreamSkyEffectMode::Art);
+	const FLinearColor Shower = W.Parameter(MPC_Meteors);
+	TestNearlyEqual(TEXT("artistic: thrice as many sporadic ones"), Shower.R, Art.Strength * Real.R, 1e-4f);
+	TestTrue(FString::Printf(TEXT("artistic: a shower (%.3f)"), Shower.G), Shower.G > 0.0f);
+	TestNearlyEqual(TEXT("its radiant 50 degrees up"), W.Parameter(MPC_MeteorRadiant).B, FMath::Sin(FMath::DegreesToRadians(Art.Elevation)), 1e-3f);
+	TestNearlyEqual(TEXT("their trails longer"), W.Parameter(MPC_MeteorLook).A, Trail * Art.Size, 1e-4f);
+	W.Hold(0.0f, 0.0f, 1.0f, 1.0f);
+	TestNearlyEqual(TEXT("artistic: as many under an overcast"), W.Parameter(MPC_Meteors).R, Shower.R, 1e-4f);
+
+	FDirectingWorld Day(FDateTime(2026, 3, 10, 12, 0, 0));
+	if (TestTrue(TEXT("March noon world"), Day.IsValid()))
+	{
+		Day.Style->Meteors.Directing.Mode = EDreamSkyEffectMode::Art;
+		Day.Hold(0.0f, 0.0f, 0.0f, 1.0f);
+		TestEqual(TEXT("artistic: none by day"), Day.Parameter(MPC_Meteors).R + Day.Parameter(MPC_Meteors).G, 0.0f);
+	}
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyDirectingMilkyWayTest, "DreamSky.Directing.MilkyWay", DreamSky::DirectingTests::Flags)
 bool FDreamSkyDirectingMilkyWayTest::RunTest(const FString& Parameters)
 {

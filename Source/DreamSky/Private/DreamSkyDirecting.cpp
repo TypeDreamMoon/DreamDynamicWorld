@@ -112,6 +112,26 @@ FDreamSkyDirecting FDreamSkyDirecting::Preset(EDreamSkyDirected Effect, EDreamSk
 			D.Strength = 1.3f;
 		}
 		break;
+	case EDreamSkyDirected::Meteors:
+		if (bEnhanced)
+		{
+			// (Through a thinner cloud; twice as many.)
+			D.Gain = 2.0f;
+			D.Strength = 2.0f;
+		}
+		else if (bArt)
+		{
+			// (A shower any night, its radiant halfway up the sky away from where the sun went down; thrice as many,
+			// their trails longer.)
+			D.Waive = 1.0f;
+			D.Presence = 1.0f;
+			D.Frame = EDreamSkyPlaceFrame::FromLight;
+			D.Azimuth = 180.0f;
+			D.Elevation = 50.0f;
+			D.Size = 1.3f;
+			D.Strength = 3.0f;
+		}
+		break;
 	case EDreamSkyDirected::MilkyWay:
 		if (bEnhanced)
 		{

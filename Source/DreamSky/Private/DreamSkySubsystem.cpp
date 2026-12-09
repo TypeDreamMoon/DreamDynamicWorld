@@ -1222,7 +1222,28 @@ void UDreamSkySubsystem::WriteParameters(UDreamWorldSubsystem& Clock, const UDre
 	// none with it under the horizon), as dark as the night is.
 	{
 		const FDreamSkyMeteors& MS = Style.Meteors;
+		const FDreamSkyDirecting& Md = Directed[int32(EDreamSkyDirected::Meteors)];
 		MeteorShower = Style.EvaluateMeteorShower(Clock.GetDateTime());
+		// (Waived: a shower whatever the date, as strong as the year's strongest -- its radiant too if the date has none.)
+		const float Waived = FMath::Clamp(Md.Waive, 0.0f, 1.0f) * FMath::Clamp(Md.Presence, 0.0f, 1.0f);
+		if (Waived > 0.0f)
+		{
+			const FDreamSkyMeteorShower* Strongest = nullptr;
+			for (const FDreamSkyMeteorShower& S : MS.Showers)
+			{
+				Strongest = !Strongest || S.ZenithalHourlyRate > Strongest->ZenithalHourlyRate ? &S : Strongest;
+			}
+			if (Strongest && Waived * Strongest->ZenithalHourlyRate > MeteorShower.ZenithalHourlyRate)
+			{
+				if (MeteorShower.ZenithalHourlyRate <= 0.0f)
+				{
+					MeteorShower.Name = Strongest->Name;
+					MeteorShower.RightAscension = Strongest->RightAscension;
+					MeteorShower.Declination = Strongest->Declination;
+				}
+				MeteorShower.ZenithalHourlyRate = Waived * Strongest->ZenithalHourlyRate;
+			}
+		}
 		using DreamWorld::Celestial::DirectionFromAngles;
 		const FDreamCelestialSettings& Settings = Clock.GetCelestialSettings();
 		const double Latitude = FMath::Clamp(Settings.Latitude, -89.9, 89.9);
@@ -1236,18 +1257,27 @@ void UDreamSkySubsystem::WriteParameters(UDreamWorldSubsystem& Clock, const UDre
 		const FVector Y = FVector::CrossProduct(X, Pole);
 		const double Ra = FMath::DegreesToRadians(double(MeteorShower.RightAscension));
 		const double Dec = FMath::DegreesToRadians(double(MeteorShower.Declination));
-		const FVector Radiant = (FMath::Cos(Dec) * (FMath::Cos(Ra) * X + FMath::Sin(Ra) * Y) + FMath::Sin(Dec) * Pole).GetSafeNormal();
-		const float Dark = MS.bEnabled ? UDreamSkyStyle::AuroraNight(Applied.SunElevation) * NightThrough : 0.0f;
+		// (Placed: the radiant where it is directed; otherwise among the stars, turned with them.)
+		FVector Radiant = StarTurn.RotateVector((FMath::Cos(Dec) * (FMath::Cos(Ra) * X + FMath::Sin(Ra) * Y) + FMath::Sin(Dec) * Pole).GetSafeNormal());
+		if (Md.Frame != EDreamSkyPlaceFrame::Physical)
+		{
+			const double Bearing = double(Md.Azimuth) + (Md.Frame == EDreamSkyPlaceFrame::FromLight ? double(Clock.GetCelestial().SunAzimuth) : 0.0);
+			Radiant = DirectionFromAngles(FMath::Clamp(double(Md.Elevation), -90.0, 90.0), Bearing, Settings.NorthYaw);
+		}
+		// (The dark it needs, kept seeable; the air and the cloud as far as its directing asks them.)
+		const float Night = Md.bKeepSeeable ? UDreamSkyStyle::AuroraNight(Applied.SunElevation) : 1.0f;
+		const float Through = FMath::Lerp(FMath::Min(NightThrough * FMath::Max(Md.Gain, 1.0f), 1.0f), 1.0f, FMath::Clamp(Md.Waive, 0.0f, 1.0f));
+		const float Dark = MS.bEnabled ? Night * Through : 0.0f;
 		const float Forced = CVarDreamSkyMeteors.GetValueOnGameThread();
 		const float Detail = CVarDreamSkySkyDetail.GetValueOnGameThread() >= 2 ? 1.0f : 0.0f;
-		const float Scale = (Forced >= 0.0f ? Forced : FMath::Max(MS.RateScale, 0.0f)) * FMath::Max(Look.Meteors, 0.0f) * Dark * Detail;
+		const float Scale = (Forced >= 0.0f ? Forced : FMath::Max(MS.RateScale * Md.Strength, 0.0f)) * FMath::Max(Look.Meteors, 0.0f) * Dark * Detail;
 		const float Sporadic = FMath::Max(MS.SporadicPerHour, 0.0f) * Scale;
 		const float Shower = MeteorShower.ZenithalHourlyRate * FMath::Max(float(Radiant.Z), 0.0f) * Scale;
 		MeteorRate = Sporadic + Shower;
-		const float Satellites = MS.bEnabled ? FMath::Max(MS.SatellitesPerHour, 0.0f) * FMath::Max(Look.Meteors, 0.0f) * (Forced >= 0.0f ? Forced : 1.0f) * Detail * NightThrough : 0.0f;
+		const float Satellites = MS.bEnabled ? FMath::Max(MS.SatellitesPerHour, 0.0f) * FMath::Max(Look.Meteors, 0.0f) * (Forced >= 0.0f ? Forced : 1.0f) * Detail * Through : 0.0f;
 		Clock.SetVectorParameter(MPC_Meteors, FLinearColor(Sporadic, Shower, FMath::Max(MS.Brightness, 0.0f) * FMath::Max(Look.StarIntensity, 0.0f), Satellites));
 		Clock.SetVectorParameter(MPC_MeteorRadiant, FLinearColor(float(Radiant.X), float(Radiant.Y), float(Radiant.Z), FMath::Max(MS.SatelliteBrightness, 0.0f) * FMath::Max(Look.StarIntensity, 0.0f)));
-		Clock.SetVectorParameter(MPC_MeteorLook, With(MS.Color, FMath::Max(MS.TrailLength, 0.2f)));
+		Clock.SetVectorParameter(MPC_MeteorLook, With(MS.Color, FMath::Max(MS.TrailLength * Md.Size, 0.2f)));
 	}
 	// Noctilucent clouds, as present as the world (or a modifier) says, in the deep twilight.
 	{
