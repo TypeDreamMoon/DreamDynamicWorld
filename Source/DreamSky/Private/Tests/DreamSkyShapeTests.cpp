@@ -1326,4 +1326,124 @@ bool FDreamSkyShapeDeckReliefTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+// A wide pale zone's edge, measured only: the tops across a straight edge of a zone in a clear sky, the zone's cover
+// fading out over its blend distance as the weather draws a zone (DWX_ZoneWeight), against the zone's own cover
+// everywhere. Nothing is held to a limit here.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyShapeWideZoneTest, "DreamSky.Shape.WideZone", DreamSky::ShapeTests::Flags)
+bool FDreamSkyShapeWideZoneTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::ShapeTests;
+	if (!CanSample(*this))
+	{
+		return true;
+	}
+	// The zone from x = 8 km east, the columns from 2 km to 20 km: 6 km of fade at most, 12 km of zone.
+	constexpr float Edge = 800000.0f;
+	constexpr int32 Bands = 18;
+	// (The tops of the covers between, each everywhere: what the fade passes through.)
+	{
+		FString Sweep;
+		for (int32 Step = 0; Step <= 7; ++Step)
+		{
+			FShapeScene Even = FShapeScene::Even(0.5f + 0.05f * Step, 0.0f);
+			Even.Cloud0.Y = 100000.0f;
+			Even.Cloud2.W = 2.0f;
+			TArray<float> Tops;
+			for (const float Phase : Phases)
+			{
+				Even.Cloud1.Z = Phase;
+				const FColumns Columns(Even);
+				for (const float Top : Columns.Top)
+				{
+					if (Top > 0.0f)
+					{
+						Tops.Add(Top);
+					}
+				}
+			}
+			Sweep += FString::Printf(TEXT(" %.2f:%.0f"), 0.5f + 0.05f * Step, Percentile95(Tops) * 0.01f);
+		}
+		AddInfo(TEXT("even covers, their tops (m):") + Sweep);
+	}
+	for (const bool bFlatRegion : { false, true })
+	{
+		for (const float Cover : { 0.45f, 0.6f, 0.75f, 0.9f })
+		{
+			FShapeScene Even = FShapeScene::Even(Cover, 0.0f);
+			Even.Cloud0.Y = 100000.0f;
+			Even.Cloud2.W = 2.0f;
+			TArray<float> EvenTops;
+			for (const float Phase : Phases)
+			{
+				Even.Cloud1.Z = Phase;
+				const FColumns Columns(Even);
+				for (const float Top : Columns.Top)
+				{
+					if (Top > 0.0f)
+					{
+						EvenTops.Add(Top);
+					}
+				}
+			}
+			const float EvenTop = Percentile95(EvenTops);
+			for (const float Blend : { 30000.0f, 200000.0f, 600000.0f })
+			{
+				FShapeScene Scene = DrawMap([&](const FVector2D& P)
+				{
+					const float Outside = FMath::Max(0.0f, Edge - float(P.X));
+					return FMath::Lerp(0.15f, Cover, 1.0f - FMath::SmoothStep(0.0f, Blend, Outside));
+				}, FPainting());
+				Scene.Cloud0.X = Cover;
+				Scene.Cloud0.Y = 100000.0f;
+				Scene.Cloud2.W = 2.0f;
+				// (The region's cover as the cover where it stands: no heap for standing over the region.)
+				for (FFloat16Color& Texel : Scene.Map)
+				{
+					Texel.A = bFlatRegion ? Texel.R : Texel.A;
+				}
+				TArray<float> ByBand[Bands];
+				int32 Cloudy[Bands] = {}, All[Bands] = {};
+				TArray<float> Rim, Inside;
+				for (const float Phase : Phases)
+				{
+					Scene.Cloud1.Z = Phase;
+					const FColumns Columns(Scene);
+					for (int32 I = 0; I < Columns.Top.Num(); ++I)
+					{
+						const float X = FColumns::At(I).X;
+						const int32 Band = FMath::Clamp(FMath::FloorToInt((X - 200000.0f) / 100000.0f), 0, Bands - 1);
+						++All[Band];
+						if (Columns.Top[I] <= 0.0f)
+						{
+							continue;
+						}
+						++Cloudy[Band];
+						ByBand[Band].Add(Columns.Top[I]);
+						// (The rim: the fade and the first 1.5 km in; the inside: 4 km in and further.)
+						if (X >= Edge - Blend && X < Edge + 150000.0f)
+						{
+							Rim.Add(Columns.Top[I]);
+						}
+						else if (X >= Edge + 400000.0f)
+						{
+							Inside.Add(Columns.Top[I]);
+						}
+					}
+				}
+				FString Profile;
+				for (int32 B = 0; B < Bands; ++B)
+				{
+					Profile += FString::Printf(TEXT(" %+d:%.0f/%.0f%%"), B + 2 - 8, Percentile95(ByBand[B]) * 0.01f, 100.0f * Cloudy[B] / FMath::Max(All[B], 1));
+				}
+				const float RimTop = Percentile95(Rim), InsideTop = Percentile95(Inside);
+				AddInfo(FString::Printf(TEXT("region %s, cover %.2f, blend %.1f km: rim %.0f m (%d), inside %.0f m (%d), even %.0f m;"
+					" rim/inside %.3f, inside/even %.3f; by km from the edge (top m / cloud):%s"), bFlatRegion ? TEXT("flat") : TEXT("drawn"), Cover, Blend * 1.0e-5f,
+					RimTop * 0.01f, Rim.Num(), InsideTop * 0.01f, Inside.Num(), EvenTop * 0.01f, RimTop / FMath::Max(InsideTop, 1.0f),
+					InsideTop / FMath::Max(EvenTop, 1.0f), *Profile));
+			}
+		}
+	}
+	return true;
+}
+
 #endif // WITH_DEV_AUTOMATION_TESTS
