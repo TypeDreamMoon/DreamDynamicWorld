@@ -1,6 +1,7 @@
 // Copyright DreamMoon. All Rights Reserved.
 
 #include "DreamWorldTrackEditors.h"
+#include "DreamSkyModifier.h"
 #include "DreamWeatherPreset.h"
 #include "DreamWorldTracks.h"
 
@@ -40,6 +41,10 @@ namespace DreamWorldPlay
 			{
 				return LOCTEXT("Lightning", "Lightning");
 			}
+			if (const UDreamSkyModifierSection* Sky = Cast<UDreamSkyModifierSection>(Section.Get()))
+			{
+				return Sky->Modifier ? FText::FromString(Sky->Modifier->GetName()) : LOCTEXT("NoModifier", "(no sky modifier)");
+			}
 			return LOCTEXT("Time", "Time of day");
 		}
 
@@ -74,17 +79,20 @@ void FDreamWorldTrackEditor::BuildAddTrackMenu(FMenuBuilder& MenuBuilder)
 		FSlateIcon(), FUIAction(FExecuteAction::CreateRaw(this, &FDreamWorldTrackEditor::AddDreamTrack, UDreamWorldTimeTrack::StaticClass())));
 	MenuBuilder.AddMenuEntry(LOCTEXT("AddWeather", "Weather Track"), LOCTEXT("AddWeatherTip", "Forces weather presets, shapes weather channels with curves, strikes lightning on keys."),
 		FSlateIcon(), FUIAction(FExecuteAction::CreateRaw(this, &FDreamWorldTrackEditor::AddDreamTrack, UDreamWeatherTrack::StaticClass())));
+	MenuBuilder.AddMenuEntry(LOCTEXT("AddSky", "Sky Track"), LOCTEXT("AddSkyTip", "Holds sky modifiers while their sections play: tiers, looks, a held sun."),
+		FSlateIcon(), FUIAction(FExecuteAction::CreateRaw(this, &FDreamWorldTrackEditor::AddDreamTrack, UDreamSkyModifierTrack::StaticClass())));
 }
 
 TSharedPtr<SWidget> FDreamWorldTrackEditor::BuildOutlinerEditWidget(const FGuid& ObjectBinding, UMovieSceneTrack* Track, const FBuildEditWidgetParams& Params)
 {
 	const int32 Row = Params.TrackInsertRowIndex;
 	TWeakObjectPtr<UMovieSceneTrack> WeakTrack = Track;
-	if (Track && Track->IsA<UDreamWorldTimeTrack>())
+	if (Track && (Track->IsA<UDreamWorldTimeTrack>() || Track->IsA<UDreamSkyModifierTrack>()))
 	{
-		return UE::Sequencer::MakeAddButton(LOCTEXT("Section", "Section"), FOnClicked::CreateLambda([this, WeakTrack, Row]()
+		UClass* SectionClass = Track->IsA<UDreamWorldTimeTrack>() ? UDreamWorldTimeSection::StaticClass() : UDreamSkyModifierSection::StaticClass();
+		return UE::Sequencer::MakeAddButton(LOCTEXT("Section", "Section"), FOnClicked::CreateLambda([this, WeakTrack, Row, SectionClass]()
 		{
-			AddSection(WeakTrack.Get(), UDreamWorldTimeSection::StaticClass(), Row);
+			AddSection(WeakTrack.Get(), SectionClass, Row);
 			return FReply::Handled();
 		}), Params.ViewModel);
 	}
@@ -114,7 +122,7 @@ TSharedRef<ISequencerSection> FDreamWorldTrackEditor::MakeSectionInterface(UMovi
 
 bool FDreamWorldTrackEditor::SupportsType(TSubclassOf<UMovieSceneTrack> Type) const
 {
-	return Type == UDreamWorldTimeTrack::StaticClass() || Type == UDreamWeatherTrack::StaticClass();
+	return Type == UDreamWorldTimeTrack::StaticClass() || Type == UDreamWeatherTrack::StaticClass() || Type == UDreamSkyModifierTrack::StaticClass();
 }
 
 bool FDreamWorldTrackEditor::SupportsSequence(UMovieSceneSequence* InSequence) const
@@ -136,7 +144,9 @@ void FDreamWorldTrackEditor::AddDreamTrack(UClass* TrackClass)
 	{
 		return;
 	}
-	AddSection(Track, TrackClass == UDreamWorldTimeTrack::StaticClass() ? UDreamWorldTimeSection::StaticClass() : UDreamWeatherPresetSection::StaticClass(), 0);
+	UClass* SectionClass = TrackClass == UDreamWorldTimeTrack::StaticClass() ? UDreamWorldTimeSection::StaticClass()
+		: TrackClass == UDreamSkyModifierTrack::StaticClass() ? UDreamSkyModifierSection::StaticClass() : UDreamWeatherPresetSection::StaticClass();
+	AddSection(Track, SectionClass, 0);
 	if (GetSequencer().IsValid())
 	{
 		GetSequencer()->OnAddTrack(Track, FGuid());

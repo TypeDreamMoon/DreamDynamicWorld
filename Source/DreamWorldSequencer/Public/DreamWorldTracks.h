@@ -10,6 +10,7 @@
 #include "DreamWorldTracks.generated.h"
 
 class UDreamWeatherPreset;
+class UDreamSkyModifier;
 class UWorld;
 
 namespace UE::MovieScene { struct FSharedPlaybackState; }
@@ -217,6 +218,64 @@ class UDreamWeatherTrack : public UMovieSceneNameableTrack
 
 public:
 	UDreamWeatherTrack();
+
+	virtual void AddSection(UMovieSceneSection& Section) override { Sections.Add(&Section); }
+	virtual bool SupportsType(TSubclassOf<UMovieSceneSection> SectionClass) const override;
+	virtual UMovieSceneSection* CreateNewSection() override;
+	virtual const TArray<UMovieSceneSection*>& GetAllSections() const override { return Sections; }
+	virtual bool HasSection(const UMovieSceneSection& Section) const override { return Sections.Contains(&Section); }
+	virtual bool IsEmpty() const override { return Sections.Num() == 0; }
+	virtual void RemoveAllAnimationData() override { Sections.Reset(); }
+	virtual void RemoveSection(UMovieSceneSection& Section) override { Sections.Remove(&Section); }
+	virtual void RemoveSectionAt(int32 SectionIndex) override { Sections.RemoveAt(SectionIndex); }
+	virtual bool SupportsMultipleRows() const override { return true; }
+#if WITH_EDITORONLY_DATA
+	virtual FText GetDefaultDisplayName() const override;
+#endif
+
+private:
+	UPROPERTY()
+	TArray<TObjectPtr<UMovieSceneSection>> Sections;
+};
+
+/**
+ * A sky modifier held while the section plays: at its Weight times the section's easing, its priority raised by
+ * BasePriority (plus the row), over the game's own. Scrubbing takes it where the time says, with no fade of its own.
+ */
+UCLASS(MinimalAPI)
+class UDreamSkyModifierSection : public UMovieSceneHookSection
+{
+	GENERATED_BODY()
+
+public:
+	UDreamSkyModifierSection(const FObjectInitializer& ObjectInitializer);
+
+	UPROPERTY(EditAnywhere, Category = "Sky")
+	TObjectPtr<UDreamSkyModifier> Modifier;
+
+	UPROPERTY(EditAnywhere, Category = "Sky", meta = (ClampMin = "0", ClampMax = "1"))
+	float Weight = 1.0f;
+
+	/** Added to the modifier's own priority (plus the row), over the game's modifiers. */
+	UPROPERTY(EditAnywhere, Category = "Sky")
+	int32 BasePriority = 1000;
+
+	/** How much the modifier takes effect at a sequence time (the weight times the easing). */
+	DREAMWORLDSEQUENCER_API float WeightAt(FFrameTime Time) const;
+
+protected:
+	virtual void Update(TSharedRef<UE::MovieScene::FSharedPlaybackState> SharedPlaybackState, const UE::MovieScene::FEvaluationHookParams& Params) const override;
+	virtual void End(TSharedRef<UE::MovieScene::FSharedPlaybackState> SharedPlaybackState, const UE::MovieScene::FEvaluationHookParams& Params) const override;
+};
+
+/** The sky track: sky modifier sections, on as many rows as needed. */
+UCLASS(MinimalAPI)
+class UDreamSkyModifierTrack : public UMovieSceneNameableTrack
+{
+	GENERATED_BODY()
+
+public:
+	UDreamSkyModifierTrack();
 
 	virtual void AddSection(UMovieSceneSection& Section) override { Sections.Add(&Section); }
 	virtual bool SupportsType(TSubclassOf<UMovieSceneSection> SectionClass) const override;
