@@ -9,6 +9,8 @@
 #include "DreamSky.h"
 #include "DreamSkyStyle.h"
 #include "DreamSkySubsystem.h"
+#include "DreamSkyWhy.h"
+#include "DreamWorldSubsystem.h"
 #include "DreamWeatherCloudPaint.h"
 #include "DreamQATestShared.h"
 
@@ -2515,22 +2517,6 @@ namespace DreamWorld::Tuning::PanelTests
 		return Out.Replace(TEXT("\r\n"), TEXT("\n")) + TEXT("\n");
 	}
 
-	/** A directed card's directing in a style. */
-	static FDreamSkyDirecting* DirectingOf(UDreamSkyStyle& Style, const FCard& Card)
-	{
-		TArray<FProperty*> Chain;
-		if (!FindByPath(UDreamSkyStyle::StaticClass(), Card.PathOf(Card.Directing), &Chain) || !IsDirecting(*Chain.Last()))
-		{
-			return nullptr;
-		}
-		void* Value = &Style;
-		for (const FProperty* Member : Chain)
-		{
-			Value = Member->ContainerPtrToValuePtr<void>(Value);
-		}
-		return static_cast<FDreamSkyDirecting*>(Value);
-	}
-
 	IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamTuningDirectingTest, "DreamWorld.Tuning.Directing", Flags)
 	bool FDreamTuningDirectingTest::RunTest(const FString& Parameters)
 	{
@@ -2904,6 +2890,90 @@ namespace DreamWorld::Tuning::PanelTests
 		TestTrue(TEXT("and its settings on the panel"), Panel->GetShown(TEXT("CloudLook"), 0).Contains(TEXT("Albedo")) && Panel->GetShown(TEXT("CloudLook"), 2).IsEmpty());
 		PlainLook.Clear();
 		TestTrue(TEXT("no look is changed while it cannot be"), !Model->SetCloudLook(FTarget(), EDreamSkyCloudLook::Toon) && Sky->CloudLook == EDreamSkyCloudLook::Painted);
+		return true;
+	}
+
+	IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamTuningWhyTest, "DreamWorld.Tuning.Why", Flags)
+	bool FDreamTuningWhyTest::RunTest(const FString& Parameters)
+	{
+		FTestLevel Scene(*this);
+		if (!Scene.HasBegun())
+		{
+			return false;
+		}
+		ADreamSky* Sky = Scene.AddSky();
+		UDreamSkyStyle* Style = Scene.AddStyle(TEXT("DS_Why"));
+		FTestLevel::Use(*Sky, Style);
+		UWorld* World = Sky->GetWorld();
+		UDreamWorldSubsystem* Clock = World ? World->GetSubsystem<UDreamWorldSubsystem>() : nullptr;
+		UDreamSkySubsystem* Skies = World ? World->GetSubsystem<UDreamSkySubsystem>() : nullptr;
+		if (!TestNotNull(TEXT("the world's clock"), Clock) || !TestNotNull(TEXT("the sky's subsystem"), Skies))
+		{
+			return false;
+		}
+		const TSharedRef<FModel> Model = MakeShared<FModel>(Scene.Settings.Get());
+		TSharedPtr<SDreamTuningPanel> Panel = SNew(SDreamTuningPanel).Model(Model);
+		// (What the cards say, read in English whatever the editor's language.)
+		const FString Language = FInternationalization::Get().GetCurrentLanguage()->GetName();
+		ON_SCOPE_EXIT
+		{
+			FInternationalization::Get().SetCurrentLanguage(Language);
+		};
+		FInternationalization::Get().SetCurrentLanguage(TEXT("en"));
+
+		// Noon, no weather: the rainbow's centre far under the horizon and no rain; the aurora's sky not dark. The panel
+		// says so from the sky's own record of its update, and only so.
+		Clock->SetTimeOfDay(12.0f);
+		Clock->Tick(0.0f);
+		const FDreamSkyWhy& Bow = Skies->GetWhy(EDreamSkyDirected::Rainbow);
+		TestTrue(TEXT("the rainbow's record is written"), Bow.bKnown);
+		TestTrue(TEXT("noon: no rainbow"), Bow.Shown < 0.02f);
+		TestTrue(TEXT("noon: the light too high"), Bow.Get(EDreamSkyWhy::LightHigh) < 0.05f);
+		TestTrue(TEXT("noon: no rain"), Bow.Get(EDreamSkyWhy::Rain) < 0.05f);
+		TestTrue(TEXT("noon: its switch on"), Bow.Get(EDreamSkyWhy::Switch) == 1.0f);
+		const FString BowSays = Panel->DescribeWhy(TEXT("Rainbow")).ToString();
+		TestTrue(TEXT("the card names its tier"), BowSays.Contains(UEnum::GetDisplayValueAsText(EDreamSkyEffectMode::Real).ToString()));
+		TestTrue(TEXT("the card says it is not showing"), BowSays.Contains(TEXT("Not showing now")));
+		TestTrue(TEXT("and why: the light too high"), BowSays.Contains(TEXT("too high")));
+		TestTrue(TEXT("and why: no rain"), BowSays.Contains(TEXT("no rain or fog")));
+		TestFalse(TEXT("and not what did not hold it back"), BowSays.Contains(TEXT("turned off")));
+		const FDreamSkyWhy& Aurora = Skies->GetWhy(EDreamSkyDirected::Aurora);
+		TestTrue(TEXT("noon: the aurora's sky not dark"), Aurora.Shown < 0.02f && Aurora.Get(EDreamSkyWhy::Hours) < 0.05f);
+		TestTrue(TEXT("the aurora's card says the sky is not dark"), Panel->DescribeWhy(TEXT("Aurora")).ToString().Contains(TEXT("not dark")));
+		TestTrue(TEXT("a card that is not directed says nothing"), Panel->DescribeWhy(TEXT("Dome")).IsEmpty());
+
+		// Every directed effect's record is written by the update, and its card says something of it.
+		for (const FCard& Card : GetCards())
+		{
+			if (Card.IsDirected())
+			{
+				const EDreamSkyDirected Effect = EffectOf(Card);
+				TestTrue(FString::Printf(TEXT("%s: its effect"), *Card.Member.ToString()), Effect != EDreamSkyDirected::Num);
+				TestTrue(FString::Printf(TEXT("%s: its record written"), *Card.Member.ToString()), Effect != EDreamSkyDirected::Num && Skies->GetWhy(Effect).bKnown);
+				TestFalse(FString::Printf(TEXT("%s: its card's line"), *Card.Member.ToString()), Panel->DescribeWhy(Card.Member).IsEmpty());
+			}
+		}
+
+		// A preview shows it whatever the conditions, says so, and leaves the style as it was; ended, the conditions hold again.
+		const FDreamSkyDirecting Was = Style->Rainbow.Directing;
+		const bool bWasDirty = Style->GetPackage()->IsDirty();
+		Panel->SetPreview(TEXT("Rainbow"), true);
+		Clock->Tick(0.0f);
+		TestTrue(TEXT("previewing"), Panel->IsPreviewing(TEXT("Rainbow")) && Bow.bPreview);
+		TestTrue(TEXT("previewed: the rainbow shows at noon"), Bow.Shown >= 0.02f);
+		TestTrue(TEXT("previewed: the card says so"), Panel->DescribeWhy(TEXT("Rainbow")).ToString().Contains(TEXT("previewing")));
+		TestTrue(TEXT("previewed: the style unchanged"), Style->Rainbow.Directing.Mode == Was.Mode && Style->Rainbow.Directing.Waive == Was.Waive
+			&& Style->Rainbow.Directing.Frame == Was.Frame && Style->GetPackage()->IsDirty() == bWasDirty);
+		Panel->SetPreview(TEXT("Rainbow"), false);
+		Clock->Tick(0.0f);
+		TestTrue(TEXT("ended: no rainbow at noon again"), !Bow.bPreview && Bow.Shown < 0.02f);
+
+		// Closing the panel ends its previews.
+		Panel->SetPreview(TEXT("Aurora"), true);
+		TestTrue(TEXT("the aurora previewing"), Skies->IsPreviewing(EDreamSkyDirected::Aurora));
+		Panel.Reset();
+		TestFalse(TEXT("closed: no preview left"), Skies->IsPreviewing(EDreamSkyDirected::Aurora));
+		Clock->Tick(0.0f);
 		return true;
 	}
 }
