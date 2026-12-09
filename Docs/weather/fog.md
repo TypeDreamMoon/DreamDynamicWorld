@@ -22,9 +22,12 @@ Two actors for fog of a place rather than of the whole sky (module `DreamWeather
   the wind blows (`DDW_Weather1` at the view), times *Amount*.
 
 Both drift with the wind summed at the view, frame by frame (`DDW_FogDrift`: xy how far the air has been carried, zw
-the wind now; the effects subsystem keeps it, `GetFogDrift`), so a change of wind never jumps the fog. The showcase has
+the wind now; the effects subsystem keeps it, `GetFogDrift`), so a change of wind never jumps the fog. They drift on
+the wind's own time: the game's, so they stand still while the game is paused and slow in slow motion, by the wind's
+time scale (`SetTimeScale`, `DreamWind.TimeScale`), so they stand still with the wind at 0. The showcase has
 a bank in the dip round the pond and wind fog over the set; the forced tour shoots a foggy morning and a fog in a wind
-(`FogDay`, `WindFog`). `DreamWeather.FX.Fog` checks the drift, the bank's density and drift, and the pass's slab.
+(`FogDay`, `WindFog`). `DreamWeather.FX.Fog` checks the drift (and that it keeps the wind's time), the bank's density
+and drift, and the pass's slab.
 
 ## Terrain fog
 

@@ -9,7 +9,7 @@ also listed in the [console reference](../tools/console.md).
 ## Overrides
 
 `DreamWind.Enable 0|1|-1` and `DreamWind.Volume 0|1|-1` override the settings (-1 = the project setting);
-`DreamWind.TimeScale` scales the wind's time (0 freezes it).
+`DreamWind.TimeScale` scales the wind's time (0 freezes it, and the ground fog's drift with it).
 
 * `DreamWind.Occlusion 0|1|-1` switches the terrain maps' wind shadow off for every consumer (to time it, or to compare);
   `DreamWind.RuntimeTerrain 0|1|-1` the runtime terrain map (off: back to the baked map).

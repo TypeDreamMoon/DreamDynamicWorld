@@ -129,7 +129,7 @@ what the [quality levels](../quality.md) set; most `-1` values mean "the style's
 | Command or variable | What it does |
 | :-- | :-- |
 | `DreamWind.Enable`, `DreamWind.Volume`, `DreamWind.Fluid`, `DreamWind.Fluid.DistanceField`, `DreamWind.Occlusion`, `DreamWind.RuntimeTerrain` | override the project settings: -1 the setting, 0 off, 1 on |
-| `DreamWind.TimeScale` | scales the wind's time (0 freezes it) |
+| `DreamWind.TimeScale` | scales the wind's time (0 freezes it, and the ground fog's drift with it) |
 | `DreamWind.SetWind <speed> [gust] [turbulence] [yaw]` | the global wind at once |
 | `DreamWind.Explode <x> <y> <z> [radius] [strength] [duration]` | an explosion of the wind |
 | `DreamWind.Rotor <x> <y> <z> [radius] [thrust] [reach] \| off` | a hovering rotor's downwash |
