@@ -1,0 +1,84 @@
+#pragma once
+
+#include "CoreMinimal.h"
+
+/** What the sky asks before it shows a directed effect: each a share 0..1 it lets through (FDreamSkyWhy). */
+enum class EDreamSkyWhy : uint8
+{
+	/** Its own switch (bEnabled), or a strength of 0. */
+	Switch,
+	/** A console variable sets it (0: off). */
+	Forced,
+	/** The sky's detail level (DreamSky.SkyDetail) leaves it out. */
+	Quality,
+	/** The day's draw of the rarer optics (OpticsDays). */
+	Today,
+	/** Its hours: the light up for what the light makes, the dark for the night's. */
+	Hours,
+	/** The rainbow's centre, opposite the light, too far under the horizon: the light stands too high. */
+	LightHigh,
+	/** The sun pillar's light not low enough (or set too far). */
+	LightNotLow,
+	/** No rain or fog in the air at the view. */
+	Rain,
+	/** The clouds before the light. */
+	CloudsOnLight,
+	/** No sheet of high cloud. */
+	HighCloud,
+	/** No ice in the air: no high cloud, nor cold fog or snow. */
+	Ice,
+	/** A closing overcast hides the light. */
+	Overcast,
+	/** The place: the latitude (or the aurora's ArtisticPresence), or a modifier's look. */
+	Presence,
+	/** The haze and the cloud hiding the night sky. */
+	NightThrough,
+	/** The moon's light washing it out. */
+	Moonlight,
+	/** A city's light washing it out. */
+	CityLight,
+	/** The night sky's own brightness in the look now (its stars, its intensity): the day's sky over it. */
+	SkyBright,
+	/** Under the horizon. */
+	BelowHorizon,
+	/** By day, as the style's MoonByDay says. */
+	MoonByDay,
+	/** The moon's phase: little of it lit. */
+	Phase,
+	Num
+};
+
+/**
+ * Why a directed effect shows as much as it does now: the shares the sky's update let it through, as that update
+ * reckoned them (UDreamSkySubsystem::GetWhy) -- not a second reckoning. A share it did not ask stays 1.
+ */
+struct FDreamSkyWhy
+{
+	/** How much of it shows, 0..1 (before its own strength). */
+	float Shown = 0.0f;
+	/** Whether the sky's update has written it. */
+	bool bKnown = false;
+	/** Whether a sky modifier directs it now. */
+	bool bModified = false;
+	/** Whether the sky shows it for a preview (UDreamSkySubsystem::SetPreview). */
+	bool bPreview = false;
+	/** Whether, for the rainbow, the rain is asked along the weather map as well (the shader's), not only at the view. */
+	bool bRainOnMap = false;
+	float Shares[int32(EDreamSkyWhy::Num)];
+
+	FDreamSkyWhy() { Begin(); bKnown = false; }
+
+	/** Starts this update's: all let through. */
+	void Begin()
+	{
+		bKnown = true;
+		bRainOnMap = false;
+		Shown = 0.0f;
+		for (float& Share : Shares)
+		{
+			Share = 1.0f;
+		}
+	}
+	void Set(EDreamSkyWhy Why, float Share) { Shares[int32(Why)] = FMath::Clamp(Share, 0.0f, 1.0f); }
+	float Get(EDreamSkyWhy Why) const { return Shares[int32(Why)]; }
+};

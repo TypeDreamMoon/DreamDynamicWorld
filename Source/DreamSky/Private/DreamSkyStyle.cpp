@@ -1,6 +1,7 @@
 // Copyright DreamMoon. All Rights Reserved.
 
 #include "DreamSkyStyle.h"
+#include "DreamSkyWhy.h"
 #include "DreamWorldCelestial.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(DreamSkyStyle)
@@ -324,10 +325,14 @@ float UDreamSkyStyle::NightSkyThrough(float Haze, float Fog, float CloudCover) c
 }
 
 float FDreamSkySunPillar::Evaluate(float LightElevation, float HighCover, float Temperature, float Fog, float Snow, float CloudCover,
-	const FDreamSkyDirecting* Directed) const
+	const FDreamSkyDirecting* Directed, FDreamSkyWhy* Why) const
 {
 	if (!bEnabled)
 	{
+		if (Why)
+		{
+			Why->Set(EDreamSkyWhy::Switch, 0.0f);
+		}
 		return 0.0f;
 	}
 	auto Ramp = [](float Value, float From, float Full)
@@ -344,9 +349,24 @@ float FDreamSkySunPillar::Evaluate(float LightElevation, float HighCover, float 
 	const float Open = 1.0f - FMath::SmoothStep(0.7f, 0.95f, CloudCover);
 	if (!Directed || Directed->IsPhysical())
 	{
+		if (Why)
+		{
+			Why->Set(EDreamSkyWhy::LightNotLow, Low);
+			Why->Set(EDreamSkyWhy::Ice, Ice);
+			Why->Set(EDreamSkyWhy::Overcast, Open);
+		}
 		return Low * Ice * Open;
 	}
-	return (Directed->bKeepSeeable ? Low : 1.0f) * Directed->Gate(Ice * Open);
+	const float Gated = Directed->Gate(Ice * Open);
+	if (Why)
+	{
+		Why->Set(EDreamSkyWhy::LightNotLow, Directed->bKeepSeeable ? Low : 1.0f);
+		// (The ice and the overcast went through the gate together: theirs only where the gate held it back.)
+		const bool bHeld = Gated < 0.05f;
+		Why->Set(EDreamSkyWhy::Ice, bHeld ? Ice : 1.0f);
+		Why->Set(EDreamSkyWhy::Overcast, bHeld ? Open : 1.0f);
+	}
+	return (Directed->bKeepSeeable ? Low : 1.0f) * Gated;
 }
 
 float FDreamSkyHorizonRefraction::Refraction(float Elevation)
