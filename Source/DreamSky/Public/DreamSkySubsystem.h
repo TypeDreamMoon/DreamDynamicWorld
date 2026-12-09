@@ -13,6 +13,7 @@
 class ADreamSky;
 class UPostProcessComponent;
 class UTexture;
+class UTexture2D;
 class UTextureRenderTarget2D;
 class UDreamSkyModifier;
 class UDreamSkyStyle;
@@ -442,6 +443,9 @@ private:
 	bool bStylizedClouds = false;
 	/** The sky's look as a whole, as last written. */
 	EDreamSkyCloudLook SkyLook = EDreamSkyCloudLook::Toon;
+	/** A painted dome's painting, as last written (the dome's material holds it). */
+	UPROPERTY(Transient)
+	TObjectPtr<UTexture2D> Painting;
 	uint32 LastJumpSerial = 0;
 	FDelegateHandle TickHandle;
 	FDelegateHandle CaptureHandle;

@@ -42,4 +42,7 @@ namespace DreamSky::AtmosphereBridge
 	 */
 	void Apply(UDreamWorldSubsystem& Clock, ADreamSky& Sky, const UDreamSkyStyle& Style, FDreamSkyLighting& Lighting, FDreamSkyLook& Look,
 		float DomeGradient = -1.0f, FDomeOwn* OutDome = nullptr);
+
+	/** Sets a painted dome's painting on the dome's material (its own instance, made if need be). */
+	void BindPainting(ADreamSky& Sky, UTexture* Painting);
 }

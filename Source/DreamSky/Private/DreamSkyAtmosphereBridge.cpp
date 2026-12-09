@@ -114,6 +114,27 @@ namespace DreamSkyAtmosphereBridgeImpl
 	}
 }
 
+void DreamSky::AtmosphereBridge::BindPainting(ADreamSky& Sky, UTexture* Painting)
+{
+	static const FName PaintingParameter(TEXT("PaintedPanorama"));
+	UStaticMeshComponent* Dome = Sky.SkyDome;
+	UMaterialInterface* Material = Dome ? Dome->GetMaterial(0) : nullptr;
+	if (!Painting || !Material)
+	{
+		return;
+	}
+	UMaterialInstanceDynamic* Instance = Cast<UMaterialInstanceDynamic>(Material);
+	if (!Instance)
+	{
+		Instance = Dome->CreateAndSetMaterialInstanceDynamic(0);
+	}
+	UTexture* Current = nullptr;
+	if (Instance && (!Instance->GetTextureParameterValue(FHashedMaterialParameterInfo(PaintingParameter), Current) || Current != Painting))
+	{
+		Instance->SetTextureParameterValue(PaintingParameter, Painting);
+	}
+}
+
 void DreamSky::AtmosphereBridge::RegisterParameters(FName Owner)
 {
 	using namespace DreamSkyAtmosphereBridgeImpl;

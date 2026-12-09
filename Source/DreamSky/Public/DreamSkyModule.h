@@ -88,6 +88,10 @@ namespace DreamSky::Names
 	inline const FName MPC_DomeZenith(TEXT("DDW_DomeZenith"));            // the dome as seen in a look of its own (FDreamSkyLayerLooks::Dome): its zenith; a = 1 (0: as the style's)
 	inline const FName MPC_DomeHorizon(TEXT("DDW_DomeHorizon"));          // its horizon; a = its share of the style's gradient (SkyGrade2.w for the dome as seen)
 	inline const FName MPC_DomeGround(TEXT("DDW_DomeGround"));            // its ground; a -
+	inline const FName MPC_LayerLooks(TEXT("DDW_LayerLooks"));            // the layers' own looks as the dome draws them (FDreamSkyLayerLooks): x the sun and the moon, y a painted dome, z the optics, w the Milky Way; 0 as ever, 1 toon, 2 painted
+	inline const FName MPC_PaintedSky(TEXT("DDW_PaintedSky"));            // a painted dome's painting (FDreamSkyPaintedSky::DomeParameters): how much it takes (0 none), the horizon's row, the turn, the flow's push
+	inline const FName MPC_PaintedFlow(TEXT("DDW_PaintedFlow"));          // the painted dome's flow: how fast, the strokes' size (radians)
+	inline const FName MPC_PaintedTint(TEXT("DDW_PaintedTint"));          // the painting's tint
 	inline const FName MPC_SkyDetail(TEXT("DDW_SkyDetail"));              // the afterglow band's falloff up the sky, the high cloud's streaks' size (1 = as drawn always) and their opacity; -
 	inline const FName MPC_StarShape(TEXT("DDW_StarShape"));              // the stylized scatter's cells across the radius, its smallest and largest stars of a cell; the catalogue's brightest star, of a second-magnitude one
 

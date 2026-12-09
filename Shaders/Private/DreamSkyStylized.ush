@@ -146,6 +146,75 @@ float DSky_Disk(float3 V, float3 Dir, float RadiusDeg)
 	return smoothstep(Edge - Aa, Edge + Aa, c);
 }
 
+// The sun's disk in the sun and the moon's own look (Look 0 as ever, DSky_Disk; 1 toon; 2 painted): a factor on its
+// colour. Toon: a hard edge, and round it a flat ring of warm, far fainter light (the disk itself is far too bright for
+// tones of its own to show). Painted: a feathered edge, not quite round.
+float3 DSky_SunDiskLook(float3 V, float3 Dir, float RadiusDeg, float Look)
+{
+	if (Look < 0.5)
+	{
+		return DSky_Disk(V, Dir, RadiusDeg).xxx;
+	}
+	float Facing = dot(V, Dir);
+	if (Facing <= 0.0)
+	{
+		return 0.0;
+	}
+	// (How far from the centre, in radii: by the sine, which keeps its precision for so small a disk.)
+	float3 Off = V - Dir * Facing;
+	float A = length(Off) / sin(radians(max(RadiusDeg, 0.01)));
+	if (Look < 1.5)
+	{
+		float Aa = max(fwidth(A), 1.0e-4);
+		float Inside = 1.0 - smoothstep(1.0 - Aa, 1.0 + Aa, A);
+		float Ring = smoothstep(1.0 - Aa, 1.0 + Aa, A) * (1.0 - smoothstep(1.22 - Aa, 1.22 + Aa, A));
+		return Inside + Ring * float3(0.05, 0.032, 0.016);
+	}
+	float3 Up = abs(Dir.z) < 0.99 ? float3(0, 0, 1) : float3(1, 0, 0);
+	float3 X = normalize(cross(Up, Dir));
+	float3 Y = cross(Dir, X);
+	float2 Around = A > 1.0e-4 ? float2(dot(Off, X), dot(Off, Y)) / max(length(Off), 1.0e-8) : float2(1, 0);
+	float Edge = 1.0 + 0.06 * (DSky_ValueNoise(Around * 2.2 + 7.0) - 0.5);
+	return (1.0 - smoothstep(Edge - 0.16, Edge + 0.06, A)).xxx * float3(1.02, 0.98, 0.92);
+}
+
+// A painted dome's brush (DDW_LayerLooks.y 2): the ray its sky is read along, pushed up and down by long strokes that
+// drift with the painted sky's flow (Flow = how fast, the strokes' size in radians; Reach, how far in radians), and the
+// stroke's own grain (-1..1) for the wash.
+float3 DSky_PaintStroke(float3 V, float4 Flow, float Reach, float Seconds, Texture3D Noise, SamplerState NoiseSampler, out float Grain)
+{
+	float3 P = float3(V.x, V.y, V.z * 8.0) * (0.35 / max(Flow.y, 0.02)) + float3(Seconds * Flow.x * 0.002, 0.37, 0.11);
+	float A = Noise.SampleLevel(NoiseSampler, P, 0).r;
+	float B = Noise.SampleLevel(NoiseSampler, P * 2.7 + 0.5, 0).g;
+	Grain = clamp((A * 0.7 + B * 0.3 - 0.5) * 2.5, -1.0, 1.0);
+	float Flat = length(V.xy);
+	if (Flat < 1.0e-4)
+	{
+		return V;
+	}
+	float El = asin(clamp(V.z, -1.0, 1.0)) + Grain * Reach;
+	return float3(V.xy / Flat * cos(El), sin(El));
+}
+
+// A painted dome's wash over its sky: the strokes lighter and darker, warmer and cooler in turn, the colours a little
+// softer, a warm wash along the horizon; and the painting where there is one (Painted = how much of the sky it takes,
+// the horizon's row, the turn, how far the flow pushes it; Tint).
+float3 DSky_PaintWash(float3 V, float3 Sky, float Grain, float4 Painted, float4 Tint, Texture2D Map, SamplerState MapSampler)
+{
+	float Luma = dot(Sky, float3(0.2126, 0.7152, 0.0722));
+	Sky = max(lerp(Luma.xxx, Sky, 0.85) * (1.0 + 0.14 * Grain) + Grain * 0.07 * Luma * float3(0.8, 0.2, -0.6), 0.0);
+	Sky *= 1.0 + exp(-abs(V.z) * 12.0) * float3(0.06, 0.015, -0.035);
+	if (Painted.x > 0.0)
+	{
+		float Az = atan2(V.y, V.x) - Painted.z + Grain * Painted.w;
+		float El = asin(clamp(V.z, -1.0, 1.0)) + Grain * Painted.w;
+		float2 UV = float2(frac(0.5 + Az / 6.2831853), saturate(Painted.y * (1.0 - El / 1.5707963)));
+		float3 Paint = Map.SampleLevel(MapSampler, UV, 0).rgb * Tint.rgb;
+		Sky = lerp(Sky, Paint, saturate(Painted.x));
+	}
+	return Sky;
+}
+
 // A disk low over the horizon as the air's refraction shows it: Seen, its direction drawn LiftDeg higher, and VSeen, the
 // view's ray stretched up and down round it by 1 / Squash -- a disk drawn round Seen along VSeen shows that much shorter
 // than it is wide. (Near it only: far from the disk the ray is bent all wrong, and no disk is there.)
@@ -174,8 +243,10 @@ void DSky_Refracted(float3 V, float3 Dir, float LiftDeg, float Squash, out float
 // much as Look.w says; else its maria Look.z darker than its highlands, large dark patches over the near side. Lunar =
 // (how much the earth's umbra covers it, the umbra's centre on it and its radius, in moon radii): the umbra turns it a
 // dark copper, with a soft edge.
+// Style: 0 as ever; 1 toon -- a hard terminator, the face in two flat tones, the lit side flat, a thin dark rim; 2 painted
+// -- a feathered, not quite round edge, a softer terminator, the paper's grain, the colours softer.
 float3 DSky_Moon(float3 V, float3 MoonDir, float3 SunDir, float Phase, float RadiusDeg, float3 Color, float4 Lunar, float3 Blood, float4 Look,
-	Texture2D Face, SamplerState FaceSampler, float3 Pole)
+	Texture2D Face, SamplerState FaceSampler, float3 Pole, float Style)
 {
 	float Facing = dot(V, MoonDir);
 	if (Facing <= 0.0)
@@ -191,6 +262,13 @@ float3 DSky_Moon(float3 V, float3 MoonDir, float3 SunDir, float Phase, float Rad
 	float R2 = dot(UV, UV);
 	float Aa = max(fwidth(R2), 1e-5);
 	float Inside = 1.0 - smoothstep(1.0 - Aa, 1.0 + Aa, R2);
+	if (Style > 1.5)
+	{
+		float2 Around = R2 > 1.0e-8 ? UV * rsqrt(R2) : float2(1, 0);
+		float Edge = 1.0 + 0.1 * (DSky_ValueNoise(Around * 2.2 + 3.0) - 0.5);
+		Inside = 1.0 - smoothstep(Edge - 0.2, Edge + 0.08, R2);
+		R2 = min(R2, 1.0);
+	}
 	if (Inside <= 0.0)
 	{
 		return 0;
@@ -202,13 +280,19 @@ float3 DSky_Moon(float3 V, float3 MoonDir, float3 SunDir, float Phase, float Rad
 	float A = Phase * 6.2831853;
 	float3 L = float3(Toward * sin(A), -cos(A));
 	float NdL = dot(N, L);
-	float Soft = max(Look.x, 0.002);
+	float Soft = max(Look.x, 0.002) * (Style > 1.5 ? 4.0 : 1.0);
 	float Lit = 2.0 * saturate(NdL) / max(saturate(NdL) + N.z, 1.0e-3) * smoothstep(-Soft, Soft, NdL);
+	if (Style > 0.5 && Style < 1.5)
+	{
+		float Hard = max(fwidth(NdL), 1.0e-4);
+		Lit = smoothstep(-Hard, Hard, NdL);
+	}
 	float Earth = max(Look.y, 0.0) * 0.5 * (1.0 + cos(A));
 	// (The maria: large patches, their edges uneven, a little texture over all of it -- by a faint noise alone, under a
 	// bright full moon's tone they were all but gone.)
 	float Seas = smoothstep(0.42, 0.62, DSky_ValueNoise(UV * 1.7 + 11.0) * 0.75 + DSky_ValueNoise(UV * 4.3 + 3.0) * 0.25);
 	float3 Mare = (1.0 - saturate(Look.z) * Seas) * (0.9 + 0.1 * DSky_ValueNoise(UV * 9.0 + 5.0));
+	float3 Mean = (1.0 - 0.5 * saturate(Look.z)) * 0.95;
 	if (Look.w > 0.0)
 	{
 		// (Seen along MoonDir, its north up, its east -- Mare Crisium's side -- on the right; the map read at the level
@@ -222,8 +306,34 @@ float3 DSky_Moon(float3 V, float3 MoonDir, float3 SunDir, float Phase, float Rad
 		float2 FaceUV = float2(0.5 + Lon / 6.2831853, 0.5 - Lat / 3.14159265);
 		float Lod = log2(max(256.0 * length(fwidth(UV)), 1.0));
 		Mare = lerp(Mare, Face.SampleLevel(FaceSampler, FaceUV, Lod).rgb, saturate(Look.w));
+		if (Style > 0.5 && Style < 1.5)
+		{
+			// (The face's own mean round here, to split its tones at.)
+			float3 Around = Face.SampleLevel(FaceSampler, FaceUV, Lod + 5.0).rgb;
+			Mean = lerp(Mean, Around, saturate(Look.w));
+		}
+	}
+	if (Style > 0.5 && Style < 1.5)
+	{
+		// (Two flat tones: the highlands' and the seas', split at a little under the mean.)
+		const float3 Luma = float3(0.2126, 0.7152, 0.0722);
+		float M = dot(Mean, Luma);
+		float Aa2 = max(fwidth(dot(Mare, Luma)), 1.0e-4);
+		Mare = M * lerp(0.74, 1.1, smoothstep(0.9 * M - Aa2, 0.9 * M + Aa2, dot(Mare, Luma))).xxx;
+	}
+	else if (Style > 1.5)
+	{
+		Mare *= 0.9 + 0.2 * DSky_ValueNoise(UV * 14.0 + 9.0);
 	}
 	float3 Shown = Color * Inside * Mare * (Lit + Earth * float3(0.85, 0.93, 1.1) * (1.0 - saturate(Lit)));
+	if (Style > 0.5 && Style < 1.5)
+	{
+		Shown *= 1.0 - 0.45 * smoothstep(0.9, 0.93, R2);
+	}
+	else if (Style > 1.5)
+	{
+		Shown = lerp(dot(Shown, float3(0.2126, 0.7152, 0.0722)).xxx, Shown, 0.6) * float3(1.04, 1.0, 0.94);
+	}
 	if (Lunar.x > 0.0)
 	{
 		float Umbra = 1.0 - smoothstep(Lunar.w - 0.3, Lunar.w + 0.4, length(UV - Lunar.yz));
@@ -2074,7 +2184,8 @@ float3 DSky_Shade(float3 V, float4 SunDir, float4 MoonDir, float4 Time, float4 Z
 	float2 ScreenUV, float Seconds, float Capture,
 	float4 SkyGrade0, float4 SkyGrade1, float4 SkyGrade2, float4 SkyGrade3, float4 AtmosphereSun, float4 AtmosphereMoon,
 	Texture3D SkyTable, SamplerState SkyTableSampler, float4 FlashColor, float4 BloodMoon, float4 AfterglowLow, float4 AfterglowHigh,
-	float4 SkyDetail, float4 StarShape, float4 DomeZenith, float4 DomeHorizon, float4 DomeGround)
+	float4 SkyDetail, float4 StarShape, float4 DomeZenith, float4 DomeHorizon, float4 DomeGround, float4 LayerLooks,
+	float4 PaintedSky, float4 PaintedFlow, float4 PaintedTint, Texture2D PaintedMap, SamplerState PaintedSampler)
 {
 	V = normalize(V);
 	float3 Sun = normalize(SunDir.xyz);
@@ -2091,10 +2202,24 @@ float3 DSky_Shade(float3 V, float4 SunDir, float4 MoonDir, float4 Time, float4 Z
 	}
 
 	// The sky's own colour (DSky_SkyBackdrop: the physical sky through the grade, or the style's gradient as far as it says).
+	// The layers' own looks as seen (DDW_LayerLooks: x the sun and the moon, y a painted dome; 0 as ever, 1 toon, 2
+	// painted): the sky light's capture keeps the style's.
+	float4 Own = Capture < 0.5 ? LayerLooks : float4(0, 0, 0, 0);
 	float3 Halo;
 	float GradientShare;
-	float3 Base = DSky_SkyBackdrop(V, Sun, Moon, Zenith, Horizon, Ground, SunHalo, SkyGrade0, SkyGrade1, SkyGrade2, SkyGrade3,
+	// (A painted dome reads its sky along the brush's strokes.)
+	float Grain = 0.0;
+	float3 VSky = V;
+	if (Own.y > 1.5)
+	{
+		VSky = DSky_PaintStroke(V, PaintedFlow, 0.1 + PaintedSky.w, Seconds, Noise, NoiseSampler, Grain);
+	}
+	float3 Base = DSky_SkyBackdrop(VSky, Sun, Moon, Zenith, Horizon, Ground, SunHalo, SkyGrade0, SkyGrade1, SkyGrade2, SkyGrade3,
 		AtmosphereSun, AtmosphereMoon, SkyTable, SkyTableSampler, Halo, GradientShare);
+	if (Own.y > 1.5)
+	{
+		Base = DSky_PaintWash(V, Base, Grain, PaintedSky, PaintedTint, PaintedMap, PaintedSampler);
+	}
 	float3 Sky = Base + Halo;
 	Sky += MoonHalo.rgb * pow(saturate(dot(V, Moon)), max(MoonHalo.a, 1.0)) * GradientShare;
 	// The afterglow: once the sun is down the sky over where it set keeps a warm band along the horizon for a while (the
@@ -2163,7 +2288,7 @@ float3 DSky_Shade(float3 V, float4 SunDir, float4 MoonDir, float4 Time, float4 Z
 	DSky_Refracted(V, Moon, DiskRefraction.z, DiskRefraction.w, MoonSeen, VMoon);
 	DSky_Refracted(V, Sun, DiskRefraction.x, DiskRefraction.y, SunSeen, VSun);
 	float3 MoonColor = DSky_Moon(VMoon, MoonSeen, Sun, MoonDir.w, MoonDisk.a, MoonDisk.rgb, LunarEclipse, BloodMoon.rgb, MoonLook, MoonFace, MoonFaceSampler,
-		StarPole.xyz);
+		StarPole.xyz, Own.x);
 	float MoonCover = saturate(dot(MoonColor, float3(1, 1, 1)) * 4.0);
 	// The sky light sees no stars.
 	if (Capture < 0.5 && Stars.x > 0.0)
@@ -2202,7 +2327,7 @@ float3 DSky_Shade(float3 V, float4 SunDir, float4 MoonDir, float4 Time, float4 Z
 		float3 Under = dot(SunColor, Luma) >= dot(GreenFlashBase.rgb, Luma) ? SunColor : GreenFlashBase.rgb;
 		SunColor = lerp(Under, GreenFlash.rgb, Green * GreenFlashBase.a);
 	}
-	Sky += SunColor * DSky_Disk(VSun, SunSeen, SunDisk.a) * smoothstep(-0.02, 0.0, V.z) * Clear * Clear * Clear * Clear * SunShare * SunShows;
+	Sky += SunColor * DSky_SunDiskLook(VSun, SunSeen, SunDisk.a, Own.x) * smoothstep(-0.02, 0.0, V.z) * Clear * Clear * Clear * Clear * SunShare * SunShows;
 	Sky += Corona * Clear * (1.0 - Capture);
 	// The aurora, in front of the stars and the moon, behind the high cloud (it lights the sky light a little too).
 	Sky += DSky_Aurora(V, Aurora, AuroraLow, AuroraHigh, AuroraTones, AuroraShape, AuroraShape2, AuroraShape3, Seconds, Noise, NoiseSampler, ScreenUV);

@@ -995,6 +995,27 @@ bool FDreamSkyLooksLayersTest::RunTest(const FString& Parameters)
 	W.Hold(0.0f, 0.0f, 0.0f, 1.0f);
 	TestEqual(TEXT("following a realistic sky: the catalogue"), W.Parameter(MPC_StarPole).A, 1.0f);
 
+	// What the dome is told of the layers it draws in looks of their own: the sun and the moon, a painted dome (only a
+	// painted one), the optics, the Milky Way (the stars' look).
+	TestTrue(TEXT("as the style: nothing told"), W.Parameter(MPC_LayerLooks) == FLinearColor(0.0f, 0.0f, 0.0f, 1.0f)
+		|| W.Parameter(MPC_LayerLooks) == FLinearColor::Transparent);
+	W.Style->Looks.SunMoon = EDreamSkyLayerLook::Toon;
+	W.Style->Looks.Dome = EDreamSkyLayerLook::Toon;
+	W.Style->Looks.Optics = EDreamSkyLayerLook::Painted;
+	W.Style->Looks.Stars = EDreamSkyLayerLook::Painted;
+	W.Hold(0.0f, 0.0f, 0.0f, 1.0f);
+	TestTrue(TEXT("told: toon sun and moon, no painted dome, painted optics and Milky Way"),
+		W.Parameter(MPC_LayerLooks) == FLinearColor(1.0f, 0.0f, 2.0f, 2.0f));
+	W.Style->Looks.Dome = EDreamSkyLayerLook::Painted;
+	W.Style->Looks.SunMoon = EDreamSkyLayerLook::Realistic;
+	W.Hold(0.0f, 0.0f, 0.0f, 1.0f);
+	TestEqual(TEXT("told: a painted dome"), W.Parameter(MPC_LayerLooks).G, 2.0f);
+	TestEqual(TEXT("told: realistic sun and moon as ever"), W.Parameter(MPC_LayerLooks).R, 0.0f);
+	TestEqual(TEXT("no painting: none read"), W.Parameter(MPC_PaintedSky).R, 0.0f);
+	W.Style->Looks.SunMoon = EDreamSkyLayerLook::AsStyle;
+	W.Style->Looks.Dome = EDreamSkyLayerLook::AsStyle;
+	W.Style->Looks.Optics = EDreamSkyLayerLook::AsStyle;
+
 	// As the style again: as at first, to the bit.
 	SetAll(EDreamSkyLayerLook::AsStyle);
 	W.Style->Aurora.bStylizedTones = false;
