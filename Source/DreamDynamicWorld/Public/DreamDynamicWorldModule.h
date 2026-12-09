@@ -19,6 +19,10 @@ namespace DreamWorld::Names
 	inline const FName MPC_Time(TEXT("DDW_Time"));
 	inline const FName MPC_SunDir(TEXT("DDW_SunDir"));
 	inline const FName MPC_MoonDir(TEXT("DDW_MoonDir"));
+	/** The sun's other two ways (FDreamCelestialState): the picture's (its disk) and the clouds' and the air's; xyz toward
+	 *  it, w its elevation / 90, as DDW_SunDir (the scene light's way). The same as DDW_SunDir while none is split. */
+	inline const FName MPC_SunDiskDir(TEXT("DDW_SunDiskDir"));
+	inline const FName MPC_AirSunDir(TEXT("DDW_AirSunDir"));
 	/** Where the view is (FDreamViewOcclusion): indoors 0..1, roof overhead 0..1, -, valid. */
 	inline const FName MPC_Interior(TEXT("DDW_Interior"));
 }

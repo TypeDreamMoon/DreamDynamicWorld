@@ -121,6 +121,29 @@ struct DREAMDYNAMICWORLD_API FDreamCelestialState
 	/** Rotation of the star field about the celestial pole, degrees (local sidereal angle). */
 	UPROPERTY(BlueprintReadOnly, Category = "Celestial")
 	float StarRotation = 0.0f;
+
+	// The sun's three ways (UDreamWorldSubsystem::SetSunSplit). SunDirection above is the sun that lights the scene; while
+	// nothing splits them, the other two are that very vector.
+
+	/** The sun as the picture shows it: its disk, its glow, the optics round it, the lens's flare. */
+	UPROPERTY(BlueprintReadOnly, Category = "Celestial")
+	FVector SunDiskDirection = FVector::UpVector;
+
+	/** Degrees above the horizon of SunDiskDirection. */
+	UPROPERTY(BlueprintReadOnly, Category = "Celestial")
+	float SunDiskElevation = 90.0f;
+
+	/** The sun the clouds, the sky's colours and the air are lit by. */
+	UPROPERTY(BlueprintReadOnly, Category = "Celestial")
+	FVector AirSunDirection = FVector::UpVector;
+
+	/** Degrees above the horizon of AirSunDirection. */
+	UPROPERTY(BlueprintReadOnly, Category = "Celestial")
+	float AirSunElevation = 90.0f;
+
+	/** Where the sun is before its ways are split: as the date has it, or where something holds it (SetSunPin). */
+	UPROPERTY(BlueprintReadOnly, Category = "Celestial")
+	FVector SunMainDirection = FVector::UpVector;
 };
 
 /**

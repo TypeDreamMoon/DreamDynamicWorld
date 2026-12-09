@@ -8,6 +8,7 @@
 #include "DreamWorldScheduler.h"
 #include "DreamWorldCalendar.h"
 #include "DreamWorldViewProbe.h"
+#include "DreamWorldSunSplit.h"
 #include "DreamWorldSubsystem.generated.h"
 
 class UMaterialParameterCollection;
@@ -217,6 +218,10 @@ public:
 	/** Holds the sun where Pin says over where the clock has it (none: where the clock has it). The clock runs on. */
 	void SetSunPin(const FDreamSunPin& Pin);
 	const FDreamSunPin& GetSunPin() const { return SunPin; }
+	/** Takes the sun's three ways (the picture, the scene light, the clouds and the air) from where it is, as Split says
+	 *  (none: all three where it is). A sky's modifiers set it. */
+	void SetSunSplit(const FDreamSunSplit& Split);
+	const FDreamSunSplit& GetSunSplit() const { return SunSplit; }
 
 	/** Day / twilight / night weights from the sun's elevation, with the default thresholds. */
 	UFUNCTION(BlueprintPure, Category = "Dream World|Celestial")
@@ -401,6 +406,7 @@ private:
 	FDreamCelestialState Celestial;
 	FDreamMoonPin MoonPin;
 	FDreamSunPin SunPin;
+	FDreamSunSplit SunSplit;
 	FDreamWorldEnvironment Environment;
 	double LastEventSeconds = 0.0;
 	TMap<FName, float> TimeEvents;
