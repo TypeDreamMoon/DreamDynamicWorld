@@ -621,8 +621,8 @@ private:
 	TMap<TPair<const void*, const void*>, FHeldModifier> HeldModifiers;
 	TArray<TWeakObjectPtr<ADreamSkyMomentVolume>> MomentVolumes;
 	uint32 NextModifierOrder = 0;
-	/** Counts the updates (for the driven modifiers). */
-	uint32 UpdateSerial = 0;
+	/** Counts the updates (for the driven modifiers). From 1: an entry not yet driven has 0, so it is never "driven again". */
+	uint32 UpdateSerial = 1;
 	/** The sky actor the modifiers' post processes are on. */
 	TWeakObjectPtr<ADreamSky> ModifierPostProcessSky;
 	TWeakObjectPtr<UDreamWorldSubsystem> ClockSubsystem;
