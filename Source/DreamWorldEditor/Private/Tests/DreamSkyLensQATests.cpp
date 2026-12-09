@@ -62,10 +62,9 @@ namespace DreamQA::LensSame
 	/** A pixel changed: by more than this in a channel. */
 	constexpr float Changed = 1.0e-4f;
 	/**
-	 * How far two pictures of the sun 20 degrees out (P5) may differ in a channel and count as the same: the sky test map's
-	 * pictures that way do not repeat to the bit (up to about 0.0013 along a line below the horizon), and the flare is far
-	 * brighter than this wherever it draws. It is also how far any picture may differ from the same picture taken in an
-	 * earlier launch (-DreamQALensSameAgainstRaw): across launches a few pixels anywhere can move by a half-float step.
+	 * How far any picture may differ in a channel from the same picture taken in an earlier launch
+	 * (-DreamQALensSameAgainstRaw): across launches a few pixels anywhere can move by a half-float step. (Within one launch
+	 * every picture repeats to the bit.)
 	 */
 	constexpr float FarOutTolerance = 0.002f;
 
@@ -643,7 +642,7 @@ namespace DreamQA::LensSame
 					if (!AgainstRaw.IsEmpty() && bRead)
 					{
 						// (Across two launches every place is held to within FarOutTolerance of the earlier run's picture; within one launch
-						// the places' own checks still want P1-P4 the same to the bit.)
+						// the places' own checks want every place the same to the bit.)
 						FHdrPicture Earlier;
 						TArray64<uint8> Bytes64;
 						const FString File = FPaths::Combine(AgainstRaw, RawName(Shot.Name));
@@ -993,9 +992,8 @@ namespace DreamQA::LensSame
 			for (int32 Preset = 1; Preset < 4; ++Preset)
 			{
 				const FHdrPicture* A = Get(FString::Printf(TEXT("A/%s/Default"), PresetNames[Preset]));
-				// (Within FarOutTolerance: the pictures this way do not repeat to the bit.)
-				const FDifference D = A ? CompareWithin(*A, *Z, FarOutTolerance) : FDifference();
-				Need(FString::Printf(TEXT("%s draws nothing 20 degrees out, against LensFlare 0: %s"), PresetNames[Preset], *D.Describe(FarOutTolerance)), D.Within());
+				const int32 Differ = A ? CountDiffering(*A, *Z) : -1;
+				Need(FString::Printf(TEXT("%s draws nothing 20 degrees out: %d pixels differ from LensFlare 0 (none wanted)"), PresetNames[Preset], Differ), Differ == 0);
 			}
 		}
 		if (Place <= 1)
@@ -1436,13 +1434,6 @@ bool FDreamQALensSameRecordTest::RunTest(const FString& Parameters)
 					{
 						const FHdrPicture* B = R.Find(FString::Printf(TEXT("B/%d"), Forced) + Where);
 						const FHdrPicture* A = R.Find(FString::Printf(TEXT("A/%s/Default"), PresetNames[Forced]) + Where);
-						if (Place == 4)
-						{
-							// (Within FarOutTolerance, as the place's own checks.)
-							const FDifference D = (A && B) ? CompareWithin(*A, *B, FarOutTolerance) : FDifference();
-							R.Check(FString::Printf(TEXT("%s: DreamSky.LensFlare.Preset %d is the style's %s: %s"), *Where, Forced, PresetNames[Forced], *D.Describe(FarOutTolerance)), D.Within(), true);
-							continue;
-						}
 						const int32 Differ = (A && B) ? CountDiffering(*A, *B) : -1;
 						R.Check(FString::Printf(TEXT("%s: DreamSky.LensFlare.Preset %d is the style's %s: %d pixels differ (none wanted)"), *Where, Forced, PresetNames[Forced], Differ), Differ == 0, true);
 					}
@@ -1450,16 +1441,8 @@ bool FDreamQALensSameRecordTest::RunTest(const FString& Parameters)
 					{
 						const FHdrPicture* Four = R.Find(TEXT("B/4") + Where);
 						const FHdrPicture* Three = R.Find(TEXT("B/3") + Where);
-						if (Place == 4)
-						{
-							const FDifference D = (Four && Three) ? CompareWithin(*Four, *Three, FarOutTolerance) : FDifference();
-							R.Check(FString::Printf(TEXT("%s: DreamSky.LensFlare.Preset 4 is 3: %s"), *Where, *D.Describe(FarOutTolerance)), D.Within(), true);
-						}
-						else
-						{
-							const int32 Differ = (Four && Three) ? CountDiffering(*Four, *Three) : -1;
-							R.Check(FString::Printf(TEXT("%s: DreamSky.LensFlare.Preset 4 is 3: %d pixels differ (none wanted)"), *Where, Differ), Differ == 0, true);
-						}
+						const int32 Differ = (Four && Three) ? CountDiffering(*Four, *Three) : -1;
+						R.Check(FString::Printf(TEXT("%s: DreamSky.LensFlare.Preset 4 is 3: %d pixels differ (none wanted)"), *Where, Differ), Differ == 0, true);
 					}
 					CheckPlace(R, FString(), Place, Size, Camera, true);
 					Forget(R, Where);
