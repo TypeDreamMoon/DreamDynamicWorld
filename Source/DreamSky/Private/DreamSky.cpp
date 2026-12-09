@@ -559,11 +559,15 @@ void ADreamSky::GetCloudLookParameters(FDreamSkyCloudLookParameters& Out) const
 	{
 		Out.FogDensity = 0.0f;
 	}
-	// The level's cloud overrides: the extinction is the one of the look in use.
+	// The level's cloud overrides: the extinction is the one of the look in use, and of the sky's look the sky light's
+	// panorama of the clouds is drawn in (the same one, but for clouds in a look of their own).
 	const FDreamSkyCloudOverrides& O = CloudOverrides;
 	if (O.bOverride_Extinction)
 	{
-		(GetEffectiveCloudLook() == EDreamSkyCloudLook::Painted ? Out.PaintExtinction : Out.Extinction) = O.Extinction;
+		for (const EDreamSkyCloudLook Look : { GetEffectiveCloudLook(), GetLightingCloudLook() })
+		{
+			(Look == EDreamSkyCloudLook::Painted ? Out.PaintExtinction : Out.Extinction) = O.Extinction;
+		}
 	}
 	if (O.bOverride_Glow) { Out.Glow = O.Glow; }
 	if (O.bOverride_BaseGlow) { Out.BaseGlow = O.BaseGlow; }
@@ -652,8 +656,9 @@ void ADreamSky::UpdateCloudShadow(const FVector& ViewLocation)
 	const UDreamSkyStyle* ShadowStyle = GetEffectiveStyle();
 	const float Broken = ShadowStyle ? FMath::Clamp(ShadowStyle->StylizedCloudShadow, 0.0f, 1.0f) : 1.0f;
 	const float Painted = FMath::RoundToFloat(FMath::Lerp(Broken, 1.0f, FMath::SmoothStep(0.6f, 0.9f, Cover)) * 20.0f) / 20.0f;
+	// (The shadow is the light's: clouds in a look of their own leave it as it was.)
 	const float Strength = FMath::Clamp(CloudOverrides.bOverride_GroundShadow ? CloudOverrides.GroundShadow
-		: (GetEffectiveCloudLook() == EDreamSkyCloudLook::Realistic ? 1.0f : Painted), 0.0f, 1.0f);
+		: (GetLightingCloudLook() == EDreamSkyCloudLook::Realistic ? 1.0f : Painted), 0.0f, 1.0f);
 	const FVector4f Placement(X, Y, CloudShadowHalfExtent, Strength);
 	if (Placement != CloudShadowPlacement)
 	{

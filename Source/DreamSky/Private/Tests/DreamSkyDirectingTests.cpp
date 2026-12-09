@@ -1,6 +1,7 @@
 // Copyright DreamMoon. All Rights Reserved.
 
 #include "DreamSky.h"
+#include "DreamSkyCloudRenderer.h"
 #include "DreamSkyDirecting.h"
 #include "DreamSkyLayerLook.h"
 #include "DreamSkyLensFlare.h"
@@ -908,6 +909,80 @@ bool FDreamSkyLooksCloudsTest::RunTest(const FString& Parameters)
 }
 
 // The flat clouds, the stars, the aurora and the lens flare each in a look of their own; as the style, as they were.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyLooksCloudLightTest, "DreamSky.Looks.CloudLight", DreamSky::DirectingTests::Flags)
+bool FDreamSkyLooksCloudLightTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::DirectingTests;
+	FDirectingWorld W(FDateTime(2026, 7, 13, 12, 0, 0));
+	if (!TestTrue(TEXT("summer noon world"), W.IsValid()))
+	{
+		return false;
+	}
+	// (A shadow the stylized looks draw lighter than the realistic one, so that a look's would show.)
+	W.Style->StylizedCloudShadow = 0.4f;
+	// What the sky light and the ground get of the clouds: the look they are lit by, the parameters they are drawn with
+	// (both looks' packed, the panorama's and the clouds' as seen share them), their shadow.
+	struct FLight
+	{
+		EDreamSkyCloudLook Look = EDreamSkyCloudLook::Realistic;
+		TArray<FVector4f> Packed;
+		FVector4f Shadow = FVector4f::Zero();
+	};
+	auto Read = [&W]()
+	{
+		W.Hold(0.0f, 0.0f, 0.5f, 1.0f);
+		W.Sky->UpdateCloudShadow(FVector::ZeroVector);
+		FLight Light;
+		Light.Look = W.Sky->GetLightingCloudLook();
+		FDreamSkyCloudLookParameters Parameters;
+		W.Sky->GetCloudLookParameters(Parameters);
+		Light.Packed.SetNumZeroed(FDreamSkyCloudViewExtension::NumLookParameters);
+		FDreamSkyCloudViewExtension::PackLookParameters(Parameters, Light.Packed.GetData());
+		Light.Shadow = W.Sky->GetCloudShadowPlacement();
+		return Light;
+	};
+	for (const EDreamSkyCloudLook SkyLook : { EDreamSkyCloudLook::Realistic, EDreamSkyCloudLook::Toon, EDreamSkyCloudLook::Painted })
+	{
+		W.Sky->CloudLook = SkyLook;
+		W.Style->Looks.Clouds = EDreamSkyLayerLook::AsStyle;
+		const FLight AsStyle = Read();
+		const FString Sky = UEnum::GetValueAsString(SkyLook);
+		TestEqual(Sky + TEXT(": lit by the sky's look"), AsStyle.Look, SkyLook);
+		for (const EDreamSkyLayerLook Own : { EDreamSkyLayerLook::Toon, EDreamSkyLayerLook::Realistic, EDreamSkyLayerLook::Painted })
+		{
+			W.Style->Looks.Clouds = Own;
+			const FLight Light = Read();
+			const FString Name = Sky + TEXT(", clouds ") + UEnum::GetValueAsString(Own);
+			TestEqual(Name + TEXT(": drawn in their own look"), W.Sky->GetEffectiveCloudLook(),
+				*FDreamSkyLayerLooks::Resolve(Own, SkyLook));
+			TestEqual(Name + TEXT(": lit by the sky's"), Light.Look, AsStyle.Look);
+			TestTrue(Name + TEXT(": the same parameters, to the bit"),
+				FMemory::Memcmp(Light.Packed.GetData(), AsStyle.Packed.GetData(), Light.Packed.Num() * sizeof(FVector4f)) == 0);
+			TestEqual(Name + TEXT(": the same shadow"), Light.Shadow.W, AsStyle.Shadow.W);
+		}
+	}
+	TestTrue(TEXT("a shadow at all"), W.Sky->GetCloudShadowPlacement().W > 0.0f);
+
+	// The level's extinction: the clouds' own look's as seen, and still the one of the look they are lit by.
+	W.Sky->CloudOverrides.bOverride_Extinction = true;
+	W.Sky->CloudOverrides.Extinction = 0.07f;
+	W.Sky->CloudLook = EDreamSkyCloudLook::Realistic;
+	W.Style->Looks.Clouds = EDreamSkyLayerLook::Painted;
+	W.Hold(0.0f, 0.0f, 0.5f, 1.0f);
+	FDreamSkyCloudLookParameters Overridden;
+	W.Sky->GetCloudLookParameters(Overridden);
+	TestEqual(TEXT("overridden: the painted clouds' as seen"), Overridden.PaintExtinction, 0.07f);
+	TestEqual(TEXT("overridden: the realistic one they are lit by"), Overridden.Extinction, 0.07f);
+	W.Sky->CloudLook = EDreamSkyCloudLook::Painted;
+	W.Style->Looks.Clouds = EDreamSkyLayerLook::Realistic;
+	W.Hold(0.0f, 0.0f, 0.5f, 1.0f);
+	W.Sky->GetCloudLookParameters(Overridden);
+	TestEqual(TEXT("overridden: the realistic clouds' as seen"), Overridden.Extinction, 0.07f);
+	TestEqual(TEXT("overridden: the painted one they are lit by"), Overridden.PaintExtinction, 0.07f);
+	W.Sky->CloudOverrides.bOverride_Extinction = false;
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyLooksLayersTest, "DreamSky.Looks.Layers", DreamSky::DirectingTests::Flags)
 bool FDreamSkyLooksLayersTest::RunTest(const FString& Parameters)
 {
