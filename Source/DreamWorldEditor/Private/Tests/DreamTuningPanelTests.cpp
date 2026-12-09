@@ -2642,6 +2642,110 @@ namespace DreamWorld::Tuning::PanelTests
 		return true;
 	}
 
+	IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamTuningLooksTest, "DreamWorld.Tuning.Looks", Flags)
+	bool FDreamTuningLooksTest::RunTest(const FString& Parameters)
+	{
+		// The style's layer looks are found by their struct: a card each, on the Directing page, a row for every layer.
+		TArray<const FCard*> LooksCards;
+		for (const FCard& Card : GetCards())
+		{
+			if (!Card.Parts.IsEmpty() && Card.Parts[0].SettingsStruct() == FDreamSkyLayerLooks::StaticStruct())
+			{
+				LooksCards.Add(&Card);
+			}
+		}
+		TArray<FName> Members;
+		for (TFieldIterator<FStructProperty> It(UDreamSkyStyle::StaticClass()); It; ++It)
+		{
+			if (IsLayerLooks(**It))
+			{
+				Members.Add(It->GetFName());
+			}
+		}
+		TArray<FName> Layers;
+		for (TFieldIterator<FProperty> It(FDreamSkyLayerLooks::StaticStruct()); It; ++It)
+		{
+			Layers.Add(It->GetFName());
+		}
+		TestEqual(TEXT("a card for each of the style's layer looks"), LooksCards.Num(), Members.Num());
+		TestTrue(TEXT("the style has its layer looks"), Members.Contains(GET_MEMBER_NAME_CHECKED(UDreamSkyStyle, Looks)));
+		TestEqual(TEXT("as many layers as the sky has"), Layers.Num(), int32(EDreamSkyLayer::Num));
+		for (const FCard* Card : LooksCards)
+		{
+			const FString What = Card->Member.ToString();
+			TestTrue(What + TEXT(": on the Directing page"), Card->Category == ECategory::Directing && Members.Contains(Card->Member));
+			TestEqual(What + TEXT(": a row for every layer, in order"), Card->Parts[0].All(), Layers);
+			TestTrue(What + TEXT(": the rows are looks"), Algo::AllOf(Card->Parts[0].All(), [](FName Name)
+			{
+				const FProperty* Property = FDreamSkyLayerLooks::StaticStruct()->FindPropertyByName(Name);
+				return Property && IsLayerLook(*Property);
+			}));
+		}
+		TestTrue(TEXT("the Directing page is connected"), IsConnected(ECategory::Directing));
+		if (LooksCards.IsEmpty())
+		{
+			return false;
+		}
+
+		FTestLevel Scene(*this);
+		if (!Scene.HasBegun())
+		{
+			return false;
+		}
+		ADreamSky* Sky = Scene.AddSky();
+		UDreamSkyStyle* Style = Scene.AddStyle(TEXT("DS_Looks"));
+		FTestLevel::Use(*Sky, Style);
+		const TSharedRef<FModel> Model = MakeShared<FModel>(Scene.Settings.Get());
+		const TSharedRef<SDreamTuningPanel> Panel = SNew(SDreamTuningPanel).Model(Model);
+
+		// On the page: the looks over the tiers, set there into the style.
+		const FCard& Card = *LooksCards[0];
+		Panel->ShowCategory(ECategory::Directing);
+		const TSharedPtr<IDetailsView> View = Panel->FindView(Card.Member);
+		const TSharedPtr<IDetailsView> Page = Panel->GetDirectingView();
+		if (!TestTrue(TEXT("the card is shown on the page"), View.IsValid() && View->GetSelectedObjects().Num() == 1 && View->GetSelectedObjects()[0].Get() == Style)
+			|| !TestTrue(TEXT("and the tiers under it"), Page.IsValid() && Page->GetSelectedObjects().Num() == 1))
+		{
+			return false;
+		}
+		TArray<FString> Paths;
+		for (const FPropertyPath& Path : View->GetPropertiesInOrderDisplayed())
+		{
+			Paths.Add(Path.ToString(TEXT(".")));
+		}
+		TArray<FString> Expected;
+		for (const FName& Layer : Layers)
+		{
+			Expected.Add(Card.PathOf(Layer));
+		}
+		TestEqual(FString::Printf(TEXT("its rows are the layers (%s)"), *FString::Join(Paths, TEXT(" "))), Paths, Expected);
+		TestTrue(TEXT("they can be set there"), View->IsPropertyEditingEnabled());
+		FRows Handles(Style);
+		const TSharedPtr<IPropertyHandle> Clouds = Handles.Find(Card.PathOf(GET_MEMBER_NAME_CHECKED(FDreamSkyLayerLooks, Clouds)));
+		if (TestTrue(TEXT("the clouds' look has a handle"), Clouds.IsValid()))
+		{
+			Clouds->SetValue(uint8(EDreamSkyLayerLook::Painted));
+			TestEqual(TEXT("a look set there is the style's"), Style->Looks.Get(EDreamSkyLayer::Clouds), EDreamSkyLayerLook::Painted);
+			TestTrue(TEXT("and shows as changed"), FModel::IsModified(*Style, Card, GET_MEMBER_NAME_CHECKED(FDreamSkyLayerLooks, Clouds)));
+			Clouds->SetValue(uint8(EDreamSkyLayerLook::AsStyle));
+		}
+
+		// The sky as a whole is the level's sky's Cloud Look.
+		const EDreamSkyCloudLook Was = Sky->CloudLook;
+		const EDreamSkyCloudLook Other = Was == EDreamSkyCloudLook::Painted ? EDreamSkyCloudLook::Toon : EDreamSkyCloudLook::Painted;
+		TestTrue(TEXT("the sky's look can be set"), Model->SetCloudLook(Model->GetTarget(), Other));
+		TestEqual(TEXT("it is the level's sky's"), Sky->CloudLook, Other);
+		TestTrue(TEXT("and the page shows it"), Model->GetCloudLook() == Other);
+		Model->SetCloudLook(Model->GetTarget(), Was);
+
+		// A search finds a layer by its name, the card's rows alone.
+		FFilter Filter;
+		Filter.Search = TEXT("Clouds");
+		Panel->SetFilter(Filter);
+		TestTrue(TEXT("a search finds the clouds' look"), Panel->GetShown(Card.Member).Contains(GET_MEMBER_NAME_CHECKED(FDreamSkyLayerLooks, Clouds)));
+		return true;
+	}
+
 	IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamTuningTextsTest, "DreamWorld.Tuning.Texts", Flags)
 	bool FDreamTuningTextsTest::RunTest(const FString& Parameters)
 	{

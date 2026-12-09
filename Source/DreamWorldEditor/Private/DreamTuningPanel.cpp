@@ -43,6 +43,7 @@
 #include "Widgets/Input/SComboButton.h"
 #include "Widgets/Input/SHyperlink.h"
 #include "Widgets/Input/SSearchBox.h"
+#include "Widgets/Input/SSegmentedControl.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/Layout/SScrollBox.h"
@@ -188,6 +189,10 @@ namespace DreamWorld::Tuning
 			{
 				AddFlareSwitch(Rows, Card);
 			}
+			if (!bAdvancedHalf && !Shown->bFlat && Part.SettingsStruct() == FDreamSkyLayerLooks::StaticStruct())
+			{
+				AddSkyLook(Rows);
+			}
 			for (const FName& Name : Settings)
 			{
 				const TSharedRef<IPropertyHandle> Handle = Builder.GetProperty(FName(*Part.PathOf(Name)), const_cast<UClass*>(Part.OwnerClass()));
@@ -198,6 +203,11 @@ namespace DreamWorld::Tuning
 				if (IsDirecting(*Handle->GetProperty()))
 				{
 					AddDirecting(Rows, Handle);
+					continue;
+				}
+				if (IsLayerLook(*Handle->GetProperty()))
+				{
+					AddLayerLook(Rows, Handle);
 					continue;
 				}
 				// (The level's overrides keep an Advanced of their own: the card's is over the style's, above them.)
@@ -399,6 +409,113 @@ namespace DreamWorld::Tuning
 					Widen(Row, Field.ToSharedRef());
 				}
 			}
+		}
+
+		/** The choices of an enum as a row of buttons, one pressed: its entries but the hidden ones, named and explained as
+		 *  the enum has them, or named by Name (and then not explained). */
+		static TSharedRef<SSegmentedControl<int32>> MakeChoices(const UEnum& Enum, TAttribute<int32> Value, SSegmentedControl<int32>::FOnValueChanged OnChanged,
+			TFunction<FText(int64)> Name = nullptr)
+		{
+			const TSharedRef<SSegmentedControl<int32>> Choices = SNew(SSegmentedControl<int32>).Value(MoveTemp(Value)).OnValueChanged(MoveTemp(OnChanged));
+			for (int32 Index = 0; Index < Enum.NumEnums() - 1; ++Index)
+			{
+				if (!Enum.HasMetaData(TEXT("Hidden"), Index))
+				{
+					const int64 Entry = Enum.GetValueByIndex(Index);
+					Choices->AddSlot(int32(Entry), false)
+						.Text(Name ? Name(Entry) : Enum.GetDisplayNameTextByIndex(Index))
+						.ToolTip(Name ? FText::GetEmpty() : Enum.GetToolTipTextByIndex(Index));
+				}
+			}
+			Choices->RebuildChildren();
+			return Choices;
+		}
+
+		/** A look of the sky as the panel names it (the toolbar's and the cards' menus). */
+		static FText CloudLookName(int64 Look)
+		{
+			switch (EDreamSkyCloudLook(Look))
+			{
+			case EDreamSkyCloudLook::Realistic: return LOCTEXT("LookRealistic", "Realistic");
+			case EDreamSkyCloudLook::Painted: return LOCTEXT("LookPainted", "Painted");
+			default: return LOCTEXT("LookToon", "Toon");
+			}
+		}
+
+		/** A layer's look: its choices in a row, the row still the setting's (its reset, copy and paste). */
+		static void AddLayerLook(IDetailCategoryBuilder& Rows, const TSharedRef<IPropertyHandle>& Handle)
+		{
+			IDetailPropertyRow& Row = Rows.AddProperty(Handle);
+			TSharedPtr<SWidget> NameWidget;
+			TSharedPtr<SWidget> ValueWidget;
+			Row.GetDefaultWidgets(NameWidget, ValueWidget);
+			Row.CustomWidget()
+				.PropertyHandleList({ Handle })
+				.NameContent()
+				[
+					NameWidget.ToSharedRef()
+				]
+				.ValueContent()
+				.MinDesiredWidth(SDreamTuningPanel::ValueMinWidth)
+				[
+					MakeChoices(*StaticEnum<EDreamSkyLayerLook>(),
+						TAttribute<int32>::CreateLambda([Handle]
+						{
+							uint8 Look = 0;
+							return Handle->IsValidHandle() && Handle->GetValue(Look) == FPropertyAccess::Success ? int32(Look) : INDEX_NONE;
+						}),
+						SSegmentedControl<int32>::FOnValueChanged::CreateLambda([Handle](int32 Look)
+						{
+							if (Handle->IsValidHandle())
+							{
+								Handle->SetValue(uint8(Look));
+							}
+						}))
+				];
+		}
+
+		/** The sky's look as a whole, which the layers set to follow the sky take: the level's Dream Sky's Cloud Look. */
+		void AddSkyLook(IDetailCategoryBuilder& Rows) const
+		{
+			const TWeakPtr<SDreamTuningPanel> Weak = Panel;
+			const FText Name = LOCTEXT("SkyLook", "The Sky as a Whole");
+			const FText ToolTip = LOCTEXT("SkyLookTip", "How the sky is drawn as a whole: the layers set to Follow the Sky take it. It is the Cloud Look of the level's Dream Sky, saved with the level, not in the style; the toolbar's Cloud Look stands in for it this session.");
+			FPart Level;
+			Level.Layer = ELayer::Level;
+			Rows.AddCustomRow(Name)
+				.NameContent()
+				[
+					SNew(STextBlock).Font(IDetailLayoutBuilder::GetDetailFontBold()).Text(Name).ToolTipText(ToolTip)
+				]
+				.ValueContent()
+				.MinDesiredWidth(SDreamTuningPanel::ValueMinWidth)
+				[
+					SNew(SBox)
+					.ToolTipText(ToolTip)
+					.IsEnabled_Lambda([Weak, Level]
+					{
+						const TSharedPtr<SDreamTuningPanel> Pinned = Weak.Pin();
+						return Pinned && Pinned->IsEditingEnabled(Level);
+					})
+					[
+						MakeChoices(*StaticEnum<EDreamSkyCloudLook>(),
+							TAttribute<int32>::CreateLambda([Weak]
+							{
+								const TSharedPtr<SDreamTuningPanel> Pinned = Weak.Pin();
+								const TOptional<EDreamSkyCloudLook> Look = Pinned ? Pinned->GetModel().GetCloudLook() : TOptional<EDreamSkyCloudLook>();
+								return Look ? int32(*Look) : INDEX_NONE;
+							}),
+							SSegmentedControl<int32>::FOnValueChanged::CreateLambda([Weak, Level](int32 Look)
+							{
+								const TSharedPtr<SDreamTuningPanel> Pinned = Weak.Pin();
+								if (Pinned && Pinned->IsEditingEnabled(Level) && Pinned->GetModel().SetCloudLook(Pinned->GetTarget(), EDreamSkyCloudLook(Look)))
+								{
+									GEditor->RedrawLevelEditingViewports();
+								}
+							}),
+							&CloudLookName)
+					]
+				];
 		}
 
 		void AddFlareSwitch(IDetailCategoryBuilder& Rows, const FCard& Card) const
