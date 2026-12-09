@@ -22,6 +22,7 @@ class FDreamSkyCloudViewExtension;
 struct FDreamWorldSnapshot;
 
 /** Who put a sky modifier in the stack. */
+UENUM(BlueprintType)
 enum class EDreamSkyModifierSource : uint8
 {
 	/** AddModifier, RemoveModifier, SetModifierAlpha (kept in snapshots). */
@@ -30,6 +31,54 @@ enum class EDreamSkyModifierSource : uint8
 	Weather,
 	/** The sky actor, by a condition. */
 	Condition,
+	/** A volume the view is in, by how far in it is. */
+	Region,
+	/** A sequence playing, by its section's weight. */
+	Sequence,
+};
+
+/** Where a sky modifier in the stack stands in its fade (FDreamSkyModifierView). */
+UENUM(BlueprintType)
+enum class EDreamSkyModifierFade : uint8
+{
+	/** On its way in. */
+	FadingIn,
+	/** In as far as it goes. */
+	In,
+	/** On its way out, to leave the stack. */
+	FadingOut,
+	/** Held where something sets it, each update or by SetModifierAlpha: not faded in or out by itself. */
+	Driven,
+};
+
+/** A sky modifier in the stack as it stands, to be shown (UDreamSkySubsystem::GetModifierStack). */
+USTRUCT(BlueprintType)
+struct DREAMSKY_API FDreamSkyModifierView
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadOnly, Category = "Dream Sky|Modifiers")
+	TObjectPtr<UDreamSkyModifier> Modifier;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Dream Sky|Modifiers")
+	EDreamSkyModifierSource Source = EDreamSkyModifierSource::Script;
+
+	/** The modifier's priority (higher goes on later). */
+	UPROPERTY(BlueprintReadOnly, Category = "Dream Sky|Modifiers")
+	int32 Priority = 0;
+
+	/** How much it takes effect now, 0..1. */
+	UPROPERTY(BlueprintReadOnly, Category = "Dream Sky|Modifiers")
+	float Alpha = 0.0f;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Dream Sky|Modifiers")
+	EDreamSkyModifierFade Fade = EDreamSkyModifierFade::FadingIn;
+
+	/** Seconds it stays in full before it fades out by itself (0: until removed), and those it has stayed so far. */
+	UPROPERTY(BlueprintReadOnly, Category = "Dream Sky|Modifiers")
+	float HoldFor = 0.0f;
+	UPROPERTY(BlueprintReadOnly, Category = "Dream Sky|Modifiers")
+	float Held = 0.0f;
 };
 
 /** Where a sky modifier a script added stands in its run (UDreamSkySubsystem::OnMoment). */
@@ -389,6 +438,10 @@ public:
 	/** The sky modifiers in the stack, in the order they go on (fading ones included). */
 	UFUNCTION(BlueprintPure, Category = "Dream Sky|Modifiers")
 	TArray<UDreamSkyModifier*> GetModifiers() const;
+
+	/** Every entry of the stack as it stands, in the order they go on (one modifier held by two sources is two). */
+	UFUNCTION(BlueprintPure, Category = "Dream Sky|Modifiers")
+	TArray<FDreamSkyModifierView> GetModifierStack() const;
 
 	/**
 	 * Advances the modifiers' fades by DeltaTime seconds (with bAtOnce, as in cinematic updates, each is where it is

@@ -1026,6 +1026,37 @@ TArray<UDreamSkyModifier*> UDreamSkySubsystem::GetModifiers() const
 	return Out;
 }
 
+TArray<FDreamSkyModifierView> UDreamSkySubsystem::GetModifierStack() const
+{
+	TArray<const FDreamSkyActiveModifier*> Sorted;
+	for (const FDreamSkyActiveModifier& M : Modifiers)
+	{
+		if (M.Modifier)
+		{
+			Sorted.Add(&M);
+		}
+	}
+	Sorted.StableSort([](const FDreamSkyActiveModifier& A, const FDreamSkyActiveModifier& B)
+	{
+		return A.Modifier->Priority != B.Modifier->Priority ? A.Modifier->Priority < B.Modifier->Priority : A.Order < B.Order;
+	});
+	TArray<FDreamSkyModifierView> Out;
+	for (const FDreamSkyActiveModifier* M : Sorted)
+	{
+		FDreamSkyModifierView& View = Out.AddDefaulted_GetRef();
+		View.Modifier = M->Modifier;
+		View.Source = M->Source;
+		View.Priority = M->Modifier->Priority;
+		View.Alpha = M->GetAlpha();
+		View.Fade = M->bManual || M->Source != EDreamSkyModifierSource::Script ? EDreamSkyModifierFade::Driven
+			: M->bRemoving ? EDreamSkyModifierFade::FadingOut
+			: M->Progress >= M->Target ? EDreamSkyModifierFade::In : EDreamSkyModifierFade::FadingIn;
+		View.HoldFor = M->HoldFor;
+		View.Held = M->Held;
+	}
+	return Out;
+}
+
 void UDreamSkySubsystem::UpdateDirected(const UDreamSkyStyle& Style)
 {
 	for (int32 Index = 0; Index < int32(EDreamSkyDirected::Num); ++Index)
