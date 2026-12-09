@@ -8,8 +8,10 @@
 #include "DreamWorldEditorUI.h"
 #include "DreamSky.h"
 #include "DreamSkyDirecting.h"
+#include "DreamSkyModifier.h"
 #include "DreamSkySubsystem.h"
 #include "DreamSkyWhy.h"
+#include "DreamWorldSubsystem.h"
 #include "DreamWeatherPreset.h"
 #include "DreamWeatherSubsystem.h"
 
@@ -1641,6 +1643,77 @@ namespace DreamWorld::Tuning
 			];
 	}
 
+	TSharedRef<SWidget> SDreamTuningPanel::MakeMomentsPage()
+	{
+		static const FSlateRoundedBoxBrush PageBrush(FStyleColors::Header, 6.0f, FStyleColors::Hover, 1.0f);
+		auto Line = [](TAttribute<FText> Text, bool bSubdued)
+		{
+			return SNew(STextBlock)
+				.AutoWrapText(true)
+				.Font(IDetailLayoutBuilder::GetDetailFont())
+				.ColorAndOpacity(bSubdued ? FSlateColor::UseSubduedForeground() : FSlateColor::UseForeground())
+				.Text(MoveTemp(Text));
+		};
+		return SNew(SBorder)
+			.BorderImage(&PageBrush)
+			.Padding(FMargin(10.0f, 6.0f, 8.0f, 8.0f))
+			[
+				SNew(SVerticalBox)
+				+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 2.0f)
+				[
+					SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold", 11)).Text(CategoryName(ECategory::Moments))
+				]
+				+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 8.0f)
+				[
+					Line(LOCTEXT("MomentsNote", "What the sky's moments do now: the sky modifiers in effect, as the sky's last update has them, and where they hold the sun. A modifier's own settings are on its asset; play it there with Preview in the Editor."), true)
+				]
+				+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 4.0f)
+				[
+					Line(TAttribute<FText>::CreateSP(this, &SDreamTuningPanel::DescribeSun), false)
+				]
+				+ SVerticalBox::Slot().AutoHeight()
+				[
+					Line(TAttribute<FText>::CreateSP(this, &SDreamTuningPanel::DescribeMoments), false)
+				]
+			];
+	}
+
+	FText SDreamTuningPanel::DescribeSun() const
+	{
+		UWorld* World = Model->GetWorld();
+		const UDreamWorldSubsystem* Clock = World ? World->GetSubsystem<UDreamWorldSubsystem>() : nullptr;
+		if (!Clock || !GetSkySubsystem())
+		{
+			return LOCTEXT("MomentsNoSky", "The sky is not in charge in this level, or has not been updated yet.");
+		}
+		const FDreamCelestialState& Celestial = Clock->GetCelestial();
+		const FText Azimuth = FText::AsNumber(FMath::RoundToInt(Celestial.SunAzimuth));
+		const FText Elevation = FText::AsNumber(FMath::RoundToInt(Celestial.SunElevation));
+		if (!Clock->GetSunPin().IsSet())
+		{
+			return FText::Format(LOCTEXT("MomentsSunClock", "The sun: where the clock has it ({0}° from north, {1}° up)."), Azimuth, Elevation);
+		}
+		static const FName SunPlacePause(TEXT("DreamSky.SunPlace"));
+		return Clock->IsPausedBy(SunPlacePause)
+			? FText::Format(LOCTEXT("MomentsSunHeldStill", "The sun: held in place by a moment ({0}° from north, {1}° up); the clock stands still while it is."), Azimuth, Elevation)
+			: FText::Format(LOCTEXT("MomentsSunHeld", "The sun: held in place by a moment ({0}° from north, {1}° up); the clock runs on."), Azimuth, Elevation);
+	}
+
+	FText SDreamTuningPanel::DescribeMoments() const
+	{
+		const UDreamSkySubsystem* Sky = GetSkySubsystem();
+		TArray<FText> Names;
+		for (const UDreamSkyModifier* Modifier : Sky ? Sky->GetModifiers() : TArray<UDreamSkyModifier*>())
+		{
+			if (Modifier)
+			{
+				Names.Add(FText::FromName(Modifier->GetFName()));
+			}
+		}
+		return Names.IsEmpty() ? LOCTEXT("MomentsNone", "No moment is in effect now.")
+			: FText::Format(LOCTEXT("MomentsInEffect", "In effect now, in the order they go on: {0}."), FText::Join(LOCTEXT("MomentsSeparator", ", "), Names));
+	}
+
 	UDreamSkySubsystem* SDreamTuningPanel::GetSkySubsystem() const
 	{
 		UWorld* World = Model->GetWorld();
@@ -1702,6 +1775,30 @@ namespace DreamWorld::Tuning
 		}
 	}
 
+	TArray<FText> SDreamTuningPanel::DescribeMoment(const FDreamSkyWhy& Record)
+	{
+		if (Record.Moment.IsNone())
+		{
+			return { LOCTEXT("WhyModified", "a sky modifier directs it now") };
+		}
+		const FText Name = FText::FromName(Record.Moment);
+		const FText Share = FText::AsPercent(Record.MomentAlpha);
+		TArray<FText> Parts;
+		if (Record.bMomentTier)
+		{
+			Parts.Add(FText::Format(LOCTEXT("WhyMomentTier", "the moment {0} puts it in the {1} tier ({2} in)"), Name, UEnum::GetDisplayValueAsText(Record.MomentTier), Share));
+		}
+		if (Record.bMomentShows)
+		{
+			Parts.Add(FText::Format(LOCTEXT("WhyMomentShows", "the moment {0} makes it show whatever the world's conditions ({1} in)"), Name, Share));
+		}
+		if (Parts.IsEmpty())
+		{
+			Parts.Add(FText::Format(LOCTEXT("WhyMomentDirects", "the moment {0} directs it now ({1} in)"), Name, Share));
+		}
+		return Parts;
+	}
+
 	FText SDreamTuningPanel::DescribeWhy(FName Member) const
 	{
 		const FCard* Card = GetCards().FindByPredicate([Member](const FCard& Each) { return Each.Member == Member; });
@@ -1722,7 +1819,7 @@ namespace DreamWorld::Tuning
 		TArray<FText> Parts = { Tier };
 		if (Record->bModified)
 		{
-			Parts.Add(LOCTEXT("WhyModified", "a sky modifier directs it now"));
+			Parts.Append(DescribeMoment(*Record));
 		}
 		if (Record->bPreview)
 		{
@@ -1947,6 +2044,19 @@ namespace DreamWorld::Tuning
 		else if (DirectingView && !DirectingView->GetSelectedObjects().IsEmpty())
 		{
 			DirectingView->SetObject(nullptr);
+		}
+
+		bMomentsShown = Style && !bFlat && Category == ECategory::Moments;
+		if (bMomentsShown)
+		{
+			if (!MomentsPage)
+			{
+				MomentsPage = MakeMomentsPage();
+			}
+			Contents->AddSlot().Padding(0.0f, 0.0f, 10.0f, 8.0f)
+			[
+				MomentsPage.ToSharedRef()
+			];
 		}
 
 		if (!Style)

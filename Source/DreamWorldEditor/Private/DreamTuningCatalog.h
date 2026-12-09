@@ -19,6 +19,9 @@ namespace DreamWorld::Tuning
 		Common,
 		/** The tiers of every directed effect, together (a view of them: each is kept on its own card). */
 		Directing,
+		/** The moments (sky modifiers) in effect now and where they hold the sun: a page of what the sky is doing, not of
+		 *  settings (a modifier's are kept on its asset). */
+		Moments,
 		Time,
 		Sky,
 		Clouds,
