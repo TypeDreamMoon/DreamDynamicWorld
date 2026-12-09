@@ -70,7 +70,7 @@ public:
 	/** Asks the weather again (it does every tick). */
 	void Refresh();
 
-	/** Moves the patches on by Seconds on the wind (it does every tick). */
+	/** Moves the patches on by Seconds on the wind (it does every tick, by the wind's time). */
 	void Drift(float Seconds);
 
 	/** The patches (their fog volumes) and where each stands. */

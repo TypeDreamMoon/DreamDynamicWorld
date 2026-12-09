@@ -210,7 +210,9 @@ void ADreamFogBank::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 	Refresh();
-	Drift(DeltaSeconds);
+	// (On the wind's own time, as the weather's fog drifts: still at its time scale 0.)
+	const UDreamWindSubsystem* Wind = GetWorld() ? GetWorld()->GetSubsystem<UDreamWindSubsystem>() : nullptr;
+	Drift(DeltaSeconds * (Wind ? Wind->GetTimeScale() : 1.0f));
 	Apply();
 }
 
