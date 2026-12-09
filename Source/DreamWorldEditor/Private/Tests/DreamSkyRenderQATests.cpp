@@ -37,6 +37,12 @@
 #include "Editor/EditorPerformanceSettings.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/PlanarReflection.h"
+#include "Engine/SphereReflectionCapture.h"
+#include "Components/ReflectionCaptureComponent.h"
+#include "Camera/CameraActor.h"
+#include "Camera/CameraComponent.h"
+#include "Engine/GameInstance.h"
+#include "Engine/LocalPlayer.h"
 #include "Engine/SceneCapture2D.h"
 #include "Engine/SceneCaptureCube.h"
 #include "Engine/SkyLight.h"
@@ -3000,6 +3006,257 @@ bool FDreamQAEdgesGlareTest::RunTest(const FString& Parameters)
 		{
 			State->Lamp->Destroy();
 		}
+		State->Variables.Restore();
+		TestEqual(TEXT("console variables not as they were found"), State->Variables.NotRestored(), FString());
+	});
+	Finish(Restore);
+	return true;
+}
+
+// The views the edge tests do not draw (DreamQA.Edges.Clouds, DreamQA.Edges.Glare): a play session split between two
+// players (the second's view starts half way down the window), a mirror floor under a planar reflection (its own view, at
+// its own share of the screen), a mirror sphere in a reflection capture (no view of the capture was seen to draw the
+// clouds, so this is not asked of it), and the sky light capturing in real time; the glare on a lamp in the second view.
+// Each session draws the same frames from the start (a fixed step, the clock held, the shaders compiled in a session
+// before), and what was never written is filled with 0, 1000 or NaN: the window's picture is the same whatever the fill,
+// but for the few pixels by a level or two that two sessions differ in anyway. Without the clouds and the glare the same
+// is asked of the engine alone, to the bit (the anti-aliasing, the eye adaptation and the motion blur are off: they read
+// past a view of their own).
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamQAEdgesPathsTest, "DreamQA.Edges.Paths", DreamQA::Flags)
+bool FDreamQAEdgesPathsTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamQA;
+	if (!FApp::CanEverRender() || !GEditor)
+	{
+		AddWarning(TEXT("Needs the editor with a renderer (not -nullrhi)."));
+		return true;
+	}
+	TSharedRef<FRestore> Restore = MakeShared<FRestore>();
+	GetMutableDefault<UEditorPerformanceSettings>()->bThrottleCPUWhenNotForeground = false;
+	FAutomationEditorCommonUtils::LoadMap(SkyTestMap);
+	for (FLevelEditorViewportClient* C : GEditor->GetLevelViewportClients())
+	{
+		if (C)
+		{
+			C->SetRealtime(false);
+		}
+	}
+	TStrongObjectPtr<UMaterial> Mirror(MakeMirrorMaterial());
+
+	/** The fixed step, put back when the last step holding it goes. */
+	struct FFixedStep
+	{
+		bool bWas = FApp::UseFixedTimeStep();
+		double WasDelta = FApp::GetFixedDeltaTime();
+		FFixedStep() { FApp::SetUseFixedTimeStep(true); FApp::SetFixedDeltaTime(1.0 / 30.0); }
+		~FFixedStep() { FApp::SetUseFixedTimeStep(bWas); FApp::SetFixedDeltaTime(WasDelta); }
+	};
+	struct FSession
+	{
+		const TCHAR* Name;
+		int32 Fill;
+		bool bPlugin;
+		bool bCompared;
+	};
+	enum ESession { Warm, Plain, At1000, AtNaN, Again, Engine, EngineAtNaN, NumSessions };
+	static const FSession Sessions[NumSessions] = {
+		{ TEXT("warm-up"), 0, true, false },
+		{ TEXT("plain"), 0, true, true },
+		{ TEXT("filled with 1000"), 1, true, true },
+		{ TEXT("filled with NaN"), 2, true, true },
+		{ TEXT("again"), 0, true, true },
+		{ TEXT("engine alone"), 0, false, true },
+		{ TEXT("engine alone, filled with NaN"), 2, false, true },
+	};
+	constexpr int32 Frames = 150;
+	struct FState
+	{
+		FVariableOverrides Variables;
+		FCloudTraceRun Run;
+		TMap<FString, int32> Kinds;
+		TArray<FPicture> Pictures;
+		TSharedPtr<FFixedStep> Step;
+	};
+	TSharedRef<FState> State = MakeShared<FState>();
+	auto PlayWorld = []() { return GEditor ? GEditor->PlayWorld.Get() : nullptr; };
+	auto Viewport = [PlayWorld]() -> FViewport* { UWorld* W = PlayWorld(); return W && W->GetGameViewport() ? W->GetGameViewport()->Viewport : nullptr; };
+	Restore->PinPlayWindow();
+	Then([State]() { State->Step = MakeShared<FFixedStep>(); });
+	for (int32 Index = 0; Index < NumSessions; ++Index)
+	{
+		const FSession Session = Sessions[Index];
+		Then([this, State, Session]()
+		{
+			FillUnwritten(this, State->Variables, Session.Fill);
+			const int32 On = Session.bPlugin ? 1 : 0;
+			TestTrue(FString::Printf(TEXT("%s: the clouds and the glare are set"), Session.Name), State->Variables.Set(TEXT("DreamSky.CloudRender.Enable"), On)
+				&& State->Variables.Set(TEXT("DreamSky.LensGlare"), On) && State->Variables.Set(TEXT("DreamSky.LensFlare"), 0));
+			// (The engine's own lighting gathered over frames, which a session does not repeat to the bit: the mirror sphere shows the
+			// reflection capture and the sky light then.)
+			TestTrue(FString::Printf(TEXT("%s: the engine's gathered lighting is off"), Session.Name), State->Variables.Set(TEXT("r.DynamicGlobalIlluminationMethod"), 0)
+				&& State->Variables.Set(TEXT("r.ReflectionMethod"), 0) && State->Variables.Set(TEXT("r.Shadow.Virtual.Enable"), 0) && State->Variables.Set(TEXT("r.DistanceFieldAO"), 0));
+		});
+		ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
+		ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([PlayWorld]() { return PlayWorld() != nullptr; }));
+		Then([this, Restore, State, PlayWorld, Mirror, Session, Index]()
+		{
+			UWorld* W = PlayWorld();
+			SetWorld(*Restore, W);
+			if (Index == Plain)
+			{
+				State->Run.Start(W);
+			}
+			FActorSpawnParameters Params;
+			Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+			auto Mesh = [W, &Params](const TCHAR* Path, const FVector& At, const FVector& Scale, UMaterialInterface* Material)
+			{
+				AStaticMeshActor* A = W->SpawnActor<AStaticMeshActor>(At, FRotator::ZeroRotator, Params);
+				A->GetStaticMeshComponent()->SetMobility(EComponentMobility::Movable);
+				A->GetStaticMeshComponent()->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, Path));
+				A->GetStaticMeshComponent()->SetMaterial(0, Material);
+				A->SetActorScale3D(Scale);
+				return A;
+			};
+			// The first player's view: the mirror floor, the horizon and the sphere; the second's: the lamp against the sky.
+			const FRotator Floor(-6.0, 220.0, 0.0);
+			const FRotator Lamp(42.0, 220.0, 0.0);
+			const FVector SphereAt = CameraAt + FRotator(0.0, 220.0, 0.0).Vector() * 450.0 + FVector(0.0, 0.0, 40.0);
+			Mesh(TEXT("/Engine/BasicShapes/Plane.Plane"), FVector(CameraAt.X, CameraAt.Y, 5.0), FVector(200.0), Mirror.Get());
+			Mesh(TEXT("/Engine/BasicShapes/Sphere.Sphere"), SphereAt, FVector(3.0), Mirror.Get());
+			SpawnLamp(W);
+			W->SpawnActor<APlanarReflection>(FVector(CameraAt.X, CameraAt.Y, 5.0), FRotator::ZeroRotator, Params);
+			ASphereReflectionCapture* Capture = W->SpawnActor<ASphereReflectionCapture>(SphereAt, FRotator::ZeroRotator, Params);
+			Capture->GetCaptureComponent()->SetMobility(EComponentMobility::Movable);
+			Capture->GetCaptureComponent()->MarkDirtyForRecapture();
+			UReflectionCaptureComponent::UpdateReflectionCaptureContents(W);
+			int32 Lights = 0;
+			for (TObjectIterator<USkyLightComponent> It; It; ++It)
+			{
+				if (It->GetWorld() == W)
+				{
+					It->SetMobility(EComponentMobility::Movable);
+					It->bRealTimeCapture = true;
+					It->MarkRenderStateDirty();
+					++Lights;
+				}
+			}
+			if (Lights == 0)
+			{
+				ASkyLight* Light = W->SpawnActor<ASkyLight>(CameraAt, FRotator::ZeroRotator, Params);
+				Light->GetLightComponent()->SetMobility(EComponentMobility::Movable);
+				Light->GetLightComponent()->bRealTimeCapture = true;
+				Light->GetLightComponent()->MarkRenderStateDirty();
+			}
+			// The second player, then each player's camera.
+			UGameViewportClient* Client = W->GetGameViewport();
+			FString Error;
+			ULocalPlayer* Second = W->GetGameInstance() ? W->GetGameInstance()->CreateLocalPlayer(-1, Error, true) : nullptr;
+			TestTrue(FString::Printf(TEXT("%s: a second player (%s)"), Session.Name, *Error), Second != nullptr);
+			int32 Player = 0;
+			for (FConstPlayerControllerIterator It = W->GetPlayerControllerIterator(); It; ++It)
+			{
+				APlayerController* PC = It->Get();
+				if (PC && PC->IsLocalController())
+				{
+					ACameraActor* Camera = W->SpawnActor<ACameraActor>(CameraAt, Player == 0 ? Floor : Lamp, Params);
+					Camera->GetCameraComponent()->SetFieldOfView(90.0f);
+					Camera->GetCameraComponent()->bConstrainAspectRatio = false;
+					PC->SetViewTarget(Camera);
+					++Player;
+				}
+			}
+			if (Client)
+			{
+				Client->SetForceDisableSplitscreen(false);
+				Client->EngineShowFlags.SetAntiAliasing(false);
+				Client->EngineShowFlags.SetEyeAdaptation(false);
+				Client->EngineShowFlags.SetMotionBlur(false);
+			}
+			GShaderCompilingManager->FinishAllCompilation();
+		});
+		WaitFrames(30);
+		Then([]() { GShaderCompilingManager->FinishAllCompilation(); });
+		WaitFrames(Frames);
+		Then([this, State, Viewport, PlayWorld, Session, Index]()
+		{
+			FPicture P = ReadViewport(Viewport());
+			Save(P, FString::Printf(TEXT("EdgesPaths_%d"), Index));
+			if (Index == Plain)
+			{
+				State->Run.Stop();
+				for (const FCloudTrace::FView& V : State->Run.Trace->Views)
+				{
+					State->Kinds.FindOrAdd(V.Kind)++;
+				}
+			}
+			int32 Views = 0;
+			if (UWorld* W = PlayWorld())
+			{
+				Views = W->GetGameInstance() ? W->GetGameInstance()->GetNumLocalPlayers() : 0;
+			}
+			TestEqual(FString::Printf(TEXT("%s: players in the window"), Session.Name), Views, 2);
+			State->Pictures.Add(MoveTemp(P));
+		});
+		ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
+		ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([PlayWorld]() { return PlayWorld() == nullptr; }));
+		Then([State]() { State->Variables.Set(TEXT("r.RDG.ClobberResources"), 0); });
+		WaitFrames(10);
+	}
+	Then([this, State]()
+	{
+		State->Step.Reset();
+		const TArray<FPicture>& P = State->Pictures;
+		if (!TestTrue(TEXT("the pictures read back"), P.Num() == NumSessions && Algo::AllOf(P, [&P](const FPicture& One) { return One.IsValid() && One.Size == P[0].Size; })))
+		{
+			return;
+		}
+		// How many pixels of two sessions differ, and by how many levels at most (any colour).
+		auto Changed = [&P](int32 A, int32 B, int32* OutMost = nullptr)
+		{
+			int32 Count = 0;
+			int32 Most = 0;
+			for (int32 i = 0; i < P[A].Pixels.Num(); ++i)
+			{
+				const FColor X = P[A].Pixels[i];
+				const FColor Y = P[B].Pixels[i];
+				const int32 By = FMath::Max3(FMath::Abs(X.R - Y.R), FMath::Abs(X.G - Y.G), FMath::Abs(X.B - Y.B));
+				Count += By > 0 ? 1 : 0;
+				Most = FMath::Max(Most, By);
+			}
+			if (OutMost)
+			{
+				*OutMost = Most;
+			}
+			return Count;
+		};
+		FString Kinds;
+		for (const TPair<FString, int32>& K : State->Kinds)
+		{
+			Kinds += FString::Printf(TEXT("%s%s %d"), Kinds.IsEmpty() ? TEXT("") : TEXT(", "), *K.Key, K.Value);
+		}
+		AddInfo(FString::Printf(TEXT("%dx%d: views that drew the clouds over the %d frames after the setup and the setup's own: %s"), P[0].Size.X, P[0].Size.Y, 30 + Frames, *Kinds));
+		int32 MostAgain = 0, Most1000 = 0, MostNaN = 0, MostEngine = 0;
+		const int32 NumAgain = Changed(Plain, Again, &MostAgain);
+		const int32 Num1000 = Changed(Plain, At1000, &Most1000);
+		const int32 NumNaN = Changed(Plain, AtNaN, &MostNaN);
+		const int32 NumEngine = Changed(Engine, EngineAtNaN, &MostEngine);
+		AddInfo(FString::Printf(TEXT("of %d pixels (changed, by at most): between two sessions %d, %d levels; with what was never written at 1000 %d, %d; at NaN %d, %d; the engine alone at NaN %d, %d; %d change with the clouds and the glare off"),
+			P[Plain].Pixels.Num(), NumAgain, MostAgain, Num1000, Most1000, NumNaN, MostNaN, NumEngine, MostEngine, Changed(Plain, Engine)));
+		// (Otherwise it is not the case it is about. The sky light capturing in real time draws no view of its own for the
+		// clouds: it sees them on the dome.)
+		TestTrue(TEXT("both players watch the world, each its view drawn with the clouds"), State->Kinds.FindRef(TEXT("watching")) >= 2 * Frames);
+		TestTrue(TEXT("the planar reflection draws the clouds"), State->Kinds.FindRef(TEXT("planar reflection")) > 0);
+		TestTrue(TEXT("the clouds and the glare show"), Changed(Plain, Engine) * 10 >= P[Plain].Pixels.Num());
+		// With the plugin's passes two sessions are not the same to the bit (a few hundred pixels by a level or two, measured;
+		// the engine alone is): what was never written, read, would show by more than that.
+		constexpr int32 Noise = 2;
+		TestTrue(FString::Printf(TEXT("pixels changed between two sessions: by at most %d levels (%d)"), Noise, MostAgain), MostAgain <= Noise);
+		TestTrue(FString::Printf(TEXT("pixels changed by what was never written, at 1000: by at most %d levels (%d)"), Noise, Most1000), Most1000 <= Noise);
+		TestTrue(FString::Printf(TEXT("pixels changed by what was never written, at NaN: by at most %d levels (%d)"), Noise, MostNaN), MostNaN <= Noise);
+		TestEqual(TEXT("pixels changed by what was never written, at NaN, the engine alone"), NumEngine, 0);
+	});
+	Then([this, State]()
+	{
 		State->Variables.Restore();
 		TestEqual(TEXT("console variables not as they were found"), State->Variables.NotRestored(), FString());
 	});
