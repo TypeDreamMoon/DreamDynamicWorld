@@ -875,8 +875,9 @@ struct DREAMSKY_API FDreamSkyRainbow
 	float AppearSeconds = 5.0f;
 
 	/**
-	 * The light's elevation (degrees) above which the bow starts to sink out of sight, and the one above which it is gone
-	 * (its top under the horizon: a primary bow is 42 degrees round the point opposite the light).
+	 * How high the light stands (degrees) when the bow starts to sink out of sight, and when it is gone (its top under the
+	 * horizon: a primary bow is 42 degrees round its centre). Both go by the centre the bow is drawn round: the point
+	 * opposite the light, or where the bow's directing holds it up -- as far below the horizon as the light would stand.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rainbow", meta = (ClampMin = "0", ClampMax = "90"))
 	float FadesAboveElevation = 30.0f;

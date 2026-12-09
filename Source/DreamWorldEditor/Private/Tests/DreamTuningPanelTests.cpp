@@ -1295,8 +1295,8 @@ namespace DreamWorld::Tuning::PanelTests
 			TestFalse(FString::Printf(TEXT("%s, left off, is on no card"), *Off), bShown);
 		}
 
-		TestEqual(TEXT("the categories"), int32(ECategory::Count), 13);
-		const TSet<ECategory> Connected = { ECategory::Time, ECategory::Sky, ECategory::Clouds, ECategory::Weather, ECategory::Fog, ECategory::Optics, ECategory::Lens,
+		TestEqual(TEXT("the categories"), int32(ECategory::Count), 14);
+		const TSet<ECategory> Connected = { ECategory::Directing, ECategory::Time, ECategory::Sky, ECategory::Clouds, ECategory::Weather, ECategory::Fog, ECategory::Optics, ECategory::Lens,
 			ECategory::NightSky, ECategory::Wind, ECategory::Ground, ECategory::Sound, ECategory::Quality };
 		for (int32 Index = 0; Index < int32(ECategory::Count); ++Index)
 		{
@@ -2296,7 +2296,10 @@ namespace DreamWorld::Tuning::PanelTests
 			if (ECategory(Index) != ECategory::Lens)
 			{
 				Panel->ShowCategory(ECategory(Index));
-				TestEqual(FString::Printf(TEXT("category %d shows settings while it is connected"), Index), CountAll() > 0, IsConnected(ECategory(Index)));
+				// (The Directing page has no cards: its view of the tiers.)
+				const TSharedPtr<IDetailsView> Tiers = Panel->GetDirectingView();
+				const bool bShows = CountAll() > 0 || (Tiers && !Tiers->GetSelectedObjects().IsEmpty());
+				TestEqual(FString::Printf(TEXT("category %d shows settings while it is connected"), Index), bShows, IsConnected(ECategory(Index)));
 				TestFalse(FString::Printf(TEXT("category %d shows no lens card"), Index), Panel->FindView(TEXT("LensFlare")).IsValid());
 			}
 		}
@@ -2510,6 +2513,144 @@ namespace DreamWorld::Tuning::PanelTests
 		const TSharedRef<TJsonWriter<TCHAR, TPrettyJsonPrintPolicy<TCHAR>>> Writer = TJsonWriterFactory<TCHAR, TPrettyJsonPrintPolicy<TCHAR>>::Create(&Out);
 		FJsonSerializer::Serialize(Root, Writer);
 		return Out.Replace(TEXT("\r\n"), TEXT("\n")) + TEXT("\n");
+	}
+
+	/** A directed card's directing in a style. */
+	static FDreamSkyDirecting* DirectingOf(UDreamSkyStyle& Style, const FCard& Card)
+	{
+		TArray<FProperty*> Chain;
+		if (!FindByPath(UDreamSkyStyle::StaticClass(), Card.PathOf(Card.Directing), &Chain) || !IsDirecting(*Chain.Last()))
+		{
+			return nullptr;
+		}
+		void* Value = &Style;
+		for (const FProperty* Member : Chain)
+		{
+			Value = Member->ContainerPtrToValuePtr<void>(Value);
+		}
+		return static_cast<FDreamSkyDirecting*>(Value);
+	}
+
+	IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamTuningDirectingTest, "DreamWorld.Tuning.Directing", Flags)
+	bool FDreamTuningDirectingTest::RunTest(const FString& Parameters)
+	{
+		FTestLevel Scene(*this);
+		if (!Scene.HasBegun())
+		{
+			return false;
+		}
+		ADreamSky* Sky = Scene.AddSky();
+		UDreamSkyStyle* Style = Scene.AddStyle(TEXT("DS_Directing"));
+		FTestLevel::Use(*Sky, Style);
+
+		// Every effect the style directs has its tier on one card: the card whose directing, Artistic, is the one the style
+		// directs that effect by.
+		TArray<const FCard*> Directed;
+		for (const FCard& Card : GetCards())
+		{
+			if (Card.IsDirected())
+			{
+				Directed.Add(&Card);
+			}
+		}
+		for (int32 Index = 0; Index < int32(EDreamSkyDirected::Num); ++Index)
+		{
+			const EDreamSkyDirected Effect = EDreamSkyDirected(Index);
+			TArray<FName> By;
+			for (const FCard* Card : Directed)
+			{
+				FDreamSkyDirecting* Directing = DirectingOf(*Style, *Card);
+				if (!TestNotNull(*FString::Printf(TEXT("%s: its directing"), *Card->Member.ToString()), Directing))
+				{
+					continue;
+				}
+				const FDreamSkyDirecting Was = *Directing;
+				Directing->Mode = EDreamSkyEffectMode::Art;
+				if (Style->Directed(Effect).Mode == EDreamSkyEffectMode::Art)
+				{
+					By.Add(Card->Member);
+				}
+				*Directing = Was;
+			}
+			TestEqual(FString::Printf(TEXT("%s is directed on one card (%s)"), *StaticEnum<EDreamSkyDirected>()->GetNameStringByIndex(Index), *Join(By)), By.Num(), 1);
+		}
+		TestEqual(TEXT("as many directed cards as directed effects"), Directed.Num(), int32(EDreamSkyDirected::Num));
+
+		const TSharedRef<FModel> Model = MakeShared<FModel>(Scene.Settings.Get());
+		const TSharedRef<SDreamTuningPanel> Panel = SNew(SDreamTuningPanel).Model(Model);
+		FRows Handles(Style);
+		for (const FCard* Card : Directed)
+		{
+			const FString What = Card->Member.ToString();
+			Panel->ShowCard(Card->Member);
+			const TSharedPtr<IDetailsView> View = Panel->FindView(Card->Member);
+			FDreamSkyDirecting* Directing = DirectingOf(*Style, *Card);
+			const TSharedPtr<IPropertyHandle> Tier = Handles.Find(Card->PathOf(Card->Directing) + TEXT(".Mode"));
+			if (!TestTrue(What + TEXT(": its card is shown"), View.IsValid() && Panel->GetCategory() == Card->Category && Panel->IsCardOpen(Card->Member))
+				|| !TestTrue(What + TEXT(": its tier's handle"), Tier.IsValid()) || !Directing)
+			{
+				continue;
+			}
+			auto Leaf = [](const FPropertyPath& Path) { return Path.IsValid() ? Path.GetLeafMostProperty().Property.Get() : nullptr; };
+			auto FieldsOpen = [&View, &Leaf]
+			{
+				// (A details view opens and folds its rows as it ticks.)
+				View->Tick(FGeometry(), 0.0, 0.0f);
+				return View->GetPropertyRowNumbers().ContainsByPredicate([&Leaf](const TPair<int32, FPropertyPath>& Row)
+				{
+					const FProperty* Shown = Leaf(Row.Value);
+					return Shown && Shown->GetOwnerStruct() == FDreamSkyDirecting::StaticStruct() && Shown->GetFName() == GET_MEMBER_NAME_CHECKED(FDreamSkyDirecting, Size);
+				});
+			};
+			const TArray<FPropertyPath> Shown = View->GetPropertiesInOrderDisplayed();
+			const FProperty* First = Shown.IsEmpty() ? nullptr : Leaf(Shown[0]);
+			TestTrue(What + TEXT(": the tier is the card's first row"), First && First->GetOwnerStruct() == FDreamSkyDirecting::StaticStruct() && First->GetFName() == GET_MEMBER_NAME_CHECKED(FDreamSkyDirecting, Mode));
+			TestFalse(What + TEXT(": in the Realistic tier its fields are folded"), FieldsOpen());
+
+			// Enhanced: the fields show the tier's values; Custom: they open to be set, and keep what they had.
+			Tier->SetValue(uint8(EDreamSkyEffectMode::Enhanced));
+			Panel->Refresh();
+			TestFalse(What + TEXT(": Enhanced shows its values in the fields"), Directing->IsPhysical());
+			TestFalse(What + TEXT(": in Enhanced its fields are folded"), FieldsOpen());
+			const FDreamSkyDirecting Enhanced = *Directing;
+			Tier->SetValue(uint8(EDreamSkyEffectMode::Custom));
+			Panel->Refresh();
+			TestTrue(What + TEXT(": in Custom its fields are open"), FieldsOpen());
+			TestEqual(What + TEXT(": Custom starts from the values shown"), Directing->Size, Enhanced.Size);
+			Tier->SetValue(uint8(EDreamSkyEffectMode::Real));
+			Panel->Refresh();
+			TestFalse(What + TEXT(": Realistic again: folded"), FieldsOpen());
+			TestTrue(What + TEXT(": Realistic again: nothing changed"), Directing->IsPhysical());
+		}
+
+		// The Directing page: every directed effect's tier and nothing else, kept where its card keeps it.
+		Panel->ShowCategory(ECategory::Directing);
+		const TSharedPtr<IDetailsView> Page = Panel->GetDirectingView();
+		if (TestTrue(TEXT("the Directing page is shown"), Page.IsValid() && Page->GetSelectedObjects().Num() == 1 && Page->GetSelectedObjects()[0].Get() == Style))
+		{
+			TArray<FString> Paths;
+			for (const FPropertyPath& Path : Page->GetPropertiesInOrderDisplayed())
+			{
+				Paths.Add(Path.ToString(TEXT(".")));
+			}
+			TArray<FString> Expected;
+			for (const FCard* Card : Directed)
+			{
+				Expected.Add(Card->PathOf(Card->Directing) + TEXT(".Mode"));
+			}
+			TestEqual(FString::Printf(TEXT("its rows are the tiers (%s)"), *FString::Join(Paths, TEXT(" "))), Paths, Expected);
+			TestTrue(TEXT("they can be set there"), Page->IsPropertyEditingEnabled());
+
+			// A tier set there is the card's.
+			const FCard* First = Directed[0];
+			const TSharedPtr<IPropertyHandle> Tier = Handles.Find(First->PathOf(First->Directing) + TEXT(".Mode"));
+			Tier->SetValue(uint8(EDreamSkyEffectMode::Art));
+			TestTrue(TEXT("the page's tier is the card's"), DirectingOf(*Style, *First)->Mode == EDreamSkyEffectMode::Art);
+			Tier->SetValue(uint8(EDreamSkyEffectMode::Real));
+		}
+		Panel->ShowCategory(ECategory::Lens);
+		TestTrue(TEXT("away from the page, its view holds nothing"), Page && Page->GetSelectedObjects().IsEmpty());
+		return true;
 	}
 
 	IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamTuningTextsTest, "DreamWorld.Tuning.Texts", Flags)

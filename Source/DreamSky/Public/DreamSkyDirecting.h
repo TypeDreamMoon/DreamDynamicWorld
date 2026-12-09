@@ -73,6 +73,8 @@ struct DREAMSKY_API FDreamSkyDirecting
 {
 	GENERATED_BODY()
 
+	/** Its tier: Realistic, Enhanced or Artistic (the effect's own, shown in the fields and not edited there), or Custom
+	 *  (the fields as they are set). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Directing")
 	EDreamSkyEffectMode Mode = EDreamSkyEffectMode::Real;
 

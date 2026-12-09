@@ -3,6 +3,8 @@
 #include "DreamTuningCatalog.h"
 #include "DreamSky.h"
 #include "DreamSkyStyle.h"
+#include "DreamSkyDirecting.h"
+#include "DreamSkyModifier.h"
 
 #include "Algo/AnyOf.h"
 #include "Misc/PackageName.h"
@@ -432,6 +434,30 @@ namespace DreamWorld::Tuning::CatalogImpl
 			{ Project(WeatherEffectsSettings, { "PathCount" }, { "PathRefreshSeconds", "PathRadius", "PathForwardBias", "PathStartHeight", "PathMaxLength", "PathChannel", "UploadInterval" }) });
 		Add(ECategory::Quality, "WeatherMap", LOCTEXT("WeatherMapCard", "Weather Map"), NAME_None,
 			{ Project(WeatherSettings, { "bWeatherMap", "WeatherMapResolution" }, { "WeatherMapExtent", "WeatherMapInterval", "MaxMapZones" }) });
+
+		// A directed effect's directing goes first on its card, from whichever of its lists it is on: an effect directed
+		// later has its tier on its card and on the Directing page with nothing here told.
+		for (FCard& Card : Cards)
+		{
+			if (Card.Parts.IsEmpty() || Card.Parts[0].Layer != ELayer::Style)
+			{
+				continue;
+			}
+			FPart& Part = Card.Parts[0];
+			const UStruct* Owner = Part.SettingsStruct();
+			for (const FName& Name : Part.All())
+			{
+				const FProperty* Property = Owner ? Owner->FindPropertyByName(Name) : nullptr;
+				if (Property && IsDirecting(*Property))
+				{
+					Card.Directing = Name;
+					Part.Advanced.Remove(Name);
+					Part.Common.Remove(Name);
+					Part.Common.Insert(Name, 0);
+					break;
+				}
+			}
+		}
 		return Cards;
 	}
 
@@ -459,6 +485,7 @@ FText DreamWorld::Tuning::CategoryName(ECategory Category)
 	switch (Category)
 	{
 	case ECategory::Common: return LOCTEXT("CategoryCommon", "Common");
+	case ECategory::Directing: return LOCTEXT("CategoryDirecting", "Directing");
 	case ECategory::Time: return LOCTEXT("CategoryTime", "Time, Sun and Moon");
 	case ECategory::Sky: return LOCTEXT("CategorySky", "Sky and Lighting");
 	case ECategory::Clouds: return LOCTEXT("CategoryClouds", "Clouds");
@@ -583,7 +610,17 @@ const TArray<DreamWorld::Tuning::FCard>& DreamWorld::Tuning::GetCards()
 
 bool DreamWorld::Tuning::IsConnected(ECategory Category)
 {
+	if (Category == ECategory::Directing)
+	{
+		return GetCards().ContainsByPredicate([](const FCard& Card) { return Card.IsDirected(); });
+	}
 	return GetCards().ContainsByPredicate([Category](const FCard& Card) { return Card.Category == Category; });
+}
+
+bool DreamWorld::Tuning::IsDirecting(const FProperty& Property)
+{
+	const FStructProperty* AsStruct = CastField<FStructProperty>(&Property);
+	return AsStruct && AsStruct->Struct == FDreamSkyDirecting::StaticStruct();
 }
 
 const UScriptStruct* DreamWorld::Tuning::StructOf(const FCard& Card, const UStruct* Style)
@@ -1002,6 +1039,11 @@ TArray<DreamWorld::Tuning::FFieldText> DreamWorld::Tuning::GatherFieldTexts(TCon
 				}
 			}
 		}
+	}
+	// (And a sky modifier's directing, which is on no card: what it holds is the cards' directing again, in its own words.)
+	if (const FProperty* Directing = FDreamSkyModifierSettings::StaticStruct()->FindPropertyByName(GET_MEMBER_NAME_CHECKED(FDreamSkyModifierSettings, Directing)))
+	{
+		AddProperty(*Directing);
 	}
 
 	TArray<FFieldText> Out;
