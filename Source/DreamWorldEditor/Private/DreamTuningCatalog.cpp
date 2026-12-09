@@ -404,7 +404,7 @@ namespace DreamWorld::Tuning::CatalogImpl
 		// Sound.
 		Add(ECategory::Sound, "SoundMaster", LOCTEXT("SoundMasterCard", "Weather Sound"), NAME_None,
 			{ Project(AudioSettings, { "bEnabled", "bInEditor", "MasterVolume", "AmbienceVolume" },
-				{ "SoundSet", "DefaultAmbience", "WeatherSoundClass", "OutdoorSoundClass", "VoiceGraph", "Sounds" }) });
+				{ "bListenAtViewFocus", "SoundSet", "DefaultAmbience", "WeatherSoundClass", "OutdoorSoundClass", "VoiceGraph", "Sounds" }) });
 		Add(ECategory::Sound, "Loudness", LOCTEXT("LoudnessCard", "Wind and Rain Loudness"), NAME_None,
 			{ Project(AudioSettings, { "WindLoudSpeed" }, { "FullGust", "RainHeavyFrom", "RainHeavyFull", "FadeOutSeconds", "SurfaceRadius" }) });
 		Add(ECategory::Sound, "SoundIndoors", LOCTEXT("SoundIndoorsCard", "Indoors"), NAME_None,
