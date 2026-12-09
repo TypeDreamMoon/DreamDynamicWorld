@@ -150,38 +150,37 @@ void SampleWindDeviation_{ParameterName}(in float3 In_Position, out float3 Out_D
 #endif
 	Out_Deviation = Deviation;
 
-	// the top surface under it: the runtime map's texel (near, then far), else the baked map's height
-	float Top = -1.0e30f;
+	// the top surface under it (DW_TopHeight): the runtime map's texel, the near level's, the far's where the near has not
+	// swept it (or does not reach); the baked map's height where neither has swept it
+	float Runtime = DW_HEIGHT_NOT_CAPTURED;
 	const FDreamWindL1Level LN = DW_UnpackL1Level({ParameterName}_L1Near);
 	const FDreamWindL1Level LF = DW_UnpackL1Level({ParameterName}_L1Far);
-	const bool bNear = LN.Mode > 0.5f && DW_L1Weight(WorldPos, LN) > 0.0f;
-	if (bNear || (LF.Mode > 0.5f && DW_L1Weight(WorldPos, LF) > 0.0f))
+	uint Width, Height;
+	if (LN.Mode > 0.5f && DW_L1Weight(WorldPos, LN) > 0.0f)
 	{
-		// (one branch per level: HLSL has no conditional on structs)
-		uint Width, Height;
-		if (bNear)
-		{
-			{ParameterName}_L1NearHeight.GetDimensions(Width, Height);
-			const float2 UV = frac(DW_L1UV(WorldPos, LN));
-			Top = {ParameterName}_L1NearHeight.Load(int3(min(int2(UV * float2(Width, Height)), int2(Width, Height) - 1), 0));
-		}
-		else
-		{
-			{ParameterName}_L1FarHeight.GetDimensions(Width, Height);
-			const float2 UV = frac(DW_L1UV(WorldPos, LF));
-			Top = {ParameterName}_L1FarHeight.Load(int3(min(int2(UV * float2(Width, Height)), int2(Width, Height) - 1), 0));
-		}
+		{ParameterName}_L1NearHeight.GetDimensions(Width, Height);
+		const float2 UV = frac(DW_L1UV(WorldPos, LN));
+		Runtime = {ParameterName}_L1NearHeight.Load(int3(min(int2(UV * float2(Width, Height)), int2(Width, Height) - 1), 0));
 	}
-	else
+	if (!DW_HeightCaptured(Runtime) && LF.Mode > 0.5f && DW_L1Weight(WorldPos, LF) > 0.0f)
+	{
+		{ParameterName}_L1FarHeight.GetDimensions(Width, Height);
+		const float2 UV = frac(DW_L1UV(WorldPos, LF));
+		Runtime = {ParameterName}_L1FarHeight.Load(int3(min(int2(UV * float2(Width, Height)), int2(Width, Height) - 1), 0));
+	}
+	bool bBakedInside = false;
+	float Baked = DW_TOP_NONE;
+	if (!DW_HeightCaptured(Runtime))
 	{
 		const FDreamWindTerrainParams TP = DW_UnpackTerrain({ParameterName}_T0, {ParameterName}_T1, {ParameterName}_T2);
 		const float2 TUV = DW_TerrainUV(WorldPos, TP);
-		if (DW_TerrainInside(TUV, TP) > 0.0f)
+		bBakedInside = DW_TerrainInside(TUV, TP) > 0.0f;
+		if (bBakedInside)
 		{
-			Top = DW_TerrainHeight({ParameterName}_TerrainTexture.SampleLevel({ParameterName}_TerrainSampler, DW_TerrainAtlasTexelUV(TUV, 0, TP), 0), TP);
+			Baked = DW_TerrainHeight({ParameterName}_TerrainTexture.SampleLevel({ParameterName}_TerrainSampler, DW_TerrainAtlasTexelUV(TUV, 0, TP), 0), TP);
 		}
 	}
-	Out_TopHeight = Top;
+	Out_TopHeight = DW_TopHeight(Runtime, bBakedInside, Baked);
 }
 
 void GetGlobalWind_{ParameterName}(out float3 Out_Direction, out float Out_Speed)
