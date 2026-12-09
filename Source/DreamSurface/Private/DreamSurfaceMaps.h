@@ -59,6 +59,13 @@ public:
 		CoverFailsOnRenderThread = OnRenderThread;
 	}
 
+	/** Tests: the next draws of the near and the far state maps fail on the render thread, so many of each. */
+	void FailStateDrawsForTest(int32 OnNear, int32 OnFar)
+	{
+		Near.FailsForTest = OnNear;
+		Far.FailsForTest = OnFar;
+	}
+
 	/** Maps drawn, and of them those that integrated (tests and stats). */
 	uint32 GetDrawCount() const;
 	uint32 GetIntegrateCount() const;
@@ -84,6 +91,11 @@ private:
 		int64 SliceStep = TNumericLimits<int64>::Min();
 		FVector2D SliceCenter = FVector2D::ZeroVector;
 		float SliceExtent = 0.0f;
+		/** Its last draw handed to the renderer (FStateArgs::Serial), and the last failed one seen (integrated afresh). */
+		uint32 Serial = 0;
+		uint32 FailureSeen = 0;
+		/** Tests: its draws to fail on the render thread. */
+		int32 FailsForTest = 0;
 	};
 
 	/** bGameWorld: a game's world (the surface maps sized for the quality level, r.DreamSurface.Quality, once, here). */

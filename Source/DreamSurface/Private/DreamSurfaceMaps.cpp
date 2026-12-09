@@ -436,6 +436,25 @@ void FDreamSurfaceMaps::Update(UDreamSurfaceSubsystem& Surface, UDreamWorldSubsy
 	const double FarTexel = FarExtent / FMath::Max(1, Far.Target->SizeX);
 	const FVector2D FarCenter(FMath::GridSnap(View2D.X, FarTexel * 8.0), FMath::GridSnap(View2D.Y, FarTexel * 8.0));
 
+	// A draw of a state map the render thread could not do (it says so a frame or so later, nothing waits on it) left the
+	// map, and the step start its slices and updates go on from, holding what was drawn before, wherever that was: it
+	// integrates afresh at once (whole, not a slice a frame), and until a draw of it is done the materials do not read it.
+	auto StateFailed = [this](int32 Slot, FMap& Map)
+	{
+		const uint32 Drawn = Renderer->GetStateDrawnSerial(Slot);
+		const uint32 Failed = Renderer->GetStateFailedSerial(Slot);
+		if (Failed > Drawn && Failed != Map.FailureSeen)
+		{
+			Map.FailureSeen = Failed;
+			Map.bLive = false;
+			Map.SliceCount = 0;
+			Map.bOwesIntegrate = false;
+		}
+		return Failed > Drawn;
+	};
+	const bool bNearFailed = StateFailed(0, Near);
+	const bool bFarFailed = StateFailed(1, Far);
+
 	// A step going by integrates both maps: the far one a frame after the near one, so no frame pays for both (unless
 	// every update integrates, to measure what that costs).
 	const bool bNearIntegrated = DrawState(0, Near, NearCenter, NearExtent, bZonesChanged, true, Surface, Weather, Now);
@@ -466,8 +485,8 @@ void FDreamSurfaceMaps::Update(UDreamSurfaceSubsystem& Surface, UDreamWorldSubsy
 	using namespace DreamSurface::Maps;
 	DrawTrails(Surface, Clock, Weather.GetViewSample(), Now);
 	Clock.SetVectorParameter(MPC_SurfaceTrails, Placement(TrailCenter, UDreamSurfaceSettings::Get()->TrailExtent, TrailCenter.X < 1.0e29));
-	Clock.SetVectorParameter(MPC_SurfaceNear, Placement(Near.Center, Near.Extent, Near.bLive && bCoverHere));
-	Clock.SetVectorParameter(MPC_SurfaceFar, Placement(Far.Center, Far.Extent, Far.bLive));
+	Clock.SetVectorParameter(MPC_SurfaceNear, Placement(Near.Center, Near.Extent, Near.bLive && bCoverHere && !bNearFailed));
+	Clock.SetVectorParameter(MPC_SurfaceFar, Placement(Far.Center, Far.Extent, Far.bLive && !bFarFailed));
 }
 
 bool FDreamSurfaceMaps::DrawState(int32 Slot, FMap& Map, const FVector2D& Center, float Extent, bool bForce, bool bMayIntegrate, UDreamSurfaceSubsystem& Surface,
@@ -635,6 +654,9 @@ bool FDreamSurfaceMaps::EnqueueState(int32 Slot, FMap& Map, const FVector2D& Cen
 	{
 		Args.ZoneTracks = LastZoneTracks;
 	}
+	Args.Serial = ++Map.Serial;
+	Args.bFailForTest = Map.FailsForTest > 0;
+	Map.FailsForTest = FMath::Max(Map.FailsForTest - 1, 0);
 	Renderer->EnqueueState(Slot, MoveTemp(Args));
 	return true;
 }
