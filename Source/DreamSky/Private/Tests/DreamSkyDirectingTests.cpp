@@ -372,4 +372,36 @@ bool FDreamSkyDirectingAuroraTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyDirectingIceTest, "DreamSky.Directing.Ice", DreamSky::DirectingTests::Flags)
+bool FDreamSkyDirectingIceTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::DirectingTests;
+	using namespace DreamSky::Names;
+
+	// The pillar's rules on their own: a low sun in warm, clear air.
+	const FDreamSkySunPillar Pillar;
+	const FDreamSkyDirecting Real;
+	const FDreamSkyDirecting Art = FDreamSkyDirecting::Preset(EDreamSkyDirected::SunPillar, EDreamSkyEffectMode::Art);
+	const FDreamSkyDirecting Enhanced = FDreamSkyDirecting::Preset(EDreamSkyDirected::SunPillar, EDreamSkyEffectMode::Enhanced);
+	TestEqual(TEXT("realistic: no ice, no pillar"), Pillar.Evaluate(2.0f, 0.0f, 15.0f, 0.0f, 0.0f, 0.2f, &Real), 0.0f);
+	TestEqual(TEXT("as with no directing"), Pillar.Evaluate(2.0f, 0.3f, -12.0f, 0.4f, 0.0f, 0.2f, &Real), Pillar.Evaluate(2.0f, 0.3f, -12.0f, 0.4f, 0.0f, 0.2f));
+	TestEqual(TEXT("enhanced: still none without ice"), Pillar.Evaluate(2.0f, 0.0f, 15.0f, 0.0f, 0.0f, 0.2f, &Enhanced), 0.0f);
+	TestTrue(TEXT("artistic: a pillar in the warm air"), Pillar.Evaluate(2.0f, 0.0f, 15.0f, 0.0f, 0.0f, 0.2f, &Art) > 0.5f);
+	TestEqual(TEXT("artistic: not over a high sun"), Pillar.Evaluate(40.0f, 0.0f, 15.0f, 0.0f, 0.0f, 0.2f, &Art), 0.0f);
+
+	// The halos in a clear sky (no high cloud): none, until directed.
+	FDirectingWorld W(FDateTime(2026, 7, 13, 12, 0, 0));
+	if (!TestTrue(TEXT("summer noon world"), W.IsValid()))
+	{
+		return false;
+	}
+	W.Hold(0.0f, 0.0f, 0.0f, 1.0f);
+	TestEqual(TEXT("realistic: no halo in a clear sky"), W.Parameter(MPC_Halo).R, 0.0f);
+	W.Style->Halos.Directing.Mode = EDreamSkyEffectMode::Art;
+	W.Hold(0.0f, 0.0f, 0.0f, 1.0f);
+	const float Halo = W.Parameter(MPC_Halo).R;
+	TestNearlyEqual(TEXT("artistic: the 22 degree halo, brighter"), Halo, W.Style->Halos.Intensity * FDreamSkyDirecting::Preset(EDreamSkyDirected::Halos, EDreamSkyEffectMode::Art).Strength, 1e-4f);
+	return true;
+}
+
 #endif // WITH_DEV_AUTOMATION_TESTS

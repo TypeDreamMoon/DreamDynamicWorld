@@ -1255,17 +1255,24 @@ void UDreamSkySubsystem::WriteParameters(UDreamWorldSubsystem& Clock, const UDre
 	// The ice halos under a sheet of high cloud, the corona in thinner cloud (the dome hides both under a closing overcast).
 	{
 		const FDreamSkyHalos& H = Style.Halos;
-		const FVector2f Shows = Style.EvaluateHaloPresence(Look.HighCover) * (CVarDreamSkySkyDetail.GetValueOnGameThread() >= 1 ? 1.0f : 0.0f);
-		Clock.SetVectorParameter(MPC_Halo, FLinearColor(FMath::Max(H.Intensity, 0.0f) * Shows.X * GetOpticsToday(EOptic::Halo22),
-			FMath::Max(H.SunDogs, 0.0f) * Shows.X * GetOpticsToday(EOptic::SunDogs),
-			FMath::Max(H.Corona, 0.0f) * Shows.Y * GetOpticsToday(EOptic::Corona), FMath::Clamp(H.Milkiness, 0.0f, 1.0f) * Shows.X));
-		Clock.SetVectorParameter(MPC_Halo2, FLinearColor(FMath::Clamp(H.Radius, 10.0f, 40.0f), FMath::Max(H.Width, 0.2f), FMath::Max(H.CoronaRadius, 0.5f),
+		// (The high cloud and the day's draw as far as their directing asks them.)
+		const FDreamSkyDirecting& Ha = Directed[int32(EDreamSkyDirected::Halos)];
+		FVector2f Shows = Style.EvaluateHaloPresence(Look.HighCover);
+		Shows = H.bEnabled ? FVector2f(Ha.Gate(Shows.X), Ha.Gate(Shows.Y)) : Shows;
+		Shows *= (CVarDreamSkySkyDetail.GetValueOnGameThread() >= 1 ? 1.0f : 0.0f);
+		auto Today = [this, &Ha](EOptic Which) { return Ha.Today(GetOpticsToday(Which)); };
+		const float Bright = FMath::Max(Ha.Strength, 0.0f);
+		const float Wide = FMath::Max(Ha.Size, 0.1f);
+		Clock.SetVectorParameter(MPC_Halo, FLinearColor(FMath::Max(H.Intensity, 0.0f) * Bright * Shows.X * Today(EOptic::Halo22),
+			FMath::Max(H.SunDogs, 0.0f) * Bright * Shows.X * Today(EOptic::SunDogs),
+			FMath::Max(H.Corona, 0.0f) * Bright * Shows.Y * Today(EOptic::Corona), FMath::Clamp(H.Milkiness, 0.0f, 1.0f) * Shows.X));
+		Clock.SetVectorParameter(MPC_Halo2, FLinearColor(FMath::Clamp(H.Radius, 10.0f, 40.0f), FMath::Max(H.Width * Wide, 0.2f), FMath::Max(H.CoronaRadius, 0.5f),
 			FMath::Max(Style.MoonDiskSize * Look.MoonDiskScale, 0.0f)));
 		// (The 46 degree halo, and the circumzenithal arc as strongly as the light's height lets it show.)
 		const float LightHeight = FMath::RadiansToDegrees(FMath::Asin(FMath::Clamp(float(Applied.MainLightDirection.Z), -1.0f, 1.0f)));
-		Clock.SetVectorParameter(MPC_Halo3, FLinearColor(FMath::Max(H.Halo46, 0.0f) * Shows.X * GetOpticsToday(EOptic::Halo46),
-			FMath::Max(H.CircumzenithalArc, 0.0f) * Shows.X * UDreamSkyStyle::CircumzenithalArcStrength(LightHeight) * GetOpticsToday(EOptic::CircumzenithalArc),
-			FMath::Max(H.Halo46Width, 0.2f), FMath::Max(H.ArcSpread, 5.0f)));
+		Clock.SetVectorParameter(MPC_Halo3, FLinearColor(FMath::Max(H.Halo46, 0.0f) * Bright * Shows.X * Today(EOptic::Halo46),
+			FMath::Max(H.CircumzenithalArc, 0.0f) * Bright * Shows.X * UDreamSkyStyle::CircumzenithalArcStrength(LightHeight) * Today(EOptic::CircumzenithalArc),
+			FMath::Max(H.Halo46Width * Wide, 0.2f), FMath::Max(H.ArcSpread, 5.0f)));
 	}
 	// Iridescent clouds: the sun up, its thin cloud near it (the shaders find the thin cloud).
 	{
@@ -1282,14 +1289,15 @@ void UDreamSkySubsystem::WriteParameters(UDreamWorldSubsystem& Clock, const UDre
 		const FDreamSkySunPillar& P = Style.SunPillar;
 		const FDreamWorldEnvironment& Env = Clock.GetEnvironment();
 		const float Elevation = FMath::RadiansToDegrees(FMath::Asin(FMath::Clamp(float(Applied.MainLightDirection.Z), -1.0f, 1.0f)));
+		const FDreamSkyDirecting& Pd = Directed[int32(EDreamSkyDirected::SunPillar)];
 		SunPillar = Env.bActive
-			? P.Evaluate(Elevation, Look.HighCover, Env.Temperature, Env.Fog, Env.Precipitation * Env.SnowRatio, Env.CloudCoverage)
-			: P.Evaluate(Elevation, Look.HighCover, 15.0f, 0.0f, 0.0f, Look.CloudCoverage);
+			? P.Evaluate(Elevation, Look.HighCover, Env.Temperature, Env.Fog, Env.Precipitation * Env.SnowRatio, Env.CloudCoverage, &Pd)
+			: P.Evaluate(Elevation, Look.HighCover, 15.0f, 0.0f, 0.0f, Look.CloudCoverage, &Pd);
 		const float Shown = SunPillar * (CVarDreamSkySkyDetail.GetValueOnGameThread() >= 1 ? 1.0f : 0.0f);
 		const float Forced = CVarDreamSkySunPillar.GetValueOnGameThread();
-		const float Intensity = Forced >= 0.0f ? Forced : FMath::Max(P.Intensity, 0.0f);
-		Clock.SetVectorParameter(MPC_SunPillar, FLinearColor(Intensity * Shown * GetOpticsToday(EOptic::SunPillar), FMath::Max(P.Height, 0.5f), FMath::Max(P.Depth, 0.0f),
-			FMath::Max(P.Width, 0.1f)));
+		const float Intensity = Forced >= 0.0f ? Forced : FMath::Max(P.Intensity * Pd.Strength, 0.0f);
+		Clock.SetVectorParameter(MPC_SunPillar, FLinearColor(Intensity * Shown * Pd.Today(GetOpticsToday(EOptic::SunPillar)), FMath::Max(P.Height * Pd.Size, 0.5f),
+			FMath::Max(P.Depth, 0.0f), FMath::Max(P.Width, 0.1f)));
 	}
 	Clock.SetVectorParameter(MPC_CloudLit, With(Look.CloudLit, Style.CloudRim));
 	Clock.SetVectorParameter(MPC_CloudShadow, With(Look.CloudShadow, Style.CloudOpacity));

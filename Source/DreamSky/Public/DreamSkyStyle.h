@@ -1079,6 +1079,13 @@ struct DREAMSKY_API FDreamSkyHalos
 	float CircumzenithalArc = 0.6f;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Halos", meta = (ClampMin = "5", UIMax = "90"))
 	float ArcSpread = 40.0f;
+
+	/**
+	 * How far the halos keep to the world. The gate is the high cloud's cover (and the day's draw); they have no place
+	 * of their own (the light gives it). Size widens their bands; Strength brightens them all.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Halos")
+	FDreamSkyDirecting Directing;
 };
 
 /**
@@ -1267,9 +1274,18 @@ struct DREAMSKY_API FDreamSkySunPillar
 
 	/**
 	 * How strongly it shows, 0..1: the light's height (degrees), the high cloud's cover, and the weather's temperature
-	 * (C), fog, snow (precipitation times the snow share) and cloud cover (a closing overcast hides the light).
+	 * (C), fog, snow (precipitation times the snow share) and cloud cover (a closing overcast hides the light) -- the
+	 * ice and the overcast as far as Directed (resolved) asks them, the light's height kept while it keeps seeable.
 	 */
-	float Evaluate(float LightElevation, float HighCover, float Temperature, float Fog, float Snow, float CloudCover) const;
+	float Evaluate(float LightElevation, float HighCover, float Temperature, float Fog, float Snow, float CloudCover,
+		const FDreamSkyDirecting* Directed = nullptr) const;
+
+	/**
+	 * How far the pillar keeps to the world. The gate is the ice in the air and the overcast (and the day's draw); kept
+	 * seeable, it still needs the light low. Size makes it taller; Strength brightens it.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sun Pillar")
+	FDreamSkyDirecting Directing;
 };
 
 /**
