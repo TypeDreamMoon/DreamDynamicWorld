@@ -3,6 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "DreamWorldSunSplit.h"
 
 struct FDreamCelestialState;
 struct FDreamSkyLighting;
@@ -29,4 +30,7 @@ namespace DreamSky::SunSplit
 
 	/** DDW_AirLight: DDW_MainLight's values with AirLight's direction (the very same values while the sun is one). */
 	void WriteAirLight(UDreamWorldSubsystem& Clock, const FDreamSkyLighting& Lighting);
+
+	/** What the console's DreamSky.SunSplit.* set, a way each (none: the modifiers' alone). */
+	extern TOptional<FDreamSunSplit::FStep> Forced[int32(FDreamSunSplit::EWay::Num)];
 }

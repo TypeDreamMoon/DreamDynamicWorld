@@ -70,5 +70,46 @@ void UDreamSkySubsystem::UpdateSunSplit(UDreamWorldSubsystem& Clock)
 		Add(EWay::SceneLight, Ways.SceneLight);
 		Add(EWay::Air, Ways.CloudsFog);
 	}
+	// (The console's, over everything: DreamSky.SunSplit.*.)
+	for (int32 Way = 0; Way < int32(EWay::Num); ++Way)
+	{
+		if (DreamSky::SunSplit::Forced[Way].IsSet())
+		{
+			Split.Ways[Way].Add(DreamSky::SunSplit::Forced[Way].GetValue());
+		}
+	}
 	Clock.SetSunSplit(Split);
+}
+
+namespace DreamSky::SunSplit
+{
+	TOptional<FDreamSunSplit::FStep> Forced[int32(FDreamSunSplit::EWay::Num)];
+
+	/** DreamSky.SunSplit.<Way> <azimuth> <elevation>: that way offset from where the sun is, in full, over the modifiers;
+	 *  "off" (or nothing) follows again. For looking and for pictures: the world's, not saved. */
+	static void ForceWay(FDreamSunSplit::EWay Way, const TArray<FString>& Args)
+	{
+		TOptional<FDreamSunSplit::FStep>& Slot = Forced[int32(Way)];
+		if (Args.Num() < 2 || Args[0].Equals(TEXT("off"), ESearchCase::IgnoreCase))
+		{
+			Slot.Reset();
+			return;
+		}
+		FDreamSunSplit::FStep Step;
+		Step.bOffset = true;
+		Step.Azimuth = FCString::Atof(*Args[0]);
+		Step.Elevation = FCString::Atof(*Args[1]);
+		Step.Weight = 1.0f;
+		Slot = Step;
+	}
+
+	static FAutoConsoleCommand ForcePicture(TEXT("DreamSky.SunSplit.Picture"),
+		TEXT("<azimuth> <elevation> | off: the picture's sun (the disk, its glow, the bows and the halos) that far round and up from where the sun is. Not saved."),
+		FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& Args) { ForceWay(FDreamSunSplit::EWay::Picture, Args); }));
+	static FAutoConsoleCommand ForceSceneLight(TEXT("DreamSky.SunSplit.SceneLight"),
+		TEXT("<azimuth> <elevation> | off: the sun light (the shadows, the materials, the clouds' shadow on the ground) that far round and up from where the sun is. Not saved."),
+		FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& Args) { ForceWay(FDreamSunSplit::EWay::SceneLight, Args); }));
+	static FAutoConsoleCommand ForceCloudsFog(TEXT("DreamSky.SunSplit.CloudsFog"),
+		TEXT("<azimuth> <elevation> | off: the clouds' and the fog's sun (their light, the sky's colours) that far round and up from where the sun is. Not saved."),
+		FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& Args) { ForceWay(FDreamSunSplit::EWay::Air, Args); }));
 }
