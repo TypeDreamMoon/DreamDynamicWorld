@@ -136,8 +136,15 @@ bool FDreamSkySunSplitDefaultTest::RunTest(const FString& Parameters)
 			TestTrue(FString::Printf(TEXT("%s: DDW_SunDiskDir is DDW_SunDir, to the bit"), When), Same(Disk, Sun));
 			TestTrue(FString::Printf(TEXT("%s: DDW_AirSunDir is DDW_SunDir, to the bit"), When), Same(Air, Sun));
 		}
+		FLinearColor MainLight, AirLight;
+		if (TestTrue(FString::Printf(TEXT("%s: the collection has the main light and the air's"), When), W.Parameter(DreamSky::Names::MPC_MainLight, MainLight)
+			&& W.Parameter(DreamSky::Names::MPC_AirLight, AirLight)))
+		{
+			TestTrue(FString::Printf(TEXT("%s: DDW_AirLight is DDW_MainLight, to the bit"), When), Same(AirLight, MainLight));
+		}
 		const FDreamSkyLighting& L = W.SkySubsystem->GetLighting();
 		TestTrue(FString::Printf(TEXT("%s: the picture's light is the main light, to the bit"), When), DreamSky::SunSplit::PictureLight(L, C) == L.MainLightDirection);
+		TestTrue(FString::Printf(TEXT("%s: the air's light is the main light, to the bit"), When), DreamSky::SunSplit::AirLight(L, C) == L.MainLightDirection);
 		TestTrue(FString::Printf(TEXT("%s: the picture's bearing is the sun's, to the bit"), When),
 			DreamSky::SunSplit::PictureAzimuth(C, W.Clock->GetCelestialSettings().NorthYaw) == C.SunAzimuth);
 	};
@@ -226,6 +233,26 @@ bool FDreamSkySunSplitWaysTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("the bows and the halos go round the picture's sun"), DegreesApart(DreamSky::SunSplit::PictureLight(L, C), Picture) < 0.05);
 	TestNearlyEqual(TEXT("the Milky Way, the aurora and the meteors placed from the picture's sun"), DreamSky::SunSplit::PictureAzimuth(C, NorthYaw),
 		float(DreamWorld::Celestial::AzimuthOf(Picture, NorthYaw)), 0.05f);
+	// The clouds and the air: their light, and the sky's colours and the clouds' by their sun's height.
+	TestTrue(TEXT("the clouds' and the fog's light: the air's sun"), DegreesApart(DreamSky::SunSplit::AirLight(L, C), Air) < 0.05);
+	if (TestTrue(TEXT("DDW_AirLight"), W.Parameter(DreamSky::Names::MPC_AirLight, P)))
+	{
+		TestTrue(TEXT("DDW_AirLight: the air's"), DegreesApart(Xyz(P), Air) < 0.05);
+		FLinearColor MainP;
+		TestTrue(TEXT("DDW_AirLight.a: DDW_MainLight's strength"), W.Parameter(DreamSky::Names::MPC_MainLight, MainP) && P.A == MainP.A);
+	}
+	{
+		const FDreamSkyLook ByAir = W.Sky->GetEffectiveStyle()->EvaluateLook(C);
+		FDreamCelestialState AsScene = C;
+		AsScene.AirSunElevation = C.SunElevation;
+		const FDreamSkyLook ByScene = W.Sky->GetEffectiveStyle()->EvaluateLook(AsScene);
+		TestTrue(TEXT("the sky's colours by the air's sun (another than the scene light's here)"), !ByAir.Zenith.Equals(ByScene.Zenith, 1e-4f));
+		FDreamCelestialState AtAir = C;
+		AtAir.SunElevation = C.AirSunElevation;
+		const FDreamSkyLook ByAirAlone = W.Sky->GetEffectiveStyle()->EvaluateLook(AtAir);
+		TestTrue(TEXT("the sky's and the clouds' colours: as for a sun at the air's height"), ByAir.Zenith == ByAirAlone.Zenith
+			&& ByAir.Horizon == ByAirAlone.Horizon && ByAir.CloudLit == ByAirAlone.CloudLit && ByAir.CloudShadow == ByAirAlone.CloudShadow);
+	}
 	// (The lens sees the disk lifted by the air: a sun this high, by a hair.)
 	TestTrue(FString::Printf(TEXT("the lens flare: the picture's sun (%.3f off)"), DegreesApart(DreamSky::LensFlare::SeenSunDirection(*W.Clock), Picture)),
 		DegreesApart(DreamSky::LensFlare::SeenSunDirection(*W.Clock), Picture) < 0.5);

@@ -139,8 +139,9 @@ UDreamSkyStyle::UDreamSkyStyle()
 FDreamSkyLook UDreamSkyStyle::EvaluateLook(const FDreamCelestialState& Celestial) const
 {
 	using namespace DreamSky::Style;
-	const float E = Celestial.SunElevation;
-	// (The disk, its glow and its size by the sun as the picture has it.)
+	// (The sky's colours and the clouds' by the sun the clouds and the air are lit by; the disk, its glow and its size by
+	// the sun as the picture has it. The same while the sun is one.)
+	const float E = Celestial.AirSunElevation;
 	const float Disk = Celestial.SunDiskElevation;
 	FDreamSkyLook Look;
 	Look.Zenith = Eval(ZenithColor, E);
@@ -156,7 +157,7 @@ FDreamSkyLook UDreamSkyStyle::EvaluateLook(const FDreamCelestialState& Celestial
 	Look.CloudCoverage = CloudCoverage;
 	Look.CloudDarkness = 0.0f;
 	Look.HighCover = FMath::Clamp(CloudHighCover, 0.0f, 1.0f);
-	Look.SunClearing = CloudClearing.bEnabled ? FMath::Clamp(Eval(CloudClearing.SunStrength, Celestial.SunElevation), 0.0f, 1.0f) : 0.0f;
+	Look.SunClearing = CloudClearing.bEnabled ? FMath::Clamp(Eval(CloudClearing.SunStrength, E), 0.0f, 1.0f) : 0.0f;
 	Look.MoonClearing = CloudClearing.bEnabled ? FMath::Clamp(Eval(CloudClearing.MoonStrength, Celestial.MoonElevation), 0.0f, 1.0f) : 0.0f;
 	Look.ClearingRadius = FMath::Max(CloudClearing.Radius, 1.0f);
 	Look.ClearingExponent = FMath::Max(CloudClearing.Exponent, 0.5f);

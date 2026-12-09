@@ -61,6 +61,7 @@ description: 按前缀列出插件的每个控制台命令和变量。
 | `DreamSky.LogLighting <seconds>` | 每隔这么多秒记录天空应用的光照（0 为关闭） |
 | `DreamSky.Modifier.Add <asset \| name> [seconds]` | 淡入一个天空修饰器；现成名称：`Gloom`、`Crimson`、`Clear`、`Aurora`、`City`、`Eclipse`、`BloodMoon`、`ToonSteps`、`ToonSoft`、`PaintedCrisp` |
 | `DreamSky.Modifier.Remove`, `.Alpha <asset> <alpha> [seconds]`, `.Clear`, `.List` | 淡出一个、将某个保持在某一强度、淡出所有由脚本控制的修饰器、列出堆栈（[天空修饰器](../sky/modifiers.md)） |
+| `DreamSky.SunSplit.Picture`、`.SceneLight`、`.CloudsFog <方位角> <高度角> \| off` | 在修饰器之上把太阳的那一路从太阳所在处偏开；不保存（[太阳的三路](../sky/modifiers.md#sun-ways)） |
 | `DreamSky.Conditions.Demo [Off]` | 给关卡的天空设置降雨等级和蓝色夜晚，以试用条件条目 |
 | `DreamSky.BakeSky [style]` | （编辑器）在风格旁烘焙该风格供移动端使用的天空表 |
 | `r.DreamSky.PhysicalSky` | 1 为来自物理大气的天空，0 为仅来自风格曲线的天空 |

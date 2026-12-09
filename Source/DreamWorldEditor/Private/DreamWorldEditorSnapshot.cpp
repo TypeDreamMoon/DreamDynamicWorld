@@ -1,9 +1,16 @@
 // Copyright DreamMoon. All Rights Reserved.
 //
 // DreamWorld.Editor.Snapshot [Dir]: pictures of the editor tools (the toolbar's Dream World menu, the cloud painting
-// tab), drawn off screen into PNGs, for the documentation and for checking them without a window.
+// tab, the sun's ways and their compass from the Moments page), drawn off screen into PNGs, for the documentation and
+// for checking them without a window.
 
 #include "DreamWorldEditorUI.h"
+#include "DreamTuningSunWays.h"
+#include "DreamSkySubsystem.h"
+#include "DreamWorldSubsystem.h"
+#include "Editor.h"
+#include "Widgets/SBoxPanel.h"
+#include "Widgets/Text/STextBlock.h"
 
 #include "Engine/TextureRenderTarget2D.h"
 #include "HAL/FileManager.h"
@@ -62,10 +69,22 @@ namespace DreamWorldEditorSnapshotImpl
 		}
 		const bool bMenu = Menus && Save(Menus->GenerateWidget(MenuName, FToolMenuContext()), FVector2D(300.0, 400.0), FPaths::Combine(Dir, TEXT("DreamWorldMenu.png")));
 		const bool bPaint = Save(DreamWorld::EditorUI::MakeCloudPaintPanel(), FVector2D(640.0, 820.0), FPaths::Combine(Dir, TEXT("DreamCloudPaint.png")));
-		UE_LOG(LogTemp, Display, TEXT("DreamWorld.Editor.Snapshot: menu %s, cloud paint tab %s, in %s"), bMenu ? TEXT("saved") : TEXT("FAILED"), bPaint ? TEXT("saved") : TEXT("FAILED"), *Dir);
+		// (The sun's ways, as the Moments page shows them, in the editor's world or the one playing.)
+		UWorld* World = GEditor ? (GEditor->PlayWorld ? GEditor->PlayWorld.Get() : GEditor->GetEditorWorldContext().World()) : nullptr;
+		const UDreamWorldSubsystem* Clock = World ? World->GetSubsystem<UDreamWorldSubsystem>() : nullptr;
+		const bool bSun = Clock && Save(SNew(SVerticalBox)
+			+ SVerticalBox::Slot().AutoHeight().Padding(8.0f)
+			[
+				SNew(STextBlock).Text(DreamWorld::Tuning::SunWays::Describe(*Clock, World->GetSubsystem<UDreamSkySubsystem>())).AutoWrapText(true)
+			]
+			+ SVerticalBox::Slot().AutoHeight().Padding(8.0f)
+			[
+				DreamWorld::Tuning::SunWays::MakeCompass(Clock)
+			], FVector2D(560.0, 300.0), FPaths::Combine(Dir, TEXT("DreamSunWays.png")));
+		UE_LOG(LogTemp, Display, TEXT("DreamWorld.Editor.Snapshot: menu %s, cloud paint tab %s, sun ways %s, in %s"), bMenu ? TEXT("saved") : TEXT("FAILED"), bPaint ? TEXT("saved") : TEXT("FAILED"), bSun ? TEXT("saved") : TEXT("FAILED"), *Dir);
 	}
 
 	static FAutoConsoleCommand Command(TEXT("DreamWorld.Editor.Snapshot"),
-		TEXT("Draws the editor tools (the toolbar's Dream World menu, the cloud painting tab) off screen into PNGs: DreamWorld.Editor.Snapshot [Dir] (default Saved/Screenshots/DreamWorldEditor)."),
+		TEXT("Draws the editor tools (the toolbar's Dream World menu, the cloud painting tab, the sun's ways and their compass) off screen into PNGs: DreamWorld.Editor.Snapshot [Dir] (default Saved/Screenshots/DreamWorldEditor)."),
 		FConsoleCommandWithArgsDelegate::CreateStatic(&Snapshot));
 }

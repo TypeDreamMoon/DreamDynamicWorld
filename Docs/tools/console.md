@@ -67,6 +67,7 @@ what the [quality levels](../quality.md) set; most `-1` values mean "the style's
 | `DreamSky.LogLighting <seconds>` | logs the lighting the sky applies every this many seconds (0 off) |
 | `DreamSky.Modifier.Add <asset \| name> [seconds]` | fades a sky modifier in; ready-made names: `Gloom`, `Crimson`, `Clear`, `Aurora`, `City`, `Eclipse`, `BloodMoon`, `ToonSteps`, `ToonSoft`, `PaintedCrisp` |
 | `DreamSky.Modifier.Remove`, `.Alpha <asset> <alpha> [seconds]`, `.Clear`, `.List` | fades one out, holds one at a strength, fades every scripted one out, lists the stack ([sky modifiers](../sky/modifiers.md)) |
+| `DreamSky.SunSplit.Picture`, `.SceneLight`, `.CloudsFog <azimuth> <elevation> \| off` | offsets that way of the sun from where it is, over the modifiers; not saved ([the sun's three ways](../sky/modifiers.md#sun-ways)) |
 | `DreamSky.Conditions.Demo [Off]` | gives the level's sky a rain grade and a blue night to try conditional entries |
 | `DreamSky.BakeSky [style]` | (editor) bakes a style's sky table for mobile beside it |
 | `r.DreamSky.PhysicalSky` | 1 the sky from the physical atmosphere, 0 from the style's curves alone |

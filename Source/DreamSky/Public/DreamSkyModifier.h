@@ -87,12 +87,14 @@ struct DREAMSKY_API FDreamSkySunSplit
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Sun")
 	FDreamSkySunWay Picture;
 
-	/** The sun light: the shadows, Lumen, the volumetric and height fog, the materials and particles that read the sun, what
-	 *  other plugins are told of it, and the sun drawn into the sky light. */
+	/** The sun light: the shadows, the clouds' shadow on the ground and their light shafts, Lumen, the volumetric and height
+	 *  fog, the materials and particles that read the sun, what other plugins are told of it, and the sun drawn into the sky
+	 *  light. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Sun")
 	FDreamSkySunWay SceneLight;
 
-	/** The clouds' light and the shadows they cast up there, the sky's colours, and the plugin's own fog and haze. */
+	/** The clouds' light and shade (the sky's clouds, the volume clouds, the flat ones), the sky's colours, the air's haze
+	 *  far off, and the plugin's own ground and terrain fog. (The engine's height and volumetric fog go by the sun light.) */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Sun", meta = (DisplayName = "Clouds and Fog"))
 	FDreamSkySunWay CloudsFog;
 };

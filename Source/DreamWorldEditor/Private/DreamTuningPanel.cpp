@@ -5,6 +5,7 @@
 
 #include "DreamTuningPanel.h"
 #include "DreamTuningSettings.h"
+#include "DreamTuningSunWays.h"
 #include "DreamWorldEditorUI.h"
 #include "DreamSky.h"
 #include "DreamSkyDirecting.h"
@@ -1699,6 +1700,18 @@ namespace DreamWorld::Tuning
 				]
 				+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 4.0f)
 				[
+					Line(TAttribute<FText>::CreateSP(this, &SDreamTuningPanel::DescribeSunWays), false)
+				]
+				+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f, 0.0f, 8.0f)
+				[
+					SunWays::MakeCompass(TAttribute<const UDreamWorldSubsystem*>::CreateLambda([this]
+					{
+						UWorld* World = Model->GetWorld();
+						return World ? World->GetSubsystem<UDreamWorldSubsystem>() : nullptr;
+					}))
+				]
+				+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 4.0f)
+				[
 					Line(TAttribute<FText>::CreateSP(this, &SDreamTuningPanel::DescribeMoments), false)
 				]
 				+ SVerticalBox::Slot().AutoHeight()
@@ -1727,6 +1740,13 @@ namespace DreamWorld::Tuning
 		return Clock->IsPausedBy(SunPlacePause)
 			? FText::Format(LOCTEXT("MomentsSunHeldStill", "The sun: held in place by a moment ({0}° from north, {1}° up); the clock stands still while it is."), Azimuth, Elevation)
 			: FText::Format(LOCTEXT("MomentsSunHeld", "The sun: held in place by a moment ({0}° from north, {1}° up); the clock runs on."), Azimuth, Elevation);
+	}
+
+	FText SDreamTuningPanel::DescribeSunWays() const
+	{
+		UWorld* World = Model->GetWorld();
+		const UDreamWorldSubsystem* Clock = World ? World->GetSubsystem<UDreamWorldSubsystem>() : nullptr;
+		return Clock && GetSkySubsystem() ? SunWays::Describe(*Clock, GetSkySubsystem()) : FText::GetEmpty();
 	}
 
 	/** Who holds an entry of the sky's modifier stack, in words. */
@@ -1787,7 +1807,8 @@ namespace DreamWorld::Tuning
 		for (TFieldIterator<FProperty> It(FDreamSkyModifierSettings::StaticStruct()); It; ++It)
 		{
 			const FBoolProperty* Switch = FindOverrideSwitch(**It);
-			if (Switch && It->GetFName() != GET_MEMBER_NAME_CHECKED(FDreamSkyModifierSettings, SunPlace) && Switch->GetPropertyValue_InContainer(&Settings))
+			if (Switch && It->GetFName() != GET_MEMBER_NAME_CHECKED(FDreamSkyModifierSettings, SunPlace) && It->GetFName() != GET_MEMBER_NAME_CHECKED(FDreamSkyModifierSettings, SunSplit)
+				&& Switch->GetPropertyValue_InContainer(&Settings))
 			{
 				Values.Add(It->GetDisplayNameText());
 			}
@@ -1818,6 +1839,10 @@ namespace DreamWorld::Tuning
 			{
 				Parts.Add(LOCTEXT("MomentChangesClock", "stops the clock"));
 			}
+		}
+		if (Settings.bOverride_SunSplit && !SunWays::DescribeSplit(Settings.SunSplit).IsEmpty())
+		{
+			Parts.Add(SunWays::DescribeSplit(Settings.SunSplit));
 		}
 		if (Modifier.bUsePostProcess)
 		{
@@ -2104,6 +2129,10 @@ namespace DreamWorld::Tuning
 		if (Record->bPreview)
 		{
 			Parts.Add(LOCTEXT("WhyPreviewing", "previewing (not saved)"));
+		}
+		if (const FName Parted = SunWays::PartedBy(Sky); !Parted.IsNone())
+		{
+			Parts.Add(FText::Format(LOCTEXT("WhySunParted", "the sun's ways parted by {0} (see Moments)"), FText::FromName(Parted)));
 		}
 		const FText Head = FText::Join(LOCTEXT("WhyPartSeparator", " · "), Parts);
 		if (Record->Shown >= 0.02f)

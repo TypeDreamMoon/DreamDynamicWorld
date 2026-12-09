@@ -838,7 +838,7 @@ void UDreamSkySubsystem::ApplyEclipses(FDreamSkyLighting& L, FDreamSkyLook& K, c
 		if (Dark > 0.0f)
 		{
 			FDreamCelestialState Dusk = Celestial;
-			Dusk.SunElevation = FMath::Clamp(E.TotalityTwilight, -18.0f, 0.0f);
+			Dusk.SunElevation = Dusk.AirSunElevation = FMath::Clamp(E.TotalityTwilight, -18.0f, 0.0f);
 			const FDreamSkyLighting DuskLight = Style.EvaluateLighting(Dusk);
 			const FDreamSkyLook DuskLook = Style.EvaluateLook(Dusk);
 			// (The exposure as an offset: the modifiers' and the level's changes to it stay.)
@@ -2017,7 +2017,7 @@ void UDreamSkySubsystem::WriteParameters(UDreamWorldSubsystem& Clock, const UDre
 		const FDreamSkyDirecting& Ir = Directed[int32(EDreamSkyDirected::Iridescence)];
 		const float Forced = CVarDreamSkyIridescence.GetValueOnGameThread();
 		const float Strength = Forced >= 0.0f ? Forced : (I.bEnabled ? FMath::Max(I.Intensity * Ir.Strength, 0.0f) : 0.0f);
-		const float SunUp = Ir.bKeepSeeable ? FMath::SmoothStep(-1.0f, 2.0f, Clock.GetCelestial().SunDiskElevation) : 1.0f;
+		const float SunUp = Ir.bKeepSeeable ? FMath::SmoothStep(-1.0f, 2.0f, Clock.GetCelestial().AirSunElevation) : 1.0f;
 		{
 			FDreamSkyWhy& W = Why[int32(EDreamSkyDirected::Iridescence)];
 			W.Begin();
@@ -2082,6 +2082,7 @@ void UDreamSkySubsystem::WriteParameters(UDreamWorldSubsystem& Clock, const UDre
 	// (The materials read no light function: the overcast dims their sun here when the sun light was left whole.)
 	Clock.SetVectorParameter(MPC_MainLight, FLinearColor(float(L.X), float(L.Y), float(L.Z),
 		Applied.MainLightIlluminance * (Applied.bMainLightIsMoon ? 1.0f : Applied.SunOvercastScale)));
+	DreamSky::SunSplit::WriteAirLight(Clock, Applied);
 	Clock.SetVectorParameter(MPC_MainLightColor, With(Applied.MainLightColor, Applied.bMainLightIsMoon ? 1.0f : 0.0f));
 	Clock.SetVectorParameter(MPC_AmbientSky, With(Applied.AmbientSky, 0.0f));
 	Clock.SetVectorParameter(MPC_AmbientEquator, With(Applied.AmbientEquator, 0.0f));

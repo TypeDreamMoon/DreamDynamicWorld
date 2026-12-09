@@ -23,10 +23,11 @@ PrivateDependencyModuleNames.Add("DreamDynamicWorldInterface");
 #include "DreamDynamicWorldInterface.h"   // 全部内容：子系统、函数库、类型、风的快照
 ```
 
-**版本。** `DREAMDYNAMICWORLD_INTERFACE_VERSION`（2）是编译时所用头文件的版本；
+**版本。** `DREAMDYNAMICWORLD_INTERFACE_VERSION`（3）是编译时所用头文件的版本；
 `UDDWInterfaceLibrary::GetInterfaceVersion()` 是运行中模块的版本。版本只增不减：第 1 版提供的东西会一直保留（插件的测试锁住了它的每个函数、参数、事件和字段），新增的都是新东西。
 第 2 版新增：强制天气、压低风、季节覆盖驱动插件自己的外观、`DDW_Season` 参数和 `SampleWater`；还要能对着第 1 版编译的代码，
-把这些放在 `#if DREAMDYNAMICWORLD_INTERFACE_VERSION >= 2` 里。
+把这些放在 `#if DREAMDYNAMICWORLD_INTERFACE_VERSION >= 2` 里。第 3 版新增 `GetSunDiskDirection`：天空里看到的日盘方向，
+天空修改器可以把它和照亮场景的太阳（`GetSunDirection`）分开；用它时写 `>= 3`。
 
 **没有本插件时。** 要在有无 DreamDynamicWorld 时都能编译的代码，在插件存在时于自己的 `Build.cs`
 里定义一个自己的宏（怎么判断由项目自己决定，比如看插件目录是否在自己旁边），把用到接口的地方放在宏里：
@@ -55,7 +56,7 @@ PrivateDependencyModuleNames.Add("DreamDynamicWorldInterface");
 | :-- | :-- |
 | 时间 | `GetDateTime`、`GetTimeOfDay`（小时）、`GetTimeScale`、`IsClockRunning`、`GetDate`（历法的年、月、日、星期及其名称）、`SetTimeOfDay`、`SetDateTime`（跳变）、`SetTimeScale`、`PauseClock(Source)`、`ResumeClock(Source)` |
 | 外部时钟（C++） | `BeginExternalDrive(Driver)`、`DriveWorldSeconds(Seconds)`、`EndExternalDrive(Driver)`、`GetWorldSeconds`：只要有驱动者在，过场或游戏自己的时钟就接管时间 |
-| 太阳与季节 | `GetSunDirection`（指向太阳）、`GetSunElevation`（度）、`IsDaytime`、`GetDayPhase`（白天、黄昏、夜晚，三者和为 1）、`GetSeason`、`SetSeasonOverride(Source, Season)`、`ClearSeasonOverride(Source)`、`SetSeasonOverrideDrivesLooks(bDrive)` |
+| 太阳与季节 | `GetSunDirection`（指向照亮场景的太阳）、`GetSunDiskDirection`（指向天空里看到的日盘；第 3 版）、`GetSunElevation`（度）、`IsDaytime`、`GetDayPhase`（白天、黄昏、夜晚，三者和为 1）、`GetSeason`、`SetSeasonOverride(Source, Season)`、`ClearSeasonOverride(Source)`、`SetSeasonOverrideDrivesLooks(bDrive)` |
 | 天气 | `SampleWeather(Position)`（云量、雨、雪、冰雹、雨夹雪、雾、沙尘、闪电、温度、湿度、露天程度等）、`GetTemperatureAt`、`GetExposureAt`（1 露天，0 有遮盖）、`IsSheltered`、`GetWeatherName`、`GetWeatherDisplayName`、`IsWeatherActive`、`StrikeLightning(Location, Intensity)`（脚本或剧情要的雷击，不论天气）、`IsDrawingLeaves`、`SuppressLeaves(Source, bSuppress)`、`ForceWeather(Source, Weather, TransitionSeconds)`、`HoldWeather(Source, TransitionSeconds)`、`ClearForcedWeather(Source, TransitionSeconds)`、`IsWeatherForced` |
 | 地面 | `SampleSurface(Position)`（湿度、积水、积雪、沙尘、冰、霜、雾凇、冰雹、淹水）、`GetSnowDepthAt`（厘米）、`GetGripAt`（0 冰面 .. 1 干地）、`SampleWater(Position)`（湖、池塘：水面、该点在水下多深、水底、浑浊度、水位） |
 | 风 | `SampleWind(Position)`、`SampleWindVisual(Key, Position)`、`GetGlobalWind`、`CaptureWindSnapshot`、`SetWindScale(Source, Scale)`、`LockWind(Source, Direction, Speed)`、`ClearWindModifier(Source)`、`IsWindModified` |
@@ -169,6 +170,6 @@ CPU 上算出，所以在每台机器上、读档后、无论摄像机在哪都�
 （`UNiagaraDataInterfaceDreamWind`）提供 `SampleWind(Position)` → `Velocity`、`Gust`；`GetGlobalWind()` → `Direction`、`Speed`；
 以及 `SampleWindDeviation(Position)` → `Deviation`（流体额外带来的风，cm/s）、`TopHeight`（该点下方的顶面高度）。
 
-## 第 2 版没有的
+## 第 3 版没有的
 
 天气标签、Niagara 的天气和地面数据接口，以及让 `SampleWind` 看到遮蔽盒，目前都不在接口里。

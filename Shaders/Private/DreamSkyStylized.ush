@@ -20,6 +20,13 @@
 #include "/Plugin/DreamDynamicWorld/Shared/DreamAtmosphereShared.h"
 #include "/Plugin/DreamDynamicWorld/Shared/DreamSkyGradeShared.h"
 
+// The sun the sky's colours and its clouds go by, and the light they are lit by (DDW_AirSunDir, DDW_AirLight), while a sky
+// modifier parts them from the sun DSky_Shade is given (the picture's): the caller sets them before DSky_Shade (M_DreamSky's
+// DreamSky_Shade), GDSky_AirSplit 1. Left 0, the sky's colours and its clouds go by the sun given, as ever.
+static float GDSky_AirSplit = 0.0;
+static float3 GDSky_AirSun = float3(0.0, 0.0, 1.0);
+static float3 GDSky_AirLight = float3(0.0, 0.0, 1.0);
+
 // 1 leaves the glow beside the sun out (DreamSkyDomeTest.usf holds the dome with it turned off against that).
 #ifndef DSKY_NO_SUN_GLOW
 #define DSKY_NO_SUN_GLOW 0
@@ -2258,6 +2265,9 @@ float3 DSky_Shade(float3 V, float4 SunDir, float4 MoonDir, float4 Time, float4 Z
 	float3 Sun = normalize(SunDir.xyz);
 	float3 Moon = normalize(MoonDir.xyz);
 	float3 LightDir = normalize(MainLight.xyz);
+	// (The sky's colours and its clouds by the sun the air is lit by: the one given unless the sun's ways are parted.)
+	float3 AirSun = GDSky_AirSplit > 0.5 ? GDSky_AirSun : Sun;
+	float3 AirLight = GDSky_AirSplit > 0.5 ? GDSky_AirLight : LightDir;
 	// The layers' looks dissolving (LayerDissolve.x the share of the pixels in the new; 1 none dissolving): the new looks
 	// here, or the old ones (LayerLooksFrom, and LayerDissolve's the flat clouds', the aurora's and the stars' as they
 	// were).
@@ -2295,8 +2305,13 @@ float3 DSky_Shade(float3 V, float4 SunDir, float4 MoonDir, float4 Time, float4 Z
 	{
 		VSky = DSky_PaintStroke(V, PaintedFlow, 0.1 + PaintedSky.w, Seconds, Noise, NoiseSampler, Grain);
 	}
-	float3 Base = DSky_SkyBackdrop(VSky, Sun, Moon, Zenith, Horizon, Ground, SunHalo, SkyGrade0, SkyGrade1, SkyGrade2, SkyGrade3,
+	float3 Base = DSky_SkyBackdrop(VSky, AirSun, Moon, Zenith, Horizon, Ground, SunHalo, SkyGrade0, SkyGrade1, SkyGrade2, SkyGrade3,
 		AtmosphereSun, AtmosphereMoon, SkyTable, SkyTableSampler, Halo, GradientShare);
+	if (GDSky_AirSplit > 0.5)
+	{
+		// (The halo round the sun where the picture has it, the gradient's colours by the air's.)
+		Halo = DSky_SunHalo(VSky, Sun, SunHalo.rgb, SunHalo.a) * GradientShare;
+	}
 	if (Own.y > 1.5)
 	{
 		Base = DSky_PaintWash(V, Base, Grain, PaintedSky, PaintedTint, PaintedMap, PaintedSampler);
@@ -2307,15 +2322,15 @@ float3 DSky_Shade(float3 V, float4 SunDir, float4 MoonDir, float4 Time, float4 Z
 	// style's halo is gone by 6 degrees under), rose going to violet as the sun sinks, gone by some 12 degrees under
 	// (AfterglowLow.a; whole from AfterglowHigh.a, gone again as the sun comes up over the horizon). Its colour turns from
 	// a third of the way from where it shows to where it is whole.
-	float Dusk = smoothstep(AfterglowLow.a, AfterglowHigh.a, Sun.z) * (1.0 - smoothstep(AfterglowHigh.a, AfterglowHigh.a + 0.06, Sun.z));
-	if (Dusk > 0.0 && dot(V.xy, V.xy) > 1.0e-6 && dot(Sun.xy, Sun.xy) > 1.0e-6)
+	float Dusk = smoothstep(AfterglowLow.a, AfterglowHigh.a, AirSun.z) * (1.0 - smoothstep(AfterglowHigh.a, AfterglowHigh.a + 0.06, AirSun.z));
+	if (Dusk > 0.0 && dot(V.xy, V.xy) > 1.0e-6 && dot(AirSun.xy, AirSun.xy) > 1.0e-6)
 	{
-		float Side = saturate(dot(normalize(V.xy), normalize(Sun.xy)) * 0.5 + 0.5);
+		float Side = saturate(dot(normalize(V.xy), normalize(AirSun.xy)) * 0.5 + 0.5);
 		float Band = exp(-max(V.z, 0.0) * SkyDetail.x) * smoothstep(-0.03, 0.0, V.z);
-		float3 Afterglow = lerp(AfterglowLow.rgb, AfterglowHigh.rgb, smoothstep(lerp(AfterglowLow.a, AfterglowHigh.a, 1.0 / 3.0), AfterglowHigh.a, Sun.z));
+		float3 Afterglow = lerp(AfterglowLow.rgb, AfterglowHigh.rgb, smoothstep(lerp(AfterglowLow.a, AfterglowHigh.a, 1.0 / 3.0), AfterglowHigh.a, AirSun.z));
 		Sky += Afterglow * Dusk * Side * Side * Side * Band * GradientShare;
 	}
-	Sky = DSky_EarthShadow(V, Sun, Sky, EarthShadow, EarthBelt, GradientShare);
+	Sky = DSky_EarthShadow(V, AirSun, Sky, EarthShadow, EarthBelt, GradientShare);
 	// Through the holes of an overcast the sky shows its own colour: the style greys the whole sky as the cover closes
 	// (by then it is mostly seen through the cloud), and a hole would show that grey; there it is given its blue back.
 	float Closing = smoothstep(0.7, 0.95, Cloud0.x) * GradientShare;
@@ -2345,7 +2360,7 @@ float3 DSky_Shade(float3 V, float4 SunDir, float4 MoonDir, float4 Time, float4 Z
 	}
 	float4 High = DSky_HighClouds(V, Cloud0, Cloud1, Cloud3, SkyDetail, Camera, Behind, CloudLit, Halo, Noise, NoiseSampler);
 	// (The clouds clearing round the sun and the moon: the high cloud fainter there.)
-	float Thin = DSky_Clearing(V, Sun, Moon, CloudClearing);
+	float Thin = DSky_Clearing(V, AirSun, Moon, CloudClearing);
 	High *= 1.0 - 0.85 * Thin;
 	float4 Shafts = DSky_RainShafts(V, Camera, Cloud0, CloudLayer, Cloud3, MapParams, WeatherMap, WeatherMapSampler, Noise,
 		NoiseSampler, Behind, CloudShadow.rgb);
@@ -2353,14 +2368,14 @@ float3 DSky_Shade(float3 V, float4 SunDir, float4 MoonDir, float4 Time, float4 Z
 	float4 Flat = float4(0, 0, 0, 0);
 	if (CloudLayer.w < 0.5 && FlatClouds.x > 0.0)
 	{
-		Flat = DSky_FlatClouds(V, Camera, LightDir, Cloud0, Cloud1, Cloud3, CloudLayer, MapParams, FlatClouds, CloudLit, CloudShadow,
+		Flat = DSky_FlatClouds(V, Camera, AirLight, Cloud0, Cloud1, Cloud3, CloudLayer, MapParams, FlatClouds, CloudLit, CloudShadow,
 			Behind, Halo, Thin, WeatherMap, WeatherMapSampler, Noise, NoiseSampler);
 	}
 	// (Thin cloud near the sun iridescent: the high cloud's veils, the flat clouds' edges. Not in the sky light.)
 	if (Iridescence.x > 0.0 && Capture < 0.5)
 	{
-		High.rgb += DSky_Iridescence(V, Sun, High.rgb, High.a, Iridescence, Own.z);
-		Flat.rgb += DSky_Iridescence(V, Sun, Flat.rgb, Flat.a, Iridescence, Own.z);
+		High.rgb += DSky_Iridescence(V, AirSun, High.rgb, High.a, Iridescence, Own.z);
+		Flat.rgb += DSky_Iridescence(V, AirSun, Flat.rgb, Flat.a, Iridescence, Own.z);
 	}
 	float Clear = (1.0 - VC.a) * (1.0 - 0.6 * High.a) * (1.0 - Flat.a);
 
@@ -2415,7 +2430,7 @@ float3 DSky_Shade(float3 V, float4 SunDir, float4 MoonDir, float4 Time, float4 Z
 	// The night's own glow (more of it through the longer air low down) and a city's light climbing from the horizon.
 	Sky += DSky_NightGlow(V, NightGlow, LightPollution);
 	// Noctilucent clouds in the deep twilight, far above everything else, behind the high cloud.
-	Sky += DSky_Noctilucent(V, Sun, Camera, Noctilucent, NoctilucentColor, Seconds, Noise, NoiseSampler);
+	Sky += DSky_Noctilucent(V, AirSun, Camera, Noctilucent, NoctilucentColor, Seconds, Noise, NoiseSampler);
 	// The ice halos in a sheet of high cloud, the corona in thin cloud round the moon: the sheet milks the sky a little,
 	// the halos are in its light (behind the high cloud's veils, which they brighten).
 	if (any(Halo4 > 0.0) || any(Halo3.xy > 0.0))

@@ -150,7 +150,8 @@ void ADreamTerrainFog::UpdateSunShadow(bool bAlways)
 	}
 	// The light the fog is lit by: the sun, or the moon once the sun is well down.
 	const FDreamCelestialState& Sky = Clock->GetCelestial();
-	const FVector Light = (Sky.SunElevation > -4.0f ? Sky.SunDirection : Sky.MoonDirection).GetSafeNormal();
+	// (The air's sun: the sun light's unless a sky modifier parts the sun's ways.)
+	const FVector Light = (Sky.AirSunElevation > -4.0f ? Sky.AirSunDirection : Sky.MoonDirection).GetSafeNormal();
 	if (!bAlways && Light.Equals(ShadowLight, 0.004))
 	{
 		return;

@@ -530,7 +530,7 @@ void ADreamSky::GetCloudLookParameters(FDreamSkyCloudLookParameters& Out) const
 		Effective->ToonClouds.Bake(Out.Toon);
 		// (The colour scales at this moment's sun.)
 		const UDreamWorldSubsystem* ColourClock = GetWorld() ? GetWorld()->GetSubsystem<UDreamWorldSubsystem>() : nullptr;
-		const float Elevation = ColourClock ? ColourClock->GetCelestial().SunElevation : 45.0f;
+		const float Elevation = ColourClock ? ColourClock->GetCelestial().AirSunElevation : 45.0f;
 		Out.bCloudColorsAbsolute = Effective->bCloudColorsAbsolute;
 		Out.bCloudMatchStyleBrightness = Effective->bCloudMatchStyleBrightness;
 		Out.CloudLitScale = Effective->CloudLitScale.GetLinearColorValue(Elevation);

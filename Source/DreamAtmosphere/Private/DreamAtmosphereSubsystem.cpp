@@ -89,13 +89,14 @@ void UDreamAtmosphereSubsystem::Tick(float DeltaTime)
 	if (ViewExtension)
 	{
 		// (The aerial perspective reads the transmittance and multiple scattering tables: none without the GPU's.)
-		DreamAtmosphere::Aerial::FFrame Frame = DreamAtmosphere::Aerial::MakeFrame(bBuild ? Tables.Get() : nullptr, Celestial.SunDirection,
+		// (The air's sun: the sun light's unless a sky modifier parts the sun's ways.)
+		DreamAtmosphere::Aerial::FFrame Frame = DreamAtmosphere::Aerial::MakeFrame(bBuild ? Tables.Get() : nullptr, Celestial.AirSunDirection,
 			Celestial.MoonDirection, Celestial.MoonIllumination);
 		if (!Weather.IsClear() && CVarDreamAtmosphereAerialWeather.GetValueOnGameThread() != 0)
 		{
 			// (The deck's grey: the clear horizon under the frame's own sun and moon, before the clouds dim them.)
 			const FLinearColor ClearHorizon = IsSkyReady()
-				? SkyHorizon(Celestial.SunDirection) * GetSunLight() + SkyHorizon(Celestial.MoonDirection) * GetMoonLight()
+				? SkyHorizon(Celestial.AirSunDirection) * GetSunLight() + SkyHorizon(Celestial.MoonDirection) * GetMoonLight()
 				: FLinearColor::Black;
 			DreamAtmosphere::Aerial::ApplyWeather(Frame, Weather, ClearHorizon);
 		}

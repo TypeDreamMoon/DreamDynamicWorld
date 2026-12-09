@@ -24,6 +24,24 @@ snapshots (`FDreamWorldSnapshot`), so a save restores it mid-fade. Console: `Dre
 *Sky Modifier*): the sky then holds it at that weather's weight at the view, apart from the scripted stack and
 not saved with it (the weather gives it again).
 
+<a id="sun-ways"></a>
+
+### The sun's three ways
+
+A modifier's *Sun Split* parts the sun into three ways, each following where the sun is, offset from it (degrees
+round and up) or placed on its own (against north or the view): the *Picture* (the disk and its glow, the halos
+and the pillar, the lens flare, the eclipses, and the rainbow and the glory opposite it), the *Scene Light* (the
+shadows, the clouds' shadow on the ground and their light shafts, Lumen, the engine's height and volumetric fog,
+the materials that read the sun, what other plugins are told of it) and the *Clouds and Fog* (the clouds' light
+and shade, the sky's colours, the air's haze far off, the plugin's own ground and terrain fog). A sunset can so
+stand in the frame while the light still falls from high, or the clouds glow as at dusk under a noon sun. The
+moon is not parted. Parted part way (an alpha below 1), each way goes that share of its turn. Nothing parted,
+the three are the very same direction, to the bit. `UDDWInterfaceSubsystem::GetSunDiskDirection` gives other
+plugins the picture's way; the sun's direction they read stays the light's. The Dream World Panel's *Moments*
+page says what each way does now and shows them on a compass seen from above (north up, the horizon the rim):
+the square where the sun is, a ring a way. `DreamSky.SunSplit.Picture`, `.SceneLight` and `.CloudsFog
+<azimuth> <elevation>` offset that way over the modifiers, for looking and pictures, until `off`.
+
 ## By condition
 
 The sky actor's *Post Processes* list blends post processes in by a condition (a cold grade on
