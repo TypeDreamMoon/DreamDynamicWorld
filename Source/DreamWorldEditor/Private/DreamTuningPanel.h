@@ -98,6 +98,8 @@ namespace DreamWorld::Tuning
 		bool IsShowingMoments() const { return bMomentsShown; }
 		/** What the Moments page says of the sun: held by a moment (and the clock stopped for it), or where the clock has it. */
 		FText DescribeSun() const;
+		/** What it says of the sun's three ways (SunWays::Describe). */
+		FText DescribeSunWays() const;
 		/** What it says over the moments in effect now: how many; or that there are none. */
 		FText DescribeMoments() const;
 		/** Its list: a line for each entry of the sky's modifier stack, in the order they go on -- its name, who holds it,
