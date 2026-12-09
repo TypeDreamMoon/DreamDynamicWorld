@@ -213,6 +213,19 @@ FDreamSkyDirecting FDreamSkyDirecting::Preset(EDreamSkyDirected Effect, EDreamSk
 			D.Strength = 1.5f;
 		}
 		break;
+	case EDreamSkyDirected::Eclipse:
+		if (bEnhanced)
+		{
+			// (Darkening from less of the sun covered, the moon copper from less of it in the umbra; a brighter corona.)
+			D.Gain = 2.0f;
+			D.Strength = 1.5f;
+		}
+		else if (bArt)
+		{
+			D.Gain = 4.0f;
+			D.Strength = 2.5f;
+		}
+		break;
 	default:
 		break;
 	}

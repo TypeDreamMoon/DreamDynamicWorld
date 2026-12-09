@@ -648,8 +648,10 @@ void UDreamSkySubsystem::ApplyEclipses(FDreamSkyLighting& L, FDreamSkyLook& K, c
 	if (K.SolarEclipse > 0.0f)
 	{
 		const FDreamSkyEclipse& E = Style.Eclipse;
+		const FDreamSkyDirecting& Ec = Directed[int32(EDreamSkyDirected::Eclipse)];
 		L.SunIlluminance *= 1.0f - K.SolarEclipse;
-		const float Dark = FMath::SmoothStep(FMath::Min(E.DarkensFrom, 0.99f), 1.0f, K.SolarEclipse);
+		const float Physical = FMath::SmoothStep(FMath::Min(E.DarkensFrom, 0.99f), 1.0f, K.SolarEclipse);
+		const float Dark = Ec.IsPhysical() ? Physical : Ec.Gate(Physical);
 		if (Dark > 0.0f)
 		{
 			FDreamCelestialState Dusk = Celestial;
@@ -674,16 +676,19 @@ void UDreamSkySubsystem::ApplyEclipses(FDreamSkyLighting& L, FDreamSkyLook& K, c
 			if (Dark > K.StarIntensity)
 			{
 				K.StarIntensity = Dark;
-				K.StarsHidden = 1.0f - FMath::Clamp(E.TotalityStars, 0.0f, 1.0f);
+				K.StarsHidden = 1.0f - FMath::Clamp(E.TotalityStars * Ec.Strength, 0.0f, 1.0f);
 			}
 		}
 	}
 	// The moon in the umbra: its light failing to a dark copper.
 	if (K.LunarEclipse > 0.0f)
 	{
-		L.MoonIlluminance *= FMath::Lerp(1.0f, FMath::Clamp(Style.Eclipse.BloodMoonLight, 0.0f, 1.0f), K.LunarEclipse);
-		L.MoonColor = FMath::Lerp(L.MoonColor, L.MoonColor * Style.Eclipse.BloodMoonColor, K.LunarEclipse);
-		K.MoonHalo *= FMath::Lerp(1.0f, 0.05f, K.LunarEclipse);
+		// (Directed: the copper from less of the moon in the umbra. The umbra drawn on the disk stays where it is.)
+		const FDreamSkyDirecting& Ec = Directed[int32(EDreamSkyDirected::Eclipse)];
+		const float Copper = Ec.IsPhysical() ? K.LunarEclipse : Ec.Gate(K.LunarEclipse);
+		L.MoonIlluminance *= FMath::Lerp(1.0f, FMath::Clamp(Style.Eclipse.BloodMoonLight, 0.0f, 1.0f), Copper);
+		L.MoonColor = FMath::Lerp(L.MoonColor, L.MoonColor * Style.Eclipse.BloodMoonColor, Copper);
+		K.MoonHalo *= FMath::Lerp(1.0f, 0.05f, Copper);
 	}
 	if (K.SolarEclipse > 0.0f || K.LunarEclipse > 0.0f)
 	{
@@ -1151,7 +1156,8 @@ void UDreamSkySubsystem::WriteParameters(UDreamWorldSubsystem& Clock, const UDre
 	}
 	// The eclipses: the moon on the sun (and the corona near totality), the umbra on the moon.
 	{
-		const float Corona = FMath::Max(Style.Eclipse.Corona, 0.0f) * FMath::SmoothStep(0.96f, 1.0f, Look.SolarEclipse);
+		const float Corona = FMath::Max(Style.Eclipse.Corona * Directed[int32(EDreamSkyDirected::Eclipse)].Strength, 0.0f)
+			* FMath::SmoothStep(0.96f, 1.0f, Look.SolarEclipse);
 		Clock.SetVectorParameter(MPC_Eclipse, FLinearColor(Look.SolarEclipse, float(Look.SolarEclipseOffset.X), float(Look.SolarEclipseOffset.Y), Corona));
 		Clock.SetVectorParameter(MPC_LunarEclipse, FLinearColor(Look.LunarEclipse, float(Look.LunarEclipseOffset.X), float(Look.LunarEclipseOffset.Y),
 			float(DreamSky::Eclipse::UmbraRadius / DreamSky::Eclipse::MoonRadius)));

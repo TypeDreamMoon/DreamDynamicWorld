@@ -207,6 +207,15 @@ struct DREAMSKY_API FDreamSkyEclipse
 	/** The moon's light in the umbra (the dark copper of sunlight bent through the earth's air). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Eclipse", meta = (HideAlphaChannel))
 	FLinearColor BloodMoonColor = FLinearColor(1.0f, 0.42f, 0.25f, 1.0f);
+
+	/**
+	 * How far the eclipses keep to the world. When one comes stays the sun's and the moon's (or a modifier's): no tier
+	 * makes one. The gate is how dark the sky goes for the sun covered (Gain: darker sooner) and how far the moon in the
+	 * umbra turns copper; Strength brightens the corona and brings out more stars at totality. No place or size: the
+	 * disks are the sun's and the moon's.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Eclipse")
+	FDreamSkyDirecting Directing;
 };
 
 /**

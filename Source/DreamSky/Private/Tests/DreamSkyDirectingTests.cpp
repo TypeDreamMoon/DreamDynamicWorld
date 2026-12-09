@@ -666,4 +666,81 @@ bool FDreamSkyDirectingGreenFlashTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyDirectingEclipseTest, "DreamSky.Directing.Eclipse", DreamSky::DirectingTests::Flags)
+bool FDreamSkyDirectingEclipseTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::DirectingTests;
+	using namespace DreamSky::Names;
+	const FDreamSkyDirecting Enhanced = FDreamSkyDirecting::Preset(EDreamSkyDirected::Eclipse, EDreamSkyEffectMode::Enhanced);
+	const FDreamSkyDirecting Art = FDreamSkyDirecting::Preset(EDreamSkyDirected::Eclipse, EDreamSkyEffectMode::Art);
+	TestTrue(TEXT("no tier makes an eclipse"), Enhanced.Waive == 0.0f && Art.Waive == 0.0f);
+
+	// A scripted solar eclipse at noon, nine tenths covered: the sky half way to its totality; enhanced all the way.
+	{
+		FDirectingWorld W(FDateTime(2026, 6, 21, 12, 0, 0));
+		if (!TestTrue(TEXT("noon world"), W.IsValid()))
+		{
+			return false;
+		}
+		const FLinearColor Ring(W.Style->Eclipse.TotalityRing.R, W.Style->Eclipse.TotalityRing.G, W.Style->Eclipse.TotalityRing.B, 1.0f);
+		UDreamSkyModifier* Eclipse = NewObject<UDreamSkyModifier>(GetTransientPackage());
+		Eclipse->Settings.bOverride_SolarEclipse = true;
+		Eclipse->Settings.SolarEclipse = 0.9f;
+		W.SkySubsystem->SetModifierAlpha(Eclipse, 1.0f);
+		W.Clock->Tick(0.016f);
+		const FLinearColor RealHorizon = W.SkySubsystem->GetLook().Horizon;
+		TestFalse(TEXT("realistic: not yet the ring"), RealHorizon.Equals(Ring, 1e-3f));
+		TestEqual(TEXT("realistic: no stars yet"), W.Parameter(MPC_Stars).R < 0.99f, true);
+		W.Style->Eclipse.Directing.Mode = EDreamSkyEffectMode::Enhanced;
+		W.Clock->Tick(0.016f);
+		TestTrue(TEXT("enhanced: the ring already"), W.SkySubsystem->GetLook().Horizon.Equals(Ring, 1e-4f));
+		TestNearlyEqual(TEXT("enhanced: more stars out"), W.Parameter(MPC_Stars).A,
+			1.0f - FMath::Min(W.Style->Eclipse.TotalityStars * Enhanced.Strength, 1.0f), 1e-4f);
+		W.Style->Eclipse.Directing.Mode = EDreamSkyEffectMode::Real;
+		Eclipse->Settings.SolarEclipse = 1.0f;
+		W.Clock->Tick(0.016f);
+		const float Corona = W.Parameter(MPC_Eclipse).A;
+		TestTrue(FString::Printf(TEXT("realistic: the corona at totality (%.4f)"), Corona), Corona > 0.0f);
+		W.Style->Eclipse.Directing.Mode = EDreamSkyEffectMode::Art;
+		W.Clock->Tick(0.016f);
+		TestNearlyEqual(TEXT("artistic: a brighter corona"), W.Parameter(MPC_Eclipse).A, Corona * Art.Strength, 1e-5f);
+		TestEqual(TEXT("the moon on the sun as it was"), W.Parameter(MPC_Eclipse).R, 1.0f);
+		W.Style->Eclipse.Directing.Mode = EDreamSkyEffectMode::Real;
+		W.Clock->Tick(0.016f);
+		TestEqual(TEXT("realistic again: as it was"), W.Parameter(MPC_Eclipse).A, Corona);
+		W.SkySubsystem->SetModifierAlpha(Eclipse, 0.0f);
+	}
+
+	// The moon half in the umbra (a modifier's, the date's own eclipses off): its light half gone; enhanced, all of it.
+	{
+		FDirectingWorld W(FDateTime(2026, 3, 3, 20, 33, 0));
+		if (!TestTrue(TEXT("night world"), W.IsValid()))
+		{
+			return false;
+		}
+		W.Style->Eclipse.bFromSunAndMoon = false;
+		W.Clock->Tick(0.016f);
+		const float Moon = W.SkySubsystem->GetLighting().MoonIlluminance;
+		if (!TestTrue(FString::Printf(TEXT("the moon up and lighting (%.4f)"), Moon), Moon > 0.0f))
+		{
+			return false;
+		}
+		UDreamSkyModifier* Lunar = NewObject<UDreamSkyModifier>(GetTransientPackage());
+		Lunar->Settings.bOverride_LunarEclipse = true;
+		Lunar->Settings.LunarEclipse = 0.5f;
+		W.SkySubsystem->SetModifierAlpha(Lunar, 1.0f);
+		W.Clock->Tick(0.016f);
+		const float Blood = FMath::Clamp(W.Style->Eclipse.BloodMoonLight, 0.0f, 1.0f);
+		TestNearlyEqual(TEXT("realistic: half way to the copper"), W.SkySubsystem->GetLighting().MoonIlluminance,
+			Moon * FMath::Lerp(1.0f, Blood, 0.5f), 1e-3f * Moon);
+		const float Umbra = W.Parameter(MPC_LunarEclipse).R;
+		W.Style->Eclipse.Directing.Mode = EDreamSkyEffectMode::Enhanced;
+		W.Clock->Tick(0.016f);
+		TestNearlyEqual(TEXT("enhanced: all the way"), W.SkySubsystem->GetLighting().MoonIlluminance, Moon * Blood, 1e-3f * Moon);
+		TestEqual(TEXT("the umbra on the disk where it was"), W.Parameter(MPC_LunarEclipse).R, Umbra);
+		W.SkySubsystem->SetModifierAlpha(Lunar, 0.0f);
+	}
+	return true;
+}
+
 #endif // WITH_DEV_AUTOMATION_TESTS
