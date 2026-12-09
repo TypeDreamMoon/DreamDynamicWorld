@@ -100,6 +100,9 @@ namespace DreamSky::Names
 	// lighting, for every material
 	inline const FName MPC_MainLight(TEXT("DDW_MainLight"));            // direction toward the light, a = illuminance (lux)
 	inline const FName MPC_MainLightColor(TEXT("DDW_MainLightColor"));  // rgb, a = 0 sun / 1 moon
+	// The main light the clouds and the plugin's own fog are lit by: DDW_MainLight, its sun turned to DDW_AirSunDir while a
+	// sky modifier parts the sun's ways (the very same values while it does not).
+	inline const FName MPC_AirLight(TEXT("DDW_AirLight"));
 	inline const FName MPC_AmbientSky(TEXT("DDW_AmbientSky"));          // rgb (intensity included)
 	inline const FName MPC_AmbientEquator(TEXT("DDW_AmbientEquator"));  // rgb
 	inline const FName MPC_AmbientGround(TEXT("DDW_AmbientGround"));    // rgb

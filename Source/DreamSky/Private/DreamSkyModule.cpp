@@ -120,6 +120,7 @@ void FDreamSkyModule::StartupModule()
 	FDreamWorldParameters::RegisterVector(Owner, MPC_StarShape, FLinearColor(70.0f, 0.03f, 0.09f, 6.0f));
 	FDreamWorldParameters::RegisterVector(Owner, MPC_MainLight, FLinearColor(0.0f, 0.0f, 1.0f, 10.0f));
 	FDreamWorldParameters::RegisterVector(Owner, MPC_MainLightColor, FLinearColor(1.0f, 1.0f, 1.0f, 0.0f));
+	FDreamWorldParameters::RegisterVector(Owner, MPC_AirLight, FLinearColor(0.0f, 0.0f, 1.0f, 10.0f));
 	FDreamWorldParameters::RegisterVector(Owner, MPC_AmbientSky, FLinearColor(0.3f, 0.4f, 0.6f, 0.0f));
 	FDreamWorldParameters::RegisterVector(Owner, MPC_AmbientEquator, FLinearColor(0.3f, 0.3f, 0.35f, 0.0f));
 	FDreamWorldParameters::RegisterVector(Owner, MPC_AmbientGround, FLinearColor(0.1f, 0.1f, 0.1f, 0.0f));

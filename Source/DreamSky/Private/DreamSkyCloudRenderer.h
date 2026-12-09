@@ -71,6 +71,9 @@ private:
 		bool bWatched = false;
 		FVector4f Parameters[NumParameters];
 		FVector4f LookParameters[NumLookParameters];
+		/** DDW_MainLight, the sun light's: what the clouds' shadow on the ground and the light shafts go by (the clouds'
+		 *  own, Parameters' DDW_AirLight, the very same values unless a sky modifier parts the sun's ways). */
+		FVector4f GroundLight = FVector4f(0.0f, 0.0f, 1.0f, 0.0f);
 		FTextureResource* Noise = nullptr;
 		FTextureResource* Map = nullptr;
 		/** The atmosphere's transmittance table (DreamAtmosphere), and the air it was built for (null: not built yet,
@@ -140,6 +143,9 @@ private:
 		FVector3f Light = FVector3f::ZeroVector;
 		/** The light when this round of its slices began, and the slice drawn next. */
 		FVector3f RoundLight = FVector3f::ZeroVector;
+		/** The same for the ground's map, drawn toward the sun light (FFrameSettings::GroundLight). */
+		FVector3f GroundLight = FVector3f::ZeroVector;
+		FVector3f RoundGroundLight = FVector3f::ZeroVector;
 		int32 NextSlice = 0;
 	};
 

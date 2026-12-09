@@ -2,6 +2,7 @@
 
 #include "DreamSkySunSplit.h"
 #include "DreamSkyModifier.h"
+#include "DreamSkyModule.h"
 #include "DreamSkySubsystem.h"
 #include "DreamSkyTypes.h"
 #include "DreamWorldSubsystem.h"
@@ -18,6 +19,19 @@ FVector DreamSky::SunSplit::Turn(const FVector& Direction, const FVector& From, 
 FVector DreamSky::SunSplit::PictureLight(const FDreamSkyLighting& Lighting, const FDreamCelestialState& Celestial)
 {
 	return Lighting.bMainLightIsMoon ? Lighting.MainLightDirection : Turn(Lighting.MainLightDirection, Celestial.SunDirection, Celestial.SunDiskDirection);
+}
+
+FVector DreamSky::SunSplit::AirLight(const FDreamSkyLighting& Lighting, const FDreamCelestialState& Celestial)
+{
+	return Lighting.bMainLightIsMoon ? Lighting.MainLightDirection : Turn(Lighting.MainLightDirection, Celestial.SunDirection, Celestial.AirSunDirection);
+}
+
+void DreamSky::SunSplit::WriteAirLight(UDreamWorldSubsystem& Clock, const FDreamSkyLighting& Lighting)
+{
+	// (DDW_MainLight's strength, as UDreamSkySubsystem::WriteParameters writes it.)
+	const FVector L = AirLight(Lighting, Clock.GetCelestial());
+	Clock.SetVectorParameter(DreamSky::Names::MPC_AirLight, FLinearColor(float(L.X), float(L.Y), float(L.Z),
+		Lighting.MainLightIlluminance * (Lighting.bMainLightIsMoon ? 1.0f : Lighting.SunOvercastScale)));
 }
 
 float DreamSky::SunSplit::PictureAzimuth(const FDreamCelestialState& Celestial, float NorthYaw)

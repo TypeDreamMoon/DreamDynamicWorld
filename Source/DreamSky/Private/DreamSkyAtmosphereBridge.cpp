@@ -162,7 +162,8 @@ void DreamSky::AtmosphereBridge::Apply(UDreamWorldSubsystem& Clock, ADreamSky& S
 	const FDreamCelestialState& Celestial = Clock.GetCelestial();
 	const FDreamWorldEnvironment& Environment = Clock.GetEnvironment();
 	const float E = Celestial.SunElevation;
-	FDreamSkyGradeValues Grade = Style.Grade.Evaluate(E, Environment);
+	// (The sky's colours by the sun the clouds and the air are lit by: the sun light's while the sun is one.)
+	FDreamSkyGradeValues Grade = Style.Grade.Evaluate(Celestial.AirSunElevation, Environment);
 	if (CVarDreamSkyGradientBlendOverride.GetValueOnGameThread() >= 0.0f)
 	{
 		Grade.GradientBlend = FMath::Clamp(CVarDreamSkyGradientBlendOverride.GetValueOnGameThread(), 0.0f, 1.0f);
@@ -182,8 +183,8 @@ void DreamSky::AtmosphereBridge::Apply(UDreamWorldSubsystem& Clock, ADreamSky& S
 		const FLinearColor SunTop = Atmosphere->GetSunLight();
 		const FLinearColor MoonTop = Atmosphere->GetMoonSkyLight();
 		// The zenith, and the horizon all round (a little over it, where the dome's horizon colour sits), lit by both.
-		const FLinearColor Zenith = Opaque(Atmosphere->SkyZenith(Celestial.SunDirection) * SunTop + Atmosphere->SkyZenith(Celestial.MoonDirection) * MoonTop);
-		const FLinearColor Horizon = Opaque(Atmosphere->SkyHorizon(Celestial.SunDirection) * SunTop + Atmosphere->SkyHorizon(Celestial.MoonDirection) * MoonTop);
+		const FLinearColor Zenith = Opaque(Atmosphere->SkyZenith(Celestial.AirSunDirection) * SunTop + Atmosphere->SkyZenith(Celestial.MoonDirection) * MoonTop);
+		const FLinearColor Horizon = Opaque(Atmosphere->SkyHorizon(Celestial.AirSunDirection) * SunTop + Atmosphere->SkyHorizon(Celestial.MoonDirection) * MoonTop);
 		const FLinearColor GroundAlbedo(Style.Atmosphere.GroundAlbedo.R, Style.Atmosphere.GroundAlbedo.G, Style.Atmosphere.GroundAlbedo.B, 1.0f);
 		const FLinearColor Ground = Opaque(Horizon * GroundAlbedo);
 

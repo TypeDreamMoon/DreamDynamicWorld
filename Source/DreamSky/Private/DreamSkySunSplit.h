@@ -6,6 +6,7 @@
 
 struct FDreamCelestialState;
 struct FDreamSkyLighting;
+class UDreamWorldSubsystem;
 
 /** The sun's ways as the sky reads them (FDreamSkySunSplit; UDreamSkySubsystem::UpdateSunSplit sets them on the clock). */
 namespace DreamSky::SunSplit
@@ -22,4 +23,10 @@ namespace DreamSky::SunSplit
 
 	/** Direction turned by the turn that takes From to To (Direction itself while they are the same vector). */
 	FVector Turn(const FVector& Direction, const FVector& From, const FVector& To);
+
+	/** The main light the clouds and the air are lit by: as PictureLight, toward the clouds' and the air's sun. */
+	FVector AirLight(const FDreamSkyLighting& Lighting, const FDreamCelestialState& Celestial);
+
+	/** DDW_AirLight: DDW_MainLight's values with AirLight's direction (the very same values while the sun is one). */
+	void WriteAirLight(UDreamWorldSubsystem& Clock, const FDreamSkyLighting& Lighting);
 }

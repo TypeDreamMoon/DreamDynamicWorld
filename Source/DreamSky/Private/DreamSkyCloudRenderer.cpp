@@ -152,6 +152,7 @@ namespace DreamSkyCloudRender
 		SHADER_PARAMETER_STRUCT_REF(FViewUniformShaderParameters, View)
 		SHADER_PARAMETER_ARRAY(FVector4f, Parameters, [FDreamSkyCloudViewExtension::NumParameters])
 		SHADER_PARAMETER_ARRAY(FVector4f, LookParameters, [FDreamSkyCloudViewExtension::NumLookParameters])
+		SHADER_PARAMETER(FVector4f, GroundLight)
 		SHADER_PARAMETER(FVector3f, CameraWorld)
 		SHADER_PARAMETER(float, SkyDepth)
 		SHADER_PARAMETER(int32, Downsample)
@@ -667,9 +668,11 @@ namespace DreamSkyCloudRender
 const TArray<FName>& FDreamSkyCloudViewExtension::GetParameterNames()
 {
 	static const TArray<FName> Names = {
-		TEXT("DDW_SunDir"), TEXT("DDW_SkyZenith"), TEXT("DDW_SkyHorizon"), TEXT("DDW_SkyGround"), TEXT("DDW_SunHalo"),
+		// (The sun and the main light the clouds are lit by: the sun light's unless a sky modifier parts the sun's ways;
+		// the ground's shadow and the shafts go by the sun light's, FFrameSettings::GroundLight.)
+		TEXT("DDW_AirSunDir"), TEXT("DDW_SkyZenith"),TEXT("DDW_SkyHorizon"), TEXT("DDW_SkyGround"), TEXT("DDW_SunHalo"),
 		TEXT("DDW_Cloud0"), TEXT("DDW_Cloud1"), TEXT("DDW_Cloud2"), TEXT("DDW_Cloud3"), TEXT("DDW_CloudLit"), TEXT("DDW_CloudShadow"),
-		TEXT("DDW_MainLight"), TEXT("DDW_MainLightColor"), TEXT("DDW_CloudLayer"), TEXT("DDW_WeatherMap"), TEXT("DDW_SkyExtra"),
+		TEXT("DDW_AirLight"), TEXT("DDW_MainLightColor"), TEXT("DDW_CloudLayer"), TEXT("DDW_WeatherMap"), TEXT("DDW_SkyExtra"),
 		TEXT("DDW_SkyHaze"), TEXT("DDW_Flash"), TEXT("DDW_SkyModClouds"), TEXT("DDW_NightGlow"), TEXT("DDW_LightPollution"),
 		TEXT("DDW_MoonDir"), TEXT("DDW_SkyGrade0"), TEXT("DDW_SkyGrade1"), TEXT("DDW_SkyGrade2"), TEXT("DDW_SkyGrade3"),
 		TEXT("DDW_AtmosphereSun"), TEXT("DDW_AtmosphereMoon"), TEXT("DDW_AmbientSky"), TEXT("DDW_AmbientEquator"),
@@ -689,6 +692,7 @@ const TArray<FName>& FDreamSkyCloudViewExtension::GetParameterNames()
 
 void FDreamSkyCloudViewExtension::FillAtmosphere(DreamSkyCloudRender::FCommonParameters& Common, const FFrameSettings& Settings)
 {
+	Common.GroundLight = Settings.GroundLight;
 	const bool bTable = Settings.Transmittance && Settings.Transmittance->TextureRHI;
 	Common.TransmittanceLut = bTable ? Settings.Transmittance->TextureRHI.GetReference() : GBlackTexture->TextureRHI.GetReference();
 	Common.TransmittanceSampler = TStaticSamplerState<SF_Bilinear, AM_Clamp, AM_Clamp, AM_Clamp>::GetRHI();
@@ -827,6 +831,11 @@ void FDreamSkyCloudViewExtension::SetupViewFamily(FSceneViewFamily& InViewFamily
 				}
 			}
 			Settings.Parameters[Index] = FVector4f(Value.R, Value.G, Value.B, Value.A);
+		}
+		{
+			FLinearColor Scene;
+			Settings.GroundLight = Instance && Instance->GetVectorParameterValue(DreamSky::Names::MPC_MainLight, Scene)
+				? FVector4f(Scene.R, Scene.G, Scene.B, Scene.A) : Settings.Parameters[11];
 		}
 		// The dome as seen in a look of its own (DDW_DomeZenith.a 1): the clouds' sky is that dome's, colours and share of
 		// the gradient (the sky light's capture keeps the style's).
@@ -1390,6 +1399,9 @@ void FDreamSkyCloudViewExtension::UpdateSunMaps(FRDGBuilder& GraphBuilder, const
 	const int32 Slices = FMath::Clamp(RenderSettings.SunMapSlices, 1, 8);
 	const FVector4f& MainLight = RenderSettings.Parameters[11];   // (DreamSkyCloudRender.usf's P_MainLight)
 	const FVector3f Light = FVector3f(MainLight.X, MainLight.Y, MainLight.Z).GetSafeNormal();
+	// (The ground's map toward the sun light: the same light unless a sky modifier parts the sun's ways.)
+	const FVector4f& SceneLight = RenderSettings.GroundLight;
+	const FVector3f GroundLight = FVector3f(SceneLight.X, SceneLight.Y, SceneLight.Z).GetSafeNormal();
 	const bool bJumped = RenderSettings.TimeJumpSerial != SunMapJumpSerial;
 	const int32 Turn = int32(SunMapTurn & 1);
 	if (bFirstThisFrame)
@@ -1414,7 +1426,8 @@ void FDreamSkyCloudViewExtension::UpdateSunMaps(FRDGBuilder& GraphBuilder, const
 		// a texel with the view -- the old one still covers the view, a texel off its middle --, the light turned -- a
 		// quick sun redraws the cascades whole by turns, as before the slices --, or no slices.)
 		const bool bHave = Map.Texture.IsValid() && Map.Ground.IsValid() && Map.Texture->GetDesc().GetSize() == Resolution;
-		const bool bStale = CenterExtent != Map.CenterExtent || FVector3f::DotProduct(Light, Map.Light) < MaxTurnCos || Slices == 1;
+		const bool bStale = CenterExtent != Map.CenterExtent || FVector3f::DotProduct(Light, Map.Light) < MaxTurnCos
+			|| FVector3f::DotProduct(GroundLight, Map.GroundLight) < MaxTurnCos || Slices == 1;
 		const bool bWhole = !bHave || (bFirstThisFrame && (RenderSettings.bSunMapsWhole || bJumped || (bStale && (Turn == Cascade || bTakesOver))));
 		const bool bSlice = !bWhole && bFirstThisFrame && Slices > 1 && Turn == Cascade;
 		if (!bWhole && !bSlice)
@@ -1446,6 +1459,8 @@ void FDreamSkyCloudViewExtension::UpdateSunMaps(FRDGBuilder& GraphBuilder, const
 			Map.CenterExtent = CenterExtent;
 			Map.Light = Light;
 			Map.RoundLight = Light;
+			Map.GroundLight = GroundLight;
+			Map.RoundGroundLight = GroundLight;
 			Map.NextSlice = 0;
 		}
 		else
@@ -1455,6 +1470,8 @@ void FDreamSkyCloudViewExtension::UpdateSunMaps(FRDGBuilder& GraphBuilder, const
 				// (A round begins: the oldest slices now are the round before's.)
 				Map.Light = Map.RoundLight;
 				Map.RoundLight = Light;
+				Map.GroundLight = Map.RoundGroundLight;
+				Map.RoundGroundLight = GroundLight;
 			}
 			Map.NextSlice = (Map.NextSlice + 1) % Slices;
 		}

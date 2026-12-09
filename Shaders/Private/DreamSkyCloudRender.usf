@@ -54,6 +54,10 @@ SamplerState SkyTableSampler;
 // The shared parameter collection's vectors (FDreamSkyCloudViewExtension::GetParameterNames). (Before the cloud shape:
 // its every read of the weather map takes the sky modifiers' change to it, DCS_MAP_ADJUST.)
 float4 Parameters[45];
+// (DDW_AirSunDir and DDW_AirLight at 0 and 11: the sun and the light the clouds are lit by. GroundLight is DDW_MainLight,
+// the sun light's, which the clouds' shadow on the ground and the light shafts go by; the very same values unless a sky
+// modifier parts the sun's ways.)
+float4 GroundLight;
 #define P_SunDir       Parameters[0]
 #define P_Zenith       Parameters[1]
 #define P_Horizon      Parameters[2]
@@ -1691,6 +1695,9 @@ void SunMapCS(uint3 DispatchId : SV_DispatchThreadID)
 	// few kilometres a cloud's own shading looks): with the sun low a tower's shadow lies tens of kilometres out over the
 	// ground, as the engine's cloud shadow map, drawn from the sun over the whole layer, had it.
 	{
+		// (Toward the sun light, as the shadows of the things on the ground.)
+		L = normalize(GroundLight.xyz);
+		L = normalize(float3(L.xy, max(L.z, 0.05)));
 		float3 Base = float3(XY, F.Base - dot(XY, XY) / (2.0 * DSky_PlanetRadius)) - CameraWorld;
 		float Whole = DCS_STORM_TOP / L.z;
 		FDCloudAnchor GroundAnchor = (FDCloudAnchor)0;
@@ -1837,7 +1844,7 @@ void ShadowCS(uint3 Id : SV_DispatchThreadID)
 	// (Debug: the reference, the same way up through the field in even steps from this very point.)
 	if (ReferenceSteps > 0)
 	{
-		float3 L = normalize(P_MainLight.xyz);
+		float3 L = normalize(GroundLight.xyz);
 		L = normalize(float3(L.xy, max(L.z, 0.05)));
 		FDSkyCloudField F = DSkyR_Field();
 		float3 Base = float3(XY, F.Base - dot(XY, XY) / (2.0 * DSky_PlanetRadius)) - CameraWorld;
@@ -2098,7 +2105,7 @@ void LightShaftsCS(uint3 Id : SV_DispatchThreadID)
 	float3 V = DSkyR_ViewDir(Pixel);
 	float SceneT = DSkyR_SceneDistance(int2(Pixel), V);
 	float Far = min(SceneT, SH_Distance);
-	float3 L = normalize(P_MainLight.xyz);
+	float3 L = normalize(GroundLight.xyz);   // (the sun light's: the shafts are the clouds' shadow in the air)
 	// (As the light function: up the sun's direction to the layer's base kept 3 degrees over the horizon.)
 	float LZ = max(L.z, 0.05);
 	float Base = P_CloudLayer.x;

@@ -51,7 +51,8 @@ namespace DreamCloud
 		return Levels[GetQualityLevel()];
 	}
 
-	static const FName MainLightName(TEXT("DDW_MainLight"));
+	// (The light the clouds are lit by: the sun light's unless a sky modifier parts the sun's ways.)
+	static const FName MainLightName(TEXT("DDW_AirLight"));
 	static const TCHAR* CollectionPath = TEXT("/DreamDynamicWorld/MPC_DreamDynamicWorld.MPC_DreamDynamicWorld");
 }
 
