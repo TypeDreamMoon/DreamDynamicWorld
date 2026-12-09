@@ -52,24 +52,10 @@ namespace DreamWorld::Tuning::Moments
 		return Actors.Num();
 	}
 
-	FText DescribeDissolve(const UDreamSkySubsystem& Sky, EDreamSkyLayer Layer)
+	FText DescribeLookLine(const FLookLine& Line)
 	{
-		if (Layer >= EDreamSkyLayer::Num || Sky.GetLayerLookMix() >= 1.0f)
-		{
-			return FText::GetEmpty();
-		}
-		if (Sky.GetLayerLookFrom(Layer) == Sky.GetLayerLook(Layer))
-		{
-			return FText::GetEmpty();
-		}
-		// (The looks drawn, the sky's or the style's taken for As Style and Follow Sky; in the words of the card's own
-		// choices, which are translated with the settings.)
-		const TOptional<EDreamSkyCloudLook> From = Sky.ResolveLayerLookFrom(Layer);
-		const TOptional<EDreamSkyCloudLook> To = Sky.ResolveLayerLook(Layer);
-		if (From.IsSet() && To.IsSet() && From.GetValue() == To.GetValue())
-		{
-			return FText::GetEmpty();
-		}
+		// (In the words of the card's own choices, which are translated with the settings: the looks drawn, the sky's or
+		// the style's taken for As Style and Follow Sky.)
 		auto Name = [](const TOptional<EDreamSkyCloudLook>& Look)
 		{
 			if (!Look.IsSet())
@@ -80,7 +66,30 @@ namespace DreamWorld::Tuning::Moments
 			return UEnum::GetDisplayValueAsText(Cloud == EDreamSkyCloudLook::Toon ? EDreamSkyLayerLook::Toon
 				: Cloud == EDreamSkyCloudLook::Realistic ? EDreamSkyLayerLook::Realistic : EDreamSkyLayerLook::Painted);
 		};
-		return FText::Format(LOCTEXT("LookDissolving", "Dissolving from {0} to {1}, {2}"), Name(From), Name(To), FText::AsPercent(Sky.GetLayerLookMix()));
+		// (A dissolve shows whoever set it: a moment fading in, or one gone, the style's look coming back.)
+		const FText Dissolve = Line.Mix < 1.0f && Line.From != Line.To
+			? FText::Format(LOCTEXT("LookDissolving", "Dissolving from {0} to {1}, {2}"), Name(Line.From), Name(Line.To), FText::AsPercent(Line.Mix))
+			: FText::GetEmpty();
+		if (Line.Moment.IsNone())
+		{
+			return Dissolve;
+		}
+		const FText Now = FText::Format(LOCTEXT("LookFromMoment", "Now {0}, from the moment {1}"), UEnum::GetDisplayValueAsText(Line.Now), FText::FromName(Line.Moment));
+		return Dissolve.IsEmpty() ? Now : FText::Format(LOCTEXT("LookFromMomentDissolving", "{0}. {1}"), Now, Dissolve);
+	}
+
+	FLookLine LookLineOf(const UDreamSkySubsystem& Sky, EDreamSkyLayer Layer)
+	{
+		FLookLine Line;
+		if (Layer < EDreamSkyLayer::Num)
+		{
+			Line.Moment = Sky.GetLayerLookMoment(Layer);
+			Line.Now = Sky.GetLayerLook(Layer);
+			Line.From = Sky.ResolveLayerLookFrom(Layer);
+			Line.To = Sky.ResolveLayerLook(Layer);
+			Line.Mix = Sky.GetLayerLookMix();
+		}
+		return Line;
 	}
 }
 

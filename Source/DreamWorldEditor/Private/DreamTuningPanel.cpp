@@ -1889,16 +1889,7 @@ namespace DreamWorld::Tuning
 	FText SDreamTuningPanel::DescribeLayerLook(EDreamSkyLayer Layer) const
 	{
 		const UDreamSkySubsystem* Sky = GetSkySubsystem();
-		const FName Moment = Sky && Layer < EDreamSkyLayer::Num ? Sky->GetLayerLookMoment(Layer) : NAME_None;
-		// (A dissolve shows whoever set it: a moment fading in, or one gone, the style's look coming back.)
-		const FText Dissolve = Sky ? Moments::DescribeDissolve(*Sky, Layer) : FText::GetEmpty();
-		if (Moment.IsNone())
-		{
-			return Dissolve;
-		}
-		// In the words of the card's own choices (EDreamSkyLayerLook), which are translated with the settings.
-		const FText Now = FText::Format(LOCTEXT("LookFromMoment", "Now {0}, from the moment {1}"), UEnum::GetDisplayValueAsText(Sky->GetLayerLook(Layer)), FText::FromName(Moment));
-		return Dissolve.IsEmpty() ? Now : FText::Format(LOCTEXT("LookFromMomentDissolving", "{0}. {1}"), Now, Dissolve);
+		return Sky ? Moments::DescribeLookLine(Moments::LookLineOf(*Sky, Layer)) : FText::GetEmpty();
 	}
 
 	void SDreamTuningPanel::RefreshMomentRows()
