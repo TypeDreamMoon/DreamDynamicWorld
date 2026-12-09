@@ -508,7 +508,7 @@ float3 DSkyS_Mirage(float3 Ray, float Distance, float3 C)
 
 void ScreenPS(float4 SvPosition : SV_POSITION, out float4 Out : SV_Target0)
 {
-	GDSkyS_OpticsLook = DSky_LookDither(SvPosition.xy) < OpticsDissolve.y ? OpticsTone.z : OpticsDissolve.x;
+	GDSkyS_OpticsLook = OpticsDissolve.y >= 1.0 || DSky_LookDither(SvPosition.xy) < OpticsDissolve.y ? OpticsTone.z : OpticsDissolve.x;
 	float2 UV = (SvPosition.xy - OutputRectMin) / OutputRectSize;
 	float2 InPixel = InputRectMin + UV * InputRectSize;
 	float Aspect = OutputRectSize.x / OutputRectSize.y;

@@ -2262,7 +2262,7 @@ float3 DSky_Shade(float3 V, float4 SunDir, float4 MoonDir, float4 Time, float4 Z
 	// here, or the old ones (LayerLooksFrom, and LayerDissolve's the flat clouds', the aurora's and the stars' as they
 	// were).
 	float LookDither = DSky_LookDither(ScreenUV * DSKY_VIEW_SIZE);
-	bool bNewLook = LookDither < LayerDissolve.x;
+	bool bNewLook = LayerDissolve.x >= 1.0 || LookDither < LayerDissolve.x;
 	if (!bNewLook)
 	{
 		FlatClouds.y = LayerDissolve.y;
@@ -2272,7 +2272,8 @@ float3 DSky_Shade(float3 V, float4 SunDir, float4 MoonDir, float4 Time, float4 Z
 	// The dome as seen in a look of its own (DomeZenith.a 1): its own colours and share of the gradient. The sky light's
 	// capture keeps the style's, so the light on the ground is the style's whatever the dome as seen. (Dissolving into
 	// them, a of 0..1: on that share of the pixels; out of them, a of 2..3: on all but a - 2 of them.)
-	bool bDomeOwn = DomeZenith.a >= 2.0 ? LookDither >= DomeZenith.a - 2.0 : LookDither < DomeZenith.a;
+	bool bDomeOwn = DomeZenith.a >= 3.0 ? false : DomeZenith.a >= 2.0 ? LookDither >= DomeZenith.a - 2.0
+		: DomeZenith.a >= 1.0 || LookDither < DomeZenith.a;
 	if (bDomeOwn && Capture < 0.5)
 	{
 		Zenith.rgb = DomeZenith.rgb;
