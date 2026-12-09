@@ -72,6 +72,10 @@ public:
 		uint32 HailWork = 0x80000000u;
 		/** Bit i: zone i (of the first eight) stands still over the steps, its shape at a texel worked out once. */
 		uint32 StaticZones = 0;
+		/** Which draw of its map this is (GetStateDrawnSerial, GetStateFailedSerial); and, for tests, a draw that fails as
+		 *  one whose targets cannot be written does. */
+		uint32 Serial = 0;
+		bool bFailForTest = false;
 	};
 
 	struct FCoverArgs
@@ -137,8 +141,15 @@ public:
 	uint32 GetCoverDrawnSerial() const { return CoverDrawnSerial.load(); }
 	uint32 GetCoverFailedSerial() const { return CoverFailedSerial.load(); }
 
+	/** The state maps' slots (0 the near map, 1 the far one) whose draws are told apart below. */
+	static constexpr int32 NumStateSlots = 2;
+	/** The last draw of a state map the render thread did, and the last it could not do (FStateArgs::Serial; 0: none). */
+	uint32 GetStateDrawnSerial(int32 Slot) const { return Slot >= 0 && Slot < NumStateSlots ? StateDrawnSerial[Slot].load() : 0; }
+	uint32 GetStateFailedSerial(int32 Slot) const { return Slot >= 0 && Slot < NumStateSlots ? StateFailedSerial[Slot].load() : 0; }
+
 private:
-	void State_RenderThread(FRDGBuilder& GraphBuilder, int32 Slot, const FStateArgs& Args);
+	/** False when the state map could not be written. */
+	bool State_RenderThread(FRDGBuilder& GraphBuilder, int32 Slot, const FStateArgs& Args);
 	/** False when the cover map could not be written. */
 	bool Cover_RenderThread(FRDGBuilder& GraphBuilder, const FCoverArgs& Args);
 	void Trails_RenderThread(FRDGBuilder& GraphBuilder, const FTrailArgs& Args);
@@ -155,4 +166,6 @@ private:
 	std::atomic<uint32> IntegrateCount { 0 };
 	std::atomic<uint32> CoverDrawnSerial { 0 };
 	std::atomic<uint32> CoverFailedSerial { 0 };
+	std::atomic<uint32> StateDrawnSerial[NumStateSlots] = { 0, 0 };
+	std::atomic<uint32> StateFailedSerial[NumStateSlots] = { 0, 0 };
 };

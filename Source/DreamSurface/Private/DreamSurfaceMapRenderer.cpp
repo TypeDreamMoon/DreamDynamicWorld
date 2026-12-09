@@ -147,8 +147,13 @@ void FDreamSurfaceMapRenderer::EnqueueState(int32 Slot, FStateArgs&& Args)
 		[Self, Slot, Args = MoveTemp(Args)](FRHICommandListImmediate& RHICmdList)
 		{
 			FRDGBuilder GraphBuilder(RHICmdList, RDG_EVENT_NAME("DreamSurfaceMap"));
-			Self->State_RenderThread(GraphBuilder, Slot, Args);
+			const bool bDrawn = !Args.bFailForTest && Self->State_RenderThread(GraphBuilder, Slot, Args);
 			GraphBuilder.Execute();
+			// (The game thread learns of it a frame or so later, without waiting: FDreamSurfaceMaps::Update.)
+			if (Slot >= 0 && Slot < NumStateSlots)
+			{
+				(bDrawn ? Self->StateDrawnSerial[Slot] : Self->StateFailedSerial[Slot]).store(Args.Serial);
+			}
 		});
 }
 
@@ -167,7 +172,7 @@ void FDreamSurfaceMapRenderer::EnqueueCover(FCoverArgs&& Args)
 		});
 }
 
-void FDreamSurfaceMapRenderer::State_RenderThread(FRDGBuilder& GraphBuilder, int32 Slot, const FStateArgs& Args)
+bool FDreamSurfaceMapRenderer::State_RenderThread(FRDGBuilder& GraphBuilder, int32 Slot, const FStateArgs& Args)
 {
 	using namespace DreamSurface::Render;
 	check(IsInRenderingThread());
@@ -177,13 +182,13 @@ void FDreamSurfaceMapRenderer::State_RenderThread(FRDGBuilder& GraphBuilder, int
 	if (!TargetRHI || !EnumHasAnyFlags(TargetRHI->GetFlags(), TexCreate_UAV) || !IceRHI || !EnumHasAnyFlags(IceRHI->GetFlags(), TexCreate_UAV)
 		|| !HailRHI || !EnumHasAnyFlags(HailRHI->GetFlags(), TexCreate_UAV))
 	{
-		return;
+		return false;
 	}
 	const FIntVector Size = TargetRHI->GetSizeXYZ();
 	const FIntPoint Resolution(Size.X, Size.Y);
 	if (IceRHI->GetSizeXYZ() != Size || HailRHI->GetSizeXYZ() != Size)
 	{
-		return;
+		return false;
 	}
 
 	// The step start, three textures of the map's size; a new one (first use, a resize) has to be integrated.
@@ -296,6 +301,7 @@ void FDreamSurfaceMapRenderer::State_RenderThread(FRDGBuilder& GraphBuilder, int
 	{
 		IntegrateCount.fetch_add(1);
 	}
+	return true;
 }
 
 bool FDreamSurfaceMapRenderer::Cover_RenderThread(FRDGBuilder& GraphBuilder, const FCoverArgs& Args)
