@@ -149,6 +149,12 @@ namespace DreamWorld::Tuning
 	/** Whether a setting directs an effect: an FDreamSkyDirecting. */
 	bool IsDirecting(const FProperty& Property);
 
+	/** Whether a setting is the looks of the sky's layers (an FDreamSkyLayerLooks): a card of its own on the Directing page. */
+	bool IsLayerLooks(const FProperty& Property);
+
+	/** Whether a setting is one layer's look (an EDreamSkyLayerLook): a row of choices. */
+	bool IsLayerLook(const FProperty& Property);
+
 	/** A directed card's directing in a style; null for a card that is not directed. */
 	FDreamSkyDirecting* DirectingOf(UDreamSkyStyle& Style, const FCard& Card);
 

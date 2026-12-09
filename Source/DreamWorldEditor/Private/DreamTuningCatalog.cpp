@@ -459,6 +459,25 @@ namespace DreamWorld::Tuning::CatalogImpl
 				}
 			}
 		}
+
+		// The looks of the sky's layers, found by their struct: a card each on the Directing page, over the tiers, a row for
+		// every layer the struct has (a layer given a look later shows with nothing here told).
+		for (TFieldIterator<FStructProperty> It(UDreamSkyStyle::StaticClass()); It; ++It)
+		{
+			if (!IsLayerLooks(**It) || !IsEditable(**It))
+			{
+				continue;
+			}
+			TArray<FName> Layers;
+			for (TFieldIterator<FProperty> Field(It->Struct); Field; ++Field)
+			{
+				if (IsEditable(**Field))
+				{
+					Layers.Add(Field->GetFName());
+				}
+			}
+			Add(ECategory::Directing, It->GetFName(), LOCTEXT("LooksCard", "Looks"), NAME_None, { StyleStruct(*It->GetName(), MoveTemp(Layers), {}, false) });
+		}
 		return Cards;
 	}
 
@@ -611,17 +630,30 @@ const TArray<DreamWorld::Tuning::FCard>& DreamWorld::Tuning::GetCards()
 
 bool DreamWorld::Tuning::IsConnected(ECategory Category)
 {
-	if (Category == ECategory::Directing)
+	return GetCards().ContainsByPredicate([Category](const FCard& Card)
 	{
-		return GetCards().ContainsByPredicate([](const FCard& Card) { return Card.IsDirected(); });
-	}
-	return GetCards().ContainsByPredicate([Category](const FCard& Card) { return Card.Category == Category; });
+		return Card.Category == Category || (Category == ECategory::Directing && Card.IsDirected());
+	});
 }
 
 bool DreamWorld::Tuning::IsDirecting(const FProperty& Property)
 {
 	const FStructProperty* AsStruct = CastField<FStructProperty>(&Property);
 	return AsStruct && AsStruct->Struct == FDreamSkyDirecting::StaticStruct();
+}
+
+bool DreamWorld::Tuning::IsLayerLooks(const FProperty& Property)
+{
+	const FStructProperty* AsStruct = CastField<FStructProperty>(&Property);
+	return AsStruct && AsStruct->Struct == FDreamSkyLayerLooks::StaticStruct();
+}
+
+bool DreamWorld::Tuning::IsLayerLook(const FProperty& Property)
+{
+	const FEnumProperty* AsEnum = CastField<FEnumProperty>(&Property);
+	const FByteProperty* AsByte = CastField<FByteProperty>(&Property);
+	const UEnum* Enum = AsEnum ? AsEnum->GetEnum() : AsByte ? AsByte->Enum.Get() : nullptr;
+	return Enum && Enum == StaticEnum<EDreamSkyLayerLook>();
 }
 
 FDreamSkyDirecting* DreamWorld::Tuning::DirectingOf(UDreamSkyStyle& Style, const FCard& Card)
