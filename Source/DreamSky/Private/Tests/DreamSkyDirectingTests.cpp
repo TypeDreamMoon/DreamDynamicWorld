@@ -526,4 +526,32 @@ bool FDreamSkyDirectingGloryTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyDirectingIridescenceTest, "DreamSky.Directing.Iridescence", DreamSky::DirectingTests::Flags)
+bool FDreamSkyDirectingIridescenceTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::DirectingTests;
+	using namespace DreamSky::Names;
+	FDirectingWorld W(FDateTime(2026, 7, 13, 12, 0, 0));
+	if (!TestTrue(TEXT("summer noon world"), W.IsValid()))
+	{
+		return false;
+	}
+	W.Hold(0.0f, 0.0f, 0.0f, 1.0f);
+	TestEqual(TEXT("off by default: none"), W.Parameter(MPC_Iridescence).R, 0.0f);
+	W.Style->Iridescence.Directing.Mode = EDreamSkyEffectMode::Art;
+	W.Hold(0.0f, 0.0f, 0.0f, 1.0f);
+	TestEqual(TEXT("off by default: none in the artistic tier either"), W.Parameter(MPC_Iridescence).R, 0.0f);
+	W.Style->Iridescence.Directing.Mode = EDreamSkyEffectMode::Real;
+	W.Style->Iridescence.bEnabled = true;
+	W.Hold(0.0f, 0.0f, 0.0f, 1.0f);
+	const FLinearColor Real = W.Parameter(MPC_Iridescence);
+	TestTrue(FString::Printf(TEXT("on: the dome is told (%.3f)"), Real.R), Real.R > 0.0f);
+	W.Style->Iridescence.Directing.Mode = EDreamSkyEffectMode::Art;
+	W.Hold(0.0f, 0.0f, 0.0f, 1.0f);
+	const FDreamSkyDirecting Art = FDreamSkyDirecting::Preset(EDreamSkyDirected::Iridescence, EDreamSkyEffectMode::Art);
+	TestNearlyEqual(TEXT("artistic: brighter"), W.Parameter(MPC_Iridescence).R, Real.R * Art.Strength, 1e-4f);
+	TestNearlyEqual(TEXT("artistic: further from the sun"), W.Parameter(MPC_Iridescence).B, Real.B * Art.Size, 1e-4f);
+	return true;
+}
+
 #endif // WITH_DEV_AUTOMATION_TESTS

@@ -166,6 +166,22 @@ FDreamSkyDirecting FDreamSkyDirecting::Preset(EDreamSkyDirected Effect, EDreamSk
 			D.Strength = 1.3f;
 		}
 		break;
+	case EDreamSkyDirected::Iridescence:
+		if (bEnhanced)
+		{
+			// (Any day the thin cloud is there; brighter.)
+			D.Gain = 2.0f;
+			D.Strength = 1.4f;
+		}
+		else if (bArt)
+		{
+			// (Any day, further from the sun and brighter -- still only in the thin cloud near it.)
+			D.Waive = 1.0f;
+			D.Presence = 1.0f;
+			D.Size = 1.3f;
+			D.Strength = 1.8f;
+		}
+		break;
 	default:
 		break;
 	}

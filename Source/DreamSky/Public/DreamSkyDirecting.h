@@ -53,6 +53,8 @@ enum class EDreamSkyDirected : uint8
 	MilkyWay,
 	/** The glory round the point away from the light, on fog or on the clouds below. */
 	Glory,
+	/** The iridescent colours of thin cloud near the sun. */
+	Iridescence,
 	Num UMETA(Hidden),
 };
 

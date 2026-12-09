@@ -1186,6 +1186,14 @@ struct DREAMSKY_API FDreamSkyIridescence
 	/** How many bands of colour a degree away from the sun (before the droplets' unevenness breaks them up). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Iridescence", meta = (ClampMin = "0.05", UIMax = "2"))
 	float Bands = 0.35f;
+
+	/**
+	 * How far the iridescence keeps to the world. The gate is the day's draw (the thin cloud near the sun it needs is
+	 * found as drawn, whatever the tier); kept seeable, it needs the sun up. Size takes its colours further from the
+	 * sun; Strength brightens them. (Off with bEnabled whatever the tier.)
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Iridescence")
+	FDreamSkyDirecting Directing;
 };
 
 /**

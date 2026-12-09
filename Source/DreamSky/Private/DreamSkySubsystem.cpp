@@ -1345,12 +1345,14 @@ void UDreamSkySubsystem::WriteParameters(UDreamWorldSubsystem& Clock, const UDre
 	// Iridescent clouds: the sun up, its thin cloud near it (the shaders find the thin cloud).
 	{
 		const FDreamSkyIridescence& I = Style.Iridescence;
+		// (Directed: the day's draw as far as asked; the sun up while it keeps seeable.)
+		const FDreamSkyDirecting& Ir = Directed[int32(EDreamSkyDirected::Iridescence)];
 		const float Forced = CVarDreamSkyIridescence.GetValueOnGameThread();
-		const float Strength = Forced >= 0.0f ? Forced : (I.bEnabled ? FMath::Max(I.Intensity, 0.0f) : 0.0f);
-		const float SunUp = FMath::SmoothStep(-1.0f, 2.0f, Clock.GetCelestial().SunElevation);
+		const float Strength = Forced >= 0.0f ? Forced : (I.bEnabled ? FMath::Max(I.Intensity * Ir.Strength, 0.0f) : 0.0f);
+		const float SunUp = Ir.bKeepSeeable ? FMath::SmoothStep(-1.0f, 2.0f, Clock.GetCelestial().SunElevation) : 1.0f;
 		// (y: how much of their colour the halos and the iridescence give up, the style's OpticsSaturation.)
-		Clock.SetVectorParameter(MPC_Iridescence, FLinearColor(Strength * SunUp * GetOpticsToday(EOptic::Iridescence),
-			1.0f - FMath::Clamp(Style.OpticsSaturation, 0.0f, 1.0f), FMath::Max(I.Radius, 1.0f), FMath::Max(I.Bands, 0.05f)));
+		Clock.SetVectorParameter(MPC_Iridescence, FLinearColor(Strength * SunUp * Ir.Today(GetOpticsToday(EOptic::Iridescence)),
+			1.0f - FMath::Clamp(Style.OpticsSaturation, 0.0f, 1.0f), FMath::Max(I.Radius * Ir.Size, 1.0f), FMath::Max(I.Bands, 0.05f)));
 	}
 	// The sun pillar: a low light in the cold air's ice.
 	{
