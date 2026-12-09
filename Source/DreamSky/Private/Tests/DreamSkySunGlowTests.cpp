@@ -200,6 +200,7 @@ namespace DreamSky::SunGlowTests
 			SHADER_PARAMETER(FVector3f, Camera)
 			SHADER_PARAMETER(float, Seconds)
 			SHADER_PARAMETER(float, Capture)
+			SHADER_PARAMETER(FVector4f, WeatherFar)
 			SHADER_PARAMETER(uint32, NumViews)
 			SHADER_PARAMETER_TEXTURE(Texture2D, WeatherMap)
 			SHADER_PARAMETER_TEXTURE(Texture2D, FlatTexture)
@@ -225,6 +226,7 @@ namespace DreamSky::SunGlowTests
 		FVector4f Values[NumVectors];
 		float Capture = 0.0f;
 		bool bWeather = false;                       // the weather map full (else empty)
+		FVector4f WeatherFar = FVector4f(0.0f, 0.0f, 0.0f, 0.0f);   // DDW_WeatherFar (unwritten: the view's own)
 		const FTextureResource* Noise = nullptr;     // (none: black)
 		const FTextureResource* SkyTable = nullptr;  // (none: black)
 
@@ -276,6 +278,7 @@ namespace DreamSky::SunGlowTests
 				P->Camera = FVector3f(1000.0f, -2000.0f, 200.0f);
 				P->Seconds = 12.0f;
 				P->Capture = Dome.Capture;
+				P->WeatherFar = Dome.WeatherFar;
 				P->NumViews = uint32(Views.Num());
 				P->WeatherMap = Dome.bWeather ? GWhiteTexture->TextureRHI : GBlackTexture->TextureRHI;
 				P->FlatTexture = GWhiteTexture->TextureRHI;
@@ -1287,6 +1290,112 @@ bool FDreamSkyLooksOpticsStarsTest::RunTest(const FString& Parameters)
 		A.Capture = B.Capture = 1.0f;
 		TestEqual(Name + TEXT(": in the sky light, as ever"), Differ(A, B, Up), 0);
 	}
+	return true;
+}
+
+// The dome off the weather map: its rain curtains and flat clouds take the region's weather (DDW_WeatherFar) where the
+// weather writes it, as the sky cloud renderer's clouds do; the view's own where it does not; on the map, the map's.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyDomeWeatherFarTest, "DreamSky.Gpu.DomeWeatherFar", DreamSky::SunGlowTests::Flags)
+bool FDreamSkyDomeWeatherFarTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::SunGlowTests;
+	if (!CanRender())
+	{
+		AddInfo(TEXT("no renderer: the dome not drawn"));
+		return true;
+	}
+	UDreamSkyStyle* Style = NewObject<UDreamSkyStyle>(GetTransientPackage());
+	FGlowWorld W(FDateTime(2026, 6, 21, 12, 0, 0), Style);
+	UVolumeTexture* Noise = LoadObject<UVolumeTexture>(nullptr, TEXT("/DreamDynamicWorld/Sky/T_DreamCloudNoise.T_DreamCloudNoise"));
+	if (!TestTrue(TEXT("world"), W.IsValid()) || !TestNotNull(TEXT("the cloud noise"), Noise))
+	{
+		return false;
+	}
+	// A clear view (no cover, no darkness), the renderer not drawing, the flat clouds in full; no weather map.
+	FDome Dome = FDome::From(W);
+	Dome.Noise = Noise->GetResource();
+	Dome[TEXT("DDW_Cloud0")].X = 0.0f;
+	Dome[TEXT("DDW_CloudLayer")].Y = 0.0f;
+	Dome[TEXT("DDW_CloudLayer")].W = 0.0f;
+	Dome[TEXT("DDW_FlatClouds")].X = 1.0f;
+	Dome[TEXT("DDW_WeatherMap")] = FVector4f(0.0f, 0.0f, 0.0f, 0.0f);
+	if (!TestTrue(TEXT("the cloud base over the view"), Dome[TEXT("DDW_CloudLayer")].X > 1000.0f))
+	{
+		return false;
+	}
+	// Round the horizon, half a degree up (the curtains, drawn with the flat clouds off: their sheet reaches down to it),
+	// and round the sky 30 degrees up (the flat clouds, over where the curtains hang).
+	TArray<FVector4f> Views;
+	for (int32 i = 0; i < 180; ++i)
+	{
+		Views.Add(View(Direction(i * 2.0, 0.5)));
+	}
+	for (int32 i = 0; i < 180; ++i)
+	{
+		Views.Add(View(Direction(i * 2.0, 30.0)));
+	}
+	auto Drawn = [&](const FVector4f& Far)
+	{
+		Dome.WeatherFar = Far;
+		Dome[TEXT("DDW_FlatClouds")].X = 0.0f;
+		TArray<FVector4f> Colors = Shade(Dome, Views, false);
+		Dome[TEXT("DDW_FlatClouds")].X = 1.0f;
+		const TArray<FVector4f> Flat = Shade(Dome, Views, false);
+		for (int32 i = 180; i < Colors.Num() && i < Flat.Num(); ++i)
+		{
+			Colors[i] = Flat[i];
+		}
+		return Colors;
+	};
+	const FVector4f Storm(1.0f, 0.8f, 1.0f, 1.0f);
+	const TArray<FVector4f> Unwritten = Drawn(FVector4f(0.0f, 0.0f, 0.0f, 0.0f));
+	const TArray<FVector4f> StormUnwritten = Drawn(FVector4f(1.0f, 0.8f, 1.0f, 0.0f));
+	const TArray<FVector4f> Clear = Drawn(FVector4f(0.0f, 0.0f, 0.0f, 1.0f));
+	const TArray<FVector4f> Stormy = Drawn(Storm);
+	if (!TestTrue(TEXT("drawn"), Unwritten.Num() == 360 && StormUnwritten.Num() == 360 && Clear.Num() == 360 && Stormy.Num() == 360))
+	{
+		return false;
+	}
+	auto Changed = [&](const TArray<FVector4f>& A, const TArray<FVector4f>& B, int32 From)
+	{
+		int32 N = 0;
+		for (int32 i = From; i < From + 180; ++i)
+		{
+			N += A[i] != B[i] ? 1 : 0;
+		}
+		return N;
+	};
+	auto Brighter = [&](const TArray<FVector4f>& A, const TArray<FVector4f>& B, int32 From)
+	{
+		double Sum = 0.0;
+		for (int32 i = From; i < From + 180; ++i)
+		{
+			Sum += (B[i].X + B[i].Y + B[i].Z) - (A[i].X + A[i].Y + A[i].Z);
+		}
+		return Sum;
+	};
+	TestEqual(TEXT("unwritten, a storm in it changes nothing (the curtains)"), Changed(Unwritten, StormUnwritten, 0), 0);
+	TestEqual(TEXT("(the flat clouds)"), Changed(Unwritten, StormUnwritten, 180), 0);
+	TestEqual(TEXT("a clear region draws as the clear view (the curtains)"), Changed(Unwritten, Clear, 0), 0);
+	TestEqual(TEXT("(the flat clouds)"), Changed(Unwritten, Clear, 180), 0);
+	const int32 Curtains = Changed(Unwritten, Stormy, 0), Flat = Changed(Unwritten, Stormy, 180);
+	AddInfo(FString::Printf(TEXT("a raining region off the map: %d of 180 views round the horizon changed (%.4g brighter), %d of 180 at 30 degrees (%.4g)"),
+		Curtains, Brighter(Unwritten, Stormy, 0), Flat, Brighter(Unwritten, Stormy, 180)));
+	TestTrue(TEXT("its curtains hang round the horizon"), Curtains >= 30);
+	TestTrue(TEXT("its flat clouds cover the sky"), Flat >= 90);
+
+	// On the map (all of it raining, the view at its middle): the map's, the region's not asked.
+	Dome.bWeather = true;
+	Dome[TEXT("DDW_WeatherMap")] = FVector4f(-1000.0f, 2000.0f, 1.0f / 100000000.0f, 1.0f);
+	const TArray<FVector4f> MapOnly = Drawn(FVector4f(0.0f, 0.0f, 0.0f, 0.0f));
+	const TArray<FVector4f> MapAndFar = Drawn(FVector4f(0.0f, 0.0f, 0.0f, 1.0f));
+	if (!TestTrue(TEXT("drawn on the map"), MapOnly.Num() == 360 && MapAndFar.Num() == 360))
+	{
+		return false;
+	}
+	TestEqual(TEXT("on the map, the region changes nothing (the curtains)"), Changed(MapOnly, MapAndFar, 0), 0);
+	TestEqual(TEXT("(the flat clouds)"), Changed(MapOnly, MapAndFar, 180), 0);
+	TestTrue(TEXT("(and the map was read: its rain draws)"), Changed(Unwritten, MapOnly, 0) > 0);
 	return true;
 }
 

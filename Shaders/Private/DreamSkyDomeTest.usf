@@ -22,6 +22,7 @@ float4 Dome[79];
 float3 Camera;
 float Seconds;
 float Capture;
+float4 WeatherFar;   // DDW_WeatherFar, as M_DreamSky sets it
 uint NumViews;
 Texture2D WeatherMap;
 Texture2D FlatTexture;   // the panorama, the star map, the Milky Way, the moon's face and the painted sky
@@ -39,6 +40,7 @@ void ShadeCS(uint3 Id : SV_DispatchThreadID)
 	{
 		return;
 	}
+	GDCS_WeatherFar = WeatherFar;
 	OutColors[Id.x] = float4(DSky_Shade(Views[Id.x].xyz, Dome[0], Dome[1], Dome[2], Dome[3], Dome[4], Dome[5], Dome[6], Dome[7], Dome[8],
 		Dome[9], Dome[10], Dome[11], Dome[12], Dome[13], Dome[14], Dome[15], Dome[16], Dome[17], Dome[18], Dome[19], Dome[20],
 		Dome[21], Dome[22], Dome[23], Dome[24], Dome[25], Dome[26], Dome[27], Dome[28], Dome[29], Dome[30], Dome[31], Dome[32],
