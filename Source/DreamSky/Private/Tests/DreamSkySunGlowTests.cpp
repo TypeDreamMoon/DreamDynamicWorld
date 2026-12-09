@@ -54,10 +54,13 @@ namespace DreamSky::SunGlowTests
 		TEXT("DDW_StarPole"), TEXT("DDW_StarEquinox"), TEXT("DDW_MilkyWay"), TEXT("DDW_MilkyWayDust"), TEXT("DDW_SkyGrade0"),
 		TEXT("DDW_SkyGrade1"), TEXT("DDW_SkyGrade2"), TEXT("DDW_SkyGrade3"), TEXT("DDW_AtmosphereSun"), TEXT("DDW_AtmosphereMoon"),
 		TEXT("DDW_FlashColor"), TEXT("DDW_BloodMoon"), TEXT("DDW_AfterglowLow"), TEXT("DDW_AfterglowHigh"), TEXT("DDW_SkyDetail"),
-		TEXT("DDW_StarShape"), TEXT("DDW_DomeZenith"), TEXT("DDW_DomeHorizon"), TEXT("DDW_DomeGround"),
+		TEXT("DDW_StarShape"), TEXT("DDW_DomeZenith"), TEXT("DDW_DomeHorizon"), TEXT("DDW_DomeGround"), TEXT("DDW_LayerLooks"),
+		TEXT("DDW_PaintedSky"), TEXT("DDW_PaintedFlow"), TEXT("DDW_PaintedTint"),
 	};
 	constexpr int32 NumVectors = UE_ARRAY_COUNT(DomeVectors);
-	static_assert(NumVectors == 73);
+	static_assert(NumVectors == 77);
+	/** The dome's own (its colours as seen, the layers' looks and a painted dome's painting): first of them. */
+	constexpr int32 DomeOwnAt = 70;
 
 	/** The glow's vectors: its strength, radius (degrees) and falloff in the spare component of each. */
 	const FName GlowStrength(TEXT("DDW_SkyZenith"));   // .a
@@ -1002,7 +1005,7 @@ bool FDreamSkyLooksDomeSkyLightTest::RunTest(const FString& Parameters)
 	}
 	const FDome AsStyle = FDome::From(W);
 	const FDreamSkyLighting Light = W.SkySubsystem->GetLighting();
-	TestEqual(TEXT("as the style: no dome of its own"), AsStyle.Values[NumVectors - 3].W, 0.0f);
+	TestEqual(TEXT("as the style: no dome of its own"), AsStyle.Values[DomeOwnAt].W, 0.0f);
 	if (!TestTrue(TEXT("the style draws the physical sky"), FDome(AsStyle)[TEXT("DDW_SkyGrade2")].W < 1.0f))
 	{
 		return false;
@@ -1020,10 +1023,10 @@ bool FDreamSkyLooksDomeSkyLightTest::RunTest(const FString& Parameters)
 		Style->Looks.Dome = Look;
 		W.Settle();
 		const FDome Own = FDome::From(W);
-		TestEqual(Name + TEXT(": a dome of its own"), Own.Values[NumVectors - 3].W, 1.0f);
-		TestEqual(Name + TEXT(": its share of the gradient"), Own.Values[NumVectors - 2].W, Look == EDreamSkyLayerLook::Realistic ? 0.0f : 1.0f);
+		TestEqual(Name + TEXT(": a dome of its own"), Own.Values[DomeOwnAt].W, 1.0f);
+		TestEqual(Name + TEXT(": its share of the gradient"), Own.Values[DomeOwnAt + 1].W, Look == EDreamSkyLayerLook::Realistic ? 0.0f : 1.0f);
 		int32 Changed = 0;
-		for (int32 i = 0; i < NumVectors - 3; ++i)
+		for (int32 i = 0; i < DomeOwnAt; ++i)
 		{
 			if (FMemory::Memcmp(&AsStyle.Values[i], &Own.Values[i], sizeof(FVector4f)) != 0)
 			{
@@ -1070,7 +1073,117 @@ bool FDreamSkyLooksDomeSkyLightTest::RunTest(const FString& Parameters)
 	}
 	Style->Looks.Dome = EDreamSkyLayerLook::AsStyle;
 	W.Settle();
-	TestEqual(TEXT("as the style again: no dome of its own"), FDome::From(W).Values[NumVectors - 3].W, 0.0f);
+	TestEqual(TEXT("as the style again: no dome of its own"), FDome::From(W).Values[DomeOwnAt].W, 0.0f);
+	return true;
+}
+
+// The sun and the moon in a look of their own change their disks and nothing else; a painted dome its sky as seen. In
+// the sky light, as ever.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyLooksSunMoonPaintedTest, "DreamSky.Gpu.Looks.SunMoonPainted", DreamSky::SunGlowTests::Flags)
+bool FDreamSkyLooksSunMoonPaintedTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::SunGlowTests;
+	if (!CanRender())
+	{
+		AddInfo(TEXT("No renderer (-nullrhi): the dome is not drawn. Run with a renderer (-RenderOffscreen)."));
+		return true;
+	}
+	UVolumeTexture* Noise = LoadObject<UVolumeTexture>(nullptr, TEXT("/DreamDynamicWorld/Sky/T_DreamCloudNoise.T_DreamCloudNoise"));
+	if (!TestNotNull(TEXT("the cloud noise"), Noise))
+	{
+		return false;
+	}
+	Noise->SetForceMipLevelsToBeResident(60.0f);
+	Noise->WaitForStreaming();
+	FGlowWorld W(FDateTime(2026, 6, 21, 15, 0, 0));
+	if (!TestTrue(TEXT("world"), W.IsValid()))
+	{
+		return false;
+	}
+	TestTrue(TEXT("a clear sky held"), W.SetWeather(0.0f, 0.0f, 0.0f, 0.0f));
+	W.Settle();
+	FDome A = FDome::From(W);
+	TestTrue(TEXT("as the style: no layer in a look of its own"), A[TEXT("DDW_LayerLooks")] == FVector4f(0.0f, 0.0f, 0.0f, 0.0f));
+	A.Noise = Noise->GetResource();
+	A.SkyTable = W.Atmosphere->GetSkyTexture() ? W.Atmosphere->GetSkyTexture()->GetResource() : nullptr;
+	// (A crescent moon high in the east, bright enough to tell.)
+	const FVector MoonDir = Direction(80.0, 40.0);
+	A[TEXT("DDW_MoonDir")] = FVector4f(FVector3f(MoonDir), 0.2f);
+	A[TEXT("DDW_MoonDisk")] = FVector4f(1.0f, 1.0f, 1.0f, FMath::Max(A[TEXT("DDW_MoonDisk")].W, 0.5f));
+	const FVector SunDir = FVector(FVector3f(A[TEXT("DDW_SunDir")]));
+	const double SunRadius = FMath::Max(A[TEXT("DDW_SunDisk")].W, 0.05f), MoonRadius = A[TEXT("DDW_MoonDisk")].W;
+
+	TArray<FVector4f> Disks, Sky;
+	for (const double Part : { 0.2, 0.5, 0.8, 0.95 })
+	{
+		for (int32 k = 0; k < 8; ++k)
+		{
+			Disks.Add(View(Beside(SunDir.GetSafeNormal(), SunRadius * Part, k * 45.0)));
+			Disks.Add(View(Beside(MoonDir, MoonRadius * Part, k * 45.0 + 10.0)));
+		}
+	}
+	for (int32 i = 0; i < 512; ++i)
+	{
+		const double Z = 1.0 - (i + 0.5) / 512.0;
+		const FVector V = Direction(FMath::RadiansToDegrees(i * 2.399963229728653), FMath::RadiansToDegrees(FMath::Asin(Z)));
+		if (FVector::DotProduct(V, SunDir.GetSafeNormal()) < 0.999 && FVector::DotProduct(V, MoonDir) < 0.999)
+		{
+			Sky.Add(View(V));
+		}
+	}
+	auto Differ = [&](FDome& Before, FDome& After, const TArray<FVector4f>& Views)
+	{
+		const TArray<FVector4f> X = Shade(Before, Views, false), Y = Shade(After, Views, false);
+		int32 Count = 0;
+		for (int32 i = 0; i < FMath::Min(X.Num(), Y.Num()); ++i)
+		{
+			Count += FMemory::Memcmp(&X[i], &Y[i], sizeof(FVector4f)) != 0 ? 1 : 0;
+		}
+		return X.Num() == Views.Num() && Y.Num() == Views.Num() ? Count : -1;
+	};
+
+	for (const float Code : { 1.0f, 2.0f })
+	{
+		const FString Name = Code < 1.5f ? TEXT("toon sun and moon") : TEXT("painted sun and moon");
+		FDome B = A;
+		B[TEXT("DDW_LayerLooks")] = FVector4f(Code, 0.0f, 0.0f, 0.0f);
+		A.Capture = B.Capture = 0.0f;
+		const int32 OnDisks = Differ(A, B, Disks);
+		TestTrue(FString::Printf(TEXT("%s: their disks their own (%d of %d)"), *Name, OnDisks, Disks.Num()), OnDisks > Disks.Num() / 2);
+		TestEqual(Name + TEXT(": the sky round them as it was"), Differ(A, B, Sky), 0);
+		A.Capture = B.Capture = 1.0f;
+		TestEqual(Name + TEXT(": in the sky light, as ever"), Differ(A, B, Disks), 0);
+	}
+
+	// A painted dome: its sky as seen its own, with its strokes alone and with a painting over it.
+	FDome P = A;
+	P[TEXT("DDW_LayerLooks")] = FVector4f(0.0f, 2.0f, 0.0f, 0.0f);
+	P[TEXT("DDW_PaintedFlow")] = FVector4f(0.3f, FMath::DegreesToRadians(20.0f), 0.0f, 0.0f);
+	A.Capture = P.Capture = 0.0f;
+	const int32 Strokes = Differ(A, P, Sky);
+	TestTrue(FString::Printf(TEXT("painted: its sky its own (%d of %d)"), Strokes, Sky.Num()), Strokes > Sky.Num() * 3 / 4);
+	A.Capture = P.Capture = 1.0f;
+	TestEqual(TEXT("painted: in the sky light, as ever"), Differ(A, P, Sky), 0);
+	// (The painting a white one tinted red, taking the whole sky: the sky high up away from the sun red.)
+	P.Capture = 0.0f;
+	P[TEXT("DDW_PaintedSky")] = FVector4f(1.0f, 0.5f, 0.0f, 0.0f);
+	P[TEXT("DDW_PaintedTint")] = FVector4f(1.0f, 0.0f, 0.0f, 1.0f);
+	TArray<FVector4f> High;
+	for (int32 k = 0; k < 8; ++k)
+	{
+		const FVector V = Direction(k * 45.0, 50.0);
+		if (FVector::DotProduct(V, SunDir.GetSafeNormal()) < 0.8)
+		{
+			High.Add(View(V));
+		}
+	}
+	const TArray<FVector4f> Red = Shade(P, High, false);
+	int32 Reds = 0;
+	for (const FVector4f& C : Red)
+	{
+		Reds += C.X > 0.5f && C.X > 4.0f * FMath::Max(C.Y, C.Z) ? 1 : 0;
+	}
+	TestTrue(FString::Printf(TEXT("painted: the painting over it (%d of %d red)"), Reds, High.Num()), High.Num() > 0 && Reds == High.Num());
 	return true;
 }
 
