@@ -15,6 +15,9 @@ Module `DreamWorldSequencer` (track editors in `DreamWorldPlayEditor`); *+ Track
   ones apply), **lightning** (every key a strike, its value the intensity, at `Location` relative to the view or in
   the world, scattered the same way on every play). They go through the weather's modifier stack
   (`UpdateModifier` keeps one modifier per section per sequence instance): the tracks keep no weather of their own.
+* **Sky** — sections of sky modifiers: each holds its modifier at `Weight` times the section's easing while active, its
+  priority raised by `BasePriority` (1000, plus the row) over the game's own; scrubbing takes it where the time says,
+  with no fade of its own. For a [moment](sky/moments.md) in a cutscene: an eclipse, a memory in toon, a held sun.
 * **Offline renders.** `DreamWorld.CinematicMode` (-1 by default: on while a Movie Render Queue render drives the
   frames; 1 always, 0 never; `SetCinematicModeOverride`): every frame a full update with no easing anywhere — the
   sky's lighting snaps, the view probe casts its whole round — so each rendered frame stands on its own.
