@@ -249,6 +249,14 @@ public:
 		return Effect < EDreamSkyDirected::Num ? Directed[int32(Effect)] : FDreamSkyDirecting();
 	}
 
+	/** How one layer of the sky is drawn now: the style's look for it (UDreamSkyStyle::Looks), or the last sky modifier's
+	 *  in effect that sets it and is at least half way in. */
+	UFUNCTION(BlueprintPure, Category = "Dream Sky")
+	EDreamSkyLayerLook GetLayerLook(EDreamSkyLayer Layer) const
+	{
+		return Layer < EDreamSkyLayer::Num ? LayerLooks[int32(Layer)] : EDreamSkyLayerLook::AsStyle;
+	}
+
 	/**
 	 * Why a directed effect shows as much as it does now: the shares this update let it through by, as it reckoned them
 	 * (not known before the sky's first update, nor for an effect no update has reached).
@@ -400,6 +408,7 @@ private:
 	float RainbowRainHere = 0.0f;
 	float RainbowFineness = 0.0f;
 	FDreamSkyDirecting Directed[int32(EDreamSkyDirected::Num)];
+	EDreamSkyLayerLook LayerLooks[int32(EDreamSkyLayer::Num)] = {};
 	/** Why each directed effect shows as much as it does (GetWhy). */
 	FDreamSkyWhy Why[int32(EDreamSkyDirected::Num)];
 	/** The effects shown for a preview, a bit each (SetPreview). */

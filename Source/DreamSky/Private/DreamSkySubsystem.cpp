@@ -929,11 +929,15 @@ void UDreamSkySubsystem::UpdateDirected(const UDreamSkyStyle& Style)
 		Directed[Index] = Style.Directed(EDreamSkyDirected(Index));
 		Why[Index].bModified = false;
 	}
+	for (int32 Index = 0; Index < int32(EDreamSkyLayer::Num); ++Index)
+	{
+		LayerLooks[Index] = Style.Looks.Get(EDreamSkyLayer(Index));
+	}
 	// (The modifiers directing any, in the order they go on: ApplyModifiers.)
 	TArray<const FDreamSkyActiveModifier*> Sorted;
 	for (const FDreamSkyActiveModifier& M : Modifiers)
 	{
-		if (M.Modifier && M.Modifier->Settings.Directing.Num() > 0)
+		if (M.Modifier && (M.Modifier->Settings.Directing.Num() > 0 || M.Modifier->Settings.Looks.Num() > 0))
 		{
 			Sorted.Add(&M);
 		}
@@ -952,6 +956,13 @@ void UDreamSkySubsystem::UpdateDirected(const UDreamSkyStyle& Style)
 				FDreamSkyDirecting& D = Directed[int32(Over.Effect)];
 				D = FDreamSkyDirecting::Blend(D, Over.Directing.Resolve(Over.Effect), Alpha);
 				Why[int32(Over.Effect)].bModified |= Alpha > 0.0f;
+			}
+		}
+		for (const FDreamSkyLayerLookOverride& Over : M->Modifier->Settings.Looks)
+		{
+			if (Over.Layer < EDreamSkyLayer::Num && Alpha >= 0.5f)
+			{
+				LayerLooks[int32(Over.Layer)] = Over.Look;
 			}
 		}
 	}

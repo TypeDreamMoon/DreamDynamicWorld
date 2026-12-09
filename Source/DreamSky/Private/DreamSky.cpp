@@ -435,10 +435,18 @@ void ADreamSky::TellCloudsOff(uint8 Why)
 	}
 }
 
-EDreamSkyCloudLook ADreamSky::GetEffectiveCloudLook() const
+EDreamSkyCloudLook ADreamSky::GetSkyLook() const
 {
 	const int32 Override = CVarDreamSkyCloudRenderLook.GetValueOnGameThread();
 	return Override >= 0 ? EDreamSkyCloudLook(FMath::Min(Override, 2)) : CloudLook;
+}
+
+EDreamSkyCloudLook ADreamSky::GetEffectiveCloudLook() const
+{
+	const EDreamSkyCloudLook Sky = GetSkyLook();
+	const UWorld* World = GetWorld();
+	const UDreamSkySubsystem* Subsystem = World ? World->GetSubsystem<UDreamSkySubsystem>() : nullptr;
+	return Subsystem ? FDreamSkyLayerLooks::Resolve(Subsystem->GetLayerLook(EDreamSkyLayer::Clouds), Sky).Get(Sky) : Sky;
 }
 
 void ADreamSky::GetCloudLookParameters(FDreamSkyCloudLookParameters& Out) const
