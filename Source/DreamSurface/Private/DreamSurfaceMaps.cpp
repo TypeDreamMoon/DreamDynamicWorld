@@ -443,15 +443,30 @@ void FDreamSurfaceMaps::Update(UDreamSurfaceSubsystem& Surface, UDreamWorldSubsy
 		Surface, Weather, Now);
 	// The materials read the cover and the mask where the near map lies, so they are drawn there, not where it is going:
 	// it moves (and takes a new width) only with the last slice of its integration, and these in the same frame.
+	// A draw the render thread could not do (it says so a frame or so later, nothing waits on it) left them holding what
+	// was drawn before, wherever that was: they are drawn again at once, and until one is drawn the materials do not read
+	// the near maps (the far map and the view's state stand in), rather than read the cover and the mask in the wrong place.
+	const uint32 CoverDrawn = Renderer->GetCoverDrawnSerial();
+	const uint32 CoverFailed = Renderer->GetCoverFailedSerial();
+	const bool bCoverFailed = CoverFailed > CoverDrawn;
+	if (bCoverFailed && CoverFailed != CoverFailureSeen)
+	{
+		CoverFailureSeen = CoverFailed;
+		CoverCenter = FVector2D(1.0e30, 1.0e30);
+		CoverExtent = 0.0f;
+		LastCoverDraw = -1.0e30;
+	}
 	if (Near.bLive)
 	{
 		DrawCover(Clock, Near.Center, Near.Extent, Now);
 	}
+	// (Drawn, or being drawn, where the near map lies: a draw the game thread could not hand over leaves it elsewhere.)
+	const bool bCoverHere = !bCoverFailed && CoverCenter == Near.Center && CoverExtent == Near.Extent;
 
 	using namespace DreamSurface::Maps;
 	DrawTrails(Surface, Clock, Weather.GetViewSample(), Now);
 	Clock.SetVectorParameter(MPC_SurfaceTrails, Placement(TrailCenter, UDreamSurfaceSettings::Get()->TrailExtent, TrailCenter.X < 1.0e29));
-	Clock.SetVectorParameter(MPC_SurfaceNear, Placement(Near.Center, Near.Extent, Near.bLive));
+	Clock.SetVectorParameter(MPC_SurfaceNear, Placement(Near.Center, Near.Extent, Near.bLive && bCoverHere));
 	Clock.SetVectorParameter(MPC_SurfaceFar, Placement(Far.Center, Far.Extent, Far.bLive));
 }
 
@@ -640,13 +655,18 @@ void FDreamSurfaceMaps::DrawCover(UDreamWorldSubsystem& Clock, const FVector2D& 
 	{
 		return;
 	}
-	LastRoofCaptures = RoofCaptures;
 	FDreamSurfaceMapRenderer::FCoverArgs Args;
-	Args.Target = Cover->GameThread_GetRenderTargetResource();
+	Args.Target = CoverFailsOnGameThread > 0 ? nullptr : Cover->GameThread_GetRenderTargetResource();
 	if (!Args.Target)
 	{
+		// Not drawn: whatever asked for it (a roof captured again, the interval gone by, the map moving) still does.
+		CoverFailsOnGameThread = FMath::Max(CoverFailsOnGameThread - 1, 0);
 		return;
 	}
+	LastRoofCaptures = RoofCaptures;
+	Args.Serial = ++CoverSerial;
+	Args.bFailForTest = CoverFailsOnRenderThread > 0;
+	CoverFailsOnRenderThread = FMath::Max(CoverFailsOnRenderThread - 1, 0);
 	Args.Center = FVector2f(Center);
 	Args.Extent = Extent;
 	Args.LowRadius = UDreamSurfaceSettings::Get()->LowRadius;

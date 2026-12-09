@@ -52,6 +52,13 @@ public:
 	/** Nothing in the maps is this world's any more (another world drew them): integrate and draw everything afresh. */
 	void ForgetDrawn();
 
+	/** Tests: the next cover draws fail, so many on the game thread (as with no target) and so many on the render thread. */
+	void FailCoverDrawsForTest(int32 OnGameThread, int32 OnRenderThread)
+	{
+		CoverFailsOnGameThread = OnGameThread;
+		CoverFailsOnRenderThread = OnRenderThread;
+	}
+
 	/** Maps drawn, and of them those that integrated (tests and stats). */
 	uint32 GetDrawCount() const;
 	uint32 GetIntegrateCount() const;
@@ -109,6 +116,12 @@ private:
 	float CoverExtent = 0.0f;
 	double LastCoverDraw = -1.0e30;
 	int32 LastRoofCaptures = -1;
+	/** The last cover draw handed to the renderer (FCoverArgs::Serial), and the last failed one seen (drawn again). */
+	uint32 CoverSerial = 0;
+	uint32 CoverFailureSeen = 0;
+	/** Tests: cover draws to fail on the game thread (as with no target) and on the render thread. */
+	int32 CoverFailsOnGameThread = 0;
+	int32 CoverFailsOnRenderThread = 0;
 	double LastResolve = -1.0e30;
 	TArray<FVector4f> LastZones;
 	TArray<FVector4f> LastZoneTracks;
