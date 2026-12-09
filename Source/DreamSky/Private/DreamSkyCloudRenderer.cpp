@@ -1169,6 +1169,8 @@ void FDreamSkyCloudViewExtension::RenderClouds(FRDGBuilder& GraphBuilder, FScene
 
 		{
 			FDreamSkyCloudMarchCS::FParameters* Params = GraphBuilder.AllocParameters<FDreamSkyCloudMarchCS::FParameters>();
+			// (Every ray in one pass unless the look dissolves: set, or the pass reads whatever the memory held.)
+			Params->LookRays = FIntVector4(0, 0, 0, 0);
 			FillCommon(Params->Common);
 			DreamSkyCloudRender::TraceView(InView, Params->Common.CameraWorld, IsOverCloudBase(InView));
 			Params->SceneDepth = SceneDepth;
