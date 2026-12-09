@@ -342,7 +342,10 @@ void UDreamSkySubsystem::Update(UDreamWorldSubsystem& Clock, float DeltaTime)
 		Look.SunGlow = FMath::Max(Forced >= 0.0f ? Forced : Style->SunGlow.Strength, 0.0f) * Style->SunGlow.AtElevation(Celestial.SunElevation) * DustLeft;
 	}
 	// The physical sky (DreamAtmosphere) over the style's curves, as far as its grade says.
-	DreamSky::AtmosphereBridge::Apply(Clock, *Sky, *Style, Target, Look);
+	// (The dome in a look of its own: the physical sky, or the style's gradient. The light and the fog keep the grade's.)
+	const TOptional<EDreamSkyCloudLook> DomeLook = FDreamSkyLayerLooks::Resolve(GetLayerLook(EDreamSkyLayer::Dome), Sky->GetSkyLook());
+	const float DomeGradient = DomeLook.IsSet() ? (*DomeLook == EDreamSkyCloudLook::Realistic ? 0.0f : 1.0f) : -1.0f;
+	DreamSky::AtmosphereBridge::Apply(Clock, *Sky, *Style, Target, Look, DomeGradient);
 	// Indoors goes in before the easing, so walking through a door fades the exposure rather than cutting it.
 	Style->ApplyInterior(Clock.GetViewOcclusion(), Target);
 	// The level's own scales over the style's lighting (everything below, lights and parameters alike, sees them).

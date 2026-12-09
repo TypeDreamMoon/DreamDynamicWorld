@@ -906,4 +906,41 @@ bool FDreamSkyLooksCloudsTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyLooksDomeTest, "DreamSky.Looks.Dome", DreamSky::DirectingTests::Flags)
+bool FDreamSkyLooksDomeTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::DirectingTests;
+	FDirectingWorld W(FDateTime(2026, 7, 13, 10, 0, 0));
+	if (!TestTrue(TEXT("summer morning world"), W.IsValid()))
+	{
+		return false;
+	}
+	const FName Grade2(TEXT("DDW_SkyGrade2"));
+	W.Hold(0.0f, 0.0f, 0.2f, 1.0f);
+	const float Share = W.Parameter(Grade2).A;
+	const FLinearColor Zenith = W.SkySubsystem->GetLook().Zenith;
+	const FDreamSkyLighting Light = W.SkySubsystem->GetLighting();
+	if (Share >= 1.0f)
+	{
+		AddWarning(TEXT("no physical sky in this world (its tables not built): the dome's own look is not checked"));
+		return true;
+	}
+	W.Style->Looks.Dome = EDreamSkyLayerLook::Toon;
+	W.Hold(0.0f, 0.0f, 0.2f, 1.0f);
+	TestEqual(TEXT("toon: the dome the style's gradient"), W.Parameter(Grade2).A, 1.0f);
+	TestFalse(TEXT("toon: its colours the gradient's"), W.SkySubsystem->GetLook().Zenith.Equals(Zenith, 1e-4f));
+	const FDreamSkyLighting& Now = W.SkySubsystem->GetLighting();
+	TestTrue(TEXT("the light as it was"), Now.AmbientSky.Equals(Light.AmbientSky, 1e-3f) && Now.SunColor.Equals(Light.SunColor, 1e-3f)
+		&& Now.FogColor.Equals(Light.FogColor, 1e-3f));
+	TestNearlyEqual(TEXT("and the sun's strength"), W.SkySubsystem->GetLighting().SunIlluminance, Light.SunIlluminance, 1e-3f * FMath::Max(Light.SunIlluminance, 1.0f));
+	W.Style->Looks.Dome = EDreamSkyLayerLook::Realistic;
+	W.Hold(0.0f, 0.0f, 0.2f, 1.0f);
+	TestEqual(TEXT("realistic: the physical sky"), W.Parameter(Grade2).A, 0.0f);
+	W.Style->Looks.Dome = EDreamSkyLayerLook::AsStyle;
+	W.Hold(0.0f, 0.0f, 0.2f, 1.0f);
+	TestEqual(TEXT("as the style again: as it was"), W.Parameter(Grade2).A, Share);
+	TestTrue(TEXT("its colours as they were"), W.SkySubsystem->GetLook().Zenith.Equals(Zenith, 1e-4f));
+	return true;
+}
+
 #endif // WITH_DEV_AUTOMATION_TESTS
