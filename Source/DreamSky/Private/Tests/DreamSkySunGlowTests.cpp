@@ -3,6 +3,7 @@
 #include "DreamAtmosphereSubsystem.h"
 #include "DreamSky.h"
 #include "DreamSkyEclipse.h"
+#include "DreamSkyLayerLook.h"
 #include "DreamSkyModifier.h"
 #include "DreamSkyModule.h"
 #include "DreamSkyStyle.h"
@@ -53,10 +54,10 @@ namespace DreamSky::SunGlowTests
 		TEXT("DDW_StarPole"), TEXT("DDW_StarEquinox"), TEXT("DDW_MilkyWay"), TEXT("DDW_MilkyWayDust"), TEXT("DDW_SkyGrade0"),
 		TEXT("DDW_SkyGrade1"), TEXT("DDW_SkyGrade2"), TEXT("DDW_SkyGrade3"), TEXT("DDW_AtmosphereSun"), TEXT("DDW_AtmosphereMoon"),
 		TEXT("DDW_FlashColor"), TEXT("DDW_BloodMoon"), TEXT("DDW_AfterglowLow"), TEXT("DDW_AfterglowHigh"), TEXT("DDW_SkyDetail"),
-		TEXT("DDW_StarShape"),
+		TEXT("DDW_StarShape"), TEXT("DDW_DomeZenith"), TEXT("DDW_DomeHorizon"), TEXT("DDW_DomeGround"),
 	};
 	constexpr int32 NumVectors = UE_ARRAY_COUNT(DomeVectors);
-	static_assert(NumVectors == 70);
+	static_assert(NumVectors == 73);
 
 	/** The glow's vectors: its strength, radius (degrees) and falloff in the spare component of each. */
 	const FName GlowStrength(TEXT("DDW_SkyZenith"));   // .a
@@ -965,6 +966,111 @@ bool FDreamSkyShapesTest::RunTest(const FString& Parameters)
 	AddInfo(FString::Printf(TEXT("the sky's light along 40000 views: %.5g on the old lattice, %.5g on a coarser one, %.5g with bigger stars"), Fine, Coarse, Big));
 	TestTrue(TEXT("another lattice, other stars"), !FMath::IsNearlyEqual(Fine, Coarse, 1.0e-6 * FMath::Max(Fine, 1.0)));
 	TestTrue(TEXT("bigger stars, more light"), Big > Fine);
+	return true;
+}
+
+// A dome in a look of its own changes the dome as seen only: what the sky light captures of it, the light and all
+// else the sky writes are the style's to the bit.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyLooksDomeSkyLightTest, "DreamSky.Gpu.Looks.DomeSkyLight", DreamSky::SunGlowTests::Flags)
+bool FDreamSkyLooksDomeSkyLightTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::SunGlowTests;
+	if (!CanRender())
+	{
+		AddInfo(TEXT("No renderer (-nullrhi): the dome is not drawn. Run with a renderer (-RenderOffscreen)."));
+		return true;
+	}
+	UVolumeTexture* Noise = LoadObject<UVolumeTexture>(nullptr, TEXT("/DreamDynamicWorld/Sky/T_DreamCloudNoise.T_DreamCloudNoise"));
+	if (!TestNotNull(TEXT("the cloud noise"), Noise))
+	{
+		return false;
+	}
+	Noise->SetForceMipLevelsToBeResident(60.0f);
+	Noise->WaitForStreaming();
+	FGlowWorld W(FDateTime(2026, 6, 21, 15, 0, 0));
+	if (!TestTrue(TEXT("world"), W.IsValid()) || !TestNotNull(TEXT("style"), W.Sky->GetEffectiveStyle()))
+	{
+		return false;
+	}
+	UDreamSkyStyle* Style = DuplicateObject<UDreamSkyStyle>(W.Sky->GetEffectiveStyle(), GetTransientPackage());
+	W.Sky->Style = Style;
+	TestTrue(TEXT("the weather held"), W.SetWeather(0.4f, 0.0f, 0.0f, 0.0f));
+	W.Settle();
+	if (!TestTrue(TEXT("the atmosphere's sky is ready"), W.Atmosphere->IsSkyReady() && W.Atmosphere->GetSkyTexture() != nullptr))
+	{
+		return false;
+	}
+	const FDome AsStyle = FDome::From(W);
+	const FDreamSkyLighting Light = W.SkySubsystem->GetLighting();
+	TestEqual(TEXT("as the style: no dome of its own"), AsStyle.Values[NumVectors - 3].W, 0.0f);
+	if (!TestTrue(TEXT("the style draws the physical sky"), FDome(AsStyle)[TEXT("DDW_SkyGrade2")].W < 1.0f))
+	{
+		return false;
+	}
+
+	TArray<FVector4f> Views;
+	for (int32 i = 0; i < 1024; ++i)
+	{
+		const double Z = 1.0 - 2.0 * (i + 0.5) / 1024.0;
+		Views.Add(View(Direction(FMath::RadiansToDegrees(i * 2.399963229728653), FMath::RadiansToDegrees(FMath::Asin(Z)))));
+	}
+	for (const EDreamSkyLayerLook Look : { EDreamSkyLayerLook::Toon, EDreamSkyLayerLook::Realistic, EDreamSkyLayerLook::Painted })
+	{
+		const FString Name = UEnum::GetValueAsString(Look);
+		Style->Looks.Dome = Look;
+		W.Settle();
+		const FDome Own = FDome::From(W);
+		TestEqual(Name + TEXT(": a dome of its own"), Own.Values[NumVectors - 3].W, 1.0f);
+		TestEqual(Name + TEXT(": its share of the gradient"), Own.Values[NumVectors - 2].W, Look == EDreamSkyLayerLook::Realistic ? 0.0f : 1.0f);
+		int32 Changed = 0;
+		for (int32 i = 0; i < NumVectors - 3; ++i)
+		{
+			if (FMemory::Memcmp(&AsStyle.Values[i], &Own.Values[i], sizeof(FVector4f)) != 0)
+			{
+				AddError(FString::Printf(TEXT("%s: %s is not the style's"), *Name, DomeVectors[i]));
+				++Changed;
+			}
+		}
+		TestEqual(Name + TEXT(": everything but the dome's own the style's, to the bit"), Changed, 0);
+		const FDreamSkyLighting& Now = W.SkySubsystem->GetLighting();
+		TestTrue(Name + TEXT(": the light the style's, to the bit"), FMemory::Memcmp(&Now.SunColor, &Light.SunColor, sizeof(FLinearColor)) == 0
+			&& Now.SunIlluminance == Light.SunIlluminance && Now.SkyLightIntensity == Light.SkyLightIntensity
+			&& FMemory::Memcmp(&Now.AmbientSky, &Light.AmbientSky, sizeof(FLinearColor)) == 0
+			&& FMemory::Memcmp(&Now.AmbientEquator, &Light.AmbientEquator, sizeof(FLinearColor)) == 0
+			&& FMemory::Memcmp(&Now.AmbientGround, &Light.AmbientGround, sizeof(FLinearColor)) == 0
+			&& FMemory::Memcmp(&Now.FogColor, &Light.FogColor, sizeof(FLinearColor)) == 0 && Now.FogDensity == Light.FogDensity);
+
+		// The dome drawn into the sky light, and as seen.
+		for (const float Capture : { 1.0f, 0.0f })
+		{
+			FDome A = AsStyle, B = Own;
+			A.Capture = B.Capture = Capture;
+			A.Noise = B.Noise = Noise->GetResource();
+			A.SkyTable = B.SkyTable = W.Atmosphere->GetSkyTexture()->GetResource();
+			const TArray<FVector4f> Before = Shade(A, Views, false), After = Shade(B, Views, false);
+			if (!TestTrue(Name + TEXT(": drawn"), Before.Num() == Views.Num() && After.Num() == Views.Num()))
+			{
+				return false;
+			}
+			int32 Different = 0;
+			for (int32 i = 0; i < Views.Num(); ++i)
+			{
+				Different += FMemory::Memcmp(&Before[i], &After[i], sizeof(FVector4f)) != 0 ? 1 : 0;
+			}
+			if (Capture > 0.0f)
+			{
+				TestEqual(Name + TEXT(": in the sky light, colours that differ from the style's"), Different, 0);
+			}
+			else if (Look != EDreamSkyLayerLook::Realistic)
+			{
+				TestTrue(FString::Printf(TEXT("%s: as seen, its own (%d of %d colours differ)"), *Name, Different, Views.Num()),
+					Different > Views.Num() / 2);
+			}
+		}
+	}
+	Style->Looks.Dome = EDreamSkyLayerLook::AsStyle;
+	W.Settle();
+	TestEqual(TEXT("as the style again: no dome of its own"), FDome::From(W).Values[NumVectors - 3].W, 0.0f);
 	return true;
 }
 

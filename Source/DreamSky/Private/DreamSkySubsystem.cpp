@@ -344,10 +344,26 @@ void UDreamSkySubsystem::Update(UDreamWorldSubsystem& Clock, float DeltaTime)
 		Look.SunGlow = FMath::Max(Forced >= 0.0f ? Forced : Style->SunGlow.Strength, 0.0f) * Style->SunGlow.AtElevation(Celestial.SunElevation) * DustLeft;
 	}
 	// The physical sky (DreamAtmosphere) over the style's curves, as far as its grade says.
-	// (The dome in a look of its own: the physical sky, or the style's gradient. The light and the fog keep the grade's.)
+	// (The dome in a look of its own: the physical sky, or the style's gradient, on the dome as seen only. The sky light's
+	// capture, the light and the fog keep the style's. The modifiers' and eclipses' changes to the style's colours reach
+	// the dome's through how far its own are from them: DomeRatio.)
 	const TOptional<EDreamSkyCloudLook> DomeLook = FDreamSkyLayerLooks::Resolve(GetLayerLook(EDreamSkyLayer::Dome), Sky->GetSkyLook());
 	const float DomeGradient = DomeLook.IsSet() ? (*DomeLook == EDreamSkyCloudLook::Realistic ? 0.0f : 1.0f) : -1.0f;
-	DreamSky::AtmosphereBridge::Apply(Clock, *Sky, *Style, Target, Look, DomeGradient);
+	DreamSky::AtmosphereBridge::FDomeOwn Dome;
+	DreamSky::AtmosphereBridge::Apply(Clock, *Sky, *Style, Target, Look, DomeGradient, &Dome);
+	bDomeOwn = Dome.bSet;
+	DomeShare = Dome.Share;
+	if (Dome.bSet)
+	{
+		auto Ratio = [](const FLinearColor& Own, const FLinearColor& Style)
+		{
+			auto One = [](float O, float S) { return S > 1.0e-8f ? FMath::Min(O / S, 1.0e3f) : 1.0f; };
+			return FLinearColor(One(Own.R, Style.R), One(Own.G, Style.G), One(Own.B, Style.B), 1.0f);
+		};
+		DomeRatio[0] = Ratio(Dome.Zenith, Look.Zenith);
+		DomeRatio[1] = Ratio(Dome.Horizon, Look.Horizon);
+		DomeRatio[2] = Ratio(Dome.Ground, Look.Ground);
+	}
 	// Indoors goes in before the easing, so walking through a door fades the exposure rather than cutting it.
 	Style->ApplyInterior(Clock.GetViewOcclusion(), Target);
 	// The level's own scales over the style's lighting (everything below, lights and parameters alike, sees them).
@@ -430,6 +446,7 @@ void UDreamSkySubsystem::Update(UDreamWorldSubsystem& Clock, float DeltaTime)
 	Sky->UpdateDome(Clock.GetViewLocation(), Clock.HasViewLocation());
 	Sky->UpdateCloudShadow(Clock.GetViewLocation());
 	bStylizedClouds = Sky->GetEffectiveCloudLook() != EDreamSkyCloudLook::Realistic;
+	SkyLook = Sky->GetSkyLook();
 	WriteParameters(Clock, *Style, Sky->DrawsClouds(), Sky->DrawsFlatClouds());
 	LogLighting(Clock);
 	Applied = Modified;
@@ -1216,6 +1233,10 @@ void UDreamSkySubsystem::WriteParameters(UDreamWorldSubsystem& Clock, const UDre
 	Clock.SetVectorParameter(MPC_Zenith, With(Look.Zenith, Look.SunGlow));
 	Clock.SetVectorParameter(MPC_Horizon, With(Look.Horizon, Look.HorizonExponent));
 	Clock.SetVectorParameter(MPC_Ground, With(Look.Ground, Look.SunGlow > 0.0f ? FMath::Clamp(Style.SunGlow.Radius, 2.0f, 90.0f) : 0.0f));
+	// The dome as seen in a look of its own (its zenith's a 1, its horizon's a its share of the gradient); all 0 without.
+	Clock.SetVectorParameter(MPC_DomeZenith, bDomeOwn ? With(Look.Zenith * DomeRatio[0], 1.0f) : FLinearColor::Transparent);
+	Clock.SetVectorParameter(MPC_DomeHorizon, bDomeOwn ? With(Look.Horizon * DomeRatio[1], DomeShare) : FLinearColor::Transparent);
+	Clock.SetVectorParameter(MPC_DomeGround, bDomeOwn ? With(Look.Ground * DomeRatio[2], 0.0f) : FLinearColor::Transparent);
 	// (The disks as large as the look draws them -- larger near the horizon -- and their glows with them: a glow's
 	// exponent, its tightness, over the scale squared.)
 	const float SunScale = FMath::Max(Look.SunDiskScale, 0.05f);
@@ -1287,7 +1308,9 @@ void UDreamSkySubsystem::WriteParameters(UDreamWorldSubsystem& Clock, const UDre
 			Equinox = StarTurn.RotateVector(Equinox);
 		}
 		const int32 Forced = CVarDreamSkyStarField.GetValueOnGameThread();
-		const bool bCatalogue = Forced >= 0 ? Forced > 0 : Style.StarField == EDreamSkyStarField::Catalogue;
+		const TOptional<EDreamSkyCloudLook> StarsLook = ResolveLayerLook(EDreamSkyLayer::Stars);
+		const bool bCatalogue = Forced >= 0 ? Forced > 0
+			: StarsLook ? *StarsLook == EDreamSkyCloudLook::Realistic : Style.StarField == EDreamSkyStarField::Catalogue;
 		Clock.SetVectorParameter(MPC_StarPole, FLinearColor(float(Pole.X), float(Pole.Y), float(Pole.Z), bCatalogue ? 1.0f : 0.0f));
 		Clock.SetVectorParameter(MPC_StarEquinox, FLinearColor(float(Equinox.X), float(Equinox.Y), float(Equinox.Z), FMath::Clamp(Style.StarContrast, 0.1f, 1.0f)));
 	}
@@ -1340,10 +1363,13 @@ void UDreamSkySubsystem::WriteParameters(UDreamWorldSubsystem& Clock, const UDre
 		const FVector Pole = DreamWorld::Celestial::DirectionFromAngles(0.0, Bearing, Settings.NorthYaw);
 		// (The dark it needs, kept seeable; the haze and the cloud as far as its directing asks them.)
 		const float Night = Au.bKeepSeeable ? UDreamSkyStyle::AuroraNight(Applied.SunElevation) : 1.0f;
+		// (In tones: the aurora's own look's, else as the style asks and the clouds are not realistic.)
+		const TOptional<EDreamSkyCloudLook> AuroraLook = ResolveLayerLook(EDreamSkyLayer::Aurora);
+		const bool bAuroraTones = AuroraLook ? *AuroraLook != EDreamSkyCloudLook::Realistic : Style.Aurora.bStylizedTones && bStylizedClouds;
 		const float Through = FMath::Lerp(FMath::Min(NightThrough * FMath::Max(Au.Gain, 1.0f), 1.0f), 1.0f, FMath::Clamp(Au.Waive, 0.0f, 1.0f));
 		const float Strength = (CVarDreamSkySkyDetail.GetValueOnGameThread() >= 1 ? 1.0f : 0.0f)
 			* FMath::Max(Look.Aurora, 0.0f) * Night * FMath::Max(Style.Aurora.Brightness * Au.Strength, 0.0f) * Through
-			* (Style.Aurora.bStylizedTones && bStylizedClouds ? -1.0f : 1.0f);
+			* (bAuroraTones ? -1.0f : 1.0f);
 		{
 			FDreamSkyWhy& W = Why[int32(EDreamSkyDirected::Aurora)];
 			W.Begin();
@@ -1448,7 +1474,11 @@ void UDreamSkySubsystem::WriteParameters(UDreamWorldSubsystem& Clock, const UDre
 	// The flat clouds, while the dome draws them instead of the renderer.
 	{
 		const FDreamSkyFlatClouds& F = Style.FlatClouds;
-		Clock.SetVectorParameter(MPC_FlatClouds, FLinearColor(bFlatClouds ? FMath::Clamp(F.Opacity, 0.0f, 1.0f) : 0.0f, float(FMath::Clamp(F.Tones, 0, 4)),
+		// (A look of their own: toon in tones, the style's own or as many as the clouds' bands; otherwise smooth.)
+		const TOptional<EDreamSkyCloudLook> FlatLook = ResolveLayerLook(EDreamSkyLayer::FlatClouds);
+		const int32 Tones = !FlatLook ? F.Tones
+			: *FlatLook == EDreamSkyCloudLook::Toon ? (F.Tones >= 2 ? F.Tones : FMath::Clamp(Style.CloudBands, 2, 4)) : 0;
+		Clock.SetVectorParameter(MPC_FlatClouds, FLinearColor(bFlatClouds ? FMath::Clamp(F.Opacity, 0.0f, 1.0f) : 0.0f, float(FMath::Clamp(Tones, 0, 4)),
 			FMath::Max(F.Scale, 0.1f), FMath::Clamp(F.ShadowStrength, 0.0f, 1.0f)));
 	}
 	// Meteors and satellites: the sporadic ones, the shower of the date streaking from its radiant (as high as it stands:

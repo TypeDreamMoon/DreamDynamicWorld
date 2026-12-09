@@ -3,6 +3,7 @@
 #include "DreamSky.h"
 #include "DreamSkyDirecting.h"
 #include "DreamSkyLayerLook.h"
+#include "DreamSkyLensFlare.h"
 #include "DreamSkyLensGlare.h"
 #include "DreamSkyModifier.h"
 #include "DreamSkyModule.h"
@@ -906,4 +907,105 @@ bool FDreamSkyLooksCloudsTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+// The flat clouds, the stars, the aurora and the lens flare each in a look of their own; as the style, as they were.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyLooksLayersTest, "DreamSky.Looks.Layers", DreamSky::DirectingTests::Flags)
+bool FDreamSkyLooksLayersTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::DirectingTests;
+	using namespace DreamSky::Names;
+	FDirectingWorld W(FDateTime(2026, 1, 20, 23, 0, 0));
+	if (!TestTrue(TEXT("winter night world"), W.IsValid()))
+	{
+		return false;
+	}
+	W.Style->Aurora.Directing.Mode = EDreamSkyEffectMode::Art;
+	W.Sky->CloudLook = EDreamSkyCloudLook::Toon;
+	// (The flare by day: none is drawn with the sun down.)
+	FDirectingWorld D(FDateTime(2026, 7, 13, 12, 0, 0));
+	if (!TestTrue(TEXT("summer noon world"), D.IsValid()))
+	{
+		return false;
+	}
+	D.Style->LensFlare.Preset = EDreamSkyLensFlarePreset::Natural;
+	auto Flare = [&D]()
+	{
+		D.Clock->Tick(0.016f);
+		D.Clock->Tick(0.016f);
+		DreamSky::LensFlare::FSettings Settings;
+		DreamSky::LensFlare::MakeSettings(Settings, *D.Style, *D.SkySubsystem, *D.Clock);
+		return Settings.bEnabled ? EDreamSkyLensFlarePreset(uint8(Settings.Flare.Z)) : EDreamSkyLensFlarePreset::None;
+	};
+	auto SetAll = [&W, &D](EDreamSkyLayerLook Look)
+	{
+		for (const EDreamSkyLayer Layer : { EDreamSkyLayer::FlatClouds, EDreamSkyLayer::Stars, EDreamSkyLayer::Aurora, EDreamSkyLayer::LensFlare })
+		{
+			W.Style->Looks.Set(Layer, Look);
+			D.Style->Looks.Set(Layer, Look);
+		}
+	};
+	W.Hold(0.0f, 0.0f, 0.0f, 1.0f);
+	const FLinearColor Stars = W.Parameter(MPC_StarPole), Flat = W.Parameter(MPC_FlatClouds), Aurora = W.Parameter(MPC_Aurora);
+	TestEqual(TEXT("as the style: its stars"), Stars.A, W.Style->StarField == EDreamSkyStarField::Catalogue ? 1.0f : 0.0f);
+	TestEqual(TEXT("as the style: its flat clouds' tones"), Flat.G, float(W.Style->FlatClouds.Tones));
+	TestTrue(FString::Printf(TEXT("as the style: a smooth aurora (%.4f)"), Aurora.R), Aurora.R > 0.0f);
+	TestEqual(TEXT("as the style: its flare"), Flare(), EDreamSkyLensFlarePreset::Natural);
+
+	SetAll(EDreamSkyLayerLook::Toon);
+	W.Hold(0.0f, 0.0f, 0.0f, 1.0f);
+	TestEqual(TEXT("toon: the scatter"), W.Parameter(MPC_StarPole).A, 0.0f);
+	TestEqual(TEXT("toon: flat clouds in as many tones as the clouds' bands"), W.Parameter(MPC_FlatClouds).G,
+		float(FMath::Clamp(W.Style->CloudBands, 2, 4)));
+	TestNearlyEqual(TEXT("toon: the aurora in tones, as bright"), W.Parameter(MPC_Aurora).R, -Aurora.R, FMath::Abs(Aurora.R) * 1.0e-2f);
+	TestEqual(TEXT("toon: the stylized flare"), Flare(), EDreamSkyLensFlarePreset::Stylized);
+	W.Style->FlatClouds.Tones = 4;
+	W.Hold(0.0f, 0.0f, 0.0f, 1.0f);
+	TestEqual(TEXT("toon: the flat clouds' own tones where they have some"), W.Parameter(MPC_FlatClouds).G, 4.0f);
+
+	SetAll(EDreamSkyLayerLook::Realistic);
+	W.Hold(0.0f, 0.0f, 0.0f, 1.0f);
+	TestEqual(TEXT("realistic: the catalogue"), W.Parameter(MPC_StarPole).A, 1.0f);
+	TestEqual(TEXT("realistic: smooth flat clouds"), W.Parameter(MPC_FlatClouds).G, 0.0f);
+	TestTrue(TEXT("realistic: a smooth aurora"), W.Parameter(MPC_Aurora).R > 0.0f);
+	TestEqual(TEXT("realistic: the style's natural flare"), Flare(), EDreamSkyLensFlarePreset::Natural);
+	D.Style->LensFlare.Preset = EDreamSkyLensFlarePreset::Stylized;
+	TestEqual(TEXT("realistic over a stylized flare: a natural one"), Flare(), EDreamSkyLensFlarePreset::Natural);
+	D.Style->LensFlare.Preset = EDreamSkyLensFlarePreset::None;
+	SetAll(EDreamSkyLayerLook::Toon);
+	W.Hold(0.0f, 0.0f, 0.0f, 1.0f);
+	TestEqual(TEXT("a look draws no flare the style has none of"), Flare(), EDreamSkyLensFlarePreset::None);
+
+	// The aurora apart from the clouds: as the style, in tones only where it asks them and the clouds are not realistic;
+	// in a look of its own, whatever the clouds'.
+	W.Style->Aurora.bStylizedTones = true;
+	W.Style->Looks.Aurora = EDreamSkyLayerLook::AsStyle;
+	W.Style->Looks.Clouds = EDreamSkyLayerLook::Realistic;
+	W.Hold(0.0f, 0.0f, 0.0f, 1.0f);
+	TestTrue(TEXT("as the style under realistic clouds: smooth"), W.Parameter(MPC_Aurora).R > 0.0f);
+	W.Style->Looks.Aurora = EDreamSkyLayerLook::Toon;
+	W.Hold(0.0f, 0.0f, 0.0f, 1.0f);
+	TestTrue(TEXT("toon under realistic clouds: in tones"), W.Parameter(MPC_Aurora).R < 0.0f);
+	W.Style->Looks.Clouds = EDreamSkyLayerLook::AsStyle;
+	W.Style->Looks.Aurora = EDreamSkyLayerLook::Realistic;
+	W.Hold(0.0f, 0.0f, 0.0f, 1.0f);
+	TestTrue(TEXT("realistic under toon clouds: smooth"), W.Parameter(MPC_Aurora).R > 0.0f);
+
+	// Following the sky's look.
+	W.Style->Looks.Stars = EDreamSkyLayerLook::FollowSky;
+	W.Sky->CloudLook = EDreamSkyCloudLook::Realistic;
+	W.Hold(0.0f, 0.0f, 0.0f, 1.0f);
+	TestEqual(TEXT("following a realistic sky: the catalogue"), W.Parameter(MPC_StarPole).A, 1.0f);
+
+	// As the style again: as at first, to the bit.
+	SetAll(EDreamSkyLayerLook::AsStyle);
+	W.Style->Aurora.bStylizedTones = false;
+	W.Style->FlatClouds.Tones = int32(Flat.G);
+	D.Style->LensFlare.Preset = EDreamSkyLensFlarePreset::Natural;
+	W.Sky->CloudLook = EDreamSkyCloudLook::Toon;
+	W.Hold(0.0f, 0.0f, 0.0f, 1.0f);
+	TestEqual(TEXT("as the style again: the stars as they were"), W.Parameter(MPC_StarPole).A, Stars.A);
+	TestTrue(TEXT("the flat clouds as they were"), W.Parameter(MPC_FlatClouds) == Flat);
+	TestNearlyEqual(TEXT("the aurora as it was (the night a few seconds on)"), W.Parameter(MPC_Aurora).R, Aurora.R, FMath::Abs(Aurora.R) * 1.0e-2f);
+	TestEqual(TEXT("the flare as it was"), Flare(), EDreamSkyLensFlarePreset::Natural);
+	return true;
+}
 #endif // WITH_DEV_AUTOMATION_TESTS

@@ -823,6 +823,19 @@ void FDreamSkyCloudViewExtension::SetupViewFamily(FSceneViewFamily& InViewFamily
 			}
 			Settings.Parameters[Index] = FVector4f(Value.R, Value.G, Value.B, Value.A);
 		}
+		// The dome as seen in a look of its own (DDW_DomeZenith.a 1): the clouds' sky is that dome's, colours and share of
+		// the gradient (the sky light's capture keeps the style's).
+		FLinearColor DomeZenith = FLinearColor::Transparent, DomeHorizon, DomeGround;
+		if (Instance && Instance->GetVectorParameterValue(DreamSky::Names::MPC_DomeZenith, DomeZenith) && DomeZenith.A > 0.5f
+			&& Instance->GetVectorParameterValue(DreamSky::Names::MPC_DomeHorizon, DomeHorizon)
+			&& Instance->GetVectorParameterValue(DreamSky::Names::MPC_DomeGround, DomeGround))
+		{
+			auto Own = [](FVector4f& P, const FLinearColor& C) { P = FVector4f(C.R, C.G, C.B, P.W); };
+			Own(Settings.Parameters[1], DomeZenith);
+			Own(Settings.Parameters[2], DomeHorizon);
+			Own(Settings.Parameters[3], DomeGround);
+			Settings.Parameters[24].W = DomeHorizon.A;
+		}
 		Settings.bClouds = Settings.Noise && Settings.Map;
 		// (The atmosphere's transmittance table once built: the light through the air, as the sky's.)
 		const UDreamAtmosphereSubsystem* Atmosphere = UDreamAtmosphereSubsystem::Get(ViewWorld);

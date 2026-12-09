@@ -14,10 +14,21 @@
 UENUM(BlueprintType)
 enum class EDreamSkyLayer : uint8
 {
-	/** The dome: the physical sky, or the style's gradient. Only the dome's: the light and the fog keep the grade's. */
+	/** The dome as seen: the physical sky, or the style's gradient. The sky light, the light and the fog keep the
+	 *  style's. */
 	Dome,
 	/** The sky cloud renderer's clouds (ADreamSky::CloudLook). */
 	Clouds,
+	/** The flat clouds the dome draws (UDreamSkyStyle::FlatClouds): toon in tones, realistic and painted smooth. */
+	FlatClouds,
+	/** The stars: realistic the catalogue's, toon and painted the style's scatter (UDreamSkyStyle::StarField). */
+	Stars,
+	/** The aurora: toon and painted in tones, realistic smooth (as the style has it, in tones where its
+	 *  Aurora.bStylizedTones asks them and the clouds are not realistic). */
+	Aurora,
+	/** The lens flare: toon and painted the stylized preset, realistic a natural one (a flare the style has none of
+	 *  stays none in any look). */
+	LensFlare,
 	Num UMETA(Hidden),
 };
 
@@ -45,14 +56,31 @@ struct DREAMSKY_API FDreamSkyLayerLooks
 {
 	GENERATED_BODY()
 
-	/** The dome: realistic the physical sky, toon and painted the style's gradient (a painted dome of its own is to
-	 *  come). */
+	/** The dome as seen: realistic the physical sky (where the style draws it at all: a grade all gradient has none),
+	 *  toon and painted the style's gradient (a painted dome of its own is to come). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Looks")
 	EDreamSkyLayerLook Dome = EDreamSkyLayerLook::AsStyle;
 
 	/** The clouds the sky cloud renderer draws. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Looks")
 	EDreamSkyLayerLook Clouds = EDreamSkyLayerLook::AsStyle;
+
+	/** The flat clouds the dome draws: toon in tones (the style's own, or as many as the clouds' bands), realistic and
+	 *  painted smooth. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Looks")
+	EDreamSkyLayerLook FlatClouds = EDreamSkyLayerLook::AsStyle;
+
+	/** The stars: realistic the catalogue's, toon and painted the style's scatter. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Looks")
+	EDreamSkyLayerLook Stars = EDreamSkyLayerLook::AsStyle;
+
+	/** The aurora: toon and painted in tones, realistic smooth, whatever the clouds' look. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Looks")
+	EDreamSkyLayerLook Aurora = EDreamSkyLayerLook::AsStyle;
+
+	/** The lens flare: toon and painted the stylized preset, realistic the natural one in place of a stylized one. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Looks")
+	EDreamSkyLayerLook LensFlare = EDreamSkyLayerLook::AsStyle;
 
 	EDreamSkyLayerLook Get(EDreamSkyLayer Layer) const;
 	void Set(EDreamSkyLayer Layer, EDreamSkyLayerLook Look);

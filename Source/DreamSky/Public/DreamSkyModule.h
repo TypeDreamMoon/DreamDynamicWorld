@@ -85,6 +85,9 @@ namespace DreamSky::Names
 	inline const FName MPC_BloodMoon(TEXT("DDW_BloodMoon"));                // rgb = the eclipsed moon's copper in the umbra (the style's BloodMoonColor, taken to the disk); a -
 	inline const FName MPC_AfterglowLow(TEXT("DDW_AfterglowLow"));        // rgb = the afterglow band's colour with the sun deep under (the style's Grade.AfterglowLowColor); a = the sine of the sun's elevation it shows from
 	inline const FName MPC_AfterglowHigh(TEXT("DDW_AfterglowHigh"));      // rgb = its colour with the sun just under the horizon (Grade.AfterglowHighColor); a = the sine of the elevation it is whole from
+	inline const FName MPC_DomeZenith(TEXT("DDW_DomeZenith"));            // the dome as seen in a look of its own (FDreamSkyLayerLooks::Dome): its zenith; a = 1 (0: as the style's)
+	inline const FName MPC_DomeHorizon(TEXT("DDW_DomeHorizon"));          // its horizon; a = its share of the style's gradient (SkyGrade2.w for the dome as seen)
+	inline const FName MPC_DomeGround(TEXT("DDW_DomeGround"));            // its ground; a -
 	inline const FName MPC_SkyDetail(TEXT("DDW_SkyDetail"));              // the afterglow band's falloff up the sky, the high cloud's streaks' size (1 = as drawn always) and their opacity; -
 	inline const FName MPC_StarShape(TEXT("DDW_StarShape"));              // the stylized scatter's cells across the radius, its smallest and largest stars of a cell; the catalogue's brightest star, of a second-magnitude one
 

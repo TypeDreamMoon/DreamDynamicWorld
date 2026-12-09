@@ -257,6 +257,12 @@ public:
 		return Layer < EDreamSkyLayer::Num ? LayerLooks[int32(Layer)] : EDreamSkyLayerLook::AsStyle;
 	}
 
+	/** The look one layer is drawn in now (GetLayerLook against the sky's look); unset as the style has it. */
+	TOptional<EDreamSkyCloudLook> ResolveLayerLook(EDreamSkyLayer Layer) const
+	{
+		return FDreamSkyLayerLooks::Resolve(GetLayerLook(Layer), SkyLook);
+	}
+
 	/**
 	 * Why a directed effect shows as much as it does now: the shares this update let it through by, as it reckoned them
 	 * (not known before the sky's first update, nor for an effect no update has reached).
@@ -409,6 +415,10 @@ private:
 	float RainbowFineness = 0.0f;
 	FDreamSkyDirecting Directed[int32(EDreamSkyDirected::Num)];
 	EDreamSkyLayerLook LayerLooks[int32(EDreamSkyLayer::Num)] = {};
+	/** The dome in a look of its own (the bridge's FDomeOwn): its share of the gradient, its colours over the style's. */
+	bool bDomeOwn = false;
+	float DomeShare = 0.0f;
+	FLinearColor DomeRatio[3] = { FLinearColor::White, FLinearColor::White, FLinearColor::White };
 	/** Why each directed effect shows as much as it does (GetWhy). */
 	FDreamSkyWhy Why[int32(EDreamSkyDirected::Num)];
 	/** The effects shown for a preview, a bit each (SetPreview). */
@@ -430,6 +440,8 @@ private:
 	bool bHasApplied = false;
 	/** The sky's clouds are toon or painted (the aurora then draws in their banded tones). */
 	bool bStylizedClouds = false;
+	/** The sky's look as a whole, as last written. */
+	EDreamSkyCloudLook SkyLook = EDreamSkyCloudLook::Toon;
 	uint32 LastJumpSerial = 0;
 	FDelegateHandle TickHandle;
 	FDelegateHandle CaptureHandle;

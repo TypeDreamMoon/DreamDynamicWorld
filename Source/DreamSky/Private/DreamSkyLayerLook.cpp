@@ -8,6 +8,10 @@ EDreamSkyLayerLook FDreamSkyLayerLooks::Get(EDreamSkyLayer Layer) const
 	{
 	case EDreamSkyLayer::Dome: return Dome;
 	case EDreamSkyLayer::Clouds: return Clouds;
+	case EDreamSkyLayer::FlatClouds: return FlatClouds;
+	case EDreamSkyLayer::Stars: return Stars;
+	case EDreamSkyLayer::Aurora: return Aurora;
+	case EDreamSkyLayer::LensFlare: return LensFlare;
 	default: return EDreamSkyLayerLook::AsStyle;
 	}
 }
@@ -18,6 +22,10 @@ void FDreamSkyLayerLooks::Set(EDreamSkyLayer Layer, EDreamSkyLayerLook Look)
 	{
 	case EDreamSkyLayer::Dome: Dome = Look; break;
 	case EDreamSkyLayer::Clouds: Clouds = Look; break;
+	case EDreamSkyLayer::FlatClouds: FlatClouds = Look; break;
+	case EDreamSkyLayer::Stars: Stars = Look; break;
+	case EDreamSkyLayer::Aurora: Aurora = Look; break;
+	case EDreamSkyLayer::LensFlare: LensFlare = Look; break;
 	default: break;
 	}
 }
