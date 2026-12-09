@@ -37,10 +37,12 @@ namespace DreamAtmosphere::Aerial
 		FVector4f WeatherGrade = FVector4f(1.0f, 1.0f, 1.0f, 1.0f);
 		float MaxDistanceKm = 64.0f;
 		float DistanceScale = 1.0f;
-		float SkyDistanceKm = 500.0f;
+		float SkyDistanceKm = 900.0f;
 		float SeaLevel = 0.0f;
 		FIntVector VolumeSize = FIntVector(32, 32, 32);
 		int32 Steps = 8;
+		/** Slices past MaxDistanceKm, out to SkyDistanceKm (0: none; past the volume then takes its last slice). */
+		int32 FarSlices = 4;
 		bool bEnabled = false;
 	};
 
@@ -55,14 +57,26 @@ namespace DreamAtmosphere::Aerial
 		static FCamera FromMatrices(const FMatrix& ViewProjection, const FVector& Location, const FFrame& Frame);
 	};
 
-	/** The volume for this camera (an RDG texture, rgb inscattered light per unit of pre-exposure, a transmittance). */
-	DREAMATMOSPHERE_API FRDGTexture* AddVolumePass(FRDGBuilder& GraphBuilder, const FFrame& Frame, const FCamera& Camera);
+	/** The far slices this frame has: its FarSlices, none unless the sky lies past the volume. */
+	DREAMATMOSPHERE_API int32 FarSliceCount(const FFrame& Frame);
+
+	/** Where the far slice Z ends, km of the world: past MaxDistanceKm, evenly in ratio out to SkyDistanceKm. */
+	DREAMATMOSPHERE_API float FarSliceDistanceKm(const FFrame& Frame, int32 Z);
+
+	/** The steps along a far slice's ray: twice the volume's (up to 32). */
+	DREAMATMOSPHERE_API int32 FarSliceSteps(const FFrame& Frame);
+
+	/**
+	 * The volume for this camera (an RDG texture, rgb inscattered light per unit of pre-exposure, a transmittance);
+	 * bFar: its far slices instead.
+	 */
+	DREAMATMOSPHERE_API FRDGTexture* AddVolumePass(FRDGBuilder& GraphBuilder, const FFrame& Frame, const FCamera& Camera, bool bFar = false);
 
 	/** The volume laid over the scene colour by the scene depth (the post-processing pass's inputs); returns the colour. */
 	FScreenPassTexture AddCompositePass(FRDGBuilder& GraphBuilder, const FSceneView& View, const FPostProcessMaterialInputs& Inputs, const FFrame& Frame);
 
-	/** The volume's depth slice Z for this camera, read back (flushes rendering): for tests. */
-	DREAMATMOSPHERE_API bool ReadVolumeSlice(const FFrame& Frame, const FCamera& Camera, int32 Z, TArray<FLinearColor>& OutPixels);
+	/** The volume's depth slice Z for this camera (bFar: its far slice Z), read back (flushes rendering): for tests. */
+	DREAMATMOSPHERE_API bool ReadVolumeSlice(const FFrame& Frame, const FCamera& Camera, int32 Z, TArray<FLinearColor>& OutPixels, bool bFar = false);
 
 	/** The frame for these tables and the project settings, lights from the clock's sun and moon. */
 	DREAMATMOSPHERE_API FFrame MakeFrame(const UDreamAtmosphereTables* Tables, const FVector& SunDirection, const FVector& MoonDirection, float MoonIllumination);

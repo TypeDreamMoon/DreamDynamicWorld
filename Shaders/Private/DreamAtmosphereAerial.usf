@@ -5,12 +5,15 @@
 //                scatters toward the eye from the sun and the moon up to the slice (rgb, pre-exposure applied later)
 //                and what it lets through (a, grey); under clouds the sun and moon dimmed, a grey deck's light
 //                scattered in instead, and the weather's grade over it (DreamAtmosphere::Aerial::ApplyWeather)
+//   FarVolumeCS  the same for a few far slices past the volume, out to the sky
 //   CompositePS  laid over the opaque scene by its depth: colour * transmittance + inscattered light. The sky (the
-//                dome, far beyond the volume) is left alone: it carries the air already.
+//                dome, beyond SkyDistance) is left alone: it carries the air already.
 //
-// Distances: the volume's slices run to MaxDistance km, denser near the eye (the slice z ends at (z+1)^2 / N^2 of it);
-// a point beyond the last slice takes the last. DistanceScale stretches the world's distances for the air (a game's
-// few kilometres can read as a real landscape's tens).
+// Distances: the volume's slices run to MaxDistance km, denser near the eye (the slice z ends at (z+1)^2 / N^2 of it).
+// Past it the far slices run on to SkyDistance, evenly in ratio (the slice z ends at MaxDistance * (SkyDistance /
+// MaxDistance)^((z+1) / FarSlices)), so far land meets the sky with all its air; without them (FarSlices 0) a point
+// beyond the last slice takes the last. DistanceScale stretches the world's distances for the air (a game's few
+// kilometres can read as a real landscape's tens).
 
 #include "/Engine/Private/Common.ush"
 #include "/Plugin/DreamDynamicWorld/Shared/DreamAtmosphereShared.h"
@@ -36,8 +39,10 @@ float DistanceScale;
 float SkyDistance;           // km: farther than this is the sky
 int3 VolumeSize;
 uint Steps;
+int FarSlices;               // slices past MaxDistance, out to SkyDistance (0: none)
 
 Texture3D<float4> AerialVolume;
+Texture3D<float4> FarVolume;
 SamplerState AerialSampler;
 Texture2D<float> SceneDepth;
 float4 ViewRect;             // min x, min y, size x, size y (pixels)
@@ -71,14 +76,21 @@ float SliceDistance(float Z)
 	return MaxDistance * E * E;
 }
 
+// The far slice z's far distance, km of the world (before DistanceScale): past MaxDistance, evenly in ratio out to
+// SkyDistance.
+float FarSliceDistance(float Z)
+{
+	return MaxDistance * pow(max(SkyDistance / MaxDistance, 1.0f), (Z + 1.0f) / float(max(FarSlices, 1)));
+}
+
 float3 TranslatedPosition(float2 Ndc, float DeviceZ)
 {
 	float4 P = mul(float4(Ndc, DeviceZ, 1.0f), ClipToTranslatedWorld);
 	return P.xyz / P.w;
 }
 
-[numthreads(8, 8, 1)]
-void VolumeCS(uint3 Id : SV_DispatchThreadID)
+// The volume's cells along this cell's ray (bFar: the far slices'), VolumeSize.z of them.
+void WriteVolume(uint3 Id, bool bFar)
 {
 	if (any(int2(Id.xy) >= VolumeSize.xy))
 	{
@@ -98,7 +110,7 @@ void VolumeCS(uint3 Id : SV_DispatchThreadID)
 	bool bMoon = dot(MoonLight, float3(1.0f, 1.0f, 1.0f)) > 0.0f;
 	for (int Z = 0; Z < VolumeSize.z; ++Z)
 	{
-		float Distance = SliceDistance(float(Z)) * DistanceScale;
+		float Distance = (bFar ? FarSliceDistance(float(Z)) : SliceDistance(float(Z))) * DistanceScale;
 		FDSA_Ray Sun = DSA_WalkRay(A, Origin, Dir, SunDirection, Distance, Steps, false);
 		float3 L = Sun.Luminance * SunLight;
 		if (bMoon)
@@ -112,6 +124,18 @@ void VolumeCS(uint3 Id : SV_DispatchThreadID)
 		float T = dot(Sun.Transmittance, float3(1.0f, 1.0f, 1.0f) / 3.0f);
 		OutVolume[int3(Id.xy, Z)] = float4(L, T);
 	}
+}
+
+[numthreads(8, 8, 1)]
+void VolumeCS(uint3 Id : SV_DispatchThreadID)
+{
+	WriteVolume(Id, false);
+}
+
+[numthreads(8, 8, 1)]
+void FarVolumeCS(uint3 Id : SV_DispatchThreadID)
+{
+	WriteVolume(Id, true);
 }
 
 void CompositePS(float4 SvPosition : SV_POSITION, out float4 OutColor : SV_Target0)
@@ -128,6 +152,20 @@ void CompositePS(float4 SvPosition : SV_POSITION, out float4 OutColor : SV_Targe
 	if (DistanceKm >= SkyDistance)
 	{
 		return;   // the dome
+	}
+	if (FarSlices > 0 && DistanceKm > MaxDistance)
+	{
+		// Past the volume: between its last slice (at MaxDistance, F 0) and the far slices (the far slice z at
+		// F z + 1), by the distance's ratio.
+		float F = log(DistanceKm / MaxDistance) / log(max(SkyDistance / MaxDistance, 1.0001f)) * float(FarSlices);
+		float I = min(floor(F), float(FarSlices) - 1.0f);
+		float4 Inner = I < 0.5f
+			? AerialVolume.SampleLevel(AerialSampler, float3(Uv, (float(VolumeSize.z) - 0.5f) / float(VolumeSize.z)), 0)
+			: FarVolume.SampleLevel(AerialSampler, float3(Uv, (I - 0.5f) / float(FarSlices)), 0);
+		float4 Outer = FarVolume.SampleLevel(AerialSampler, float3(Uv, (I + 0.5f) / float(FarSlices)), 0);
+		float4 FarAir = lerp(Inner, Outer, saturate(F - I));
+		OutColor = float4(FarAir.rgb * View.PreExposure, FarAir.a);
+		return;
 	}
 	// The slice's fractional index; before the first slice ends the air fades in from nothing.
 	float Index = sqrt(DistanceKm / MaxDistance) * float(VolumeSize.z) - 1.0f;
