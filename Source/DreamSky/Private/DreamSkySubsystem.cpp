@@ -12,6 +12,7 @@
 #include "DreamSkyMomentVolume.h"
 #include "DreamSkyModule.h"
 #include "DreamSkyStyle.h"
+#include "DreamSkySunSplit.h"
 #include "DreamWorldCelestial.h"
 #include "DreamWorldSubsystem.h"
 
@@ -343,6 +344,7 @@ void UDreamSkySubsystem::Update(UDreamWorldSubsystem& Clock, float DeltaTime)
 	UpdateDirected(*Style, DeltaTime, Clock.IsCinematicMode());
 	Clock.SetMoonPin(DreamSky::Subsystem::MoonPinOf(Directed[int32(EDreamSkyDirected::Moon)]));
 	UpdateSunPin(Clock);
+	UpdateSunSplit(Clock);
 	const FDreamCelestialState& Celestial = Clock.GetCelestial();
 	FDreamSkyLighting Target = Style->EvaluateLighting(Celestial);
 	Look = Style->EvaluateLook(Celestial);
@@ -353,9 +355,10 @@ void UDreamSkySubsystem::Update(UDreamWorldSubsystem& Clock, float DeltaTime)
 	if (bDateEclipses)
 	{
 		FVector2D Offset;
-		Look.SolarEclipse = DreamSky::Eclipse::Solar(Celestial.SunDirection, Celestial.MoonDirection, Offset);
+		// (As the picture has the sun: the disk the moon covers, the shadow opposite it.)
+		Look.SolarEclipse = DreamSky::Eclipse::Solar(Celestial.SunDiskDirection, Celestial.MoonDirection, Offset);
 		Look.SolarEclipseOffset = Offset;
-		Look.LunarEclipse = DreamSky::Eclipse::Lunar(Celestial.SunDirection, Celestial.MoonDirection, Offset);
+		Look.LunarEclipse = DreamSky::Eclipse::Lunar(Celestial.SunDiskDirection, Celestial.MoonDirection, Offset);
 		Look.LunarEclipseOffset = Offset;
 	}
 	// (While the sky cloud renderer draws the clouds their shadow falls on the ground through the sun's light function:
@@ -367,7 +370,7 @@ void UDreamSkySubsystem::Update(UDreamWorldSubsystem& Clock, float DeltaTime)
 		const FDreamWorldEnvironment& Env = Clock.GetEnvironment();
 		const float Forced = CVarDreamSkySunGlow.GetValueOnGameThread();
 		const float DustLeft = Env.bActive ? FMath::Max(1.0f - Style->DustSunDimming * FMath::Clamp(Env.Dust, 0.0f, 1.0f), 0.0f) : 1.0f;
-		Look.SunGlow = FMath::Max(Forced >= 0.0f ? Forced : Style->SunGlow.Strength, 0.0f) * Style->SunGlow.AtElevation(Celestial.SunElevation) * DustLeft;
+		Look.SunGlow = FMath::Max(Forced >= 0.0f ? Forced : Style->SunGlow.Strength, 0.0f) * Style->SunGlow.AtElevation(Celestial.SunDiskElevation) * DustLeft;
 	}
 	// The physical sky (DreamAtmosphere) over the style's curves, as far as its grade says.
 	// (The dome in a look of its own: the physical sky, or the style's gradient, on the dome as seen only. The sky light's
@@ -554,13 +557,15 @@ void UDreamSkySubsystem::UpdateScreen(const UDreamWorldSubsystem& Clock, const U
 	const float Step = FMath::Max(DeltaTime, 0.0f);
 	const float RainSeconds = Rain > RainInAir ? FMath::Max(Rb.AppearSeconds, 0.01f) : FMath::Max(Rb.LingerSeconds, 0.01f);
 	RainInAir = bAtOnce ? Rain : FMath::Lerp(RainInAir, Rain, 1.0f - FMath::Exp(-Step / RainSeconds));
-	const float LightZ = float(Applied.MainLightDirection.Z);
+	// (The bow stands opposite the light as the picture has it.)
+	const FVector BowLight = DreamSky::SunSplit::PictureLight(Applied, Clock.GetCelestial());
+	const float LightZ = float(BowLight.Z);
 	const float FadesAbove = FMath::Sin(FMath::DegreesToRadians(FMath::Clamp(Rb.FadesAboveElevation, 0.0f, 89.0f)));
 	const float GoneAbove = FMath::Max(FMath::Sin(FMath::DegreesToRadians(FMath::Clamp(Rb.GoneAboveElevation, 0.0f, 90.0f))), FadesAbove + 0.01f);
 	// (How high the light stands goes by the centre the bow is drawn round: its directing may hold it up. Kept seeable,
 	// the light has to be up.)
 	const FDreamSkyDirecting& Bow = Directed[int32(EDreamSkyDirected::Rainbow)];
-	const float CentreZ = float(FDreamSkyRainbow::Centre(-Applied.MainLightDirection, Bow).Z);
+	const float CentreZ = float(FDreamSkyRainbow::Centre(-BowLight, Bow).Z);
 	const float Low = (1.0f - FMath::SmoothStep(FadesAbove, GoneAbove, -CentreZ)) * (Bow.bKeepSeeable ? FMath::SmoothStep(-0.02f, 0.03f, LightZ) : 1.0f);
 	const float CloudFull = FMath::Max(Rb.CloudCoverFull, Rb.CloudCoverFrom + 0.01f);
 	const float LightOut = (1.0f - FMath::SmoothStep(Rb.CloudCoverFrom, CloudFull, Env.bActive ? Env.CloudCoverage : 0.0f)) * (Applied.bMainLightIsMoon ? 1.0f : Applied.SunOvercastScale);
@@ -654,7 +659,7 @@ void UDreamSkySubsystem::UpdateScreen(const UDreamWorldSubsystem& Clock, const U
 	// frame gives no pace: none then.)
 	{
 		const FDreamSkyGreenFlash& G = Style.GreenFlash;
-		const float SunElevation = Clock.GetCelestial().SunElevation;
+		const float SunElevation = Clock.GetCelestial().SunDiskElevation;
 		const FVector2f Air = DreamSky::Subsystem::DiskAir(Style, SunElevation);
 		const float Edge = SunElevation + Air.X + Style.SunDiskSize * FMath::Max(Look.SunDiskScale, 0.05f) * Air.Y;
 		const float Shown = Style.SunDiskColor.GetLinearColorValue(SunElevation).GetLuminance();
@@ -1602,7 +1607,7 @@ void UDreamSkySubsystem::WriteParameters(UDreamWorldSubsystem& Clock, const UDre
 	Clock.SetVectorParameter(MPC_MoonHalo, With(Look.MoonHalo * MoonThrough, FMath::Max(Style.MoonHaloExponent / (MoonScale * MoonScale), 1.0f)));
 	// (The air's refraction near the horizon: each disk drawn higher and squashed, by its true elevation.)
 	{
-		const FVector2f SunAir = DreamSky::Subsystem::DiskAir(Style, Clock.GetCelestial().SunElevation);
+		const FVector2f SunAir = DreamSky::Subsystem::DiskAir(Style, Clock.GetCelestial().SunDiskElevation);
 		const FVector2f MoonAir = DreamSky::Subsystem::DiskAir(Style, Clock.GetCelestial().MoonElevation);
 		Clock.SetVectorParameter(MPC_DiskRefraction, FLinearColor(SunAir.X, SunAir.Y, MoonAir.X, MoonAir.Y));
 	}
@@ -1656,7 +1661,7 @@ void UDreamSkySubsystem::WriteParameters(UDreamWorldSubsystem& Clock, const UDre
 		const FDreamSkyDirecting& Mw = Directed[int32(EDreamSkyDirected::MilkyWay)];
 		if (Mw.Frame != EDreamSkyPlaceFrame::Physical)
 		{
-			const double Bearing = double(Mw.Azimuth) + (Mw.Frame == EDreamSkyPlaceFrame::FromLight ? double(Clock.GetCelestial().SunAzimuth) : 0.0);
+			const double Bearing = double(Mw.Azimuth) + (Mw.Frame == EDreamSkyPlaceFrame::FromLight ? double(DreamSky::SunSplit::PictureAzimuth(Clock.GetCelestial(), Clock.GetCelestialSettings().NorthYaw)) : 0.0);
 			const FVector Toward = DirectionFromAngles(FMath::Clamp(double(Mw.Elevation), -90.0, 90.0), Bearing, Settings.NorthYaw);
 			StarTurn = FQuat::FindBetweenNormals(DreamSky::Subsystem::GalacticCore(Pole, Equinox), Toward);
 			Pole = StarTurn.RotateVector(Pole);
@@ -1712,7 +1717,7 @@ void UDreamSkySubsystem::WriteParameters(UDreamWorldSubsystem& Clock, const UDre
 		float ArcDistance = Style.Aurora.ArcDistance;
 		if (Au.Frame != EDreamSkyPlaceFrame::Physical)
 		{
-			Bearing = double(Au.Azimuth) + (Au.Frame == EDreamSkyPlaceFrame::FromLight ? double(Clock.GetCelestial().SunAzimuth) : 0.0);
+			Bearing = double(Au.Azimuth) + (Au.Frame == EDreamSkyPlaceFrame::FromLight ? double(DreamSky::SunSplit::PictureAzimuth(Clock.GetCelestial(), Clock.GetCelestialSettings().NorthYaw)) : 0.0);
 			if (Au.Elevation > 0.0f)
 			{
 				ArcDistance = Style.Aurora.LowerEdge / FMath::Tan(FMath::DegreesToRadians(FMath::Clamp(Au.Elevation, 1.0f, 89.0f)));
@@ -1891,7 +1896,7 @@ void UDreamSkySubsystem::WriteParameters(UDreamWorldSubsystem& Clock, const UDre
 		FVector Radiant = StarTurn.RotateVector((FMath::Cos(Dec) * (FMath::Cos(Ra) * X + FMath::Sin(Ra) * Y) + FMath::Sin(Dec) * Pole).GetSafeNormal());
 		if (Md.Frame != EDreamSkyPlaceFrame::Physical)
 		{
-			const double Bearing = double(Md.Azimuth) + (Md.Frame == EDreamSkyPlaceFrame::FromLight ? double(Clock.GetCelestial().SunAzimuth) : 0.0);
+			const double Bearing = double(Md.Azimuth) + (Md.Frame == EDreamSkyPlaceFrame::FromLight ? double(DreamSky::SunSplit::PictureAzimuth(Clock.GetCelestial(), Clock.GetCelestialSettings().NorthYaw)) : 0.0);
 			Radiant = DirectionFromAngles(FMath::Clamp(double(Md.Elevation), -90.0, 90.0), Bearing, Settings.NorthYaw);
 		}
 		// (The dark it needs, kept seeable; the air and the cloud as far as its directing asks them.)
@@ -2000,7 +2005,7 @@ void UDreamSkySubsystem::WriteParameters(UDreamWorldSubsystem& Clock, const UDre
 		Clock.SetVectorParameter(MPC_Halo2, FLinearColor(FMath::Clamp(H.Radius, 10.0f, 40.0f), FMath::Max(H.Width * Wide, 0.2f), FMath::Max(H.CoronaRadius, 0.5f),
 			FMath::Max(Style.MoonDiskSize * Look.MoonDiskScale, 0.0f)));
 		// (The 46 degree halo, and the circumzenithal arc as strongly as the light's height lets it show.)
-		const float LightHeight = FMath::RadiansToDegrees(FMath::Asin(FMath::Clamp(float(Applied.MainLightDirection.Z), -1.0f, 1.0f)));
+		const float LightHeight = FMath::RadiansToDegrees(FMath::Asin(FMath::Clamp(float(DreamSky::SunSplit::PictureLight(Applied, Clock.GetCelestial()).Z), -1.0f, 1.0f)));
 		Clock.SetVectorParameter(MPC_Halo3, FLinearColor(FMath::Max(H.Halo46, 0.0f) * Bright * Shows.X * Today(EOptic::Halo46),
 			FMath::Max(H.CircumzenithalArc, 0.0f) * Bright * Shows.X * UDreamSkyStyle::CircumzenithalArcStrength(LightHeight) * Today(EOptic::CircumzenithalArc),
 			FMath::Max(H.Halo46Width * Wide, 0.2f), FMath::Max(H.ArcSpread, 5.0f)));
@@ -2012,7 +2017,7 @@ void UDreamSkySubsystem::WriteParameters(UDreamWorldSubsystem& Clock, const UDre
 		const FDreamSkyDirecting& Ir = Directed[int32(EDreamSkyDirected::Iridescence)];
 		const float Forced = CVarDreamSkyIridescence.GetValueOnGameThread();
 		const float Strength = Forced >= 0.0f ? Forced : (I.bEnabled ? FMath::Max(I.Intensity * Ir.Strength, 0.0f) : 0.0f);
-		const float SunUp = Ir.bKeepSeeable ? FMath::SmoothStep(-1.0f, 2.0f, Clock.GetCelestial().SunElevation) : 1.0f;
+		const float SunUp = Ir.bKeepSeeable ? FMath::SmoothStep(-1.0f, 2.0f, Clock.GetCelestial().SunDiskElevation) : 1.0f;
 		{
 			FDreamSkyWhy& W = Why[int32(EDreamSkyDirected::Iridescence)];
 			W.Begin();
@@ -2038,7 +2043,7 @@ void UDreamSkySubsystem::WriteParameters(UDreamWorldSubsystem& Clock, const UDre
 	{
 		const FDreamSkySunPillar& P = Style.SunPillar;
 		const FDreamWorldEnvironment& Env = Clock.GetEnvironment();
-		const float Elevation = FMath::RadiansToDegrees(FMath::Asin(FMath::Clamp(float(Applied.MainLightDirection.Z), -1.0f, 1.0f)));
+		const float Elevation = FMath::RadiansToDegrees(FMath::Asin(FMath::Clamp(float(DreamSky::SunSplit::PictureLight(Applied, Clock.GetCelestial()).Z), -1.0f, 1.0f)));
 		const FDreamSkyDirecting& Pd = Directed[int32(EDreamSkyDirected::SunPillar)];
 		FDreamSkyWhy& W = Why[int32(EDreamSkyDirected::SunPillar)];
 		W.Begin();
