@@ -18,6 +18,8 @@ namespace DreamWorld::Setup
 	inline const TCHAR* ShowcaseMeteorsPackage = TEXT("/DreamDynamicWorld/Showcase/DSM_ShowcaseMeteors");
 	inline const TCHAR* ShowcaseCloudPaintPackage = TEXT("/DreamDynamicWorld/Showcase/CP_ShowcaseClouds");
 	inline const TCHAR* ShowcasePondPackage = TEXT("/DreamDynamicWorld/Showcase/Meshes/SM_DreamShowcasePond");
+	/** The open sea, out past the horizon seen from 20 km up, bending away with the sky's planet. */
+	inline const TCHAR* ShowcaseSeaPackage = TEXT("/DreamDynamicWorld/Showcase/Meshes/SM_DreamShowcaseSea");
 
 	/**
 	 * The showcase pond: its middle, its usual water level (cm), and how high its water can rise (its water body's brim):

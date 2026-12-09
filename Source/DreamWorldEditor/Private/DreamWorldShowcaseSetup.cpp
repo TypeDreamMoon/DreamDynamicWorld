@@ -302,6 +302,16 @@ namespace DreamWorld::ShowcaseSetup
 		{ 0.0, 360.0, 2000000.0, 3300000.0, 60000.0, 500000.0 },      // low ranges all round, closing the horizon
 	};
 
+	/**
+	 * How far the sea's surface lies under ShowcaseSeaLevel at a distance from the set's middle (cm), bending away with
+	 * the sky's planet (FDreamAtmosphereSettings' PlanetRadius, 6360 km): the drop to a sphere's surface, near enough.
+	 */
+	double SeaDrop(double Distance)
+	{
+		constexpr double PlanetRadius = 636000000.0;
+		return Distance * Distance / (2.0 * PlanetRadius);
+	}
+
 	/** How far a point lies in the open horizon's sector, 0 outside .. 1 well inside (soft over 15 degrees each side). */
 	double OpenSector(double X, double Y)
 	{
@@ -345,8 +355,9 @@ namespace DreamWorld::ShowcaseSetup
 	/**
 	 * The land around the set out to the horizon: rings round the set's middle from just inside the ground's edge to
 	 * 35 km, closer near the set. Near the set it follows the set's ground (SurfaceSetup's height) a little below it, so
-	 * the ground's edge meets it without a step; from a few hundred metres out it rises into the far ranges. For the
-	 * air between the eye and the land (aerial perspective, fog) and the snow on the far peaks.
+	 * the ground's edge meets it without a step; from a few hundred metres out it rises into the far ranges, and past
+	 * them it sinks under the sea (FarLandHeight's coast). For the air between the eye and the land (aerial
+	 * perspective, fog) and the snow on the far peaks.
 	 */
 	/** The far land's height at a point (cm): the set's ground near it, the ranges beyond, a little under the set's ground where they overlap. */
 	double FarLandHeight(double X, double Y)
@@ -360,8 +371,93 @@ namespace DreamWorld::ShowcaseSetup
 			* (1.0 - FMath::SmoothStep(Setup::ShowcaseRoadLength, Setup::ShowcaseRoadLength + 3000.0, AlongRoad));
 		const double Levelled = FMath::Lerp(Land, Setup::ShowcaseRoadLevel - 6.0, Corridor);
 		// In the open horizon's sector the land sinks under the sea from some 700 m out: a shore, then open water to the
-		// horizon.
-		return FMath::Lerp(Levelled, Setup::ShowcaseSeaLevel - 400.0, OpenSector(X, Y) * FMath::SmoothStep(70000.0, 110000.0, R));
+		// horizon. All round, past the far ranges, it sinks under the sea too, on a coast some 30-34 km out that
+		// wanders with the azimuth (the land an island, its edge never seen from high up).
+		const FVector2D Round = (FVector2D(X, Y) - FVector2D(Setup::ShowcaseFarCenter)).GetSafeNormal();
+		const double Coast = 3200000.0 + 150000.0 * FMath::PerlinNoise2D(Round * 2.3 + FVector2D(5.3, 1.7));
+		const double Under = FMath::Max(OpenSector(X, Y) * FMath::SmoothStep(70000.0, 110000.0, R),
+			FMath::SmoothStep(Coast - 250000.0, Coast + 50000.0, R));
+		// (All of it bending away with the sea, SeaDrop: some 8 m down 10 km out, 80 m at the coast, nil at the set.)
+		return FMath::Lerp(Levelled, Setup::ShowcaseSeaLevel - 400.0, Under) - SeaDrop(R);
+	}
+
+	/**
+	 * The open sea: a disc at ShowcaseSeaLevel round the set's middle (placed there), out 600 km -- past the horizon
+	 * seen from 20 km up, some 500 km off -- bending away with the sky's planet (SeaDrop), so from high up it meets the
+	 * sky on the planet's own horizon. Rings closer near the middle (a few metres there, some 45 km at the rim: the
+	 * chords sag no more than some 40 m under the bend), with a vertex in the middle.
+	 */
+	UStaticMesh* EnsureSea()
+	{
+		constexpr int32 Rings = 120, Sides = 256;
+		const double Inner = 5000.0, Outer = 60000000.0;
+		auto Build = [&](bool bFlip)
+		{
+			FMeshDescription Description;
+			FStaticMeshAttributes Attributes(Description);
+			Attributes.Register();
+			TVertexAttributesRef<FVector3f> Positions = Attributes.GetVertexPositions();
+			TVertexInstanceAttributesRef<FVector2f> UVs = Attributes.GetVertexInstanceUVs();
+			const FPolygonGroupID Group = Description.CreatePolygonGroup();
+			Attributes.GetPolygonGroupMaterialSlotNames()[Group] = TEXT("Water");
+			auto Add = [&](double X, double Y)
+			{
+				const FVertexID Vertex = Description.CreateVertex();
+				Positions[Vertex] = FVector3f(float(X), float(Y), float(-SeaDrop(FVector2D(X, Y).Size())));
+				const FVertexInstanceID Instance = Description.CreateVertexInstance(Vertex);
+				UVs.Set(Instance, 0, FVector2f(float(X / 2000.0), float(Y / 2000.0)));
+				return Instance;
+			};
+			auto Triangle = [&](FVertexInstanceID A, FVertexInstanceID B, FVertexInstanceID C)
+			{
+				Description.CreateTriangle(Group, bFlip ? TArray<FVertexInstanceID>{ A, C, B } : TArray<FVertexInstanceID>{ A, B, C });
+			};
+			const FVertexInstanceID Middle = Add(0.0, 0.0);
+			TArray<FVertexInstanceID> Instances;
+			Instances.Reserve(Rings * Sides);
+			for (int32 Ring = 0; Ring < Rings; ++Ring)
+			{
+				const double R = Inner * FMath::Pow(Outer / Inner, double(Ring) / (Rings - 1));
+				for (int32 Side = 0; Side < Sides; ++Side)
+				{
+					const double Angle = 2.0 * UE_DOUBLE_PI * Side / Sides;
+					Instances.Add(Add(R * FMath::Cos(Angle), R * FMath::Sin(Angle)));
+				}
+			}
+			for (int32 Side = 0; Side < Sides; ++Side)
+			{
+				// (Wound as the rings below are, so the check on the middle's normal holds for them all.)
+				Triangle(Middle, Instances[Side], Instances[(Side + 1) % Sides]);
+			}
+			for (int32 Ring = 0; Ring + 1 < Rings; ++Ring)
+			{
+				for (int32 Side = 0; Side < Sides; ++Side)
+				{
+					const int32 Next = (Side + 1) % Sides;
+					const FVertexInstanceID A = Instances[Ring * Sides + Side];
+					const FVertexInstanceID B = Instances[Ring * Sides + Next];
+					const FVertexInstanceID C = Instances[(Ring + 1) * Sides + Next];
+					const FVertexInstanceID D = Instances[(Ring + 1) * Sides + Side];
+					Triangle(A, C, B);
+					Triangle(A, D, C);
+				}
+			}
+			FStaticMeshOperations::ComputeTriangleTangentsAndNormals(Description);
+			FStaticMeshOperations::ComputeTangentsAndNormals(Description, EComputeNTBsFlags::Normals | EComputeNTBsFlags::Tangents | EComputeNTBsFlags::WeightedNTBs);
+			return Description;
+		};
+		// Whichever winding faces up.
+		FMeshDescription Description = Build(false);
+		bool bDown = false;
+		{
+			FStaticMeshAttributes Attributes(Description);
+			bDown = Attributes.GetVertexInstanceNormals()[FVertexInstanceID(0)].Z < 0.0f;
+		}
+		if (bDown)
+		{
+			Description = Build(true);
+		}
+		return SurfaceSetup::SaveMesh(Setup::ShowcaseSeaPackage, MoveTemp(Description), TEXT("Water"), 0.0f);
 	}
 
 	/**
@@ -508,6 +604,7 @@ namespace DreamWorld::ShowcaseSetup
 		UMaterialInterface* Leaves = nullptr;
 		UStaticMesh* Pond = nullptr;
 		UStaticMesh* FarLand = nullptr;
+		UStaticMesh* Sea = nullptr;
 		UStaticMesh* Plane = nullptr;
 		UMaterialInterface* VehicleGlass = nullptr;
 		UMaterialInterface* GlassDispersion = nullptr;   // the window glass whose drops show the scene behind bent and split
@@ -544,13 +641,14 @@ namespace DreamWorld::ShowcaseSetup
 			Leaves = SurfaceSetup::EnsureInstance(TEXT("MI_DreamSurfaceLeaves"), Demo, FLinearColor(0.2f, 0.27f, 0.16f), 0.75f, 0.0f);
 			Pond = EnsurePond();
 			FarLand = EnsureFarLand();
+			Sea = EnsureSea();
 			Plane = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Plane.Plane"));
 			VehicleGlass = EnsureVehicleGlass();
 			// Dark, worn asphalt for the summer road (the hot air's mirage lies on it).
 			Asphalt = SurfaceSetup::EnsureInstance(TEXT("MI_DreamSurfaceAsphalt"), Demo, FLinearColor(0.055f, 0.055f, 0.06f), 0.85f, 0.0f);
 			Road = EnsureRoad();
 			return Cube && Cylinder && Sphere && Cone && Ground && Figure && Terrain && Water && Glass && Stone && Paving && Metal && Wood
-				&& ToonRed && ToonBlue && ToonYellow && Leaves && Pond && FarLand && Plane && VehicleGlass && GlassDispersion && Ice && IceToon
+				&& ToonRed && ToonBlue && ToonYellow && Leaves && Pond && FarLand && Sea && Plane && VehicleGlass && GlassDispersion && Ice && IceToon
 				&& Asphalt && Road;
 		}
 
@@ -960,8 +1058,9 @@ namespace DreamWorld::ShowcaseSetup
 
 	/**
 	 * The summer road (EnsureRoad, dark asphalt, no collision beyond the set: nothing drives on it) and the sea in the open
-	 * horizon's sector: one wide still plane at ShowcaseSeaLevel, under the land everywhere but where the far land sinks
-	 * beneath it.
+	 * horizon's sector: one wide still sea (EnsureSea) at ShowcaseSeaLevel, under the land everywhere but where the
+	 * land sinks beneath it -- in the sector, and all round past the far ranges -- and out past the horizon seen from
+	 * 20 km up (some 500 km off), so from high up the sea runs on to the horizon, not ending on the sky's ground.
 	 */
 	void AddRoadAndSea(UWorld& World, const FShowcaseKit& Kit)
 	{
@@ -970,10 +1069,10 @@ namespace DreamWorld::ShowcaseSetup
 		{
 			PassThrough(Road);
 		}
-		// (The plane is a metre square: some 35 km out east and as wide, its near edge off the set's east side.)
-		const double Reach = 3500000.0;
-		if (AStaticMeshActor* Sea = SurfaceSetup::AddMesh(World, Kit.Plane, Kit.Water, FVector(Setup::ShowcaseFarCenter.X, 6000.0 + Reach * 0.5, Setup::ShowcaseSeaLevel),
-			FVector(Reach / 100.0), FRotator::ZeroRotator, TEXT("OpenSea")))
+		// (EnsureSea's disc, round the set's middle. The set's ground and the land round it stand over it everywhere,
+		// the pond's bed included, but where they sink under it.)
+		if (AStaticMeshActor* Sea = SurfaceSetup::AddMesh(World, Kit.Sea, Kit.Water, FVector(Setup::ShowcaseFarCenter, Setup::ShowcaseSeaLevel),
+			FVector(1.0), FRotator::ZeroRotator, TEXT("OpenSea")))
 		{
 			Sea->GetStaticMeshComponent()->SetCollisionProfileName(UCollisionProfile::NoCollision_ProfileName);
 			Sea->GetStaticMeshComponent()->SetCastShadow(false);
