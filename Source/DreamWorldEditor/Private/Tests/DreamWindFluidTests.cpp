@@ -178,6 +178,73 @@ namespace DreamWindFluidTests
 		}
 	}
 
+	/** The spin behind the house's downwind corners and in the L's pocket, at 1.5 m. */
+	struct FSpins
+	{
+		/** Behind each downwind corner, the strongest spin, signed as the spin there is on the whole. */
+		float Left = 0.0f;
+		float Right = 0.0f;
+		/** The mean spin over each corner's region. */
+		float LeftNet = 0.0f;
+		float RightNet = 0.0f;
+		/** The L's pocket: its strongest spin (signed), its mean spin and its strongest backflow (cm/s). */
+		float Pocket = 0.0f;
+		float PocketNet = 0.0f;
+		float PocketBack = TNumericLimits<float>::Max();
+	};
+
+	FSpins MeasureSpins(const FVolume& V)
+	{
+		using namespace DreamWorld::Setup::WindTest;
+		const double Z = 150.0;
+		const double Back = HouseCenter.X + HouseSize.X * 0.5;
+		const double Side = HouseCenter.Y + HouseSize.Y * 0.5;
+		FSpins S;
+		// behind each downwind corner, the strongest spin within a few metres (off the walls), signed as the spin there is
+		// on the whole: a fine grid resolves small counter-spinning eddies inside the shear layer, the layer's own sense
+		// is what tells the corners apart
+		auto StrongestSpin = [&V, Z](double X0, double X1, double Y0, double Y1, float& Net)
+		{
+			float Best = 0.0f;
+			double Sum = 0.0;
+			int32 N = 0;
+			for (double X = X0; X <= X1; X += 100.0)
+			{
+				for (double Y = FMath::Min(Y0, Y1); Y <= FMath::Max(Y0, Y1); Y += 100.0)
+				{
+					const float Spin = V.VorticityZ(FVector(X, Y, Z));
+					Best = FMath::Max(Best, FMath::Abs(Spin));
+					Sum += Spin;
+					++N;
+				}
+			}
+			Net = N > 0 ? float(Sum / N) : 0.0f;
+			return Sum < 0.0 ? -Best : Best;
+		};
+		S.Left = StrongestSpin(Back + 50.0, Back + 450.0, Side - 250.0, Side + 150.0, S.LeftNet);
+		S.Right = StrongestSpin(Back + 50.0, Back + 450.0, -Side + 250.0, -Side - 150.0, S.RightNet);
+		// the L's pocket (downwind of its cross-wind arm, under its along-wind one): the air in it turning back, and its spin
+		double PocketSum = 0.0;
+		int32 PocketN = 0;
+		for (double DX = 150.0; DX <= 750.0; DX += 100.0)
+		{
+			for (double DY = -150.0; DY >= -950.0; DY -= 100.0)
+			{
+				const FVector P = CornerPoint + FVector(DX, DY, Z);
+				const float Spin = V.VorticityZ(P);
+				S.Pocket = FMath::Abs(Spin) > FMath::Abs(S.Pocket) ? Spin : S.Pocket;
+				PocketSum += Spin;
+				++PocketN;
+				if (V.Wall(P) < 0.5f)
+				{
+					S.PocketBack = FMath::Min(S.PocketBack, float(V.Velocity(P).X));
+				}
+			}
+		}
+		S.PocketNet = PocketN > 0 ? float(PocketSum / PocketN) : 0.0f;
+		return S;
+	}
+
 	/** The checks, the same for both kinds of walls; maps of the flow when one fails. */
 	void CheckFlow(FAutomationTestBase& Test, const FVolume& V, const TCHAR* Walls)
 	{
@@ -222,42 +289,11 @@ namespace DreamWindFluidTests
 		const float Open = V.Velocity(OpenPoint).Size();
 		const float Inside = V.Wall(HouseCenter);
 
-		// behind each downwind corner, the strongest spin within a few metres (off the walls), signed as the spin there is
-		// on the whole: a fine grid resolves small counter-spinning eddies inside the shear layer, the layer's own sense
-		// is what tells the corners apart
-		auto StrongestSpin = [&V, Z](double X0, double X1, double Y0, double Y1)
-		{
-			float Best = 0.0f;
-			double Sum = 0.0;
-			for (double X = X0; X <= X1; X += 100.0)
-			{
-				for (double Y = FMath::Min(Y0, Y1); Y <= FMath::Max(Y0, Y1); Y += 100.0)
-				{
-					const float Spin = V.VorticityZ(FVector(X, Y, Z));
-					Best = FMath::Max(Best, FMath::Abs(Spin));
-					Sum += Spin;
-				}
-			}
-			return Sum < 0.0 ? -Best : Best;
-		};
-		const float Left = StrongestSpin(Back + 50.0, Back + 450.0, Side - 250.0, Side + 150.0);
-		const float Right = StrongestSpin(Back + 50.0, Back + 450.0, -Side + 250.0, -Side - 150.0);
-		// the L's pocket (downwind of its cross-wind arm, under its along-wind one): the air in it turning back, and its spin
-		float Pocket = 0.0f;
-		float PocketBack = TNumericLimits<float>::Max();
-		for (double DX = 150.0; DX <= 750.0; DX += 100.0)
-		{
-			for (double DY = -150.0; DY >= -950.0; DY -= 100.0)
-			{
-				const FVector P = CornerPoint + FVector(DX, DY, Z);
-				const float Spin = V.VorticityZ(P);
-				Pocket = FMath::Abs(Spin) > FMath::Abs(Pocket) ? Spin : Pocket;
-				if (V.Wall(P) < 0.5f)
-				{
-					PocketBack = FMath::Min(PocketBack, float(V.Velocity(P).X));
-				}
-			}
-		}
+		const FSpins S = MeasureSpins(V);
+		const float Left = S.Left;
+		const float Right = S.Right;
+		const float Pocket = S.Pocket;
+		const float PocketBack = S.PocketBack;
 		const float OpenSpin = V.VorticityZ(OpenPoint);
 
 		Test.AddInfo(FString::Printf(TEXT("%s: the strongest backflow in the house's lee %.0f cm/s; past its side %.0f cm/s, in the open %.0f cm/s; its middle a wall cell (w %.2f)"),
@@ -268,7 +304,8 @@ namespace DreamWindFluidTests
 		Check(TEXT("past the house's side the wind is faster than in the open"), Past > Open * 1.05f);
 		Check(TEXT("the house is walls"), Inside > 0.5f);
 		Check(TEXT("the house's downwind corners spin opposite ways"), Left * Right < 0.0f && FMath::Min(FMath::Abs(Left), FMath::Abs(Right)) > 1.0f);
-		// (a pocket 12 m across: its eddy turns at about the wind over its size, slower than a corner's)
+		// (a pocket 12 m across: its eddy turns at about the wind over its size, slower than a corner's; which way its
+		// strongest cell turns is not asked, as the eddies the corner sheds into it pass through turning both ways)
 		Check(TEXT("the L's pocket holds an eddy (the air in it turns back)"), PocketBack < 0.0f && FMath::Abs(Pocket) > 0.3f);
 		Check(TEXT("the open air spins far less"), FMath::Abs(OpenSpin) < 0.5f);
 		if (!bAll)
@@ -281,17 +318,53 @@ namespace DreamWindFluidTests
 
 namespace DreamWindFluidTests
 {
-	/** Six reads, 30 frames apart, then the checks on their average. */
+	/**
+	 * Reads 30 frames apart until the wind has run some 14 s, then the checks on their average. The lee of the house sheds
+	 * eddies, one each way about every 7 s (a block 8 m across in 9 m/s: a Strouhal number of some 0.13), and a fine grid
+	 * resolves them: read over less than one, what the corners and the pocket show depends on where in it the reads fell,
+	 * which is where the frames' times had brought the flow. Over two, the sense each corner's shear layer has on the whole.
+	 */
 	void CheckAveraged(FAutomationTestBase* Test, const TCHAR* Walls)
 	{
-		TSharedRef<FVolume> V = MakeShared<FVolume>();
-		for (int32 i = 0; i < 6; ++i)
+		constexpr double Span = 14.0;
+		constexpr int32 MostReads = 80;
+		struct FReads
 		{
-			Then([V]() { V->Read(); });
-			WaitFrames(30);
-		}
+			FVolume V;
+			TArray<FString> Singles;
+			double Start = -1.0;
+			double Last = 0.0;
+			uint64 NextFrame = 0;
+		};
+		TSharedRef<FReads> R = MakeShared<FReads>();
+		ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([R, Span, MostReads]()
+		{
+			if (!Wind() || GFrameCounter < R->NextFrame)
+			{
+				return !Wind();
+			}
+			R->NextFrame = GFrameCounter + 30;
+			const double Now = Wind()->GetWindTime();
+			R->Start = R->Start < 0.0 ? Now : R->Start;
+			R->Last = Now;
+			R->V.Read();
+			FVolume One;
+			if (One.Read())
+			{
+				const FSpins S = MeasureSpins(One);
+				R->Singles.Add(FString::Printf(TEXT("%.1f s %.2f/%.2f/%.2f"), Now - R->Start, S.LeftNet, S.RightNet, S.PocketNet));
+			}
+			return Now - R->Start >= Span || R->V.Reads >= MostReads;
+		}));
 		const FString Label = Walls;
-		Then([Test, V, Label]() { CheckFlow(*Test, *V, *Label); });
+		Then([Test, R, Label]()
+		{
+			Test->AddInfo(FString::Printf(TEXT("%s: %d reads over %.1f s of wind; each read's mean spin behind the corners and in the pocket: %s"),
+				*Label, R->V.Reads, R->Last - R->Start, *FString::Join(R->Singles, TEXT(", "))));
+			const FSpins S = MeasureSpins(R->V);
+			Test->AddInfo(FString::Printf(TEXT("%s: averaged: corners %.2f / %.2f (mean %.2f / %.2f), pocket %.2f (mean %.2f)"), *Label, S.Left, S.Right, S.LeftNet, S.RightNet, S.Pocket, S.PocketNet));
+			CheckFlow(*Test, R->V, *Label);
+		});
 	}
 }
 
