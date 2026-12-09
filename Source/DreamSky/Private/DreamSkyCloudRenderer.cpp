@@ -854,18 +854,22 @@ void FDreamSkyCloudViewExtension::SetupViewFamily(FSceneViewFamily& InViewFamily
 			Settings.Parameters[24].W = DomeHorizon.A;
 		}
 		Settings.bClouds = Settings.Noise && Settings.Map;
-		// (The atmosphere's transmittance table once built: the light through the air, as the sky's.)
+		// (The atmosphere's transmittance table once built: the light through the air, as the sky's. None where the GPU
+		// does not build the tables, r.DreamAtmosphere.ForceBakedSky among them, as the aerial perspective has none.)
 		const UDreamAtmosphereSubsystem* Atmosphere = UDreamAtmosphereSubsystem::Get(ViewWorld);
-		const UDreamAtmosphereTables* Tables = Atmosphere ? Atmosphere->GetTables() : nullptr;
+		const UDreamAtmosphereTables* Tables = Atmosphere && UDreamAtmosphereSubsystem::CanBuildTables() ? Atmosphere->GetTables() : nullptr;
 		if (Tables && Tables->IsBuilt() && Tables->GetTransmittance() && CVarDreamSkyCloudRenderAtmosphere.GetValueOnGameThread() != 0)
 		{
 			Settings.Transmittance = Tables->GetTransmittance()->GetResource();
 			Settings.TransmittanceSize = FIntPoint(Tables->GetTransmittance()->SizeX, Tables->GetTransmittance()->SizeY);
 			Tables->GetBuiltParameters().Pack(Settings.Atmosphere);
 		}
-		if (Tables && Tables->GetSky())
+		// (The sky table the dome reads, built or else baked: DDW_AtmosphereSun.w decodes that one. The built table under
+		// a forced bake, scaled by the bake's decode, left the air between the clouds black.)
+		UTexture* SkyTable = Tables ? static_cast<UTexture*>(Tables->GetSky()) : Atmosphere ? Atmosphere->GetSkyTexture() : nullptr;
+		if (SkyTable)
 		{
-			Settings.SkyTable = Tables->GetSky()->GetResource();
+			Settings.SkyTable = SkyTable->GetResource();
 		}
 		Settings.Look = int32(Actor->GetEffectiveCloudLook());
 		Settings.LookFrom = int32(Actor->GetCloudLookFrom(Settings.LookMix));

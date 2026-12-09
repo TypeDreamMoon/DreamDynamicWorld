@@ -77,7 +77,8 @@ bakes from before there was a number (layout 0) among them, is not used either. 
 warns once, naming the bake: bake that style again. Raise the number whenever the table's coordinates change
 (`DreamAtmosphere.Model.SkyTableLayout` fails until it is). The aerial
 perspective is off there (it needs the GPU's tables). `r.DreamAtmosphere.ForceBakedSky 1` takes the baked sky on a
-desktop GPU, to compare; `DreamSky.Atmosphere.BakedSky` checks that it lights the sky as the GPU's tables do.
+desktop GPU, to compare, for the dome and the sky cloud renderer's air alike (the light through the air to the clouds
+is left out there too); `DreamSky.Atmosphere.BakedSky` checks that it lights the sky as the GPU's tables do.
 
 ## Comparing with the old sky
 
