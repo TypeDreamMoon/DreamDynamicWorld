@@ -561,4 +561,87 @@ bool FDreamWorldWatchingViewTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+
+// Where the simulations centre: a pushed focus, or the camera. (Following a player: DreamWorld.View.FocusPlayer, in play.)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamWorldViewFocusTest, "DreamWorld.View.Focus", DreamWorld::Tests::Flags)
+bool FDreamWorldViewFocusTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamWorld::Tests;
+	FTestWorld W;
+	if (!TestNotNull(TEXT("clock"), W.Clock))
+	{
+		return false;
+	}
+	UDreamWorldSubsystem& C = *W.Clock;
+	const FVector Camera(100.0, 200.0, 170.0);
+
+	// Nothing pushed: the focus is the camera's.
+	TestFalse(TEXT("no focus before a view is reported"), C.HasFocusLocation());
+	C.ReportViewLocation(Camera, true);
+	TestTrue(TEXT("a view reported: a focus"), C.HasFocusLocation());
+	TestEqual(TEXT("the camera's location"), C.GetFocusLocation(), Camera);
+	TestEqual(TEXT("no focus pushed holds"), C.GetViewFocusId(), 0);
+	TestEqual(TEXT("and none has a reason"), C.GetViewFocusReason(), FName());
+
+	// One pushed, moved; an id not pushed moves nothing.
+	const int32 A = C.PushViewFocus(FVector(1000, 0, 0), 0, TEXT("A"));
+	TestTrue(TEXT("a push returns an id"), A > 0);
+	TestEqual(TEXT("the pushed location holds"), C.GetFocusLocation(), FVector(1000, 0, 0));
+	TestEqual(TEXT("its id"), C.GetViewFocusId(), A);
+	TestEqual(TEXT("its reason"), C.GetViewFocusReason(), FName(TEXT("A")));
+	TestEqual(TEXT("the camera itself stays where it was reported"), C.GetViewLocation(), Camera);
+	TestTrue(TEXT("an update moves it"), C.UpdateViewFocus(A, FVector(1500, 0, 0)));
+	TestEqual(TEXT("at once"), C.GetFocusLocation(), FVector(1500, 0, 0));
+	TestFalse(TEXT("an id not pushed is no update"), C.UpdateViewFocus(A + 100, FVector::ZeroVector));
+	C.ReportViewLocation(Camera + FVector(5, 0, 0), true);
+	TestEqual(TEXT("the camera moving moves no pushed focus"), C.GetFocusLocation(), FVector(1500, 0, 0));
+
+	// Of equal priority the last pushed holds; a lower one waits under them.
+	const int32 B = C.PushViewFocus(FVector(2000, 0, 0), 0, TEXT("B"));
+	TestEqual(TEXT("equal priority: the last pushed"), C.GetViewFocusId(), B);
+	const int32 Low = C.PushViewFocus(FVector(3000, 0, 0), -1, TEXT("Low"));
+	TestEqual(TEXT("a lower priority pushed later does not hold"), C.GetViewFocusId(), B);
+	TestTrue(TEXT("an update of one that does not hold"), C.UpdateViewFocus(A, FVector(1600, 0, 0)));
+	TestEqual(TEXT("leaves the focus"), C.GetFocusLocation(), FVector(2000, 0, 0));
+	TestTrue(TEXT("pop B"), C.PopViewFocus(B));
+	TestEqual(TEXT("A holds again, where it was moved to"), C.GetFocusLocation(), FVector(1600, 0, 0));
+	TestTrue(TEXT("pop A"), C.PopViewFocus(A));
+	TestEqual(TEXT("then the lower one"), C.GetViewFocusId(), Low);
+	TestTrue(TEXT("pop it"), C.PopViewFocus(Low));
+	TestFalse(TEXT("a pop twice is none"), C.PopViewFocus(Low));
+	TestEqual(TEXT("all popped: the camera's again"), C.GetFocusLocation(), Camera + FVector(5, 0, 0));
+	TestEqual(TEXT("with no id"), C.GetViewFocusId(), 0);
+
+	// A higher priority pushed first holds over a later lower one.
+	const int32 High = C.PushViewFocus(FVector(0, 4000, 0), 5, TEXT("High"));
+	const int32 Later = C.PushViewFocus(FVector(0, 5000, 0), 1, TEXT("Later"));
+	TestEqual(TEXT("the higher priority, pushed first"), C.GetViewFocusId(), High);
+
+	// A player followed who has no view (this world has no players at all) gives way, whatever its priority.
+	const int32 Player = C.PushViewFocusPlayer(0, 10, TEXT("Player"));
+	TestTrue(TEXT("a player pushed has an id"), Player > 0);
+	TestEqual(TEXT("with no such player the next one down holds"), C.GetViewFocusId(), High);
+	TestFalse(TEXT("a player followed cannot be moved"), C.UpdateViewFocus(Player, FVector::ZeroVector));
+	TestEqual(TEXT("no player below the first"), C.PushViewFocusPlayer(-1), 0);
+	C.Tick(0.016f);
+	TestEqual(TEXT("nor after a tick"), C.GetViewFocusId(), High);
+	TestTrue(TEXT("pop the player"), C.PopViewFocus(Player));
+	TestTrue(TEXT("pop High"), C.PopViewFocus(High));
+	TestTrue(TEXT("pop Later"), C.PopViewFocus(Later));
+
+	// Far from the camera: logged once, again only after coming back within the distance.
+	const float WarnDistance = UDreamWorldSettings::Get()->ViewFocusWarnDistance;
+	AddExpectedMessagePlain(TEXT("The view focus 'Far'"), ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Contains, 2);
+	const int32 Far = C.PushViewFocus(Camera + FVector(WarnDistance * 2.0, 0, 0), 0, TEXT("Far"));
+	C.Tick(0.016f);
+	C.Tick(0.016f);
+	C.UpdateViewFocus(Far, Camera + FVector(WarnDistance * 0.5, 0, 0));
+	C.Tick(0.016f);
+	C.UpdateViewFocus(Far, Camera + FVector(WarnDistance * 3.0, 0, 0));
+	C.Tick(0.016f);
+	C.Tick(0.016f);
+	C.PopViewFocus(Far);
+	return true;
+}
+
 #endif // WITH_DEV_AUTOMATION_TESTS
