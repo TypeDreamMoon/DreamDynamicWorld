@@ -99,7 +99,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDDWInterfaceVersionTest, "DDW.Interface.Versio
 bool FDDWInterfaceVersionTest::RunTest(const FString& Parameters)
 {
 	TestEqual(TEXT("the version the headers say is the one the module runs"), UDDWInterfaceLibrary::GetInterfaceVersion(), DREAMDYNAMICWORLD_INTERFACE_VERSION);
-	TestEqual(TEXT("version 2"), DREAMDYNAMICWORLD_INTERFACE_VERSION, 2);
+	TestEqual(TEXT("version 3"), DREAMDYNAMICWORLD_INTERFACE_VERSION, 3);
 	DDWInterfaceTests::FTestWorld W;
 	if (!TestNotNull(TEXT("the interface lives in a game world"), W.Interface))
 	{
@@ -1334,6 +1334,11 @@ namespace DDWInterfaceTests
 		TEXT("FDDWWater.bWater"), TEXT("FDDWWater.SurfaceHeight"), TEXT("FDDWWater.Depth"), TEXT("FDDWWater.BottomHeight"), TEXT("FDDWWater.Turbidity"), TEXT("FDDWWater.LevelOffset"),
 	};
 
+	/** What version 3 adds. */
+	static const TCHAR* const SurfaceV3[] = {
+		TEXT("UDDWInterfaceSubsystem.GetSunDiskDirection()"),
+	};
+
 	void AddClass(const UClass* Class, TSet<FString>& Out)
 	{
 		const FString Owner = FString(Class->GetPrefixCPP()) + Class->GetName();
@@ -1400,19 +1405,24 @@ bool FDDWInterfaceSurfaceTest::RunTest(const FString& Parameters)
 	{
 		V2.Add(Entry);
 	}
-	TArray<FString> Missing = V2.Difference(Now).Array();
-	TArray<FString> Added = Now.Difference(V2).Array();
+	TSet<FString> V3 = V2;
+	for (const TCHAR* Entry : SurfaceV3)
+	{
+		V3.Add(Entry);
+	}
+	TArray<FString> Missing = V3.Difference(Now).Array();
+	TArray<FString> Added = Now.Difference(V3).Array();
 	Missing.Sort();
 	Added.Sort();
 	for (const FString& Entry : Missing)
 	{
-		AddError(FString::Printf(TEXT("gone from version %d: %s"), V1.Contains(Entry) ? 1 : 2, *Entry));
+		AddError(FString::Printf(TEXT("gone from version %d: %s"), V1.Contains(Entry) ? 1 : V2.Contains(Entry) ? 2 : 3, *Entry));
 	}
 	for (const FString& Entry : Added)
 	{
-		AddInfo(FString::Printf(TEXT("added since version 2: %s"), *Entry));
+		AddInfo(FString::Printf(TEXT("added since version 3: %s"), *Entry));
 	}
-	TestEqual(TEXT("everything of versions 1 and 2 is there"), Missing.Num(), 0);
+	TestEqual(TEXT("everything of versions 1 to 3 is there"), Missing.Num(), 0);
 	return true;
 }
 

@@ -16,7 +16,7 @@
  * (a change that would break comes as a new name, the old one kept a version longer). Check what you need with
  * #if DREAMDYNAMICWORLD_INTERFACE_VERSION >= N at compile time, UDDWInterfaceLibrary::GetInterfaceVersion() at run time.
  */
-#define DREAMDYNAMICWORLD_INTERFACE_VERSION 2
+#define DREAMDYNAMICWORLD_INTERFACE_VERSION 3
 
 #include "DDWInterfaceTypes.h"
 #include "DDWWindSnapshot.h"

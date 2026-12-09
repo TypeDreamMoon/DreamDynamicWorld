@@ -24,12 +24,13 @@ PrivateDependencyModuleNames.Add("DreamDynamicWorldInterface");
 #include "DreamDynamicWorldInterface.h"   // everything: the subsystem, the library, the types, the wind snapshot
 ```
 
-**Version.** `DREAMDYNAMICWORLD_INTERFACE_VERSION` (2) is what the headers you build against say;
+**Version.** `DREAMDYNAMICWORLD_INTERFACE_VERSION` (3) is what the headers you build against say;
 `UDDWInterfaceLibrary::GetInterfaceVersion()` is what the module running says. A version only grows: what version 1
 offers stays (the plugin's tests hold every function, parameter, event and field of it), and what is added is new.
 Version 2 adds forcing the weather, holding the wind down, the season override driving the plugin's own looks, the
 `DDW_Season` parameter and `SampleWater`; code that must also build against version 1 puts them under
-`#if DREAMDYNAMICWORLD_INTERFACE_VERSION >= 2`.
+`#if DREAMDYNAMICWORLD_INTERFACE_VERSION >= 2`. Version 3 adds `GetSunDiskDirection`: the sun's disk as the sky shows
+it, which a sky modifier can set apart from the sun that lights the scene (`GetSunDirection`); `>= 3` for it.
 
 **Without the plugin.** Code that should build with or without DreamDynamicWorld defines a macro of its own in its
 `Build.cs` when the plugin is there (how it finds out is the project's affair, for example whether the plugin's folder
@@ -60,7 +61,7 @@ worlds): ask for it from `BeginPlay` on, or from a world subsystem's `Initialize
 | :-- | :-- |
 | Time | `GetDateTime`, `GetTimeOfDay` (hours), `GetTimeScale`, `IsClockRunning`, `GetDate` (the calendar's year, month, day, week day and their names), `SetTimeOfDay`, `SetDateTime` (jumps), `SetTimeScale`, `PauseClock(Source)`, `ResumeClock(Source)` |
 | An outside clock (C++) | `BeginExternalDrive(Driver)`, `DriveWorldSeconds(Seconds)`, `EndExternalDrive(Driver)`, `GetWorldSeconds`: a cinematic or a game's own clock drives the time while any driver is on |
-| Sun and season | `GetSunDirection` (toward the sun), `GetSunElevation` (degrees), `IsDaytime`, `GetDayPhase` (day, twilight, night adding to 1), `GetSeason`, `SetSeasonOverride(Source, Season)`, `ClearSeasonOverride(Source)`, `SetSeasonOverrideDrivesLooks(bDrive)` |
+| Sun and season | `GetSunDirection` (toward the sun that lights the scene), `GetSunDiskDirection` (toward its disk as the sky shows it; version 3), `GetSunElevation` (degrees), `IsDaytime`, `GetDayPhase` (day, twilight, night adding to 1), `GetSeason`, `SetSeasonOverride(Source, Season)`, `ClearSeasonOverride(Source)`, `SetSeasonOverrideDrivesLooks(bDrive)` |
 | Weather | `SampleWeather(Position)` (cover, rain, snow, hail, sleet, fog, dust, lightning, temperature, wetness, exposure…), `GetTemperatureAt`, `GetExposureAt` (1 open sky, 0 covered), `IsSheltered`, `GetWeatherName`, `GetWeatherDisplayName`, `IsWeatherActive`, `StrikeLightning(Location, Intensity)` (a strike a script or a story beat calls for, whatever the weather), `IsDrawingLeaves`, `SuppressLeaves(Source, bSuppress)`, `ForceWeather(Source, Weather, TransitionSeconds)`, `HoldWeather(Source, TransitionSeconds)`, `ClearForcedWeather(Source, TransitionSeconds)`, `IsWeatherForced` |
 | Ground | `SampleSurface(Position)` (wetness, water, snow, dust, ice, frost, rime, hail, flooding), `GetSnowDepthAt` (cm), `GetGripAt` (0 ice .. 1 dry), `SampleWater(Position)` (a lake, a pond: its surface, how deep the point is, its bottom, turbidity, level) |
 | Wind | `SampleWind(Position)`, `SampleWindVisual(Key, Position)`, `GetGlobalWind`, `CaptureWindSnapshot`, `SetWindScale(Source, Scale)`, `LockWind(Source, Direction, Speed)`, `ClearWindModifier(Source)`, `IsWindModified` |
@@ -200,7 +201,7 @@ In Niagara, the **Dream Wind** data interface (`UNiagaraDataInterfaceDreamWind`)
 `Velocity`, `Gust`; `GetGlobalWind()` → `Direction`, `Speed`; and `SampleWindDeviation(Position)` → `Deviation` (what
 the fluid adds, cm/s), `TopHeight` (the top surface under the point).
 
-## Not in version 2
+## Not in version 3
 
 Weather tags, weather and ground data interfaces for Niagara, and the shelter boxes for `SampleWind` are not part of it
 yet.
