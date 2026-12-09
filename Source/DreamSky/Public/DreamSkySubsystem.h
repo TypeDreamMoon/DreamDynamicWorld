@@ -16,6 +16,7 @@ class UTexture;
 class UTexture2D;
 class UTextureRenderTarget2D;
 class UDreamSkyModifier;
+class ADreamSkyMomentVolume;
 class UDreamSkyStyle;
 class UDreamWorldSubsystem;
 class FDreamSkyCloudViewExtension;
@@ -120,6 +121,8 @@ struct DREAMSKY_API FDreamSkyActiveModifier
 	uint32 DrivenSerial = 0;
 	/** Order it was added in (among modifiers of one priority, the later goes on later). */
 	uint32 Order = 0;
+	/** Added to the modifier's priority for this entry (a sequence's over the game's own). */
+	int32 PriorityBoost = 0;
 	/** Seconds it stays in full before it fades out by itself (0: until removed), and those it has stayed so far. */
 	float HoldFor = 0.0f;
 	float Held = 0.0f;
@@ -133,6 +136,8 @@ struct DREAMSKY_API FDreamSkyActiveModifier
 
 	/** How much it takes effect now, 0..1. */
 	float GetAlpha() const;
+	/** Its place in the order the stack goes on in: the modifier's priority, plus the entry's boost. */
+	int32 GetPriority() const;
 };
 
 /** A sky modifier in the stack as a snapshot keeps it. */
@@ -453,7 +458,22 @@ public:
 	 * Holds a modifier at Alpha for this update on behalf of Source (the weather, the sky actor's conditions): one not
 	 * held again in the next update leaves the stack. Kept apart from the same modifier added by script.
 	 */
-	void SetDrivenModifier(UDreamSkyModifier* Modifier, float Alpha, EDreamSkyModifierSource Source);
+	void SetDrivenModifier(UDreamSkyModifier* Modifier, float Alpha, EDreamSkyModifierSource Source, int32 PriorityBoost = 0);
+
+	/**
+	 * Holds a modifier at Alpha on behalf of Holder until released (a sequence's section in one of its instances, say):
+	 * driven anew each update, its priority raised by PriorityBoost. One modifier held twice by one source goes on once,
+	 * at the larger alpha.
+	 */
+	void HoldModifier(const void* Holder, const void* Instance, UDreamSkyModifier* Modifier, float Alpha, EDreamSkyModifierSource Source, int32 PriorityBoost = 0);
+	/** Lets go what Holder held in Instance (HoldModifier). */
+	void ReleaseModifier(const void* Holder, const void* Instance);
+	/** Modifiers held by holders now (HoldModifier). */
+	int32 GetNumHeldModifiers() const { return HeldModifiers.Num(); }
+
+	/** A sky moment volume came into the world, or went (ADreamSkyMomentVolume does it). */
+	void RegisterMomentVolume(ADreamSkyMomentVolume* Volume);
+	void UnregisterMomentVolume(ADreamSkyMomentVolume* Volume);
 
 private:
 	friend class FDreamSkyCloudViewExtension;
@@ -469,6 +489,8 @@ private:
 	void UpdateDirected(const UDreamSkyStyle& Style);
 	/** Where the modifiers hold the sun, and the clock stood still while one asks for it (bPauseClock). */
 	void UpdateSunPin(UDreamWorldSubsystem& Clock);
+	/** The moment volumes' and the holders' modifiers into the stack, by where the view is. */
+	void TakeHeldModifiers(const UDreamWorldSubsystem& Clock);
 	/** LensSunReach: the traces from the view toward the sun, while the lens leak or dirt is drawn. */
 	void UpdateLensSunReach(const UDreamWorldSubsystem& Clock, const UDreamSkyStyle& Style, float DeltaTime, bool bAtOnce);
 	/** LensTemperature and LensFog: the lens following the air round it, the mist over the difference. */
@@ -547,6 +569,15 @@ private:
 
 	UPROPERTY(Transient)
 	TArray<FDreamSkyActiveModifier> Modifiers;
+	struct FHeldModifier
+	{
+		TWeakObjectPtr<UDreamSkyModifier> Modifier;
+		float Alpha = 0.0f;
+		EDreamSkyModifierSource Source = EDreamSkyModifierSource::Sequence;
+		int32 PriorityBoost = 0;
+	};
+	TMap<TPair<const void*, const void*>, FHeldModifier> HeldModifiers;
+	TArray<TWeakObjectPtr<ADreamSkyMomentVolume>> MomentVolumes;
 	uint32 NextModifierOrder = 0;
 	/** Counts the updates (for the driven modifiers). */
 	uint32 UpdateSerial = 0;

@@ -9,6 +9,7 @@
 #include "DreamSkyLensFlare.h"
 #include "DreamSkyLensGlare.h"
 #include "DreamSkyModifier.h"
+#include "DreamSkyMomentVolume.h"
 #include "DreamSkyModule.h"
 #include "DreamSkyStyle.h"
 #include "DreamWorldCelestial.h"
@@ -173,6 +174,11 @@ float FDreamSkyActiveModifier::GetAlpha() const
 		return 0.0f;
 	}
 	return bManual ? FMath::Clamp(Progress, 0.0f, 1.0f) * FMath::Clamp(Modifier->MaxAlpha, 0.0f, 1.0f) : Modifier->Shape(Progress);
+}
+
+int32 FDreamSkyActiveModifier::GetPriority() const
+{
+	return (Modifier ? Modifier->Priority : 0) + PriorityBoost;
 }
 
 static TAutoConsoleVariable<float> CVarDreamSkyLogLighting(
@@ -398,6 +404,7 @@ void UDreamSkySubsystem::Update(UDreamWorldSubsystem& Clock, float DeltaTime)
 	// stopped as well: a door walked through still fades; a jump of the clock cuts them.)
 	++UpdateSerial;
 	TakeWeatherModifiers(Clock.GetEnvironment());
+	TakeHeldModifiers(Clock);
 	Sky->UpdateConditions(*this, Clock.GetTimeOfDay(), Clock.GetEnvironment(), Clock.GetViewOcclusion(), DeltaTime, bJumped);
 	Applied = Eased;
 	// (In cinematic updates every frame stands on its own: the fades are where they are heading.)
@@ -888,18 +895,98 @@ FDreamSkyActiveModifier& UDreamSkySubsystem::FindOrAddModifier(UDreamSkyModifier
 	return Added;
 }
 
-void UDreamSkySubsystem::SetDrivenModifier(UDreamSkyModifier* Modifier, float Alpha, EDreamSkyModifierSource Source)
+void UDreamSkySubsystem::SetDrivenModifier(UDreamSkyModifier* Modifier, float Alpha, EDreamSkyModifierSource Source, int32 PriorityBoost)
 {
 	if (!Modifier || Source == EDreamSkyModifierSource::Script)
 	{
 		return;
 	}
 	FDreamSkyActiveModifier& M = FindOrAddModifier(Modifier, Source);
+	// (Held twice in one update by one source: the larger.)
+	const float Held = FMath::Clamp(Alpha, 0.0f, 1.0f);
+	const bool bAgain = M.DrivenSerial == UpdateSerial;
 	M.bManual = true;
 	M.bRemoving = false;
-	M.Progress = M.Target = FMath::Clamp(Alpha, 0.0f, 1.0f);
+	M.Progress = M.Target = bAgain ? FMath::Max(M.Target, Held) : Held;
 	M.Rate = 0.0f;
+	M.PriorityBoost = bAgain ? FMath::Max(M.PriorityBoost, PriorityBoost) : PriorityBoost;
 	M.DrivenSerial = UpdateSerial;
+}
+
+void UDreamSkySubsystem::HoldModifier(const void* Holder, const void* Instance, UDreamSkyModifier* Modifier, float Alpha, EDreamSkyModifierSource Source, int32 PriorityBoost)
+{
+	if (!Modifier || Source == EDreamSkyModifierSource::Script)
+	{
+		ReleaseModifier(Holder, Instance);
+		return;
+	}
+	FHeldModifier& Held = HeldModifiers.FindOrAdd(TPair<const void*, const void*>(Holder, Instance));
+	Held.Modifier = Modifier;
+	Held.Alpha = Alpha;
+	Held.Source = Source;
+	Held.PriorityBoost = PriorityBoost;
+}
+
+void UDreamSkySubsystem::ReleaseModifier(const void* Holder, const void* Instance)
+{
+	HeldModifiers.Remove(TPair<const void*, const void*>(Holder, Instance));
+}
+
+void UDreamSkySubsystem::RegisterMomentVolume(ADreamSkyMomentVolume* Volume)
+{
+	MomentVolumes.RemoveAll([](const TWeakObjectPtr<ADreamSkyMomentVolume>& V) { return !V.IsValid(); });
+	if (Volume)
+	{
+		MomentVolumes.AddUnique(Volume);
+	}
+}
+
+void UDreamSkySubsystem::UnregisterMomentVolume(ADreamSkyMomentVolume* Volume)
+{
+	MomentVolumes.RemoveAll([Volume](const TWeakObjectPtr<ADreamSkyMomentVolume>& V) { return !V.IsValid() || V.Get() == Volume; });
+}
+
+void UDreamSkySubsystem::TakeHeldModifiers(const UDreamWorldSubsystem& Clock)
+{
+	for (const TPair<TPair<const void*, const void*>, FHeldModifier>& Entry : HeldModifiers)
+	{
+		if (UDreamSkyModifier* Modifier = Entry.Value.Modifier.Get())
+		{
+			SetDrivenModifier(Modifier, Entry.Value.Alpha, Entry.Value.Source, Entry.Value.PriorityBoost);
+		}
+	}
+	const bool bView = Clock.HasViewLocation();
+	const FVector View = Clock.GetViewLocation();
+	for (const TWeakObjectPtr<ADreamSkyMomentVolume>& Weak : MomentVolumes)
+	{
+		ADreamSkyMomentVolume* Volume = Weak.Get();
+		if (!Volume || !Volume->Modifier)
+		{
+			continue;
+		}
+		const float Weight = bView ? Volume->WeightAt(View) : 0.0f;
+		if (Volume->Trigger == EDreamSkyMomentTrigger::Follow)
+		{
+			const bool bIn = Weight > 0.0f;
+			if (!Volume->bSpent && bIn)
+			{
+				SetDrivenModifier(Volume->Modifier, Weight, EDreamSkyModifierSource::Region);
+			}
+			// (Once: spent as the view first leaves.)
+			Volume->bSpent |= Volume->bOnce && Volume->bWasIn && !bIn;
+			Volume->bWasIn = bIn;
+		}
+		else
+		{
+			const bool bIn = Weight >= 1.0f;
+			if (bIn && !Volume->bWasIn && !Volume->bSpent)
+			{
+				PlayMoment(Volume->Modifier);
+				Volume->bSpent = Volume->bOnce;
+			}
+			Volume->bWasIn = bIn;
+		}
+	}
 }
 
 void UDreamSkySubsystem::TakeWeatherModifiers(const FDreamWorldEnvironment& Environment)
@@ -1016,7 +1103,7 @@ TArray<UDreamSkyModifier*> UDreamSkySubsystem::GetModifiers() const
 	}
 	Sorted.Sort([](const FDreamSkyActiveModifier& A, const FDreamSkyActiveModifier& B)
 	{
-		return A.Modifier->Priority != B.Modifier->Priority ? A.Modifier->Priority < B.Modifier->Priority : A.Order < B.Order;
+		return A.GetPriority() != B.GetPriority() ? A.GetPriority() < B.GetPriority() : A.Order < B.Order;
 	});
 	TArray<UDreamSkyModifier*> Out;
 	for (const FDreamSkyActiveModifier* M : Sorted)
@@ -1038,7 +1125,7 @@ TArray<FDreamSkyModifierView> UDreamSkySubsystem::GetModifierStack() const
 	}
 	Sorted.StableSort([](const FDreamSkyActiveModifier& A, const FDreamSkyActiveModifier& B)
 	{
-		return A.Modifier->Priority != B.Modifier->Priority ? A.Modifier->Priority < B.Modifier->Priority : A.Order < B.Order;
+		return A.GetPriority() != B.GetPriority() ? A.GetPriority() < B.GetPriority() : A.Order < B.Order;
 	});
 	TArray<FDreamSkyModifierView> Out;
 	for (const FDreamSkyActiveModifier* M : Sorted)
@@ -1046,7 +1133,7 @@ TArray<FDreamSkyModifierView> UDreamSkySubsystem::GetModifierStack() const
 		FDreamSkyModifierView& View = Out.AddDefaulted_GetRef();
 		View.Modifier = M->Modifier;
 		View.Source = M->Source;
-		View.Priority = M->Modifier->Priority;
+		View.Priority = M->GetPriority();
 		View.Alpha = M->GetAlpha();
 		View.Fade = M->bManual || M->Source != EDreamSkyModifierSource::Script ? EDreamSkyModifierFade::Driven
 			: M->bRemoving ? EDreamSkyModifierFade::FadingOut
@@ -1079,7 +1166,7 @@ void UDreamSkySubsystem::UpdateDirected(const UDreamSkyStyle& Style)
 	}
 	Sorted.StableSort([](const FDreamSkyActiveModifier& A, const FDreamSkyActiveModifier& B)
 	{
-		return A.Modifier->Priority != B.Modifier->Priority ? A.Modifier->Priority < B.Modifier->Priority : A.Order < B.Order;
+		return A.GetPriority() != B.GetPriority() ? A.GetPriority() < B.GetPriority() : A.Order < B.Order;
 	});
 	for (const FDreamSkyActiveModifier* M : Sorted)
 	{
@@ -1137,7 +1224,7 @@ void UDreamSkySubsystem::UpdateSunPin(UDreamWorldSubsystem& Clock)
 	}
 	Sorted.StableSort([](const FDreamSkyActiveModifier& A, const FDreamSkyActiveModifier& B)
 	{
-		return A.Modifier->Priority != B.Modifier->Priority ? A.Modifier->Priority < B.Modifier->Priority : A.Order < B.Order;
+		return A.GetPriority() != B.GetPriority() ? A.GetPriority() < B.GetPriority() : A.Order < B.Order;
 	});
 	const float NorthYaw = Clock.GetCelestialSettings().NorthYaw;
 	// (Where the view looks, as a bearing from north; without a view, north.)
@@ -1241,7 +1328,7 @@ void UDreamSkySubsystem::ApplyModifiers(FDreamSkyLighting& Lighting, FDreamSkyLo
 	}
 	Sorted.StableSort([](const FDreamSkyActiveModifier& A, const FDreamSkyActiveModifier& B)
 	{
-		return A.Modifier->Priority != B.Modifier->Priority ? A.Modifier->Priority < B.Modifier->Priority : A.Order < B.Order;
+		return A.GetPriority() != B.GetPriority() ? A.GetPriority() < B.GetPriority() : A.Order < B.Order;
 	});
 	for (const FDreamSkyActiveModifier* M : Sorted)
 	{

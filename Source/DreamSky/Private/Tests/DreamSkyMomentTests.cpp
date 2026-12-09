@@ -2,6 +2,7 @@
 
 #include "DreamSky.h"
 #include "DreamSkyModifier.h"
+#include "DreamSkyMomentVolume.h"
 #include "DreamSkyMomentTestListener.h"
 #include "DreamSkyPlayMoment.h"
 #include "DreamSkyStyle.h"
@@ -370,6 +371,86 @@ bool FDreamSkyMomentStackViewTest::RunTest(const FString& Parameters)
 	Stack = W.SkySubsystem->GetModifierStack();
 	View = Stack.FindByPredicate([Played](const FDreamSkyModifierView& V) { return V.Modifier == Played; });
 	TestTrue(TEXT("removed: fading out"), View && View->Fade == EDreamSkyModifierFade::FadingOut);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyMomentVolumeTest, "DreamSky.Moments.Volume", DreamSky::MomentTests::Flags)
+bool FDreamSkyMomentVolumeTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::MomentTests;
+	FMomentWorld W;
+	if (!TestTrue(TEXT("test world"), W.IsValid()))
+	{
+		return false;
+	}
+	auto Find = [&W](const UDreamSkyModifier* M) -> TOptional<FDreamSkyModifierView>
+	{
+		for (const FDreamSkyModifierView& View : W.SkySubsystem->GetModifierStack())
+		{
+			if (View.Modifier == M)
+			{
+				return View;
+			}
+		}
+		return {};
+	};
+	auto ViewAt = [&W](double X)
+	{
+		W.Clock->ReportView(FVector(X, 0.0, 0.0), FRotator::ZeroRotator, true);
+		W.Clock->Tick(0.016f);
+	};
+	FActorSpawnParameters Spawn;
+	Spawn.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+
+	// Following: in full inside, half way out 250 cm into its 500 cm blend, gone beyond.
+	UDreamSkyModifier* Here = MakeModifier(TEXT("Here"), 0.0f);
+	ADreamSkyMomentVolume* Box = W.World->SpawnActor<ADreamSkyMomentVolume>(FVector::ZeroVector, FRotator::ZeroRotator, Spawn);
+	Box->Modifier = Here;
+	Box->Extent = FVector(1000.0);
+	Box->BlendDistance = 500.0f;
+	ViewAt(0.0);
+	TOptional<FDreamSkyModifierView> View = Find(Here);
+	TestTrue(TEXT("inside: in full, held by the region"), View.IsSet() && View->Source == EDreamSkyModifierSource::Region && FMath::IsNearlyEqual(View->Alpha, 1.0f, 1e-4f));
+	ViewAt(1250.0);
+	View = Find(Here);
+	TestTrue(FString::Printf(TEXT("250 cm out: half way (%.3f)"), View.IsSet() ? View->Alpha : -1.0f), View.IsSet() && FMath::IsNearlyEqual(View->Alpha, 0.5f, 1e-3f));
+	ViewAt(2000.0);
+	TestFalse(TEXT("beyond the blend: gone"), Find(Here).IsSet());
+	ADreamSkyMomentVolume* Ball = W.World->SpawnActor<ADreamSkyMomentVolume>(FVector(0, 5000, 0), FRotator::ZeroRotator, Spawn);
+	Ball->Shape = EDreamSkyMomentShape::Sphere;
+	TestNearlyEqual(TEXT("a sphere: its radius"), Ball->DistanceOutside(FVector(0, 5000, 1500)), 500.0f, 1e-2f);
+
+	// Once: not again after the view first leaves.
+	Box->bOnce = true;
+	ViewAt(0.0);
+	ViewAt(3000.0);
+	ViewAt(0.0);
+	TestFalse(TEXT("once: not again"), Find(Here).IsSet());
+	Box->Modifier = nullptr;
+	W.Clock->Tick(0.016f);
+
+	// Played on entering: it runs on as the view leaves; played again on coming back (not once).
+	UDreamSkyModifier* Enter = MakeModifier(TEXT("Enter"), 0.5f);
+	Enter->HoldSeconds = 0.2f;
+	ADreamSkyMomentVolume* Door = W.World->SpawnActor<ADreamSkyMomentVolume>(FVector(10000, 0, 0), FRotator::ZeroRotator, Spawn);
+	Door->Modifier = Enter;
+	Door->Trigger = EDreamSkyMomentTrigger::PlayOnEnter;
+	Door->Shape = EDreamSkyMomentShape::Sphere;
+	Door->Radius = 300.0f;
+	ViewAt(9000.0);
+	TestFalse(TEXT("outside: not played"), Find(Enter).IsSet());
+	ViewAt(10000.0);
+	View = Find(Enter);
+	TestTrue(TEXT("entered: played, a script's"), View.IsSet() && View->Source == EDreamSkyModifierSource::Script && View->Fade == EDreamSkyModifierFade::FadingIn);
+	ViewAt(9000.0);
+	TestTrue(TEXT("left: it runs on"), Find(Enter).IsSet());
+	for (int32 Index = 0; Index < 100 && Find(Enter).IsSet(); ++Index)
+	{
+		W.Clock->Tick(0.05f);
+	}
+	TestFalse(TEXT("its run over"), Find(Enter).IsSet());
+	ViewAt(10000.0);
+	TestTrue(TEXT("back in: played again"), Find(Enter).IsSet());
 	return true;
 }
 
