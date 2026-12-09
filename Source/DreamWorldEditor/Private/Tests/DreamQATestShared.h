@@ -12,6 +12,7 @@
 #include "DreamWeatherSettings.h"
 #include "DreamWeatherSubsystem.h"
 #include "DreamWorldSubsystem.h"
+#include "DreamWorldTestVariables.h"
 #include "Editor.h"
 #include "Editor/EditorPerformanceSettings.h"
 #include "Engine/EngineTypes.h"
@@ -121,7 +122,7 @@ namespace DreamQA
 			{
 				if (IConsoleVariable* V = IConsoleManager::Get().FindConsoleVariable(Name))
 				{
-					Variables.Emplace(V, V->GetString());
+					Variables.Hold(V);
 				}
 			}
 			if (GEditor)
@@ -179,13 +180,7 @@ namespace DreamQA
 			}
 			GetMutableDefault<UDreamWeatherSettings>()->StrikesPerMinute = StrikesPerMinute;
 			GetMutableDefault<UEditorPerformanceSettings>()->bThrottleCPUWhenNotForeground = bThrottle;
-			for (const TPair<IConsoleVariable*, FString>& V : Variables)
-			{
-				if (V.Key->GetString() != V.Value)
-				{
-					V.Key->Set(*V.Value, ECVF_SetByCode);
-				}
-			}
+			Variables.Restore();
 			// (A world gone with its session or its map took its clock and weather with it.)
 			for (const FWorld& W : Worlds)
 			{
@@ -254,7 +249,7 @@ namespace DreamQA
 
 		float StrikesPerMinute = 0.0f;
 		bool bThrottle = false;
-		TArray<TPair<IConsoleVariable*, FString>> Variables;
+		DreamWorld::Tests::FScopedVariables Variables;
 		TArray<FWorld> Worlds;
 		TArray<FViewport> Viewports;
 		TUniquePtr<FPinnedPlayWindow> PlayWindow;
@@ -279,76 +274,26 @@ namespace DreamQA
 	class FVariableOverrides
 	{
 	public:
-		FVariableOverrides() = default;
-		~FVariableOverrides() { Restore(); }
-		FVariableOverrides(const FVariableOverrides&) = delete;
-		FVariableOverrides& operator=(const FVariableOverrides&) = delete;
-
 		/** False when there is none, or it does not take the value. */
 		bool Set(const TCHAR* Name, int32 Value)
 		{
-			IConsoleVariable* V = IConsoleManager::Get().FindConsoleVariable(Name);
-			if (!V)
-			{
-				return false;
-			}
-			if (!Held.ContainsByPredicate([V](const FHeld& H) { return H.Variable == V; }))
-			{
-				Held.Add({ V, V->GetString(), SetBy(V) });
-			}
-			V->Set(Value, ECVF_SetByConsole);
-			return V->GetInt() == Value;
+			const IConsoleVariable* V = Variables.Set(Name, Value, ECVF_SetByConsole);
+			return V && V->GetInt() == Value;
 		}
 
 		void Restore()
 		{
-			if (!IsEngineExitRequested())
-			{
-				for (const FHeld& H : Held)
-				{
-					if (H.SetBy != ECVF_SetByConsole)
-					{
-						H.Variable->Unset(ECVF_SetByConsole);
-					}
-					if (H.Variable->GetString() != H.Value)
-					{
-						H.Variable->Set(*H.Value, ECVF_SetByConsole);
-					}
-				}
-			}
-			Restored = MoveTemp(Held);
-			Held.Reset();
+			Variables.Restore();
 		}
 
-		/** After Restore: the names of those that are not as they were found (none, then empty). */
+		/** After Restore: those that are not as they were found (none, then empty). */
 		FString NotRestored() const
 		{
-			TArray<FString> Names;
-			for (const FHeld& H : Restored)
-			{
-				if (H.Variable->GetString() != H.Value || SetBy(H.Variable) != H.SetBy)
-				{
-					Names.Add(IConsoleManager::Get().FindConsoleObjectName(H.Variable));
-				}
-			}
-			return FString::Join(Names, TEXT(", "));
+			return Variables.NotRestored();
 		}
 
 	private:
-		struct FHeld
-		{
-			IConsoleVariable* Variable = nullptr;
-			FString Value;
-			EConsoleVariableFlags SetBy = ECVF_SetByConstructor;
-		};
-
-		static EConsoleVariableFlags SetBy(const IConsoleVariable* V)
-		{
-			return EConsoleVariableFlags(V->GetFlags() & ECVF_SetByMask);
-		}
-
-		TArray<FHeld> Held;
-		TArray<FHeld> Restored;
+		DreamWorld::Tests::FScopedVariables Variables;
 	};
 
 	/** A picture read back in floating point. */
