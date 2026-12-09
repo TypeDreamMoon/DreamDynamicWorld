@@ -6,6 +6,8 @@
 
 #include "DreamTuningPanel.h"
 #include "DreamTuningSettings.h"
+#include "DreamSkyDetails.h"
+#include "DreamSkyModifier.h"
 #include "DreamSky.h"
 #include "DreamSkyStyle.h"
 #include "DreamSkySubsystem.h"
@@ -1297,8 +1299,8 @@ namespace DreamWorld::Tuning::PanelTests
 			TestFalse(FString::Printf(TEXT("%s, left off, is on no card"), *Off), bShown);
 		}
 
-		TestEqual(TEXT("the categories"), int32(ECategory::Count), 14);
-		const TSet<ECategory> Connected = { ECategory::Directing, ECategory::Time, ECategory::Sky, ECategory::Clouds, ECategory::Weather, ECategory::Fog, ECategory::Optics, ECategory::Lens,
+		TestEqual(TEXT("the categories"), int32(ECategory::Count), 15);
+		const TSet<ECategory> Connected = { ECategory::Directing, ECategory::Moments, ECategory::Time, ECategory::Sky, ECategory::Clouds, ECategory::Weather, ECategory::Fog, ECategory::Optics, ECategory::Lens,
 			ECategory::NightSky, ECategory::Wind, ECategory::Ground, ECategory::Sound, ECategory::Quality };
 		for (int32 Index = 0; Index < int32(ECategory::Count); ++Index)
 		{
@@ -2301,9 +2303,9 @@ namespace DreamWorld::Tuning::PanelTests
 			if (ECategory(Index) != ECategory::Lens)
 			{
 				Panel->ShowCategory(ECategory(Index));
-				// (The Directing page has no cards: its view of the tiers.)
+				// (The Directing page has no cards: its view of the tiers. Nor has the Moments page: what the sky does now.)
 				const TSharedPtr<IDetailsView> Tiers = Panel->GetDirectingView();
-				const bool bShows = CountAll() > 0 || (Tiers && !Tiers->GetSelectedObjects().IsEmpty());
+				const bool bShows = CountAll() > 0 || (Tiers && !Tiers->GetSelectedObjects().IsEmpty()) || Panel->IsShowingMoments();
 				TestEqual(FString::Printf(TEXT("category %d shows settings while it is connected"), Index), bShows, IsConnected(ECategory(Index)));
 				TestFalse(FString::Printf(TEXT("category %d shows no lens card"), Index), Panel->FindView(TEXT("LensFlare")).IsValid());
 			}
@@ -3110,6 +3112,174 @@ namespace DreamWorld::Tuning::PanelTests
 		Panel.Reset();
 		TestFalse(TEXT("closed: no preview left"), Skies->IsPreviewing(EDreamSkyDirected::Aurora));
 		Clock->Tick(0.0f);
+		return true;
+	}
+
+	IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamTuningMomentsTest, "DreamWorld.Tuning.Moments", Flags)
+	bool FDreamTuningMomentsTest::RunTest(const FString& Parameters)
+	{
+		FTestLevel Scene(*this);
+		if (!Scene.HasBegun())
+		{
+			return false;
+		}
+		ADreamSky* Sky = Scene.AddSky();
+		UDreamSkyStyle* Style = Scene.AddStyle(TEXT("DS_Moments"));
+		FTestLevel::Use(*Sky, Style);
+		UWorld* World = Sky->GetWorld();
+		UDreamWorldSubsystem* Clock = World ? World->GetSubsystem<UDreamWorldSubsystem>() : nullptr;
+		UDreamSkySubsystem* Skies = World ? World->GetSubsystem<UDreamSkySubsystem>() : nullptr;
+		if (!TestNotNull(TEXT("the world's clock"), Clock) || !TestNotNull(TEXT("the sky's subsystem"), Skies))
+		{
+			return false;
+		}
+		const TSharedRef<FModel> Model = MakeShared<FModel>(Scene.Settings.Get());
+		TSharedPtr<SDreamTuningPanel> Panel = SNew(SDreamTuningPanel).Model(Model);
+		const FString Language = FInternationalization::Get().GetCurrentLanguage()->GetName();
+		ON_SCOPE_EXIT
+		{
+			FInternationalization::Get().SetCurrentLanguage(Language);
+		};
+		FInternationalization::Get().SetCurrentLanguage(TEXT("en"));
+		Clock->SetTimeOfDay(12.0f);
+		Clock->Tick(0.0f);
+		TestTrue(TEXT("the rainbow's tier in the style is Realistic"), Style->Rainbow.Directing.Mode == EDreamSkyEffectMode::Real);
+
+		auto Make = [](const TCHAR* Name, int32 Priority, EDreamSkyEffectMode Mode)
+		{
+			UDreamSkyModifier* Modifier = NewObject<UDreamSkyModifier>(GetTransientPackage(), MakeUniqueObjectName(GetTransientPackage(), UDreamSkyModifier::StaticClass(), Name));
+			Modifier->Priority = Priority;
+			Modifier->FadeInSeconds = 0.0f;
+			Modifier->FadeOutSeconds = 0.0f;
+			FDreamSkyDirectingOverride& Over = Modifier->Settings.Directing.AddDefaulted_GetRef();
+			Over.Effect = EDreamSkyDirected::Rainbow;
+			Over.Directing.Mode = Mode;
+			return Modifier;
+		};
+		// (Twice: the directing goes on from the last update's alphas.)
+		auto Update = [Clock] { Clock->Tick(0.0f); Clock->Tick(0.0f); };
+
+		// No moment: none named.
+		const FDreamSkyWhy& Bow = Skies->GetWhy(EDreamSkyDirected::Rainbow);
+		TestTrue(TEXT("no moment: none named"), Bow.Moment.IsNone() && !Bow.bModified && !Bow.bMomentShows && !Bow.bMomentTier);
+		TestFalse(TEXT("no moment: the card names none"), Panel->DescribeWhy(TEXT("Rainbow")).ToString().Contains(TEXT("moment")));
+
+		// A moment that puts it in the Artistic tier: it names it, the tier, and that it shows whatever the conditions.
+		UDreamSkyModifier* Art = Make(TEXT("DM_ArtBow"), 0, EDreamSkyEffectMode::Art);
+		Skies->AddModifier(Art, 0.0f);
+		Update();
+		TestTrue(TEXT("Artistic: the moment named"), Bow.Moment == Art->GetFName() && Bow.MomentAlpha == 1.0f);
+		TestTrue(TEXT("Artistic: another tier"), Bow.bMomentTier && Bow.MomentTier == EDreamSkyEffectMode::Art);
+		TestTrue(TEXT("Artistic: the conditions waived"), Bow.bMomentShows);
+		const FString ArtSays = Panel->DescribeWhy(TEXT("Rainbow")).ToString();
+		TestTrue(FString::Printf(TEXT("Artistic: the card says the moment puts it in the tier (%s)"), *ArtSays), ArtSays.Contains(FString::Printf(TEXT("the moment %s puts it in the Artistic tier (100%% in)"), *Art->GetName())));
+		TestTrue(FString::Printf(TEXT("Artistic: and that it makes it show (%s)"), *ArtSays), ArtSays.Contains(FString::Printf(TEXT("the moment %s makes it show whatever the world's conditions"), *Art->GetName())));
+		TestFalse(TEXT("Artistic: no plain modifier line"), ArtSays.Contains(TEXT("a sky modifier directs it")));
+
+		// One above it in the Realistic tier, as the style: it is on top, and only directs it.
+		UDreamSkyModifier* Real = Make(TEXT("DM_RealBow"), 5, EDreamSkyEffectMode::Real);
+		Skies->AddModifier(Real, 0.0f);
+		Update();
+		TestTrue(TEXT("on top: the higher priority named"), Bow.Moment == Real->GetFName());
+		TestTrue(TEXT("on top: the style's tier, nothing waived"), !Bow.bMomentTier && !Bow.bMomentShows);
+		const FString RealSays = Panel->DescribeWhy(TEXT("Rainbow")).ToString();
+		TestTrue(FString::Printf(TEXT("on top: it directs it (%s)"), *RealSays), RealSays.Contains(FString::Printf(TEXT("the moment %s directs it now (100%% in)"), *Real->GetName())));
+
+		// A Custom tier that waives the conditions, half in.
+		Skies->RemoveModifier(Real, 0.0f);
+		UDreamSkyModifier* Waived = Make(TEXT("DM_WaivedBow"), 9, EDreamSkyEffectMode::Custom);
+		Waived->Settings.Directing[0].Directing.Waive = 1.0f;
+		Skies->SetModifierAlpha(Waived, 0.5f);
+		Update();
+		TestTrue(TEXT("half in: named, its share"), Bow.Moment == Waived->GetFName() && FMath::IsNearlyEqual(Bow.MomentAlpha, 0.5f, 0.01f));
+		TestTrue(TEXT("half in: Custom is another tier, and waived"), Bow.bMomentTier && Bow.MomentTier == EDreamSkyEffectMode::Custom && Bow.bMomentShows);
+		TestTrue(TEXT("half in: the card gives the share"), Panel->DescribeWhy(TEXT("Rainbow")).ToString().Contains(TEXT("(50% in)")));
+		Skies->RemoveModifier(Waived, 0.0f);
+		Skies->RemoveModifier(Art, 0.0f);
+		Update();
+		TestTrue(TEXT("all gone: none named"), Bow.Moment.IsNone() && !Bow.bModified);
+
+		// The Moments page: shown in its category, with the sun and the moments in effect.
+		Panel->ShowCategory(ECategory::Moments);
+		TestTrue(TEXT("the Moments page shown"), Panel->IsShowingMoments());
+		TestTrue(TEXT("no moments: says so"), Panel->DescribeMoments().ToString().Contains(TEXT("No moment")));
+		TestTrue(TEXT("no pin: the sun where the clock has it"), Panel->DescribeSun().ToString().Contains(TEXT("where the clock has it")));
+		UDreamSkyModifier* Held = Make(TEXT("DM_HeldSun"), 1, EDreamSkyEffectMode::Real);
+		Held->Settings.Directing.Reset();
+		Held->Settings.bOverride_SunPlace = true;
+		Held->Settings.SunPlace.Azimuth = 90.0f;
+		Held->Settings.SunPlace.Elevation = 10.0f;
+		Held->bPauseClock = true;
+		Skies->AddModifier(Held, 0.0f);
+		Skies->AddModifier(Art, 0.0f);
+		Update();
+		const FString SunSays = Panel->DescribeSun().ToString();
+		TestTrue(FString::Printf(TEXT("held: the sun held, the clock still (%s)"), *SunSays), SunSays.Contains(TEXT("held in place by a moment (90° from north, 10° up)")) && SunSays.Contains(TEXT("stands still")));
+		const FString InEffect = Panel->DescribeMoments().ToString();
+		TestTrue(FString::Printf(TEXT("the moments in the order they go on (%s)"), *InEffect), InEffect.Contains(FString::Printf(TEXT("%s, %s"), *Art->GetName(), *Held->GetName())));
+		Held->bPauseClock = false;
+		Update();
+		TestTrue(TEXT("held, the clock running: says so"), Panel->DescribeSun().ToString().Contains(TEXT("the clock runs on")));
+		Skies->ClearModifiers(0.0f);
+		Update();
+		Panel->ShowCategory(ECategory::Directing);
+		TestFalse(TEXT("another page: Moments not shown"), Panel->IsShowingMoments());
+
+		// A modifier's details: each of its settings in its group, the fades' with the timing, the post process's alone.
+		for (TFieldIterator<FProperty> It(UDreamSkyModifier::StaticClass()); It; ++It)
+		{
+			if (!It->HasAnyPropertyFlags(CPF_Edit))
+			{
+				continue;
+			}
+			const FString Category = It->GetMetaData(TEXT("Category"));
+			const FDreamSkyModifierDetails::EGroup Expected = Category == TEXT("Fade") ? FDreamSkyModifierDetails::EGroup::Timing
+				: Category == TEXT("Post Process") ? FDreamSkyModifierDetails::EGroup::PostProcess : FDreamSkyModifierDetails::EGroup::Action;
+			TestTrue(FString::Printf(TEXT("%s (%s): in its group"), *It->GetName(), *Category), FDreamSkyModifierDetails::GroupOf(It->GetFName()) == Expected);
+		}
+		FPropertyEditorModule& PropertyEditor = FModuleManager::LoadModuleChecked<FPropertyEditorModule>("PropertyEditor");
+		FDetailsViewArgs ViewArgs;
+		ViewArgs.bAllowSearch = false;
+		ViewArgs.NameAreaSettings = FDetailsViewArgs::HideNameArea;
+		const TSharedRef<IDetailsView> View = PropertyEditor.CreateDetailView(ViewArgs);
+		View->SetObject(Art, true);
+		const TArray<FPropertyPath> Shown = View->GetPropertiesInOrderDisplayed();
+		auto IndexOf = [&Shown](FName Name)
+		{
+			return Shown.IndexOfByPredicate([Name](const FPropertyPath& Path) { return Path.IsValid() && Path.GetLeafMostProperty().Property.IsValid() && Path.GetLeafMostProperty().Property->GetFName() == Name; });
+		};
+		const int32 Priority = IndexOf(GET_MEMBER_NAME_CHECKED(UDreamSkyModifier, Priority));
+		const int32 FadeIn = IndexOf(GET_MEMBER_NAME_CHECKED(UDreamSkyModifier, FadeInSeconds));
+		const int32 Hold = IndexOf(GET_MEMBER_NAME_CHECKED(UDreamSkyModifier, HoldSeconds));
+		const int32 FadeOut = IndexOf(GET_MEMBER_NAME_CHECKED(UDreamSkyModifier, FadeOutSeconds));
+		const int32 UsePost = IndexOf(GET_MEMBER_NAME_CHECKED(UDreamSkyModifier, bUsePostProcess));
+		TestTrue(FString::Printf(TEXT("the details: what it does, then its timing (in, hold, out), then its post process (%d, %d, %d, %d, %d of %d)"), Priority, FadeIn, Hold, FadeOut, UsePost, Shown.Num()),
+			Priority >= 0 && FadeIn > Priority && Hold > FadeIn && FadeOut > Hold && UsePost > FadeOut);
+		TestTrue(TEXT("the details: the settings' own row not shown"), IndexOf(GET_MEMBER_NAME_CHECKED(UDreamSkyModifier, Settings)) == INDEX_NONE);
+		View->SetObject(nullptr);
+
+		// Its preview: played in the level, held for a while, and nothing saved with it.
+		TestTrue(TEXT("the preview plays in the level"), FDreamSkyModifierDetails::GetPreviewSky() == Skies);
+		const bool bDirty = World->GetOutermost()->IsDirty();
+		Art->FadeInSeconds = 1.0f;
+		Art->FadeOutSeconds = 1.0f;
+		TestTrue(TEXT("preview: played"), FDreamSkyModifierDetails::TogglePreview(Art) && FDreamSkyModifierDetails::IsInEffect(Art));
+		Clock->Tick(1.0f);
+		Clock->Tick(0.0f);
+		TestTrue(TEXT("preview: faded in"), Skies->GetModifierAlpha(Art) == 1.0f);
+		Clock->Tick(FDreamSkyModifierDetails::PreviewHoldSeconds - 0.5f);
+		TestTrue(TEXT("preview: held a while where it holds until removed"), Skies->GetModifierAlpha(Art) == 1.0f);
+		Clock->Tick(1.0f);
+		Clock->Tick(1.0f);
+		Clock->Tick(0.0f);
+		TestFalse(TEXT("preview: faded out by itself"), FDreamSkyModifierDetails::IsInEffect(Art));
+		TestTrue(TEXT("preview: played again"), FDreamSkyModifierDetails::TogglePreview(Art) && FDreamSkyModifierDetails::IsInEffect(Art));
+		Clock->Tick(1.0f);
+		TestTrue(TEXT("preview: in effect, the button fades it out"), FDreamSkyModifierDetails::TogglePreview(Art));
+		Clock->Tick(1.0f);
+		Clock->Tick(0.0f);
+		TestFalse(TEXT("preview: faded out"), FDreamSkyModifierDetails::IsInEffect(Art));
+		TestEqual(TEXT("preview: the level not changed"), World->GetOutermost()->IsDirty(), bDirty);
 		return true;
 	}
 }

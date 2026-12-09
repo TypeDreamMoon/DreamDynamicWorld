@@ -16,6 +16,7 @@ class STableViewBase;
 class SVerticalBox;
 class UDreamSkySubsystem;
 class FSpawnTabArgs;
+struct FDreamSkyWhy;
 struct FOnGenerateGlobalRowExtensionArgs;
 struct FPropertyRowExtensionButton;
 template <typename ItemType> class SListView;
@@ -88,6 +89,16 @@ namespace DreamWorld::Tuning
 		 * alone. Empty for a card that is not directed.
 		 */
 		FText DescribeWhy(FName Member) const;
+		/** What a moment (a sky modifier) does to a directed effect now, as its record says: puts it in another tier, makes
+		 *  it show whatever the conditions, or else directs it. */
+		static TArray<FText> DescribeMoment(const FDreamSkyWhy& Record);
+
+		/** Whether the Moments page is shown. */
+		bool IsShowingMoments() const { return bMomentsShown; }
+		/** What the Moments page says of the sun: held by a moment (and the clock stopped for it), or where the clock has it. */
+		FText DescribeSun() const;
+		/** What it says of the moments in effect now: their names, in the order they go on; or that there are none. */
+		FText DescribeMoments() const;
 
 		/** Shows a directed card's effect for a preview (UDreamSkySubsystem::SetPreview), or ends it; nothing is saved. */
 		void SetPreview(FName Member, bool bOn);
@@ -140,6 +151,8 @@ namespace DreamWorld::Tuning
 		TSharedRef<SWidget> MakeCategories();
 		TSharedRef<SWidget> MakeCard(TSharedRef<FCardView> Card);
 		TSharedRef<SWidget> MakeDirectingPage();
+		/** The Moments page: where the sun is held and which moments are in effect, as the sky's last update has them. */
+		TSharedRef<SWidget> MakeMomentsPage();
 		/** A directed card's line of what its effect does now (DescribeWhy), and its preview button. */
 		TSharedRef<SWidget> MakeWhy(FName Member);
 		/** The sky's subsystem whose update shows what the panel edits: none while another sky is in charge. */
@@ -170,6 +183,9 @@ namespace DreamWorld::Tuning
 		/** The Directing page, once it has been shown, and its view. */
 		TSharedPtr<SWidget> DirectingPage;
 		TSharedPtr<IDetailsView> DirectingView;
+		/** The Moments page, once it has been shown, and whether it is now. */
+		TSharedPtr<SWidget> MomentsPage;
+		bool bMomentsShown = false;
 		/** An effect's tier has changed: its card's rows are laid out again (on the next refresh, not in the change). */
 		bool bTierChanged = false;
 		TArray<TSharedPtr<ECategory>> Categories;
