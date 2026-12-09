@@ -151,6 +151,34 @@ struct FDreamMoonPin
 	bool operator!=(const FDreamMoonPin& Other) const { return !(*this == Other); }
 };
 
+/**
+ * Where something directing the sky holds the sun, over where the clock has it (UDreamWorldSubsystem::SetSunPin):
+ * each place in turn takes the sun its weight of the way there from where it stood, so a place fading in slides the
+ * sun over. The main light, the sky and everything reading the sun go with it; the clock does not.
+ */
+struct FDreamSunPin
+{
+	struct FPlace
+	{
+		/** Degrees clockwise from north. */
+		float Azimuth = 0.0f;
+		/** Degrees above the horizon. */
+		float Elevation = 0.0f;
+		/** How far of the way there, 0..1. */
+		float Weight = 0.0f;
+
+		bool operator==(const FPlace& Other) const
+		{
+			return Azimuth == Other.Azimuth && Elevation == Other.Elevation && Weight == Other.Weight;
+		}
+	};
+	TArray<FPlace> Places;
+
+	bool IsSet() const { return Places.Num() > 0; }
+	bool operator==(const FDreamSunPin& Other) const { return Places == Other.Places; }
+	bool operator!=(const FDreamSunPin& Other) const { return !(*this == Other); }
+};
+
 /** How time runs in a world. A level sets it through its ADreamSky (or any actor) and gameplay can change it. */
 USTRUCT(BlueprintType)
 struct DREAMDYNAMICWORLD_API FDreamWorldClockConfig

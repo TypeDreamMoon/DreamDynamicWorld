@@ -260,6 +260,29 @@ namespace DreamWorld::Celestial
 		return Out;
 	}
 
+	void PinSun(FDreamCelestialState& State, const FDreamSunPin& Pin, double NorthYawDeg)
+	{
+		if (!Pin.IsSet())
+		{
+			return;
+		}
+		FVector Direction = State.SunDirection.GetSafeNormal();
+		for (const FDreamSunPin::FPlace& Place : Pin.Places)
+		{
+			const float Weight = FMath::Clamp(Place.Weight, 0.0f, 1.0f);
+			if (Weight <= 0.0f)
+			{
+				continue;
+			}
+			const FVector There = DirectionFromAngles(FMath::Clamp(double(Place.Elevation), -90.0, 90.0), double(Place.Azimuth), NorthYawDeg);
+			// (Along the great circle between them; straight there once fully in.)
+			Direction = Weight >= 1.0f ? There : FQuat::Slerp(FQuat::Identity, FQuat::FindBetweenNormals(Direction, There), Weight).RotateVector(Direction).GetSafeNormal();
+		}
+		State.SunDirection = Direction;
+		State.SunElevation = float(ElevationOf(Direction));
+		State.SunAzimuth = float(AzimuthOf(Direction, MakeBasis(NorthYawDeg)));
+	}
+
 	void PinMoon(FDreamCelestialState& State, const FDreamMoonPin& Pin, double NorthYawDeg)
 	{
 		if (!Pin.IsSet())

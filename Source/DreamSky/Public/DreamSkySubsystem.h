@@ -32,6 +32,20 @@ enum class EDreamSkyModifierSource : uint8
 	Condition,
 };
 
+/** Where a sky modifier a script added stands in its run (UDreamSkySubsystem::OnMoment). */
+UENUM(BlueprintType)
+enum class EDreamSkyMomentPhase : uint8
+{
+	/** It has faded in, in full. */
+	FadedIn,
+	/** It has begun to fade out: removed, or its HoldSeconds over. */
+	FadingOut,
+	/** It has faded out and left the stack. */
+	Ended,
+};
+
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnDreamSkyMoment, UDreamSkyModifier*, Modifier, EDreamSkyMomentPhase, Phase);
+
 /** A sky modifier in the stack (UDreamSkySubsystem::AddModifier and the rest). */
 USTRUCT()
 struct DREAMSKY_API FDreamSkyActiveModifier
@@ -57,6 +71,12 @@ struct DREAMSKY_API FDreamSkyActiveModifier
 	uint32 DrivenSerial = 0;
 	/** Order it was added in (among modifiers of one priority, the later goes on later). */
 	uint32 Order = 0;
+	/** Seconds it stays in full before it fades out by itself (0: until removed), and those it has stayed so far. */
+	float HoldFor = 0.0f;
+	float Held = 0.0f;
+	/** OnMoment has told of it fading in, and of it fading out. */
+	bool bToldIn = false;
+	bool bToldOut = false;
 
 	/** Its post process, while it has one. */
 	UPROPERTY(Transient)
@@ -86,6 +106,14 @@ struct DREAMSKY_API FDreamSkyModifierState
 	bool bManual = false;
 	UPROPERTY()
 	int32 Order = 0;
+	UPROPERTY()
+	float HoldFor = 0.0f;
+	UPROPERTY()
+	float Held = 0.0f;
+	UPROPERTY()
+	bool bToldIn = false;
+	UPROPERTY()
+	bool bToldOut = false;
 };
 
 /** What the sky keeps in a world snapshot (FDreamWorldSnapshot::Extensions): the modifiers, the scripted part of it. */
@@ -327,6 +355,17 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Dream Sky|Modifiers")
 	void AddModifier(UDreamSkyModifier* Modifier, float FadeInSeconds = -1.0f);
 
+	/**
+	 * Adds a sky modifier for a while: it fades in (over FadeInSeconds; below 0, its own), stays in full HoldSeconds
+	 * (below 0: its own HoldSeconds; 0: until removed) and fades out by itself. OnMoment tells of each step.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Dream Sky|Modifiers")
+	void PlayMoment(UDreamSkyModifier* Modifier, float HoldSeconds = -1.0f, float FadeInSeconds = -1.0f);
+
+	/** A sky modifier a script added has faded in, begun to fade out, or left the stack. */
+	UPROPERTY(BlueprintAssignable, Category = "Dream Sky|Modifiers")
+	FOnDreamSkyMoment OnMoment;
+
 	/** Fades a sky modifier out over FadeOutSeconds (below 0: its own FadeOutSeconds) and drops it. */
 	UFUNCTION(BlueprintCallable, Category = "Dream Sky|Modifiers")
 	void RemoveModifier(UDreamSkyModifier* Modifier, float FadeOutSeconds = -1.0f);
@@ -375,6 +414,8 @@ private:
 	void UpdateScreen(const UDreamWorldSubsystem& Clock, const UDreamSkyStyle& Style, float DeltaTime, bool bAtOnce);
 	/** Each effect's directing (GetDirected), from the style and the modifiers at their present shares. */
 	void UpdateDirected(const UDreamSkyStyle& Style);
+	/** Where the modifiers hold the sun, and the clock stood still while one asks for it (bPauseClock). */
+	void UpdateSunPin(UDreamWorldSubsystem& Clock);
 	/** LensSunReach: the traces from the view toward the sun, while the lens leak or dirt is drawn. */
 	void UpdateLensSunReach(const UDreamWorldSubsystem& Clock, const UDreamSkyStyle& Style, float DeltaTime, bool bAtOnce);
 	/** LensTemperature and LensFog: the lens following the air round it, the mist over the difference. */

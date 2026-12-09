@@ -1,0 +1,331 @@
+// Copyright DreamMoon. All Rights Reserved.
+
+#include "DreamSky.h"
+#include "DreamSkyModifier.h"
+#include "DreamSkyMomentTestListener.h"
+#include "DreamSkyPlayMoment.h"
+#include "DreamSkyStyle.h"
+#include "DreamSkySubsystem.h"
+#include "DreamWorldSubsystem.h"
+
+#include "Components/DirectionalLightComponent.h"
+#include "Engine/World.h"
+#include "Misc/AutomationTest.h"
+#include "UObject/Package.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+
+namespace DreamSky::MomentTests
+{
+	constexpr EAutomationTestFlags Flags = EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter;
+
+	/** A world with a sky at noon on midsummer's day; the clock standing still unless bRun (a day of 24 minutes). */
+	struct FMomentWorld
+	{
+		UWorld* World = nullptr;
+		UDreamWorldSubsystem* Clock = nullptr;
+		UDreamSkySubsystem* SkySubsystem = nullptr;
+		ADreamSky* Sky = nullptr;
+		UDreamSkyMomentTestListener* Listener = nullptr;
+
+		explicit FMomentWorld(bool bRun = false)
+		{
+			World = UWorld::CreateWorld(EWorldType::Game, false);
+			if (!World)
+			{
+				return;
+			}
+			Clock = World->GetSubsystem<UDreamWorldSubsystem>();
+			SkySubsystem = World->GetSubsystem<UDreamSkySubsystem>();
+			FActorSpawnParameters Params;
+			Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+			Sky = World->SpawnActor<ADreamSky>(Params);
+			FDreamWorldClockConfig Config;
+			Config.StartTime = FDateTime(2026, 6, 21, 12, 0, 0);
+			Config.bAnimate = bRun;
+			Config.DayLengthMinutes = 24.0f;
+			Clock->ApplyClockConfig(Config, true);
+			Clock->Tick(0.016f);
+			Listener = NewObject<UDreamSkyMomentTestListener>();
+			Listener->AddToRoot();
+			SkySubsystem->OnMoment.AddDynamic(Listener, &UDreamSkyMomentTestListener::HandleMoment);
+		}
+		~FMomentWorld()
+		{
+			if (Listener)
+			{
+				Listener->RemoveFromRoot();
+			}
+			if (World)
+			{
+				World->DestroyWorld(false);
+			}
+		}
+		bool IsValid() const { return World && Clock && SkySubsystem && Sky && Listener; }
+	};
+
+	UDreamSkyModifier* MakeModifier(const TCHAR* Name, float FadeSeconds)
+	{
+		UDreamSkyModifier* M = NewObject<UDreamSkyModifier>(GetTransientPackage(), MakeUniqueObjectName(GetTransientPackage(), UDreamSkyModifier::StaticClass(), Name));
+		M->FadeInSeconds = FadeSeconds;
+		M->FadeOutSeconds = FadeSeconds;
+		M->Easing = EEasingFunc::Linear;
+		return M;
+	}
+
+	FString Step(const UDreamSkyModifier* M, const TCHAR* Word)
+	{
+		return FString::Printf(TEXT("%s %s"), *M->GetName(), Word);
+	}
+
+	double DegreesApart(const FVector& A, const FVector& B)
+	{
+		return FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(A.GetSafeNormal(), B.GetSafeNormal()), -1.0, 1.0)));
+	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyMomentHoldTest, "DreamSky.Moments.Hold", DreamSky::MomentTests::Flags)
+bool FDreamSkyMomentHoldTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::MomentTests;
+	FMomentWorld W;
+	if (!TestTrue(TEXT("test world"), W.IsValid()))
+	{
+		return false;
+	}
+	TArray<FString>& Steps = W.Listener->Steps;
+
+	// In over a second, two in full, out over a second, by itself; told of at each step.
+	UDreamSkyModifier* Held = MakeModifier(TEXT("Held"), 1.0f);
+	Held->HoldSeconds = 2.0f;
+	W.SkySubsystem->AddModifier(Held);
+	W.Clock->Tick(0.5f);
+	TestNearlyEqual(TEXT("half way in"), W.SkySubsystem->GetModifierAlpha(Held), 0.5f, 1e-3f);
+	TestEqual(TEXT("nothing told while fading in"), Steps.Num(), 0);
+	W.Clock->Tick(0.6f);
+	TestTrue(TEXT("told it is in"), Steps.Num() == 1 && Steps[0] == Step(Held, TEXT("In")));
+	W.Clock->Tick(1.0f);
+	TestNearlyEqual(TEXT("held in full"), W.SkySubsystem->GetModifierAlpha(Held), 1.0f, 1e-4f);
+	TestEqual(TEXT("still nothing more"), Steps.Num(), 1);
+	W.Clock->Tick(0.5f);
+	TestTrue(TEXT("its hold over: told it fades out"), Steps.Num() == 2 && Steps[1] == Step(Held, TEXT("Out")));
+	W.Clock->Tick(0.5f);
+	TestNearlyEqual(TEXT("half way out"), W.SkySubsystem->GetModifierAlpha(Held), 0.5f, 1e-3f);
+	W.Clock->Tick(0.6f);
+	TestTrue(TEXT("told it ended"), Steps.Num() == 3 && Steps[2] == Step(Held, TEXT("End")));
+	TestEqual(TEXT("out of the stack"), W.SkySubsystem->GetModifiers().Num(), 0);
+
+	// No hold (the default): in until removed, told of its end all the same.
+	Steps.Reset();
+	UDreamSkyModifier* Kept = MakeModifier(TEXT("Kept"), 0.0f);
+	W.SkySubsystem->AddModifier(Kept);
+	for (int32 Index = 0; Index < 10; ++Index)
+	{
+		W.Clock->Tick(1.0f);
+	}
+	TestNearlyEqual(TEXT("still in after ten seconds"), W.SkySubsystem->GetModifierAlpha(Kept), 1.0f, 1e-4f);
+	TestTrue(TEXT("told only that it is in"), Steps.Num() == 1 && Steps[0] == Step(Kept, TEXT("In")));
+	W.SkySubsystem->RemoveModifier(Kept, 0.0f);
+	W.Clock->Tick(0.016f);
+	TestTrue(TEXT("removed: told out and ended"), Steps.Num() == 3 && Steps[1] == Step(Kept, TEXT("Out")) && Steps[2] == Step(Kept, TEXT("End")));
+
+	// PlayMoment: a hold of its own over the modifier's.
+	Steps.Reset();
+	W.SkySubsystem->PlayMoment(Kept, 0.5f, 0.0f);
+	W.Clock->Tick(0.1f);
+	TestEqual(TEXT("played: in"), Steps.Num(), 1);
+	W.Clock->Tick(0.5f);
+	TestTrue(TEXT("its own hold over: out and ended at once (no fade out)"), Steps.Num() == 3 && Steps[2] == Step(Kept, TEXT("End")));
+
+	// A snapshot keeps how long it has been held: restored, it ends when it would have.
+	Steps.Reset();
+	W.SkySubsystem->PlayMoment(Kept, 2.0f, 0.0f);
+	W.Clock->Tick(1.0f);
+	const FDreamWorldSnapshot Snapshot = W.Clock->CaptureSnapshot();
+	W.SkySubsystem->ClearModifiers(0.0f);
+	W.Clock->Tick(0.016f);
+	Steps.Reset();
+	W.Clock->ApplySnapshot(Snapshot);
+	W.Clock->Tick(0.5f);
+	TestEqual(TEXT("restored: held on, not told in again"), Steps.Num(), 0);
+	TestNearlyEqual(TEXT("restored in full"), W.SkySubsystem->GetModifierAlpha(Kept), 1.0f, 1e-4f);
+	W.Clock->Tick(0.6f);
+	TestTrue(TEXT("restored: ends at its hold's end"), Steps.Num() == 2 && Steps[1] == Step(Kept, TEXT("End")));
+
+	// Added again while fading out: a run of its own (told in again, no end).
+	Steps.Reset();
+	UDreamSkyModifier* Again = MakeModifier(TEXT("Again"), 1.0f);
+	W.SkySubsystem->AddModifier(Again);
+	W.Clock->Tick(1.1f);
+	W.SkySubsystem->RemoveModifier(Again);
+	W.Clock->Tick(0.5f);
+	W.SkySubsystem->AddModifier(Again);
+	W.Clock->Tick(0.6f);
+	TestTrue(TEXT("in, out, in again; not ended"), Steps.Num() == 3 && Steps[2] == Step(Again, TEXT("In")));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyMomentNodeTest, "DreamSky.Moments.PlayNode", DreamSky::MomentTests::Flags)
+bool FDreamSkyMomentNodeTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::MomentTests;
+	FMomentWorld W;
+	if (!TestTrue(TEXT("test world"), W.IsValid()))
+	{
+		return false;
+	}
+	TArray<FString>& Steps = W.Listener->Steps;
+	UDreamSkyModifier* M = MakeModifier(TEXT("Node"), 0.5f);
+	UDreamSkyPlayMoment* Node = UDreamSkyPlayMoment::PlayMoment(W.World, M, 1.0f);
+	Node->FadedIn.AddDynamic(W.Listener, &UDreamSkyMomentTestListener::HandleNodeIn);
+	Node->FadingOut.AddDynamic(W.Listener, &UDreamSkyMomentTestListener::HandleNodeOut);
+	Node->Ended.AddDynamic(W.Listener, &UDreamSkyMomentTestListener::HandleNodeEnd);
+	Node->Activate();
+	W.Clock->Tick(0.6f);
+	W.Clock->Tick(1.1f);
+	W.Clock->Tick(0.6f);
+	const TArray<FString> Expected = {
+		Step(M, TEXT("In")), Step(M, TEXT("node In")),
+		Step(M, TEXT("Out")), Step(M, TEXT("node Out")),
+		Step(M, TEXT("End")), Step(M, TEXT("node End")) };
+	TestEqual(TEXT("the node's pins after the sky's own steps, each once"), FString::Join(Steps, TEXT(", ")), FString::Join(Expected, TEXT(", ")));
+
+	// Nothing to play: ended at once.
+	Steps.Reset();
+	UDreamSkyPlayMoment* Empty = UDreamSkyPlayMoment::PlayMoment(W.World, nullptr);
+	Empty->Ended.AddDynamic(W.Listener, &UDreamSkyMomentTestListener::HandleNodeEnd);
+	Empty->Activate();
+	TestTrue(TEXT("no modifier: ended at once"), Steps.Num() == 1 && Steps[0].EndsWith(TEXT("node End")));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyMomentSunPlaceTest, "DreamSky.Moments.SunPlace", DreamSky::MomentTests::Flags)
+bool FDreamSkyMomentSunPlaceTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::MomentTests;
+	FMomentWorld W;
+	if (!TestTrue(TEXT("test world"), W.IsValid()))
+	{
+		return false;
+	}
+	const FDreamCelestialState ByClock = W.Clock->GetCelestial();
+
+	// A modifier holding nothing in place: the sun where the clock has it, to the bit.
+	UDreamSkyModifier* Plain = MakeModifier(TEXT("Plain"), 0.0f);
+	Plain->Settings.bOverride_SunIntensity = true;
+	W.SkySubsystem->AddModifier(Plain);
+	W.Clock->Tick(0.016f);
+	TestFalse(TEXT("no sun place: no pin"), W.Clock->GetSunPin().IsSet());
+	TestTrue(TEXT("no sun place: the sun where the clock has it, to the bit"), W.Clock->GetCelestial().SunDirection == ByClock.SunDirection);
+	W.SkySubsystem->ClearModifiers(0.0f);
+	W.Clock->Tick(0.016f);
+
+	// Faded in over a second: the sun slides along the great circle, its alpha of the way.
+	UDreamSkyModifier* East = MakeModifier(TEXT("East"), 1.0f);
+	East->Settings.bOverride_SunPlace = true;
+	East->Settings.SunPlace.Azimuth = 90.0f;
+	East->Settings.SunPlace.Elevation = 10.0f;
+	const FVector There = FRotator(10.0f, 90.0f + W.Clock->GetCelestialSettings().NorthYaw, 0.0f).Vector();
+	const double Apart = DegreesApart(ByClock.SunDirection, There);
+	W.SkySubsystem->AddModifier(East);
+	W.Clock->Tick(0.5f);
+	// (The sun is read before the stack moves on: a tick of no time reads it at the alpha reached.)
+	W.Clock->Tick(0.0f);
+	TestNearlyEqual(TEXT("half way in"), W.SkySubsystem->GetModifierAlpha(East), 0.5f, 1e-3f);
+	TestNearlyEqual(FString::Printf(TEXT("half way along (%.1f of %.1f degrees left)"), DegreesApart(W.Clock->GetCelestial().SunDirection, There), Apart),
+		DegreesApart(W.Clock->GetCelestial().SunDirection, There), Apart * 0.5, 0.2);
+	W.Clock->Tick(0.6f);
+	W.Clock->Tick(0.0f);
+	const FDreamCelestialState& Pinned = W.Clock->GetCelestial();
+	TestNearlyEqual(TEXT("in full: its azimuth"), Pinned.SunAzimuth, 90.0f, 0.05f);
+	TestNearlyEqual(TEXT("in full: its elevation"), Pinned.SunElevation, 10.0f, 0.05f);
+	TestTrue(TEXT("the sky's sun light goes with it"), DegreesApart(W.SkySubsystem->GetLighting().SunLightDirection, Pinned.SunDirection) < 0.05);
+	TestTrue(TEXT("the main light shines from it"), DegreesApart(-W.Sky->SunLight->GetForwardVector(), Pinned.SunDirection) < 0.5);
+
+	// The higher priority over the lower: in full, where the higher puts it.
+	UDreamSkyModifier* West = MakeModifier(TEXT("West"), 0.0f);
+	West->Settings.bOverride_SunPlace = true;
+	West->Settings.SunPlace.Azimuth = 270.0f;
+	West->Settings.SunPlace.Elevation = 30.0f;
+	West->Priority = 3;
+	W.SkySubsystem->AddModifier(West);
+	W.Clock->Tick(0.016f);
+	W.Clock->Tick(0.0f);
+	TestNearlyEqual(TEXT("the higher priority's place"), W.Clock->GetCelestial().SunAzimuth, 270.0f, 0.05f);
+	W.SkySubsystem->RemoveModifier(West, 0.0f);
+	W.Clock->Tick(0.016f);
+	W.Clock->Tick(0.0f);
+	TestNearlyEqual(TEXT("it gone: the lower's again"), W.Clock->GetCelestial().SunAzimuth, 90.0f, 0.05f);
+
+	// Against the view: turning with it.
+	UDreamSkyModifier* Ahead = MakeModifier(TEXT("Ahead"), 0.0f);
+	Ahead->Settings.bOverride_SunPlace = true;
+	Ahead->Settings.SunPlace.Frame = EDreamSkySunFrame::FromView;
+	Ahead->Settings.SunPlace.Azimuth = 0.0f;
+	Ahead->Settings.SunPlace.Elevation = 15.0f;
+	Ahead->Priority = 5;
+	W.SkySubsystem->AddModifier(Ahead);
+	W.Clock->ReportView(FVector::ZeroVector, FRotator(0.0f, W.Clock->GetCelestialSettings().NorthYaw + 30.0f, 0.0f), true);
+	W.Clock->Tick(0.016f);
+	W.Clock->Tick(0.0f);
+	TestNearlyEqual(TEXT("ahead of the view (30 degrees from north)"), W.Clock->GetCelestial().SunAzimuth, 30.0f, 0.05f);
+	W.Clock->ReportView(FVector::ZeroVector, FRotator(0.0f, W.Clock->GetCelestialSettings().NorthYaw + 100.0f, 0.0f), true);
+	W.Clock->Tick(0.0f);
+	TestNearlyEqual(TEXT("turning with it (100)"), W.Clock->GetCelestial().SunAzimuth, 100.0f, 0.05f);
+
+	// All gone: back where the clock has it, to the bit.
+	W.SkySubsystem->ClearModifiers(0.0f);
+	W.Clock->Tick(0.016f);
+	W.Clock->Tick(0.0f);
+	TestFalse(TEXT("cleared: no pin"), W.Clock->GetSunPin().IsSet());
+	TestTrue(TEXT("cleared: the sun where the clock has it, to the bit"), W.Clock->GetCelestial().SunDirection == ByClock.SunDirection);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyMomentPauseTest, "DreamSky.Moments.SunPlacePausesClock", DreamSky::MomentTests::Flags)
+bool FDreamSkyMomentPauseTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::MomentTests;
+	FMomentWorld W(true);
+	if (!TestTrue(TEXT("test world"), W.IsValid()))
+	{
+		return false;
+	}
+	TestTrue(TEXT("the clock runs"), W.Clock->IsClockRunning());
+
+	// By default the clock runs on under a held sun.
+	UDreamSkyModifier* Runs = MakeModifier(TEXT("Runs"), 0.0f);
+	Runs->Settings.bOverride_SunPlace = true;
+	W.SkySubsystem->AddModifier(Runs);
+	float Hours = W.Clock->GetTimeOfDay();
+	W.Clock->Tick(1.0f);
+	TestTrue(TEXT("held sun, clock not paused: time runs on"), W.Clock->GetTimeOfDay() > Hours);
+	TestFalse(TEXT("not paused by it"), W.Clock->IsPaused());
+	W.SkySubsystem->ClearModifiers(0.0f);
+	W.Clock->Tick(0.016f);
+
+	// bPauseClock: the clock stands still while it is in the stack, fading out included.
+	UDreamSkyModifier* Stops = MakeModifier(TEXT("Stops"), 1.0f);
+	Stops->Settings.bOverride_SunPlace = true;
+	Stops->bPauseClock = true;
+	W.SkySubsystem->AddModifier(Stops);
+	W.Clock->Tick(0.016f);
+	Hours = W.Clock->GetTimeOfDay();
+	TestTrue(TEXT("paused by it"), W.Clock->IsPausedBy(FName(TEXT("DreamSky.SunPlace"))));
+	W.Clock->Tick(1.0f);
+	W.Clock->Tick(1.0f);
+	TestEqual(TEXT("time stands still"), W.Clock->GetTimeOfDay(), Hours);
+	TestNearlyEqual(TEXT("and the fade went on (real seconds)"), W.SkySubsystem->GetModifierAlpha(Stops), 1.0f, 1e-4f);
+	W.SkySubsystem->RemoveModifier(Stops);
+	W.Clock->Tick(0.5f);
+	TestTrue(TEXT("fading out: still paused"), W.Clock->IsPausedBy(FName(TEXT("DreamSky.SunPlace"))));
+	W.Clock->Tick(0.6f);
+	W.Clock->Tick(0.016f);
+	TestFalse(TEXT("gone: the clock runs again"), W.Clock->IsPaused());
+	Hours = W.Clock->GetTimeOfDay();
+	W.Clock->Tick(1.0f);
+	TestTrue(TEXT("and time moves"), W.Clock->GetTimeOfDay() > Hours);
+	return true;
+}
+
+#endif

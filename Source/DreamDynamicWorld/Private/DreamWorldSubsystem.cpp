@@ -154,7 +154,20 @@ bool UDreamWorldSubsystem::IsClockRunning() const
 void UDreamWorldSubsystem::UpdateCelestial()
 {
 	Celestial = DreamWorld::Celestial::Evaluate(Clock.Celestial, WorldSeconds);
+	// (The sun first: a moon placed from the sun, and its phase, go by the sun as it is shown.)
+	DreamWorld::Celestial::PinSun(Celestial, SunPin, Clock.Celestial.NorthYaw);
 	DreamWorld::Celestial::PinMoon(Celestial, MoonPin, Clock.Celestial.NorthYaw);
+}
+
+void UDreamWorldSubsystem::SetSunPin(const FDreamSunPin& Pin)
+{
+	if (Pin == SunPin)
+	{
+		return;
+	}
+	SunPin = Pin;
+	UpdateCelestial();
+	WriteClockParameters();
 }
 
 void UDreamWorldSubsystem::SetMoonPin(const FDreamMoonPin& Pin)
