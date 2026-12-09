@@ -267,6 +267,10 @@ public:
 	 *  modifier's). */
 	EDreamSkyCloudLook GetEffectiveCloudLook() const;
 
+	/** The look the clouds dissolve from while a sky modifier changes theirs (UDreamSkySubsystem::GetLayerLookFrom), and
+	 *  how far (the share of the rays in GetEffectiveCloudLook's); their look and 1 otherwise. */
+	EDreamSkyCloudLook GetCloudLookFrom(float& OutMix) const;
+
 	/** The look the clouds are lit by: the panorama of them the sky light captures and their shadow on the ground are
 	 *  the sky's look (GetSkyLook), whatever the clouds' own -- that changes the clouds as seen, not the light. */
 	EDreamSkyCloudLook GetLightingCloudLook() const { return GetSkyLook(); }

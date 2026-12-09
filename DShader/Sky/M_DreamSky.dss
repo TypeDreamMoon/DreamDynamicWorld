@@ -59,7 +59,7 @@ float3 DreamSky_Shade(float3 V, float4 SunDir, float4 MoonDir, float4 Time, floa
 	Texture2D Panorama, float4 AuroraTones, float4 AuroraShape, float4 AuroraShape2, float4 AuroraShape3, float4 MoonLook, float4 StarLook, float4 StarPole, float4 StarEquinox, Texture2D StarCells, float4 MilkyWay, float4 MilkyWayDust,
 	Texture2D Galaxy, Texture2D MoonFace, float3 Camera, float2 ScreenUV, float Seconds, float Capture,
 	float4 SkyGrade0, float4 SkyGrade1, float4 SkyGrade2, float4 SkyGrade3, float4 AtmosphereSun, float4 AtmosphereMoon, VolumeTexture Air, float4 FlashColor, float4 BloodMoon, float4 AfterglowLow, float4 AfterglowHigh, float4 SkyDetail, float4 StarShape,
-	float4 DomeZenith, float4 DomeHorizon, float4 DomeGround, float4 LayerLooks, float4 PaintedSky, float4 PaintedFlow,
+	float4 DomeZenith, float4 DomeHorizon, float4 DomeGround, float4 LayerLooks, float4 LayerLooksFrom, float4 LayerDissolve, float4 PaintedSky, float4 PaintedFlow,
 	float4 PaintedTint, Texture2D Painted)
 {
 	#include "/Plugin/DreamDynamicWorld/Private/DreamSkyStylized.ush"
@@ -68,7 +68,7 @@ float3 DreamSky_Shade(float3 V, float4 SunDir, float4 MoonDir, float4 Time, floa
 		Haze, Aurora, AuroraLow, AuroraHigh, NightGlow, LightPollution, Eclipse, LunarEclipse, HaloRing, HaloRing2, HaloRing3, EarthShadow, EarthBelt, Noctilucent, NoctilucentColor, Meteors, MeteorRadiant, MeteorLook, FlatClouds, CloudClearing, SunPillar, DiskRefraction, GreenFlash, GreenFlashBase, Iridescence, Map, MapSampler, Noise, NoiseSampler, Panorama,
 		PanoramaSampler, AuroraTones, AuroraShape, AuroraShape2, AuroraShape3, MoonLook, StarLook, StarPole, StarEquinox, StarCells, MilkyWay, MilkyWayDust, Galaxy, GalaxySampler, MoonFace, MoonFaceSampler, Camera, ScreenUV,
 		Seconds, Capture, SkyGrade0, SkyGrade1, SkyGrade2, SkyGrade3, AtmosphereSun, AtmosphereMoon, Air, AirSampler, FlashColor, BloodMoon, AfterglowLow, AfterglowHigh, SkyDetail, StarShape,
-		DomeZenith, DomeHorizon, DomeGround, LayerLooks, PaintedSky, PaintedFlow, PaintedTint, Painted, PaintedSampler);
+		DomeZenith, DomeHorizon, DomeGround, LayerLooks, LayerLooksFrom, LayerDissolve, PaintedSky, PaintedFlow, PaintedTint, Painted, PaintedSampler);
 }
 
 export void M_DreamSky(inout material m)
@@ -133,6 +133,9 @@ export void M_DreamSky(inout material m)
 	float4 DomeHorizon = UE.CollectionParameter(Collection = "/DreamDynamicWorld/MPC_DreamDynamicWorld.MPC_DreamDynamicWorld", Parameter = "DDW_DomeHorizon");
 	float4 DomeGround  = UE.CollectionParameter(Collection = "/DreamDynamicWorld/MPC_DreamDynamicWorld.MPC_DreamDynamicWorld", Parameter = "DDW_DomeGround");
 	float4 LayerLooks  = UE.CollectionParameter(Collection = "/DreamDynamicWorld/MPC_DreamDynamicWorld.MPC_DreamDynamicWorld", Parameter = "DDW_LayerLooks");
+	// The looks the layers dissolve from, and how far (a sky modifier's LookDissolveSeconds).
+	float4 LayerLooksFrom = UE.CollectionParameter(Collection = "/DreamDynamicWorld/MPC_DreamDynamicWorld.MPC_DreamDynamicWorld", Parameter = "DDW_LayerLooksFrom");
+	float4 LayerDissolve = UE.CollectionParameter(Collection = "/DreamDynamicWorld/MPC_DreamDynamicWorld.MPC_DreamDynamicWorld", Parameter = "DDW_LayerDissolve");
 	float4 PaintedSky  = UE.CollectionParameter(Collection = "/DreamDynamicWorld/MPC_DreamDynamicWorld.MPC_DreamDynamicWorld", Parameter = "DDW_PaintedSky");
 	float4 PaintedFlow = UE.CollectionParameter(Collection = "/DreamDynamicWorld/MPC_DreamDynamicWorld.MPC_DreamDynamicWorld", Parameter = "DDW_PaintedFlow");
 	float4 PaintedTint = UE.CollectionParameter(Collection = "/DreamDynamicWorld/MPC_DreamDynamicWorld.MPC_DreamDynamicWorld", Parameter = "DDW_PaintedTint");
@@ -161,5 +164,5 @@ export void M_DreamSky(inout material m)
 		UE.CameraPositionWS(),
 		UE.ScreenPosition().ViewportUV,
 		UE.Time(), Capture, SkyGrade0, SkyGrade1, SkyGrade2, SkyGrade3, AtmosphereSun, AtmosphereMoon, SkyTable, FlashColor, BloodMoon, AfterglowLow, AfterglowHigh, SkyDetail, StarShape,
-		DomeZenith, DomeHorizon, DomeGround, LayerLooks, PaintedSky, PaintedFlow, PaintedTint, PaintedPanorama);
+		DomeZenith, DomeHorizon, DomeGround, LayerLooks, LayerLooksFrom, LayerDissolve, PaintedSky, PaintedFlow, PaintedTint, PaintedPanorama);
 }

@@ -55,10 +55,10 @@ namespace DreamSky::SunGlowTests
 		TEXT("DDW_SkyGrade1"), TEXT("DDW_SkyGrade2"), TEXT("DDW_SkyGrade3"), TEXT("DDW_AtmosphereSun"), TEXT("DDW_AtmosphereMoon"),
 		TEXT("DDW_FlashColor"), TEXT("DDW_BloodMoon"), TEXT("DDW_AfterglowLow"), TEXT("DDW_AfterglowHigh"), TEXT("DDW_SkyDetail"),
 		TEXT("DDW_StarShape"), TEXT("DDW_DomeZenith"), TEXT("DDW_DomeHorizon"), TEXT("DDW_DomeGround"), TEXT("DDW_LayerLooks"),
-		TEXT("DDW_PaintedSky"), TEXT("DDW_PaintedFlow"), TEXT("DDW_PaintedTint"),
+		TEXT("DDW_LayerLooksFrom"), TEXT("DDW_LayerDissolve"), TEXT("DDW_PaintedSky"), TEXT("DDW_PaintedFlow"), TEXT("DDW_PaintedTint"),
 	};
 	constexpr int32 NumVectors = UE_ARRAY_COUNT(DomeVectors);
-	static_assert(NumVectors == 77);
+	static_assert(NumVectors == 79);
 	/** The dome's own (its colours as seen, the layers' looks and a painted dome's painting): first of them. */
 	constexpr int32 DomeOwnAt = 70;
 

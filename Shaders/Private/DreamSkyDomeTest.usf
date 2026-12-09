@@ -11,11 +11,14 @@ float DSkyTest_Width(float X) { return 0.001; }
 float2 DSkyTest_Width(float2 X) { return 0.001; }
 float3 DSkyTest_Width(float3 X) { return 0.001; }
 #define fwidth DSkyTest_Width
+// (No view: the looks' dissolve pattern as a single pixel's in the first frame.)
+#define DSKY_VIEW_FRAME 0.0
+#define DSKY_VIEW_SIZE float2(1.0, 1.0)
 
 #include "/Plugin/DreamDynamicWorld/Private/DreamSkyStylized.ush"
 
 // DSky_Shade's vectors, in its order (the test's DomeVectors).
-float4 Dome[77];
+float4 Dome[79];
 float3 Camera;
 float Seconds;
 float Capture;
@@ -44,5 +47,5 @@ void ShadeCS(uint3 Id : SV_DispatchThreadID)
 		Dome[50], Dome[51], Dome[52], Dome[53], Dome[54], Dome[55], FlatTexture, Dome[56], Dome[57], FlatTexture, WrapSampler,
 		FlatTexture, WrapSampler, Camera, float2(0.5, 0.5), Seconds, Capture, Dome[58], Dome[59], Dome[60], Dome[61], Dome[62],
 		Dome[63], SkyTable, ClampSampler, Dome[64], Dome[65], Dome[66], Dome[67], Dome[68], Dome[69], Dome[70], Dome[71],
-		Dome[72], Dome[73], Dome[74], Dome[75], Dome[76], FlatTexture, WrapSampler), 1.0);
+		Dome[72], Dome[73], Dome[74], Dome[75], Dome[76], Dome[77], Dome[78], FlatTexture, WrapSampler), 1.0);
 }

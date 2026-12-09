@@ -13,6 +13,7 @@
 
 #include "/Engine/Private/Common.ush"
 #include "/Plugin/DreamDynamicWorld/Private/DreamSkyOpticsLook.ush"
+#include "/Plugin/DreamDynamicWorld/Private/DreamSkyLookDissolve.ush"
 
 float4 Screen;          // x wetness 0..1, y intensity, z drop size, w how far the drops bend the picture
 float4 Frost;           // x how frosted 0..1, y intensity, z crystal size, w how far the frost blurs the picture
@@ -27,6 +28,8 @@ float4 RainbowRange;    // x/y the distance (cm) the rain that shows it starts /
 float4 RainbowRain;     // the rain it stands in: x in the air at the view (or fog), y 1 to ask the weather map too, z the rain off the map, w how much more the map's rain counts (1 as it is)
 float4 RainMap;         // the weather map's placing: xy offset (cm), z 1 / its size (cm), w 1 in use
 float4 OpticsTone;      // x how much colour the bows and the glory keep, y how much darker between the bows, z their look
+float4 OpticsDissolve;  // their look dissolving: x the one it dissolves from, y how far (the share of the pixels in z)
+static float GDSkyS_OpticsLook = 0.0;   // their look at this pixel: OpticsTone.z, or the one it dissolves from
 float4 RainHeight;      // the rain's height: x the view's (world cm), y the cloud base's, z how far under the base the rain thins out (cm), w how much a cloud the view looks down through hides the rain beyond
 float2 ViewPlace;       // the view's place (world cm, x y) -- RainAroundCS
 Texture2D WeatherMap;   // x cover, y darkness, z rain -- RainAroundCS
@@ -251,7 +254,7 @@ float3 DSkyS_Spectrum(float T)
 // The bows' colours in their look: toon in five flat bands (DSky_SpectrumBands), else as ever.
 float3 DSkyS_SpectrumLook(float T)
 {
-	return OpticsTone.z > 0.5 && OpticsTone.z < 1.5 ? DSky_SpectrumBands(T) : DSkyS_Spectrum(T);
+	return GDSkyS_OpticsLook > 0.5 && GDSkyS_OpticsLook < 1.5 ? DSky_SpectrumBands(T) : DSkyS_Spectrum(T);
 }
 
 // Colour toward its own grey by the style's saturation (the light kept).
@@ -382,7 +385,7 @@ float3 DSkyS_Rainbow(float3 Ray, float Distance, inout float Shade, out float Bo
 	// gone in fog; a glow inside the first, and the darker band between. A fine bow's colours run together to white,
 	// a faint red outside and blue inside left.)
 	float T = (Angle - Centre) / (2.0 * Spread) + 0.5;
-	float3 White = OpticsTone.z > 0.5 && OpticsTone.z < 1.5 ? 0.8 * smoothstep(-0.02, 0.02, T) * (1.0 - smoothstep(0.98, 1.02, T))
+	float3 White = GDSkyS_OpticsLook > 0.5 && GDSkyS_OpticsLook < 1.5 ? 0.8 * smoothstep(-0.02, 0.02, T) * (1.0 - smoothstep(0.98, 1.02, T))
 		: 0.8 * exp(-Square((T - 0.5) / 0.32));
 	float3 First = lerp(DSkyS_SpectrumLook(T), White, Fogbow.w * Fine);
 	// (Inside a fine bow a faint bluish ring, the supernumerary.)
@@ -397,7 +400,7 @@ float3 DSkyS_Rainbow(float3 Ray, float Distance, inout float Shade, out float Bo
 	// (How bright the first bow is at its peak this way round: what the band between the bows is measured against.)
 	BowPeakOut = dot(RainbowLight.rgb, float3(0.2126, 0.7152, 0.0722)) * Light * Strength * 0.5;
 	// (Painted: its colours softer, grained; the glow inside as ever.)
-	float3 Shown = OpticsTone.z > 1.5 ? DSky_OpticsLook(DSkyS_Tone(Bows), 0.8, OpticsTone.z, 2.0 * DSkyS_Noise(Round * 40.0 + Angle) - 1.0)
+	float3 Shown = GDSkyS_OpticsLook > 1.5 ? DSky_OpticsLook(DSkyS_Tone(Bows), 0.8, GDSkyS_OpticsLook, 2.0 * DSkyS_Noise(Round * 40.0 + Angle) - 1.0)
 		: DSkyS_Tone(Bows);
 	return RainbowLight.rgb * Light * Strength * (Shown + Inside);
 }
@@ -456,9 +459,9 @@ float3 DSkyS_Glory(float2 UV, float3 Ray, float Distance)
 	// (Brighter than the rainbow's light for the same intensity: what the cloud sends straight back is a strong lobe.)
 	float Light = GloryAxis.w * View.PreExposure * 0.15;
 	float3 Shown = DSkyS_Tone(Rings) * Fade;
-	if (OpticsTone.z > 0.5)
+	if (GDSkyS_OpticsLook > 0.5)
 	{
-		Shown = DSky_OpticsLook(Shown, 1.0, OpticsTone.z, 2.0 * DSkyS_Noise(UV * 300.0) - 1.0);
+		Shown = DSky_OpticsLook(Shown, 1.0, GDSkyS_OpticsLook, 2.0 * DSkyS_Noise(UV * 300.0) - 1.0);
 	}
 	return GloryLight.rgb * Light * On * Shown;
 }
@@ -505,6 +508,7 @@ float3 DSkyS_Mirage(float3 Ray, float Distance, float3 C)
 
 void ScreenPS(float4 SvPosition : SV_POSITION, out float4 Out : SV_Target0)
 {
+	GDSkyS_OpticsLook = DSky_LookDither(SvPosition.xy) < OpticsDissolve.y ? OpticsTone.z : OpticsDissolve.x;
 	float2 UV = (SvPosition.xy - OutputRectMin) / OutputRectSize;
 	float2 InPixel = InputRectMin + UV * InputRectSize;
 	float Aspect = OutputRectSize.x / OutputRectSize.y;

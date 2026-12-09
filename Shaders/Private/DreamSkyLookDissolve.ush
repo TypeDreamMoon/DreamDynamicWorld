@@ -1,0 +1,20 @@
+// Copyright DreamMoon. All Rights Reserved.
+#pragma once
+
+// The view's frame (0..7) and size in pixels, for the shaders that have a view (a compute shader without one defines
+// its own before including this).
+#ifndef DSKY_VIEW_FRAME
+#define DSKY_VIEW_FRAME float(View.StateFrameIndexMod8)
+#endif
+#ifndef DSKY_VIEW_SIZE
+#define DSKY_VIEW_SIZE View.ViewSizeAndInvSize.xy
+#endif
+
+// A layer's look dissolving into another (a sky modifier's LookDissolveSeconds): the new look drawn where this is under
+// the share of the pixels the dissolve has reached, the old one over it. A pattern that moves each frame, so the
+// temporal filter blends the two looks where it averages frames.
+float DSky_LookDither(float2 Pixel)
+{
+	Pixel = floor(Pixel) + 5.588238 * DSKY_VIEW_FRAME;
+	return frac(52.9829189 * frac(dot(Pixel, float2(0.06711056, 0.00583715))));
+}

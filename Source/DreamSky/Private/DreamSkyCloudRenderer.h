@@ -56,6 +56,8 @@ private:
 		int32 DebugMode = 0;
 		bool bClouds = false;
 		int32 Look = 0;
+		int32 LookFrom = 0;       // the look the clouds dissolve from (ADreamSky::GetCloudLookFrom), the share of the rays
+		float LookMix = 1.0f;     // in Look; Look and 1 while they are not dissolving
 		int32 PanoramaLook = 0;   // the sky light's panorama of the clouds: ADreamSky::GetLightingCloudLook
 		int32 Downsample = 2;
 		int32 MaxSamples = 160;

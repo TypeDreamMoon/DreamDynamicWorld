@@ -245,6 +245,7 @@ int3 MapOffset;             // SunMapCS: the first texel of the slice it draws
 RWTexture3D<float> OutTau;
 RWTexture2D<float> OutGroundTau;
 RWTexture2D<float4> OutColor;  // rgb = the clouds' light (premultiplied, pre-exposed), a = transmittance
+int4 LookRays;                 // MarchCS, dissolving: x the first rank, y ranks per tile, z tiles across
 uint TemporalDebug;            // TemporalCS: 1 = tint each ray by how it took the frames before (DreamSky.CloudRender.Debug 3)
 RWTexture2D<float> OutDepth;   // cm along the ray to the clouds; -1 none; -2 a ray no sky pixel reads (not marched)
 
@@ -1533,11 +1534,39 @@ void RainMaskCS(uint3 Id : SV_DispatchThreadID)
 	OutRainMask[Id.xy] = Rain * Over;
 }
 
+// Where in its tile of 8 x 8 rays the ray of a rank (0..63) is, in an ordered dither: the first ranks spread over
+// the tile, each further one in the widest gap. Moved round the tile each frame, every ray taking every rank once
+// in 64 frames and eight far apart ones in any eight.
+uint2 DSkyR_DitherPlace(uint Rank)
+{
+	uint W = reversebits(Rank) >> 26;
+	uint A = (W & 1u) | ((W >> 1u) & 2u) | ((W >> 2u) & 4u);
+	uint B = ((W >> 1u) & 1u) | ((W >> 2u) & 2u) | ((W >> 3u) & 4u);
+	uint Frame = View.StateFrameIndex;
+	return (uint2(A ^ B, B) + uint2(Frame * 3u, Frame * 5u + (Frame >> 3u))) & 7u;
+}
+
+void DSkyR_March(int2 Ray);
+
+// (The clouds' look dissolving into another, marched twice: each tile's rays of the first ranks in the new look,
+// the rest in the old -- LookRays.y of them each pass, every thread of it marching one, so a pass costs its share
+// of the rays.)
 [numthreads(THREADGROUP_SIZE, THREADGROUP_SIZE, 1)]
-void MarchCS(uint3 Id : SV_DispatchThreadID)
+void MarchCS(uint3 Id : SV_DispatchThreadID, uint3 Group : SV_GroupID, uint Index : SV_GroupIndex)
+{
+	int2 Ray = int2(Id.xy);
+	if (LookRays.y > 0)
+	{
+		uint I = Group.x * uint(THREADGROUP_SIZE * THREADGROUP_SIZE) + Index;
+		uint Tile = I / uint(LookRays.y);
+		uint2 Place = DSkyR_DitherPlace(uint(LookRays.x) + I % uint(LookRays.y));
+		Ray = int2(uint2(Tile % uint(LookRays.z), Tile / uint(LookRays.z)) * 8u + Place);
+	}
+	DSkyR_March(Ray);
+}
+void DSkyR_March(int2 Ray)
 {
 	DSkyR_NoteStorms();
-	int2 Ray = int2(Id.xy);
 	if (any(Ray >= DSkyR_RaySize()))
 	{
 		return;

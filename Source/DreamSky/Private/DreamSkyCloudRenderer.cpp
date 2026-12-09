@@ -199,6 +199,7 @@ class FDreamSkyCloudMarchCS : public FGlobalShader
 		SHADER_PARAMETER(FVector4f, RainMaskPlace)
 		SHADER_PARAMETER_RDG_TEXTURE_UAV(RWTexture2D<float4>, OutColor)
 		SHADER_PARAMETER_RDG_TEXTURE_UAV(RWTexture2D<float>, OutDepth)
+		SHADER_PARAMETER(FIntVector4, LookRays)
 	END_SHADER_PARAMETER_STRUCT()
 
 	static constexpr int32 GroupSize = 8;
@@ -854,6 +855,7 @@ void FDreamSkyCloudViewExtension::SetupViewFamily(FSceneViewFamily& InViewFamily
 			Settings.SkyTable = Tables->GetSky()->GetResource();
 		}
 		Settings.Look = int32(Actor->GetEffectiveCloudLook());
+		Settings.LookFrom = int32(Actor->GetCloudLookFrom(Settings.LookMix));
 		Settings.PanoramaLook = int32(Actor->GetLightingCloudLook());
 		FDreamSkyCloudLookParameters Look;
 		Actor->GetCloudLookParameters(Look);
@@ -992,6 +994,10 @@ void FDreamSkyCloudViewExtension::SetupViewFamily(FSceneViewFamily& InViewFamily
 		const float OpticsCode = !OpticsLook || *OpticsLook == EDreamSkyCloudLook::Realistic ? 0.0f
 			: (*OpticsLook == EDreamSkyCloudLook::Toon ? 1.0f : 2.0f);
 		Settings.Screen.OpticsTone = FVector4f(Saturation, FMath::Clamp(Rb.AlexanderBand, 0.0f, 1.0f), OpticsCode, 0.0f);
+		// (Dissolving from another look: that look on the share of the pixels the dissolve has not reached.)
+		const TOptional<EDreamSkyCloudLook> OpticsFrom = Sky->ResolveLayerLookFrom(EDreamSkyLayer::Optics);
+		Settings.Screen.OpticsDissolve = FVector4f(!OpticsFrom || *OpticsFrom == EDreamSkyCloudLook::Realistic ? 0.0f
+			: (*OpticsFrom == EDreamSkyCloudLook::Toon ? 1.0f : 2.0f), Sky->GetLayerLookMix(), 0.0f, 0.0f);
 		if (Bow > 1.0e-3f)
 		{
 			const FDreamSkyLighting& L = Sky->GetLighting();
@@ -1186,11 +1192,38 @@ void FDreamSkyCloudViewExtension::RenderClouds(FRDGBuilder& GraphBuilder, FScene
 			Params->RainMaskPlace = RainPlace;
 			Params->OutColor = GraphBuilder.CreateUAV(MarchColor);
 			Params->OutDepth = GraphBuilder.CreateUAV(MarchDepth);
-			FDreamSkyCloudMarchCS::FPermutationDomain Permutation;
-			Permutation.Set<FDreamSkyCloudMarchCS::FLook>(Settings.Look);
-			TShaderMapRef<FDreamSkyCloudMarchCS> Shader(ShaderMap, Permutation);
-			FComputeShaderUtils::AddPass(GraphBuilder, RDG_EVENT_NAME("March %dx%d (1/%d)", Half.X, Half.Y, Downsample), Shader, Params,
-				FComputeShaderUtils::GetGroupCount(Half, FDreamSkyCloudMarchCS::GroupSize));
+			// (Dissolving from another look: of each tile of 8 x 8 rays, as many as the dissolve's share marched in the new
+			// look, the rest in the old; each pass only its own rays.)
+			const bool bDissolving = Settings.LookMix < 1.0f && Settings.LookFrom != Settings.Look;
+			const int32 NewRays = bDissolving ? FMath::Clamp(FMath::RoundToInt(Settings.LookMix * 64.0f), 0, 64) : 64;
+			const FIntPoint Tiles = FIntPoint::DivideAndRoundUp(Half, 8);
+			const int32 GroupThreads = FDreamSkyCloudMarchCS::GroupSize * FDreamSkyCloudMarchCS::GroupSize;
+			auto March = [&](FDreamSkyCloudMarchCS::FParameters* Pass, int32 Look, int32 FirstRank, int32 Ranks)
+			{
+				FDreamSkyCloudMarchCS::FPermutationDomain Permutation;
+				Permutation.Set<FDreamSkyCloudMarchCS::FLook>(Look);
+				TShaderMapRef<FDreamSkyCloudMarchCS> Shader(ShaderMap, Permutation);
+				if (!bDissolving)
+				{
+					FComputeShaderUtils::AddPass(GraphBuilder, RDG_EVENT_NAME("March %dx%d (1/%d)", Half.X, Half.Y, Downsample), Shader, Pass,
+						FComputeShaderUtils::GetGroupCount(Half, FDreamSkyCloudMarchCS::GroupSize));
+					return;
+				}
+				Pass->LookRays = FIntVector4(FirstRank, Ranks, Tiles.X, 0);
+				const int32 Groups = FMath::DivideAndRoundUp(Tiles.X * Tiles.Y * Ranks, GroupThreads);
+				FComputeShaderUtils::AddPass(GraphBuilder, RDG_EVENT_NAME("March %dx%d (1/%d, look %d, %d of 64)", Half.X, Half.Y, Downsample, Look, Ranks),
+					Shader, Pass, FIntVector(Groups, 1, 1));
+			};
+			if (NewRays > 0)
+			{
+				March(Params, Settings.Look, 0, NewRays);
+			}
+			if (NewRays < 64)
+			{
+				FDreamSkyCloudMarchCS::FParameters* From = GraphBuilder.AllocParameters<FDreamSkyCloudMarchCS::FParameters>();
+				*From = *Params;
+				March(From, Settings.LookFrom, NewRays, 64 - NewRays);
+			}
 		}
 
 		// The previous frames, where this view has any (scene captures without a view state have none).
@@ -1215,7 +1248,8 @@ void FDreamSkyCloudViewExtension::RenderClouds(FRDGBuilder& GraphBuilder, FScene
 		// (Nor whatever size it was drawn at: it is read by where the clouds were on screen, at the ray grid it keeps, so a
 		// change of screen percentage or of the window resamples it instead of reading it at the wrong place.)
 		const bool bHistory = History.IsValid() && History->Color.IsValid() && History->Depth.IsValid() && History->RaySize.IsValid()
-			&& History->Downsample == Downsample && History->Look == Settings.Look;
+			&& History->Downsample == Downsample
+			&& (History->Look == Settings.Look || (Settings.LookMix < 1.0f && History->Look == Settings.LookFrom));
 		UE_LOG(LogDreamSky, VeryVerbose, TEXT("Clouds: view key %u, %dx%d (march %dx%d), %s, family frame %u"), Key, ViewSize.X, ViewSize.Y, Half.X, Half.Y,
 			bHistory ? TEXT("history") : (History.IsValid() ? TEXT("history dropped") : TEXT("no history kept")), InView.Family ? InView.Family->FrameNumber : 0u);
 
