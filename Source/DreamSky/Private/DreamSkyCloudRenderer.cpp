@@ -936,26 +936,27 @@ void FDreamSkyCloudViewExtension::SetupViewFamily(FSceneViewFamily& InViewFamily
 
 		// And the hot air's shimmer, on a hot day.
 		const FDreamSkyHeatHaze& Hz = Style->HeatHaze;
+		const FDreamSkyDirecting HazeDirected = Sky->GetDirected(EDreamSkyDirected::HeatHaze);
 		const float ForcedHaze = CVarDreamSkyHeatHaze.GetValueOnGameThread();
-		const float HazeStrength = ForcedHaze >= 0.0f ? ForcedHaze : (Hz.bEnabled ? FMath::Max(Hz.Intensity, 0.0f) : 0.0f);
+		const float HazeStrength = ForcedHaze >= 0.0f ? ForcedHaze : (Hz.bEnabled ? FMath::Max(Hz.Intensity * HazeDirected.Strength, 0.0f) : 0.0f);
 		const float Haze = Sky->GetHeatHaze() * HazeStrength;
 		if (Haze > 1.0e-3f)
 		{
 			Settings.Screen.bEnabled = true;
 			const float Near = FMath::Max(Hz.NearDistance, 0.0f) * 100.0f;
-			Settings.Screen.Haze = FVector4f(Haze, FMath::Sin(FMath::DegreesToRadians(FMath::Max(Hz.BandDegrees, 0.1f))), Near,
+			Settings.Screen.Haze = FVector4f(Haze, FMath::Sin(FMath::DegreesToRadians(FMath::Max(Hz.BandDegrees * HazeDirected.Size, 0.1f))), Near,
 				FMath::Max(Hz.FullDistance * 100.0f, Near + 100.0f));
 			Settings.Screen.HazeMotion = FVector4f(FMath::Max(Hz.Speed, 0.0f), 0.0f, 0.0f, 0.0f);
 		}
 		// And the road mirage on the far hot ground (shimmering as fast as the haze).
 		const float ForcedMirage = CVarDreamSkyMirage.GetValueOnGameThread();
 		// (Forced: as strong as told, whatever the weather -- to look at it on any day.)
-		const float Mirage = ForcedMirage >= 0.0f ? ForcedMirage : Sky->GetMirage() * (Hz.bEnabled ? FMath::Clamp(Hz.Mirage, 0.0f, 1.0f) : 0.0f);
+		const float Mirage = ForcedMirage >= 0.0f ? ForcedMirage : Sky->GetMirage() * (Hz.bEnabled ? FMath::Clamp(Hz.Mirage * HazeDirected.Strength, 0.0f, 1.0f) : 0.0f);
 		if (Mirage > 1.0e-3f)
 		{
 			Settings.Screen.bEnabled = true;
 			const float Near = FMath::Max(Hz.MirageNearDistance, 0.0f) * 100.0f;
-			Settings.Screen.Mirage = FVector4f(FMath::Min(Mirage, 1.0f), FMath::Sin(FMath::DegreesToRadians(FMath::Max(Hz.MirageDegrees, 0.05f))), Near,
+			Settings.Screen.Mirage = FVector4f(FMath::Min(Mirage, 1.0f), FMath::Sin(FMath::DegreesToRadians(FMath::Max(Hz.MirageDegrees * HazeDirected.Size, 0.05f))), Near,
 				FMath::Max(Hz.MirageFullDistance * 100.0f, Near + 100.0f));
 			Settings.Screen.HazeMotion.X = FMath::Max(Hz.Speed, 0.0f);
 		}

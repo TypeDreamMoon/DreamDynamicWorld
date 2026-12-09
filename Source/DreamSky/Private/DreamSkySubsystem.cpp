@@ -438,6 +438,14 @@ void UDreamSkySubsystem::UpdateScreen(const UDreamWorldSubsystem& Clock, const U
 	const float HotGround = Env.bActive
 		? FMath::SmoothStep(Hz.MirageStartsAbove, FMath::Max(Hz.MirageFullAbove, Hz.MirageStartsAbove + 0.1f), Env.Temperature) : 0.0f;
 	Mirage = HotGround * SunUp * Clear * Dry;
+	// (Directed: the heat gated; kept to the sun up in clear dry air, or not.)
+	const FDreamSkyDirecting& HazeDirected = Directed[int32(EDreamSkyDirected::HeatHaze)];
+	if (!HazeDirected.IsPhysical())
+	{
+		const float Seen = HazeDirected.bKeepSeeable ? SunUp * Clear * Dry : 1.0f;
+		HeatHaze = HazeDirected.Gate(Hot) * Seen * (1.0f - 0.5f * Wind);
+		Mirage = HazeDirected.Gate(HotGround) * Seen;
+	}
 
 	// The rainbow: rain in the air, the light low and out of the clouds. (Below the horizon its top would be too.)
 	const FDreamSkyRainbow& Rb = Style.Rainbow;

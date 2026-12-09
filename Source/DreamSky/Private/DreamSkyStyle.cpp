@@ -506,6 +506,7 @@ FDreamSkyDirecting UDreamSkyStyle::Directed(EDreamSkyDirected Effect) const
 	case EDreamSkyDirected::Noctilucent: return Noctilucent.Directing.Resolve(Effect);
 	case EDreamSkyDirected::GreenFlash: return GreenFlash.Directing.Resolve(Effect);
 	case EDreamSkyDirected::Eclipse: return Eclipse.Directing.Resolve(Effect);
+	case EDreamSkyDirected::HeatHaze: return HeatHaze.Directing.Resolve(Effect);
 	default: return FDreamSkyDirecting();
 	}
 }
@@ -531,6 +532,7 @@ void UDreamSkyStyle::PostEditChangeProperty(FPropertyChangedEvent& Event)
 	Noctilucent.Directing.ShowPreset(EDreamSkyDirected::Noctilucent);
 	GreenFlash.Directing.ShowPreset(EDreamSkyDirected::GreenFlash);
 	Eclipse.Directing.ShowPreset(EDreamSkyDirected::Eclipse);
+	HeatHaze.Directing.ShowPreset(EDreamSkyDirected::HeatHaze);
 }
 #endif
 

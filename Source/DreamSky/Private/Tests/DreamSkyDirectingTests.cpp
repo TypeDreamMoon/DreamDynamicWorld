@@ -743,4 +743,46 @@ bool FDreamSkyDirectingEclipseTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyDirectingHeatHazeTest, "DreamSky.Directing.HeatHaze", DreamSky::DirectingTests::Flags)
+bool FDreamSkyDirectingHeatHazeTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::DirectingTests;
+	FDirectingWorld W(FDateTime(2026, 7, 20, 13, 0, 0));
+	if (!TestTrue(TEXT("summer noon world"), W.IsValid()))
+	{
+		return false;
+	}
+	auto Air = [&W](float Temperature, float Coverage)
+	{
+		FDreamWorldEnvironment Env;
+		Env.bActive = true;
+		Env.Temperature = Temperature;
+		Env.CloudCoverage = Coverage;
+		W.Clock->SetEnvironment(Env);
+		W.Clock->Tick(0.016f);
+		return W.SkySubsystem->GetHeatHaze();
+	};
+	const float Real = Air(30.0f, 0.0f);
+	if (W.Clock->GetEnvironment().Temperature != 30.0f)
+	{
+		AddWarning(TEXT("the world's weather was set over the test's: the heat haze is not checked"));
+		return true;
+	}
+	TestTrue(FString::Printf(TEXT("realistic: some shimmer on a warm day (%.3f)"), Real), Real > 0.3f && Real < 0.7f);
+	TestEqual(TEXT("realistic: none on a mild day"), Air(15.0f, 0.0f), 0.0f);
+	TestEqual(TEXT("realistic: no mirage on a mild day"), W.SkySubsystem->GetMirage(), 0.0f);
+	W.Style->HeatHaze.Directing.Mode = EDreamSkyEffectMode::Enhanced;
+	const float Enhanced = Air(30.0f, 0.0f);
+	TestTrue(FString::Printf(TEXT("enhanced: in full on the warm day (%.3f)"), Enhanced), Enhanced > 0.999f);
+	TestEqual(TEXT("enhanced: still none on a mild day"), Air(15.0f, 0.0f), 0.0f);
+	W.Style->HeatHaze.Directing.Mode = EDreamSkyEffectMode::Art;
+	const FDreamSkyDirecting Art = FDreamSkyDirecting::Preset(EDreamSkyDirected::HeatHaze, EDreamSkyEffectMode::Art);
+	TestNearlyEqual(TEXT("artistic: on a mild sunny day"), Air(15.0f, 0.0f), Art.Presence, 1e-4f);
+	TestNearlyEqual(TEXT("artistic: the mirage too"), W.SkySubsystem->GetMirage(), Art.Presence, 1e-4f);
+	TestTrue(TEXT("artistic: not under an overcast"), Air(15.0f, 1.0f) < 0.01f);
+	W.Style->HeatHaze.Directing.Mode = EDreamSkyEffectMode::Real;
+	TestEqual(TEXT("realistic again: as it was"), Air(30.0f, 0.0f), Real);
+	return true;
+}
+
 #endif // WITH_DEV_AUTOMATION_TESTS

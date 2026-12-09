@@ -61,6 +61,8 @@ enum class EDreamSkyDirected : uint8
 	GreenFlash,
 	/** Solar and lunar eclipses: how they darken the sky and redden the moon. */
 	Eclipse,
+	/** The hot air's shimmer and the road mirage. */
+	HeatHaze,
 	Num UMETA(Hidden),
 };
 

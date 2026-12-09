@@ -226,6 +226,22 @@ FDreamSkyDirecting FDreamSkyDirecting::Preset(EDreamSkyDirected Effect, EDreamSk
 			D.Strength = 2.5f;
 		}
 		break;
+	case EDreamSkyDirected::HeatHaze:
+		if (bEnhanced)
+		{
+			// (On milder days; stronger.)
+			D.Gain = 2.0f;
+			D.Strength = 1.4f;
+		}
+		else if (bArt)
+		{
+			// (On any sunny dry day, however warm; a wider band, stronger.)
+			D.Waive = 1.0f;
+			D.Presence = 0.7f;
+			D.Size = 1.5f;
+			D.Strength = 1.5f;
+		}
+		break;
 	default:
 		break;
 	}

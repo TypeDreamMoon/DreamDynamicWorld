@@ -840,6 +840,14 @@ struct DREAMSKY_API FDreamSkyHeatHaze
 	float MirageNearDistance = 80.0f;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Heat Haze|Mirage", meta = (ClampMin = "1", UIMax = "10000"))
 	float MirageFullDistance = 300.0f;
+
+	/**
+	 * How far the shimmer and the mirage keep to the world. The gate is the heat (the air's for the shimmer, the
+	 * ground's for the mirage); bKeepSeeable keeps them to the sun up in clear dry air. No place: they lie along the
+	 * horizon. Size widens their bands about it; Strength strengthens them.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Heat Haze")
+	FDreamSkyDirecting Directing;
 };
 
 /**
