@@ -155,9 +155,10 @@ namespace DreamWorld::Tuning::CatalogImpl
 			});
 		Add(ECategory::Time, "Moon", LOCTEXT("MoonCard", "Moon"), NAME_None,
 			{
-				StyleOwn({ "MoonDiskSize", "MoonIlluminance", "MoonLightColor", "MoonPhaseDimming", "bNightLightAlwaysUp" },
+				// (Its directing first, and how a directed moon shows by day under it.)
+				StyleOwn({ "MoonDirecting", "MoonByDay", "MoonDiskSize", "MoonIlluminance", "MoonLightColor", "MoonPhaseDimming", "bNightLightAlwaysUp" },
 					{ "MoonDiskColor", "MoonHaloColor", "MoonHaloExponent", "MoonDiskScale", "MoonTerminatorSoftness", "MoonEarthshine",
-						"MoonDiffuseSourceAngle", "MoonFace", "MoonMaria", "MoonDustTint", "MoonlightCloudSaturation", "MoonDirecting", "MoonByDay" }),
+						"MoonDiffuseSourceAngle", "MoonFace", "MoonMaria", "MoonDustTint", "MoonlightCloudSaturation" }),
 				Overrides(TEXT("LightOverrides"), { "MoonIntensity", "MoonSourceAngle", "MoonDiskSize" }),
 			});
 		AddStruct(ECategory::Time, "Eclipse", LOCTEXT("EclipseCard", "Eclipses"), NAME_None, { "bFromSunAndMoon", "Corona", "BloodMoonLight", "BloodMoonColor" });
