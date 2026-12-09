@@ -414,6 +414,8 @@ private:
 	void UpdateScreen(const UDreamWorldSubsystem& Clock, const UDreamSkyStyle& Style, float DeltaTime, bool bAtOnce);
 	/** Each effect's directing (GetDirected), from the style and the modifiers at their present shares. */
 	void UpdateDirected(const UDreamSkyStyle& Style);
+	/** Where the modifiers hold the sun, and the clock stood still while one asks for it (bPauseClock). */
+	void UpdateSunPin(UDreamWorldSubsystem& Clock);
 	/** LensSunReach: the traces from the view toward the sun, while the lens leak or dirt is drawn. */
 	void UpdateLensSunReach(const UDreamWorldSubsystem& Clock, const UDreamSkyStyle& Style, float DeltaTime, bool bAtOnce);
 	/** LensTemperature and LensFog: the lens following the air round it, the mist over the difference. */

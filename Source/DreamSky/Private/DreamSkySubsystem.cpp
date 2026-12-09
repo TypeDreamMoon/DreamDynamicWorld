@@ -162,6 +162,8 @@ DECLARE_CYCLE_STAT(TEXT("DreamSky Update"), STAT_DreamSkyUpdate, STATGROUP_Game)
 namespace DreamSky::Subsystem
 {
 	static const FName SnapshotKey(TEXT("DreamSky"));
+	/** The clock's pause source while a modifier holding the sun asks for it to stand still. */
+	static const FName SunPlacePause(TEXT("DreamSky.SunPlace"));
 }
 
 float FDreamSkyActiveModifier::GetAlpha() const
@@ -226,6 +228,8 @@ void UDreamSkySubsystem::Deinitialize()
 		Clock->OnCaptureSnapshot.Remove(CaptureHandle);
 		Clock->OnApplySnapshot.Remove(ApplyHandle);
 		Clock->GetScheduler().Unregister(RecaptureTask);
+		Clock->SetSunPin(FDreamSunPin());
+		Clock->RemovePauseSource(DreamSky::Subsystem::SunPlacePause);
 	}
 	if (CloudViewExtension.IsValid())
 	{
@@ -307,6 +311,8 @@ void UDreamSkySubsystem::Update(UDreamWorldSubsystem& Clock, float DeltaTime)
 	{
 		bHasApplied = false;
 		Clock.SetMoonPin(FDreamMoonPin());
+		Clock.SetSunPin(FDreamSunPin());
+		Clock.RemovePauseSource(DreamSky::Subsystem::SunPlacePause);
 		return;
 	}
 	const UDreamSkyStyle* Style = Sky->GetEffectiveStyle();
@@ -318,6 +324,7 @@ void UDreamSkySubsystem::Update(UDreamWorldSubsystem& Clock, float DeltaTime)
 	// How each effect is directed; the moon where its directing holds it before the sun and moon are read.
 	UpdateDirected(*Style);
 	Clock.SetMoonPin(DreamSky::Subsystem::MoonPinOf(Directed[int32(EDreamSkyDirected::Moon)]));
+	UpdateSunPin(Clock);
 	const FDreamCelestialState& Celestial = Clock.GetCelestial();
 	FDreamSkyLighting Target = Style->EvaluateLighting(Celestial);
 	Look = Style->EvaluateLook(Celestial);
@@ -1082,6 +1089,50 @@ void UDreamSkySubsystem::UpdateDirected(const UDreamSkyStyle& Style)
 			D.Presence = 1.0f;
 			D.bKeepSeeable = false;
 		}
+	}
+}
+
+void UDreamSkySubsystem::UpdateSunPin(UDreamWorldSubsystem& Clock)
+{
+	TArray<const FDreamSkyActiveModifier*> Sorted;
+	bool bPause = false;
+	for (const FDreamSkyActiveModifier& M : Modifiers)
+	{
+		if (M.Modifier && M.Modifier->Settings.bOverride_SunPlace)
+		{
+			Sorted.Add(&M);
+			bPause |= M.Modifier->bPauseClock;
+		}
+	}
+	Sorted.StableSort([](const FDreamSkyActiveModifier& A, const FDreamSkyActiveModifier& B)
+	{
+		return A.Modifier->Priority != B.Modifier->Priority ? A.Modifier->Priority < B.Modifier->Priority : A.Order < B.Order;
+	});
+	const float NorthYaw = Clock.GetCelestialSettings().NorthYaw;
+	// (Where the view looks, as a bearing from north; without a view, north.)
+	const float ViewBearing = Clock.HasViewRotation() ? float(Clock.GetViewRotation().Yaw) - NorthYaw : 0.0f;
+	FDreamSunPin Pin;
+	for (const FDreamSkyActiveModifier* M : Sorted)
+	{
+		const float Alpha = M->GetAlpha();
+		if (Alpha <= 0.0f)
+		{
+			continue;
+		}
+		const FDreamSkySunPlace& Place = M->Modifier->Settings.SunPlace;
+		FDreamSunPin::FPlace& Out = Pin.Places.AddDefaulted_GetRef();
+		Out.Azimuth = Place.Azimuth + (Place.Frame == EDreamSkySunFrame::FromView ? ViewBearing : 0.0f);
+		Out.Elevation = Place.Elevation;
+		Out.Weight = Alpha;
+	}
+	Clock.SetSunPin(Pin);
+	if (bPause)
+	{
+		Clock.AddPauseSource(DreamSky::Subsystem::SunPlacePause);
+	}
+	else
+	{
+		Clock.RemovePauseSource(DreamSky::Subsystem::SunPlacePause);
 	}
 }
 

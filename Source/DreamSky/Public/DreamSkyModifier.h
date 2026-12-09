@@ -11,6 +11,34 @@
 #include "DreamSkyLayerLook.h"
 #include "DreamSkyModifier.generated.h"
 
+/** What a sun held in place by a modifier is placed against. */
+UENUM(BlueprintType)
+enum class EDreamSkySunFrame : uint8
+{
+	/** Against the world: its bearing clockwise from north. */
+	Compass,
+	/** Against the view: its bearing clockwise from where the view looks (0: straight ahead), turning as it turns. */
+	FromView,
+};
+
+/** Where a modifier holds the sun (FDreamSkyModifierSettings::SunPlace). */
+USTRUCT(BlueprintType)
+struct DREAMSKY_API FDreamSkySunPlace
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Sun")
+	EDreamSkySunFrame Frame = EDreamSkySunFrame::Compass;
+
+	/** Degrees clockwise from north (Compass) or from where the view looks (FromView). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Sun", meta = (UIMin = "-180", UIMax = "360"))
+	float Azimuth = 180.0f;
+
+	/** Degrees above the horizon. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Sun", meta = (ClampMin = "-90", ClampMax = "90"))
+	float Elevation = 20.0f;
+};
+
 /**
  * What a sky modifier does to the sky as the style lights it each frame: tick a setting to use it. Intensities and
  * densities are scaled, tints multiply, the exposure is offset, and the few settings that are absolute (a colour to turn
@@ -211,6 +239,12 @@ struct DREAMSKY_API FDreamSkyModifierSettings
 	 *  scale replaced). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Sun and Moon", meta = (EditCondition = "bOverride_DiskScale"))
 	FVector2f DiskScale = FVector2f(1.0f, 1.0f);
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Sun and Moon", meta = (InlineEditConditionToggle))
+	bool bOverride_SunPlace = false;
+	/** Where the sun turns toward standing, whatever the clock says: the sun in the sky, the main light and all that reads
+	 *  the sun go with it, the modifier's alpha of the way (the clock runs on, unless the modifier's bPauseClock). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Sun and Moon", meta = (EditCondition = "bOverride_SunPlace"))
+	FDreamSkySunPlace SunPlace;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Clouds", meta = (InlineEditConditionToggle))
 	bool bOverride_CloudClearing = false;
@@ -288,6 +322,10 @@ public:
 	 *  AddModifier, PlayMoment.) */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Fade", meta = (ClampMin = "0", Units = "s"))
 	float HoldSeconds = 0.0f;
+	/** While it holds the sun in place (SunPlace) and is in the stack, the world's clock stands still, and runs on once
+	 *  it has faded out. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sun and Moon")
+	bool bPauseClock = false;
 
 	/** The shape of the fade. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Fade")
