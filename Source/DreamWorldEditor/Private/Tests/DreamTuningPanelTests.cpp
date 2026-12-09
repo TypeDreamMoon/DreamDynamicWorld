@@ -2944,6 +2944,27 @@ namespace DreamWorld::Tuning::PanelTests
 		TestTrue(TEXT("noon: the aurora's sky not dark"), Aurora.Shown < 0.02f && Aurora.Get(EDreamSkyWhy::Hours) < 0.05f);
 		TestTrue(TEXT("the aurora's card says the sky is not dark"), Panel->DescribeWhy(TEXT("Aurora")).ToString().Contains(TEXT("not dark")));
 		TestTrue(TEXT("a card that is not directed says nothing"), Panel->DescribeWhy(TEXT("Dome")).IsEmpty());
+		// (No weather: no heat, no ice. No eclipse on the day, which no tier makes.)
+		const FDreamSkyWhy& Haze = Skies->GetWhy(EDreamSkyDirected::HeatHaze);
+		TestTrue(TEXT("noon, no weather: no shimmer, no mirage"), Haze.Shown < 0.02f && Haze.Get(EDreamSkyWhy::AirHeat) < 0.05f && Haze.Get(EDreamSkyWhy::GroundHeat) < 0.05f);
+		TestTrue(TEXT("noon: the sun high enough"), Haze.Get(EDreamSkyWhy::SunHigh) == 1.0f);
+		TestTrue(TEXT("the heat haze's card says the air is not hot enough"), Panel->DescribeWhy(TEXT("HeatHaze")).ToString().Contains(TEXT("air is not hot enough")));
+		const FDreamSkyWhy& Pillars = Skies->GetWhy(EDreamSkyDirected::LightPillars);
+		TestTrue(TEXT("noon: no light pillars, the sky not dark and no ice near the ground"),
+			Pillars.Shown < 0.02f && Pillars.Get(EDreamSkyWhy::Hours) < 0.05f && Pillars.Get(EDreamSkyWhy::GroundIce) < 0.05f);
+		const FString PillarsSay = Panel->DescribeWhy(TEXT("LightPillars")).ToString();
+		TestTrue(TEXT("the light pillars' card says the sky is not dark, and there is no ice"), PillarsSay.Contains(TEXT("not dark")) && PillarsSay.Contains(TEXT("no ice near the ground")));
+		const FDreamSkyWhy& Eclipse = Skies->GetWhy(EDreamSkyDirected::Eclipse);
+		if (Eclipse.Get(EDreamSkyWhy::EclipseNow) <= 0.0f)
+		{
+			TestTrue(TEXT("no eclipse on the day: the card says none comes now"), Panel->DescribeWhy(TEXT("Eclipse")).ToString().Contains(TEXT("no eclipse now")));
+		}
+		Style->Eclipse.bFromSunAndMoon = false;
+		Clock->Tick(0.0f);
+		TestTrue(TEXT("the date's eclipses off: none now, and the card says the date brings none"),
+			Eclipse.Get(EDreamSkyWhy::EclipseNow) == 0.0f && Panel->DescribeWhy(TEXT("Eclipse")).ToString().Contains(TEXT("the date brings none")));
+		Style->Eclipse.bFromSunAndMoon = true;
+		Clock->Tick(0.0f);
 
 		// Every directed effect's record is written by the update, and its card says something of it.
 		for (const FCard& Card : GetCards())
@@ -2970,6 +2991,14 @@ namespace DreamWorld::Tuning::PanelTests
 		Panel->SetPreview(TEXT("Rainbow"), false);
 		Clock->Tick(0.0f);
 		TestTrue(TEXT("ended: no rainbow at noon again"), !Bow.bPreview && Bow.Shown < 0.02f);
+		// (The light pillars previewed at noon: the ice and the dark not asked; still the lights the glare finds.)
+		Panel->SetPreview(TEXT("LightPillars"), true);
+		Clock->Tick(0.0f);
+		TestTrue(TEXT("previewed: the light pillars at noon"), Pillars.Shown >= 0.02f);
+		TestTrue(TEXT("previewed: they still need lights in the picture"), Panel->DescribeWhy(TEXT("LightPillars")).ToString().Contains(TEXT("bright lights")));
+		Panel->SetPreview(TEXT("LightPillars"), false);
+		Clock->Tick(0.0f);
+		TestTrue(TEXT("ended: no light pillars at noon again"), Pillars.Shown < 0.02f);
 
 		// Closing the panel ends its previews.
 		Panel->SetPreview(TEXT("Aurora"), true);

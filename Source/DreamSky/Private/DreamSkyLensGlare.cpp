@@ -5,6 +5,7 @@
 
 #include "DreamSkyStyle.h"
 #include "DreamSkySubsystem.h"
+#include "DreamSkyWhy.h"
 #include "DreamWorldSubsystem.h"
 
 #include "DataDrivenShaderPlatformInfo.h"
@@ -158,26 +159,32 @@ float DreamSky::LensGlare::IceNearGround(const UDreamSkyStyle& Style, const UDre
 	return FMath::Clamp(Ice.Evaluate(Ice.LowFull, 0.0f, Env.Temperature, Env.Fog, Env.Precipitation * Env.SnowRatio, 0.0f), 0.0f, 1.0f);
 }
 
-float DreamSky::LensGlare::PillarStrength(const UDreamSkyStyle& Style, const UDreamWorldSubsystem& Clock, const FDreamSkyDirecting* Directed)
+float DreamSky::LensGlare::PillarStrength(const UDreamSkyStyle& Style, const UDreamWorldSubsystem& Clock, const FDreamSkyDirecting* Directed, FDreamSkyWhy* Why)
 {
 	const float Forced = CVarDreamSkyLightPillars.GetValueOnAnyThread();
 	const FDreamSkyLightPillars& P = Style.LightPillars;
 	const float Intensity = Forced >= 0.0f ? Forced : (P.bEnabled ? FMath::Max(P.Intensity, 0.0f) : 0.0f);
-	if (Intensity <= 0.0f)
-	{
-		return 0.0f;
-	}
 	// (A lamp's pillar is a sight of the dark: by day the sky outshines it. From the sun's setting, as the sky's twilight
 	// goes, to the night.)
 	const float SunElevation = Clock.GetCelestial().SunElevation;
 	const float Dark = 1.0f - FMath::SmoothStep(FMath::Min(P.DarkBelow, P.DarkFrom - 0.1f), P.DarkFrom, SunElevation);
-	if (!Directed || Directed->IsPhysical())
-	{
-		return Intensity * Dark * IceNearGround(Style, Clock);
-	}
+	const bool bPhysical = !Directed || Directed->IsPhysical();
 	// (Directed: the ice gated, kept to the dark or not; the console's intensity as told.)
-	const float Strength = Forced >= 0.0f ? 1.0f : Directed->Strength;
-	return Intensity * Strength * (Directed->bKeepSeeable ? Dark : 1.0f) * Directed->Gate(IceNearGround(Style, Clock));
+	const float Strength = bPhysical || Forced >= 0.0f ? 1.0f : Directed->Strength;
+	const float Night = bPhysical || Directed->bKeepSeeable ? Dark : 1.0f;
+	const float Ice = Intensity > 0.0f || Why ? IceNearGround(Style, Clock) : 0.0f;
+	const float Gated = bPhysical ? Ice : Directed->Gate(Ice);
+	if (Why)
+	{
+		// (What held them back, as reckoned here. The lights they stand over are the glare pass's to find.)
+		Why->Begin();
+		Why->Set(Forced >= 0.0f ? EDreamSkyWhy::Forced : EDreamSkyWhy::Switch, Intensity * Strength > 0.0f ? 1.0f : 0.0f);
+		Why->Set(EDreamSkyWhy::Hours, Night);
+		Why->Set(EDreamSkyWhy::GroundIce, Gated);
+		Why->bLightsInShader = true;
+		Why->Shown = (Intensity * Strength > 0.0f ? 1.0f : 0.0f) * Night * Gated;
+	}
+	return Intensity > 0.0f ? Intensity * Strength * Night * Gated : 0.0f;
 }
 
 int32 DreamSky::LensGlare::SpikeCount(int32 Blades)

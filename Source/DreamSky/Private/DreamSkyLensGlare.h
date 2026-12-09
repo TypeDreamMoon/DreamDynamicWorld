@@ -11,6 +11,7 @@ class UDreamSkyStyle;
 class UDreamSkySubsystem;
 class UDreamWorldSubsystem;
 struct FDreamSkyDirecting;
+struct FDreamSkyWhy;
 
 namespace DreamSky::LensGlare
 {
@@ -51,7 +52,8 @@ namespace DreamSky::LensGlare
 
 	/** How bright the light pillars are drawn now: the style's (or DreamSky.LightPillars over it) times the ice, as
 	 *  Directed (the style's LightPillars.Directing in effect) has them, if given. */
-	float PillarStrength(const UDreamSkyStyle& Style, const UDreamWorldSubsystem& Clock, const FDreamSkyDirecting* Directed = nullptr);
+	float PillarStrength(const UDreamSkyStyle& Style, const UDreamWorldSubsystem& Clock, const FDreamSkyDirecting* Directed = nullptr,
+		FDreamSkyWhy* Why = nullptr);
 
 	/** How many spikes an aperture of so many blades draws round a point: as many as its blades when even, twice as many
 	 *  when odd (the spikes of opposite blades fall on each other only when they stand opposite). */

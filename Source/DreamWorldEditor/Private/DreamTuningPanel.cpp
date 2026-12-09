@@ -1534,10 +1534,14 @@ namespace DreamWorld::Tuning
 	/** What held a directed effect back, in words: one of the shares the sky's update reckoned (FDreamSkyWhy). */
 	static FText ReasonOf(EDreamSkyWhy Why, EDreamSkyDirected Effect, const FDreamSkyWhy& Record)
 	{
-		const bool bNight = Effect == EDreamSkyDirected::Aurora || Effect == EDreamSkyDirected::Meteors || Effect == EDreamSkyDirected::MilkyWay;
+		const bool bNight = Effect == EDreamSkyDirected::Aurora || Effect == EDreamSkyDirected::Meteors || Effect == EDreamSkyDirected::MilkyWay
+			|| Effect == EDreamSkyDirected::LightPillars;
 		switch (Why)
 		{
-		case EDreamSkyWhy::Switch: return LOCTEXT("WhySwitch", "it is turned off, or its strength is 0");
+		case EDreamSkyWhy::Switch:
+			return Effect == EDreamSkyDirected::Eclipse
+				? LOCTEXT("WhySwitchEclipse", "the date brings none: From Sun and Moon is off, the clock is not Realistic, or the moon is held elsewhere")
+				: LOCTEXT("WhySwitch", "it is turned off, or its strength is 0");
 		case EDreamSkyWhy::Forced: return LOCTEXT("WhyForced", "a console variable turns it off");
 		case EDreamSkyWhy::Quality: return LOCTEXT("WhyQuality", "the sky's detail level (DreamSky.SkyDetail) leaves it out");
 		case EDreamSkyWhy::Today: return LOCTEXT("WhyToday", "the day's draw of the rarer optics (Optics Days) did not bring it today");
@@ -1569,6 +1573,14 @@ namespace DreamWorld::Tuning
 		case EDreamSkyWhy::CleanAir: return LOCTEXT("WhyCleanAir", "the air is not clean enough (fog, dust, haze or cloud)");
 		case EDreamSkyWhy::SeaHorizon: return LOCTEXT("WhySeaHorizon", "the sky has no sea horizon (Sea Horizon on the Dream Sky)");
 		case EDreamSkyWhy::SunsetWindow: return LOCTEXT("WhySunsetWindow", "it is not the moment the sun's last or first sliver shows (and the clock has to be running)");
+		case EDreamSkyWhy::EclipseNow: return LOCTEXT("WhyEclipseNow", "there is no eclipse now: when one comes stays the sun's and the moon's (or a sky modifier's), and no tier makes one");
+		case EDreamSkyWhy::Covered: return LOCTEXT("WhyCovered", "too little of the sun is covered to darken the sky, or of the moon in the shadow to turn it copper");
+		case EDreamSkyWhy::Totality: return LOCTEXT("WhyTotality", "it is not near totality: the corona and the stars come only then");
+		case EDreamSkyWhy::AirHeat: return LOCTEXT("WhyAirHeat", "the air is not hot enough for the shimmer");
+		case EDreamSkyWhy::GroundHeat: return LOCTEXT("WhyGroundHeat", "the ground is not hot enough for the mirage");
+		case EDreamSkyWhy::ClearDry: return LOCTEXT("WhyClearDry", "cloud or rain: the heat's shimmer wants clear, dry air");
+		case EDreamSkyWhy::SunHigh: return LOCTEXT("WhySunHigh", "the sun is not high enough to heat the air and the ground");
+		case EDreamSkyWhy::GroundIce: return LOCTEXT("WhyGroundIce", "there is no ice near the ground: no cold fog or snow in the cold");
 		default: return FText::GetEmpty();
 		}
 	}
@@ -1603,6 +1615,7 @@ namespace DreamWorld::Tuning
 		if (Record->Shown >= 0.02f)
 		{
 			return Record->bThinCloudInShader ? FText::Format(LOCTEXT("WhyMayShow", "{0}. It may show now: it still needs thin cloud near the sun, which the shader finds."), Head)
+				: Record->bLightsInShader ? FText::Format(LOCTEXT("WhyMayShowLights", "{0}. It may show now: it still needs bright lights in the picture, which the glare finds."), Head)
 				: FText::Format(LOCTEXT("WhyShows", "{0}. Showing now."), Head);
 		}
 		// (Only what held it back on its own: where several each took some of it, no one reason is the reason.)
@@ -1662,7 +1675,12 @@ namespace DreamWorld::Tuning
 					SNew(SCheckBox)
 					.Style(FAppStyle::Get(), "ToggleButtonCheckbox")
 					.ToolTipText(LOCTEXT("PreviewTip", "Shows it now as if the world allowed it: its conditions and its hours not asked, and, where it would be out of sight, placed as its Artistic tier places it. Only while this is on: nothing is saved, and closing the panel ends it. Its switch, the detail level and the sky's own brightness still hold."))
-					.Visibility_Lambda([this] { return GetSkySubsystem() ? EVisibility::Visible : EVisibility::Collapsed; })
+					// (Not for the eclipses: no tier makes one, so there is nothing to show before one comes.)
+					.Visibility_Lambda([this, Member]
+					{
+						const FCard* Card = GetCards().FindByPredicate([Member](const FCard& Each) { return Each.Member == Member; });
+						return GetSkySubsystem() && Card && EffectOf(*Card) != EDreamSkyDirected::Eclipse ? EVisibility::Visible : EVisibility::Collapsed;
+					})
 					.IsChecked_Lambda([this, Member] { return IsPreviewing(Member) ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
 					.OnCheckStateChanged_Lambda([this, Member](ECheckBoxState State) { SetPreview(Member, State == ECheckBoxState::Checked); })
 					[
