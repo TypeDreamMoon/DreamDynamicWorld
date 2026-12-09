@@ -199,7 +199,11 @@ The collection's parameters keep their ids (made from their names), so a materia
 standing water and w its snow at the view (0..1 each), written every frame.
 In Niagara, the **Dream Wind** data interface (`UNiagaraDataInterfaceDreamWind`) offers `SampleWind(Position)` →
 `Velocity`, `Gust`; `GetGlobalWind()` → `Direction`, `Speed`; and `SampleWindDeviation(Position)` → `Deviation` (what
-the fluid adds, cm/s), `TopHeight` (the top surface under the point).
+the fluid adds, cm/s), `TopHeight` (the top surface under the point, cm: the runtime terrain map's height (on the GPU the near
+level's, else the far's); the baked terrain map's where the runtime map has not swept that spot yet, as just after a
+start or a teleport; -1e30 where the runtime map swept it and found nothing, or where neither map reaches). CPU and GPU
+simulations follow the same rule; their runtime heights come from different sweeps (the CPU's grid, the GPU's
+height maps), so they agree closely, not exactly.
 
 ## Not in version 3
 
