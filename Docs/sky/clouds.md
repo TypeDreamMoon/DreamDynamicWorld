@@ -299,6 +299,13 @@ of the renderer (for a low quality setting or a device profile), `0` never (no c
 draw, as before). The style's `FlatClouds` sets their `Opacity`, `Tones` (0 smooth; 2 to 4 flat tones, as the toon
 look's), `Scale` and `ShadowStrength`, or turns them off; `ADreamSky::DrawsFlatClouds` says whether they are drawn.
 
+Off the weather map there is no map to read: the clouds out there take the region's weather, the global weather with
+the clouds' thresholds and none of the zones or painted clouds (`DDW_WeatherFar`, written by the weather while it runs),
+so a storm or a shower over the view does not ring the map's edge with thick cloud. The renderer's clouds, the dome's
+rain curtains and the flat clouds and their shadow all read it; while the weather is not running, the view's own. It
+costs nothing measurable (the dome with the flat clouds at 1080p: 0.120 ms under the storm against 0.123–0.125 ms
+before, 0.144 ms against 0.145 ms at a summer noon; measured).
+
 ## Levels saved with the older clouds
 
 The sky cloud renderer now draws every sky's clouds: the dome's own toon
