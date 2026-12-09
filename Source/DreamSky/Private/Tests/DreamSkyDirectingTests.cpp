@@ -589,4 +589,81 @@ bool FDreamSkyDirectingNoctilucentTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyDirectingGreenFlashTest, "DreamSky.Directing.GreenFlash", DreamSky::DirectingTests::Flags)
+bool FDreamSkyDirectingGreenFlashTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::DirectingTests;
+	using namespace DreamSky::Names;
+	// (A winter sunset run at a day an hour as twenty-four minutes: the flash's peak, and its band's depth drawn.)
+	auto Sunset = [](EDreamSkyEffectMode Mode, bool bSea, float Dust, float& Peak, float& Band)
+	{
+		Peak = 0.0f;
+		Band = 0.0f;
+		FDirectingWorld W(FDateTime(2026, 1, 20, 16, 50, 0));
+		if (!W.IsValid())
+		{
+			return false;
+		}
+		FDreamWorldClockConfig Config;
+		Config.StartTime = FDateTime(2026, 1, 20, 16, 50, 0);
+		Config.bAnimate = true;
+		Config.DayLengthMinutes = 24.0f;
+		Config.Celestial.Mode = EDreamCelestialMode::Realistic;
+		Config.Celestial.Latitude = 35.68;
+		Config.Celestial.Longitude = 139.69;
+		Config.Celestial.UtcOffsetHours = 9.0f;
+		W.Clock->ApplyClockConfig(Config, true);
+		W.Sky->bSeaHorizon = bSea;
+		W.Style->GreenFlash.bEnabled = true;
+		W.Style->GreenFlash.Directing.Mode = Mode;
+		FDreamWorldEnvironment Env;
+		Env.bActive = true;
+		Env.CloudCoverage = 0.1f;
+		Env.Dust = Dust;
+		for (int32 Tick = 0; Tick < 400; ++Tick)
+		{
+			W.Clock->SetEnvironment(Env);
+			W.Clock->Tick(0.05f);
+			if (W.SkySubsystem->GetGreenFlash() > Peak)
+			{
+				Peak = W.SkySubsystem->GetGreenFlash();
+				Band = W.Parameter(MPC_GreenFlash).A;
+			}
+		}
+		return W.Clock->GetCelestial().SunElevation < -1.0f;
+	};
+	float Peak = 0.0f, Band = 0.0f, Hazy = 0.0f, HazyBand = 0.0f;
+	if (!TestTrue(TEXT("the sun set within the run"), Sunset(EDreamSkyEffectMode::Real, true, 0.0f, Peak, Band)))
+	{
+		return false;
+	}
+	TestTrue(FString::Printf(TEXT("realistic: over the sea in clean air (%.2f)"), Peak), Peak > 0.9f);
+	const float RealBand = Band;
+	Sunset(EDreamSkyEffectMode::Real, false, 0.0f, Peak, Band);
+	TestEqual(TEXT("realistic: not over hills"), Peak, 0.0f);
+	// (Dust enough to weaken it: the first of a few amounts that leaves some of it.)
+	float Dust = 0.0f;
+	FString Tried;
+	for (const float Each : { 0.02f, 0.04f, 0.06f, 0.08f, 0.1f, 0.12f, 0.15f, 0.2f })
+	{
+		Sunset(EDreamSkyEffectMode::Real, true, Each, Hazy, HazyBand);
+		Tried += FString::Printf(TEXT(" %.2f:%.2f"), Each, Hazy);
+		if (Hazy > 0.05f && Hazy < 0.45f)
+		{
+			Dust = Each;
+			break;
+		}
+	}
+	if (TestTrue(FString::Printf(TEXT("realistic: weaker in some dusty air (dust:peak%s)"), *Tried), Dust > 0.0f))
+	{
+		Sunset(EDreamSkyEffectMode::Enhanced, true, Dust, Peak, Band);
+		TestTrue(FString::Printf(TEXT("enhanced: stronger in that air (%.2f, %.2f)"), Peak, Hazy), Peak > 1.5f * Hazy);
+	}
+	Sunset(EDreamSkyEffectMode::Art, false, 0.6f, Peak, Band);
+	TestTrue(FString::Printf(TEXT("artistic: over hills, in dusty air (%.2f)"), Peak), Peak > 0.9f);
+	const FDreamSkyDirecting Art = FDreamSkyDirecting::Preset(EDreamSkyDirected::GreenFlash, EDreamSkyEffectMode::Art);
+	TestNearlyEqual(TEXT("artistic: a deeper band"), Band, FMath::Min(RealBand * Art.Size, 1.0f), 1e-4f);
+	return true;
+}
+
 #endif // WITH_DEV_AUTOMATION_TESTS

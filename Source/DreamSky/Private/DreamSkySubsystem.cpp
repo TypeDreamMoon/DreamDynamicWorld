@@ -507,7 +507,10 @@ void UDreamSkySubsystem::UpdateScreen(const UDreamWorldSubsystem& Clock, const U
 		const float Flash = Edge > 0.0f && Shown > 0.0f ? FMath::Max(G.Envelope(Edge, Rate), G.Envelope(Shown, ShownRate)) : 0.0f;
 		const ADreamSky* SkyActor = GetSky();
 		const float Clean = Env.bActive ? G.CleanAir(Env.Fog, Env.Dust, Look.Haze.A, Env.CloudCoverage) : G.CleanAir(0.0f, 0.0f, Look.Haze.A, Look.CloudCoverage);
-		GreenFlash = G.bEnabled && SkyActor && SkyActor->bSeaHorizon ? Flash * Clean : 0.0f;
+		// (Directed: the clean air as far as asked; waived at all, any horizon.)
+		const FDreamSkyDirecting& Gf = Directed[int32(EDreamSkyDirected::GreenFlash)];
+		const bool bHorizon = SkyActor && (SkyActor->bSeaHorizon || Gf.Waive > 0.0f);
+		GreenFlash = G.bEnabled && bHorizon ? Flash * Gf.Gate(Clean) : 0.0f;
 		const float Forced = CVarDreamSkyGreenFlash.GetValueOnGameThread();
 		if (Forced >= 0.0f)
 		{
@@ -1041,11 +1044,12 @@ void UDreamSkySubsystem::WriteParameters(UDreamWorldSubsystem& Clock, const UDre
 	{
 		const FDreamSkyGreenFlash& G = Style.GreenFlash;
 		// (By the disk on the horizon -- by the time of the flash a style may have faded its disk away --, dimmer, its limb.)
-		const float Dim = FMath::Clamp(G.Brightness, 0.01f, 1.0f);
+		const FDreamSkyDirecting& Gf = Directed[int32(EDreamSkyDirected::GreenFlash)];
+		const float Dim = FMath::Clamp(G.Brightness * Gf.Strength, 0.01f, 1.0f);
 		const float Bright = Dim * Style.SunDiskColor.GetLinearColorValue(0.0f).GetLuminance() / FMath::Max(G.Tint.GetLuminance(), 1.0e-3f);
 		const FLinearColor Tint = G.Tint * (GreenFlash * Bright);
 		const FLinearColor Base = Style.SunDiskColor.GetLinearColorValue(0.0f) * (Dim * GreenFlash);
-		Clock.SetVectorParameter(MPC_GreenFlash, FLinearColor(Tint.R, Tint.G, Tint.B, FMath::Clamp(G.Band, 0.05f, 1.0f)));
+		Clock.SetVectorParameter(MPC_GreenFlash, FLinearColor(Tint.R, Tint.G, Tint.B, FMath::Clamp(G.Band * Gf.Size, 0.05f, 1.0f)));
 		Clock.SetVectorParameter(MPC_GreenFlashBase, FLinearColor(Base.R, Base.G, Base.B, FMath::Clamp(G.Intensity, 0.0f, 1.0f)));
 	}
 	// The lightning's colour where it lights the sky and the clouds, as in the flash light and the ambient light.

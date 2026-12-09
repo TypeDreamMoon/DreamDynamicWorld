@@ -57,6 +57,8 @@ enum class EDreamSkyDirected : uint8
 	Iridescence,
 	/** Noctilucent clouds in the deep twilight. */
 	Noctilucent,
+	/** The green flash on the sun's last (or first) sliver. */
+	GreenFlash,
 	Num UMETA(Hidden),
 };
 

@@ -1426,6 +1426,14 @@ struct DREAMSKY_API FDreamSkyGreenFlash
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Green Flash", meta = (ClampMin = "0", ClampMax = "1"))
 	float CoverBelow = 0.7f;
 
+	/**
+	 * How far the flash keeps to the world. The gate is the clean air (CleanAir); waived at all, it needs no sea horizon
+	 * either. It shows only as the sun sets or rises, whatever the tier. Size deepens its band of green; Strength
+	 * brightens it. (Off with bEnabled whatever the tier.)
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Green Flash")
+	FDreamSkyDirecting Directing;
+
 	/** How clean the air is for it, 0..1, from the weather's fog, dust, the sky's haze and the cloud cover. */
 	float CleanAir(float Fog, float Dust, float Haze, float CloudCover) const;
 

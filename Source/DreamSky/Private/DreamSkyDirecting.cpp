@@ -197,6 +197,22 @@ FDreamSkyDirecting FDreamSkyDirecting::Preset(EDreamSkyDirected Effect, EDreamSk
 			D.Strength = 1.5f;
 		}
 		break;
+	case EDreamSkyDirected::GreenFlash:
+		if (bEnhanced)
+		{
+			// (In hazier air; brighter.)
+			D.Gain = 2.0f;
+			D.Strength = 1.3f;
+		}
+		else if (bArt)
+		{
+			// (Whatever the air, on any horizon; a deeper band of green, brighter.)
+			D.Waive = 1.0f;
+			D.Presence = 1.0f;
+			D.Size = 1.5f;
+			D.Strength = 1.5f;
+		}
+		break;
 	default:
 		break;
 	}
