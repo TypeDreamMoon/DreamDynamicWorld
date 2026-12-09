@@ -651,6 +651,25 @@ DW_FN bool DW_HeightCaptured(float Height)
 	return Height > 1.5f * DW_HEIGHT_UNKNOWN;
 }
 
+// What a consumer is told of the top surface under a point (Niagara's SampleWindDeviation TopHeight, on the CPU and the
+// GPU alike), cm, DW_TOP_NONE for none: the runtime map's height where it has one; none where it swept the cell and found
+// nothing there; where it has not swept the cell yet (or no level of it reaches the point: pass DW_HEIGHT_NOT_CAPTURED),
+// the baked map's height inside the baked map; none beyond it.
+#define DW_TOP_NONE (-1.0e30f)
+
+DW_FN float DW_TopHeight(float Runtime, bool bBakedInside, float Baked)
+{
+	if (DW_HeightKnown(Runtime))
+	{
+		return Runtime;
+	}
+	if (DW_HeightCaptured(Runtime))
+	{
+		return DW_TOP_NONE;
+	}
+	return bBakedInside ? Baked : DW_TOP_NONE;
+}
+
 struct FDreamWindL1Level
 {
 	float2 Center;     // world XY of the window's middle (ring buffer) or of the baked map
