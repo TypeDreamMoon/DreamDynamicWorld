@@ -121,11 +121,13 @@ taken from either.
 ### Showers and the region's cover
 
 Whether clouds close into a deck goes by the cover over the region round them as well as their own: the weather map
-holds, in its fourth channel, the cover averaged over the point and a ring some 8 km off (`DWX_RegionalOffset`;
-`UDreamWeatherSubsystem::SampleRegionalCover` on the CPU), and the clouds close by no more than a little over it
-(`DWX_DeckCover`). A shower drifting through a clear sky -- a weather zone of high cover a few kilometres across --
-stands as a cluster of towering cumulus, not a slab with flat walls; an overcast over the whole region closes as
-before. Painted clouds keep their own cover unless painted *Convective* (see the editor's cloud painting).
+holds, in its fourth channel, the cover averaged over the point and a ring of eight points some 8 km off, but no less
+than the third highest of the ring (`DWX_RegionalCover`; `UDreamWeatherSubsystem::SampleRegionalCover` on the CPU),
+and the clouds close by no more than a little over it (`DWX_DeckCover`). A shower drifting through a clear sky -- a
+weather zone of high cover up to some 6 km across, the ring all round it clear -- stands as a cluster of towering
+cumulus, not a slab with flat walls; an overcast over the whole region closes as before, and so does the edge of a wide
+zone, where half the ring stands in the zone: it closes into the zone's deck rather than rising into a ring of towers
+round it.
 
 `CloudShowerTowers` (1, on by default; 0 to 1) makes such a shower a cluster of towers of their own heights: its formation changes a
 third as fast with height, so each cell stands whole from its base to its top, and its tops go from about half to a
