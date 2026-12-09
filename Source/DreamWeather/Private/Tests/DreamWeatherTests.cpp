@@ -627,6 +627,25 @@ bool FDreamWeatherRegionalCoverTest::RunTest(const FString& Parameters)
 		TestNearlyEqual(TEXT("an overcast: the region's cover its own"), Regional, Local, 1e-3f);
 		TestNearlyEqual(TEXT("and its deck closes as before"), DWX_DeckCover(Local, Regional), Local, 1e-4f);
 	}
+	// The edge of a zone 40 km across in a clear sky, 1 km in: half its ring in the zone, it is in the zone, not a shower
+	// (the mean alone read it as one, 0.6, and its rim stood as towers over the deck).
+	{
+		UDreamWeatherSelector_Fixed* Fixed = NewObject<UDreamWeatherSelector_Fixed>();
+		Fixed->Preset = Clear();
+		FWeatherWorld W(Fixed);
+		if (!TestNotNull(TEXT("weather"), W.Weather))
+		{
+			return false;
+		}
+		W.AddZone(FVector::ZeroVector, 2000000.0f, 200000.0f, 0, { { Channel_CloudCoverage, 1.0f } });
+		W.Clock->Tick(0.0f);
+		const FVector Rim(1900000.0, 0.0, 0.0);
+		const float Local = W.Weather->SampleWeather(Rim).CloudCoverage;
+		const float Regional = W.Weather->SampleRegionalCover(Rim);
+		TestNearlyEqual(TEXT("a wide zone's rim: its own cover full"), Local, 1.0f, 1e-3f);
+		TestTrue(FString::Printf(TEXT("the region the zone's (%.2f)"), Regional), Regional > 0.95f);
+		TestTrue(TEXT("and its deck closes"), DWX_DeckCover(Local, Regional) > 0.99f);
+	}
 	// A band of cloud painted across a clear sky: by default the painter's -- it closes by its own cover, as painted --;
 	// painted convective it is weighed against the region round it, as a shower is, and stands as towers.
 	for (const bool bConvective : { false, true })
@@ -675,6 +694,20 @@ bool FDreamWeatherRegionalCoverTest::RunTest(const FString& Parameters)
 	{
 		const float2 Offset = DWX_RegionalOffset(Index);
 		TestNearlyEqual(TEXT("a ring point 8 km off"), FMath::Sqrt(Offset.x * Offset.x + Offset.y * Offset.y), DWX_REGIONAL_RADIUS, 1.0f);
+	}
+	// The ring's three highest, in whatever order its points come; the region no less than the third.
+	{
+		const float Ring[] = { 0.2f, 0.9f, 0.1f, 0.7f, 0.95f, 0.3f, 0.15f, 0.8f };
+		float3 Top(0.0f, 0.0f, 0.0f);
+		float Sum = 0.5f;
+		for (const float Cover : Ring)
+		{
+			Top = DWX_RegionalHighest(Top, Cover);
+			Sum += Cover;
+		}
+		TestTrue(TEXT("the ring's three highest"), Top.x == 0.95f && Top.y == 0.9f && Top.z == 0.8f);
+		TestNearlyEqual(TEXT("the region: the third highest, over the mean"), DWX_RegionalCover(Sum, Top), 0.8f, 1e-6f);
+		TestNearlyEqual(TEXT("the region: the mean, over the third highest"), DWX_RegionalCover(9.0f * 0.85f, Top), 0.85f, 1e-6f);
 	}
 	return true;
 }
