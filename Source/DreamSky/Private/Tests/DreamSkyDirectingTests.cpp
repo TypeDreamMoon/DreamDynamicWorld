@@ -18,7 +18,9 @@
 #include "HAL/IConsoleManager.h"
 #include "Materials/MaterialParameterCollection.h"
 #include "Materials/MaterialParameterCollectionInstance.h"
+#include "Misc/App.h"
 #include "Misc/AutomationTest.h"
+#include "RHI.h"
 #include "UObject/Package.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -918,8 +920,14 @@ bool FDreamSkyLooksCloudLightTest::RunTest(const FString& Parameters)
 	{
 		return false;
 	}
-	// (A shadow the stylized looks draw lighter than the realistic one, so that a look's would show.)
+	// (A shadow the stylized looks draw lighter than the realistic one, so that a look's would show. Without a renderer
+	// there is no shadow to compare: its checks are left out.)
 	W.Style->StylizedCloudShadow = 0.4f;
+	const bool bRenders = FApp::CanEverRender() && !GUsingNullRHI;
+	if (!bRenders)
+	{
+		AddInfo(TEXT("No renderer (-nullrhi): the clouds draw no shadow, so its checks are left out."));
+	}
 	// What the sky light and the ground get of the clouds: the look they are lit by, the parameters they are drawn with
 	// (both looks' packed, the panorama's and the clouds' as seen share them), their shadow.
 	struct FLight
@@ -958,10 +966,16 @@ bool FDreamSkyLooksCloudLightTest::RunTest(const FString& Parameters)
 			TestEqual(Name + TEXT(": lit by the sky's"), Light.Look, AsStyle.Look);
 			TestTrue(Name + TEXT(": the same parameters, to the bit"),
 				FMemory::Memcmp(Light.Packed.GetData(), AsStyle.Packed.GetData(), Light.Packed.Num() * sizeof(FVector4f)) == 0);
-			TestEqual(Name + TEXT(": the same shadow"), Light.Shadow.W, AsStyle.Shadow.W);
+			if (bRenders)
+			{
+				TestEqual(Name + TEXT(": the same shadow"), Light.Shadow.W, AsStyle.Shadow.W);
+			}
 		}
 	}
-	TestTrue(TEXT("a shadow at all"), W.Sky->GetCloudShadowPlacement().W > 0.0f);
+	if (bRenders)
+	{
+		TestTrue(TEXT("a shadow at all"), W.Sky->GetCloudShadowPlacement().W > 0.0f);
+	}
 
 	// The level's extinction: the clouds' own look's as seen, and still the one of the look they are lit by.
 	W.Sky->CloudOverrides.bOverride_Extinction = true;
