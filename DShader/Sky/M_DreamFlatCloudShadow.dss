@@ -15,9 +15,11 @@ static const VolumeTexture CloudNoise;
 
 /// @custom
 float DreamFlatCloudShadow_Through(float3 World, float4 MainLight, float4 Cloud0, float4 Cloud1, float4 CloudLayer, float4 MapParams,
-	float4 FlatClouds, Texture2D Map, VolumeTexture Noise)
+	float4 FlatClouds, Texture2D Map, VolumeTexture Noise, float4 WeatherFar)
 {
 	#include "/Plugin/DreamDynamicWorld/Private/DreamSkyFlatClouds.ush"
+	// The weather off the map (DDW_WeatherFar): the cloud out there is the region's, as the dome draws it.
+	GDCS_WeatherFar = WeatherFar;
 	// Up the sun's direction to the cloud base (kept 3 degrees over the horizon); how much of the sun the cloud there
 	// takes, more where it is dark.
 	float3 L = normalize(MainLight.xyz);
@@ -36,7 +38,8 @@ export void M_DreamFlatCloudShadow(inout material m)
 	float4 CloudLayer = UE.CollectionParameter(Collection = "/DreamDynamicWorld/MPC_DreamDynamicWorld.MPC_DreamDynamicWorld", Parameter = "DDW_CloudLayer");
 	float4 MapParams  = UE.CollectionParameter(Collection = "/DreamDynamicWorld/MPC_DreamDynamicWorld.MPC_DreamDynamicWorld", Parameter = "DDW_WeatherMap");
 	float4 FlatClouds = UE.CollectionParameter(Collection = "/DreamDynamicWorld/MPC_DreamDynamicWorld.MPC_DreamDynamicWorld", Parameter = "DDW_FlatClouds");
+	float4 WeatherFar = UE.CollectionParameter(Collection = "/DreamDynamicWorld/MPC_DreamDynamicWorld.MPC_DreamDynamicWorld", Parameter = "DDW_WeatherFar");
 	float Through = DreamFlatCloudShadow_Through(UE.WorldPosition().XYZ, MainLight, Cloud0, Cloud1, CloudLayer, MapParams, FlatClouds,
-		WeatherMap, CloudNoise);
+		WeatherMap, CloudNoise, WeatherFar);
 	m.EmissiveColor = Through.xxx;
 }

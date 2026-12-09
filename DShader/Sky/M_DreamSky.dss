@@ -61,9 +61,12 @@ float3 DreamSky_Shade(float3 V, float4 SunDir, float4 MoonDir, float4 Time, floa
 	float4 SkyGrade0, float4 SkyGrade1, float4 SkyGrade2, float4 SkyGrade3, float4 AtmosphereSun, float4 AtmosphereMoon, VolumeTexture Air, float4 FlashColor, float4 BloodMoon, float4 AfterglowLow, float4 AfterglowHigh, float4 SkyDetail, float4 StarShape,
 	float4 DomeZenith, float4 DomeHorizon, float4 DomeGround, float4 LayerLooks, float4 LayerLooksFrom, float4 LayerDissolve, float4 PaintedSky, float4 PaintedFlow,
 	float4 PaintedTint, Texture2D Painted,
-	float4 SunDiskDir, float4 AirSunDir, float4 AirLight)
+	float4 SunDiskDir, float4 AirSunDir, float4 AirLight, float4 WeatherFar)
 {
 	#include "/Plugin/DreamDynamicWorld/Private/DreamSkyStylized.ush"
+	// The weather off the map (DDW_WeatherFar): the flat clouds and the rain curtains out there are the region's, as the
+	// sky cloud renderer's clouds are.
+	GDCS_WeatherFar = WeatherFar;
 	// The sun as the picture has it (DDW_SunDiskDir; the sun light's while the two are one): its disk and glow, and the
 	// halos and the pillar round the main light while that is the sun, turned with it. The sky light's capture keeps the
 	// sun light's, so the light on the ground and the shadows agree.
@@ -112,6 +115,7 @@ export void M_DreamSky(inout material m)
 	float4 SunDiskDir  = UE.CollectionParameter(Collection = "/DreamDynamicWorld/MPC_DreamDynamicWorld.MPC_DreamDynamicWorld", Parameter = "DDW_SunDiskDir");
 	float4 AirSunDir   = UE.CollectionParameter(Collection = "/DreamDynamicWorld/MPC_DreamDynamicWorld.MPC_DreamDynamicWorld", Parameter = "DDW_AirSunDir");
 	float4 AirLight    = UE.CollectionParameter(Collection = "/DreamDynamicWorld/MPC_DreamDynamicWorld.MPC_DreamDynamicWorld", Parameter = "DDW_AirLight");
+	float4 WeatherFar  = UE.CollectionParameter(Collection = "/DreamDynamicWorld/MPC_DreamDynamicWorld.MPC_DreamDynamicWorld", Parameter = "DDW_WeatherFar");
 	float4 MoonDir     = UE.CollectionParameter(Collection = "/DreamDynamicWorld/MPC_DreamDynamicWorld.MPC_DreamDynamicWorld", Parameter = "DDW_MoonDir");
 	float4 Time        = UE.CollectionParameter(Collection = "/DreamDynamicWorld/MPC_DreamDynamicWorld.MPC_DreamDynamicWorld", Parameter = "DDW_Time");
 	float4 Zenith      = UE.CollectionParameter(Collection = "/DreamDynamicWorld/MPC_DreamDynamicWorld.MPC_DreamDynamicWorld", Parameter = "DDW_SkyZenith");
@@ -202,5 +206,5 @@ export void M_DreamSky(inout material m)
 		UE.ScreenPosition().ViewportUV,
 		UE.Time(), Capture, SkyGrade0, SkyGrade1, SkyGrade2, SkyGrade3, AtmosphereSun, AtmosphereMoon, SkyTable, FlashColor, BloodMoon, AfterglowLow, AfterglowHigh, SkyDetail, StarShape,
 		DomeZenith, DomeHorizon, DomeGround, LayerLooks, LayerLooksFrom, LayerDissolve, PaintedSky, PaintedFlow, PaintedTint, PaintedPanorama,
-		SunDiskDir, AirSunDir, AirLight);
+		SunDiskDir, AirSunDir, AirLight, WeatherFar);
 }
