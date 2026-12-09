@@ -99,6 +99,21 @@ FDreamSkyModifierDetails::EGroup FDreamSkyModifierDetails::GroupOf(FName Propert
 	return MakeArrayView(Timing).Contains(Property) ? EGroup::Timing : MakeArrayView(PostProcess).Contains(Property) ? EGroup::PostProcess : EGroup::Action;
 }
 
+FText FDreamSkyModifierDetails::GroupName(FName Category)
+{
+	static const TMap<FName, FText> Names = {
+		{ TEXT("Sun and Moon"), LOCTEXT("ModifierGroupSunMoon", "Sun and Moon") },
+		{ TEXT("Ambient"), LOCTEXT("ModifierGroupAmbient", "Ambient Light") },
+		{ TEXT("Fog"), LOCTEXT("ModifierGroupFog", "Fog") },
+		{ TEXT("Sky"), LOCTEXT("ModifierGroupSky", "Sky") },
+		{ TEXT("Clouds"), LOCTEXT("ModifierGroupClouds", "Clouds") },
+		{ TEXT("Directing"), LOCTEXT("ModifierGroupDirecting", "Effect Tiers") },
+		{ TEXT("Looks"), LOCTEXT("ModifierGroupLooks", "Looks") },
+	};
+	const FText* Name = Names.Find(Category);
+	return Name ? *Name : FText::GetEmpty();
+}
+
 UDreamSkySubsystem* FDreamSkyModifierDetails::GetPreviewSky()
 {
 	UWorld* World = GEditor ? (GEditor->PlayWorld ? GEditor->PlayWorld.Get() : GEditor->GetEditorWorldContext().World()) : nullptr;
@@ -196,7 +211,8 @@ void FDreamSkyModifierDetails::CustomizeDetails(IDetailLayoutBuilder& Builder)
 		IDetailGroup*& Group = Groups.FindOrAdd(Name);
 		if (!Group)
 		{
-			Group = &Action.AddGroup(Name, FObjectEditorUtils::GetCategoryText(&Property));
+			const FText Label = GroupName(Name);
+			Group = &Action.AddGroup(Name, Label.IsEmpty() ? FObjectEditorUtils::GetCategoryText(&Property) : Label);
 		}
 		return *Group;
 	};

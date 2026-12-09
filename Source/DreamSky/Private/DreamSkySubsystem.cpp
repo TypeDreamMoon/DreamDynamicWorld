@@ -1073,6 +1073,7 @@ void UDreamSkySubsystem::UpdateDirected(const UDreamSkyStyle& Style)
 	for (int32 Index = 0; Index < int32(EDreamSkyLayer::Num); ++Index)
 	{
 		LayerLooks[Index] = Style.Looks.Get(EDreamSkyLayer(Index));
+		LayerLookMoments[Index] = NAME_None;
 	}
 	// (The modifiers directing any, in the order they go on: ApplyModifiers.)
 	TArray<const FDreamSkyActiveModifier*> Sorted;
@@ -1115,6 +1116,7 @@ void UDreamSkySubsystem::UpdateDirected(const UDreamSkyStyle& Style)
 			if (Over.Layer < EDreamSkyLayer::Num && Alpha >= 0.5f)
 			{
 				LayerLooks[int32(Over.Layer)] = Over.Look;
+				LayerLookMoments[int32(Over.Layer)] = M->Modifier->GetFName();
 			}
 		}
 	}
