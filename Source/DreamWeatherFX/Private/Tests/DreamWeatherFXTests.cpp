@@ -339,4 +339,127 @@ bool FDreamWeatherFXAssetsTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+namespace DreamWeatherFX::Tests
+{
+	/** A user parameter's value in a parameter store, as its bytes: false when the store has none of that name and type. */
+	template <typename T>
+	bool ReadUserParameter(const FNiagaraParameterStore& Store, const FNiagaraTypeDefinition& Type, const TCHAR* Name, T& Out)
+	{
+		const int32 Offset = Store.IndexOf(FNiagaraVariable(Type, Name));
+		if (Offset == INDEX_NONE)
+		{
+			return false;
+		}
+		FMemory::Memcpy(&Out, Store.GetParameterData(Offset), sizeof(T));
+		return true;
+	}
+
+	/** Every look setting and the user parameter it is given to, for one kind (the effect, its floats, its colours). */
+	struct FLookParameters
+	{
+		const FSoftObjectPath* System;
+		TArray<TPair<const TCHAR*, float>> Floats;
+		TArray<TPair<const TCHAR*, FLinearColor>> Colors;
+	};
+
+	TArray<FLookParameters> LookParameters(const UDreamWeatherFXSettings& S)
+	{
+		return {
+			{ &S.Rain.System, { { TEXT("User.DropWidth"), S.RainLook.Width }, { TEXT("User.DropLength"), S.RainLook.Length }, { TEXT("User.SplashSize"), S.RainLook.SplashSize } }, { { TEXT("User.Tint"), S.RainLook.Color } } },
+			{ &S.Sleet.System, { { TEXT("User.StreakWidth"), S.SleetLook.Width }, { TEXT("User.StreakLength"), S.SleetLook.Length }, { TEXT("User.SplashSize"), S.SleetLook.SplashSize } }, { { TEXT("User.Tint"), S.SleetLook.Color } } },
+			{ &S.Snow.System, { { TEXT("User.FlakeSize"), S.SnowLook.Size }, { TEXT("User.Sway"), S.SnowLook.Sway } }, { { TEXT("User.Tint"), S.SnowLook.Color } } },
+			{ &S.Hail.System, { { TEXT("User.PelletSize"), S.HailLook.Size }, { TEXT("User.PelletStretch"), S.HailLook.Stretch } }, { { TEXT("User.Tint"), S.HailLook.Color } } },
+			{ &S.Dust.System, { { TEXT("User.MoteSize"), S.DustLook.MoteSize }, { TEXT("User.PuffSize"), S.DustLook.PuffSize } }, { { TEXT("User.Tint"), S.DustLook.Color }, { TEXT("User.PuffTint"), S.DustLook.PuffColor } } },
+		};
+	}
+}
+
+// How rain, snow, hail, sleet and dust look is in the settings (and on the panel), given to the effects every frame. Left
+// as they come, the settings are the effects' own defaults to the bit, so the weather draws as it did before they were
+// settings; changed, the effect is given the change.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamWeatherFXLookTest, "DreamWeather.FX.Look", DreamWeatherFX::Tests::Flags)
+bool FDreamWeatherFXLookTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamWeatherFX::Tests;
+	using namespace DreamWeather::Tags;
+	const UDreamWeatherFXSettings* S = UDreamWeatherFXSettings::Get();
+	for (const FLookParameters& Kind : LookParameters(*S))
+	{
+		const UNiagaraSystem* System = Cast<UNiagaraSystem>(Kind.System->TryLoad());
+		if (!TestNotNull(FString::Printf(TEXT("%s is built"), *Kind.System->GetAssetName()), System))
+		{
+			continue;
+		}
+		for (const TPair<const TCHAR*, float>& Float : Kind.Floats)
+		{
+			float Own = 0.0f;
+			const bool bHas = ReadUserParameter(System->GetExposedParameters(), FNiagaraTypeDefinition::GetFloatDef(), Float.Key, Own);
+			TestTrue(FString::Printf(TEXT("%s %s: the setting %g is the effect's own %g, to the bit"), *Kind.System->GetAssetName(), Float.Key, Float.Value, Own),
+				bHas && FMemory::Memcmp(&Own, &Float.Value, sizeof(float)) == 0);
+		}
+		for (const TPair<const TCHAR*, FLinearColor>& Color : Kind.Colors)
+		{
+			FLinearColor Own(ForceInit);
+			const bool bHas = ReadUserParameter(System->GetExposedParameters(), FNiagaraTypeDefinition::GetColorDef(), Color.Key, Own);
+			TestTrue(FString::Printf(TEXT("%s %s: the setting %s is the effect's own %s, to the bit"), *Kind.System->GetAssetName(), Color.Key, *Color.Value.ToString(), *Own.ToString()),
+				bHas && FMemory::Memcmp(&Own, &Color.Value, sizeof(FLinearColor)) == 0);
+		}
+	}
+
+	// It rains with the rain's look changed: the effect is given the change.
+	UDreamWeatherFXSettings* Mutable = GetMutableDefault<UDreamWeatherFXSettings>();
+	const FDreamStreakLook Kept = Mutable->RainLook;
+	ON_SCOPE_EXIT { Mutable->RainLook = Kept; };
+	Mutable->RainLook.Width = 7.0f;
+	Mutable->RainLook.Length = 150.0f;
+	Mutable->RainLook.Color = FLinearColor(1.0f, 0.2f, 0.1f, 0.5f);
+
+	UWorld* World = UWorld::CreateWorld(EWorldType::Game, false);
+	if (!TestNotNull(TEXT("world"), World))
+	{
+		return false;
+	}
+	ON_SCOPE_EXIT { World->DestroyWorld(false); };
+	UDreamWorldSubsystem* Clock = World->GetSubsystem<UDreamWorldSubsystem>();
+	UDreamWeatherFXSubsystem* FX = UDreamWeatherFXSubsystem::Get(World);
+	if (!TestNotNull(TEXT("clock"), Clock) || !TestNotNull(TEXT("weather effects"), FX))
+	{
+		return false;
+	}
+	UDreamWeatherSelector_Fixed* Fixed = NewObject<UDreamWeatherSelector_Fixed>();
+	Fixed->Preset = MakePreset(TEXT("Rain"), { { Channel_CloudCoverage, 1.0f }, { Channel_Precipitation, 1.0f } });
+	FActorSpawnParameters Spawn;
+	Spawn.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	ADreamWeather* Weather = World->SpawnActor<ADreamWeather>(Spawn);
+	Fixed->Rename(nullptr, Weather);
+	Weather->Selector = Fixed;
+	FDreamWorldClockConfig Config;
+	Config.StartTime = FDateTime(2026, 6, 21, 12, 0, 0);
+	Clock->ApplyClockConfig(Config, true);
+	Clock->ReportView(FVector(0, 0, 170), FRotator(0, 90, 0), true);
+	Clock->Tick(0.016f);
+
+	UNiagaraComponent* Effect = FX->GetEffect(UDreamWeatherFXSubsystem::RainLayer);
+	if (!TestNotNull(TEXT("it rains: the rain effect"), Effect))
+	{
+		return false;
+	}
+	float Width = 0.0f, Length = 0.0f;
+	FLinearColor Tint(ForceInit);
+	const FNiagaraParameterStore& Given = Effect->GetOverrideParameters();
+	const bool bWidth = ReadUserParameter(Given, FNiagaraTypeDefinition::GetFloatDef(), TEXT("User.DropWidth"), Width);
+	const bool bLength = ReadUserParameter(Given, FNiagaraTypeDefinition::GetFloatDef(), TEXT("User.DropLength"), Length);
+	const bool bTint = ReadUserParameter(Given, FNiagaraTypeDefinition::GetColorDef(), TEXT("User.Tint"), Tint);
+	TestTrue(FString::Printf(TEXT("the effect is given the width (%g cm)"), Width), bWidth && Width == 7.0f);
+	TestTrue(FString::Printf(TEXT("and the length (%g cm)"), Length), bLength && Length == 150.0f);
+	TestTrue(FString::Printf(TEXT("and the colour (%s)"), *Tint.ToString()), bTint && Tint == FLinearColor(1.0f, 0.2f, 0.1f, 0.5f));
+
+	// Changed again while it rains (as on the panel): the next frame has it.
+	Mutable->RainLook.Width = 4.0f;
+	Clock->Tick(0.016f);
+	const bool bAgain = ReadUserParameter(Given, FNiagaraTypeDefinition::GetFloatDef(), TEXT("User.DropWidth"), Width);
+	TestTrue(FString::Printf(TEXT("a change while it rains reaches the effect the next frame (%g cm)"), Width), bAgain && Width == 4.0f);
+	return true;
+}
+
 #endif // WITH_DEV_AUTOMATION_TESTS
