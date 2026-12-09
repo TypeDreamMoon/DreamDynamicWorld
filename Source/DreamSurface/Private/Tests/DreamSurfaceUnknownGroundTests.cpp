@@ -7,6 +7,7 @@
 
 #include "DreamSurfaceMaps.h"
 #include "DreamSurfaceMask.h"
+#include "DreamSurfaceRoofCapture.h"
 #include "DreamSurfaceSettings.h"
 #include "DreamSurfaceSubsystem.h"
 #include "DreamWaterBody.h"
@@ -1147,6 +1148,154 @@ bool FDreamSurfaceCoverMovesTest::RunTest(const FString& Parameters)
 	{
 		Moves.Run(Move, Middle, AtWide.Get(), &Wide);
 	}
+	return true;
+}
+
+// A cover draw that fails leaves the cover and the mask holding what was drawn before, wherever that was. The materials
+// must not read them in the wrong place: not at all from the frame the failure is known (the render thread's a frame
+// later, nothing waiting on it; the game thread's at once), and drawn again at once, whatever asked for the draw (a roof
+// captured again, the map moving), not at the cover's next interval.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSurfaceCoverFailsTest, "DreamSurface.Gpu.CoverDrawFails", DreamSurfaceUnknownGroundTests::Flags)
+bool FDreamSurfaceCoverFailsTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSurfaceUnknownGroundTests;
+	if (!CanRun(*this))
+	{
+		return true;
+	}
+	// The world of DreamSurface.Gpu.CoverMovesWithNearMap, and a roof capture over a slab of its own.
+	FRig R({ { Channel_CloudCoverage, 0.2f } });
+	R.Slab(FVector(0.0, 0.0, 0.0), FVector2D(14000.0, 14000.0));
+	R.Slab(FVector(-1000.0, -800.0, 60.0), FVector2D(200.0, 200.0));
+	R.Slab(FVector(1200.0, -2000.0, 300.0), FVector2D(400.0, 400.0));
+	ADreamSurfaceMask* Brush = R.World->SpawnActor<ADreamSurfaceMask>(FVector(-1800.0, 1600.0, 0.0), FRotator::ZeroRotator, R.Params);
+	Brush->Mask->Extent = FVector2D(200.0, 200.0);
+	Brush->Mask->FadeDistance = 50.0f;
+	Brush->Mask->Wetness = 1.0f;
+	Brush->Mask->Water = 0.2f;
+	Brush->Mask->Snow = 1.0f;
+	Brush->Mask->Dust = 1.0f;
+	const FVector2D RoofAt(2500.0, 2500.0);
+	AStaticMeshActor* RoofSlab = R.Slab(FVector(RoofAt, 250.0), FVector2D(300.0, 300.0));
+	ADreamSurfaceRoofCapture* Box = R.World->SpawnActor<ADreamSurfaceRoofCapture>(FVector(RoofAt, 150.0), FRotator::ZeroRotator, R.Params);
+	Box->Roof->Extent = FVector(400.0, 400.0, 200.0);
+	Box->Roof->Resolution = 64;
+	const TArray<FNearProbe> Probes = {
+		{ TEXT("low"), FVector2D(-975.0, -775.0), FNearProbe::Low },
+		{ TEXT("roof"), FVector2D(1225.0, -1975.0), FNearProbe::Height },
+		{ TEXT("mask"), FVector2D(-1775.0, 1625.0), FNearProbe::Mask } };
+	// Only a roof captured again or the map moving has the cover drawn again (the rig draws it every frame).
+	GetMutableDefault<UDreamSurfaceSettings>()->CoverInterval = 1000.0f;
+
+	const FVector A(700.0, 0.0, 300.0), B(900.0, 0.0, 300.0);
+	R.Settle(A);
+	FDreamSurfaceMaps* Maps = R.Surface->GetMaps();
+	if (!TestNotNull(TEXT("maps"), Maps))
+	{
+		return false;
+	}
+	// What each probe holds, read where the materials read the maps.
+	auto Read = [&R, &Probes](const FNearPlace& Place)
+	{
+		TArray<TArray<float>> Out;
+		const FCoverAndMask Now(*R.Surface->GetMaps());
+		for (const FNearProbe& P : Probes)
+		{
+			const int32 Index = Now.IsValid() ? Now.Texel(Place, P.At) : -1;
+			Out.Add(Index >= 0 ? P.Values(Now, Index) : TArray<float>());
+		}
+		return Out;
+	};
+	auto AllSame = [&Probes](const TArray<TArray<float>>& Got, const TArray<TArray<float>>& Want)
+	{
+		bool bSame = Got.Num() == Want.Num();
+		for (int32 k = 0; bSame && k < Got.Num(); ++k)
+		{
+			bSame = Probes[k].Same(Got[k], Want[k]);
+		}
+		return bSame;
+	};
+	const FNearPlace Rest = MaterialPlace(R);
+	const TArray<TArray<float>> Right = Read(Rest);
+	if (!TestTrue(TEXT("control: at rest the materials read the near maps"), Rest.Extent > 0.0)
+		|| !TestTrue(TEXT("control: the probes stand out"), Right.Num() == Probes.Num() && Right[0].Num() > 0 && FMath::Abs(Right[0][0]) >= 5.0f
+			&& Right[1][0] >= 250.0f && Right[2][0] <= 0.3f))
+	{
+		return false;
+	}
+
+	// The near map moves one cell on while every cover draw fails; then nothing fails.
+	auto FailingMove = [&](const TCHAR* Name, int32 OnGameThread, int32 OnRenderThread, int32 Late)
+	{
+		R.Settle(A);
+		const FNearPlace Start = MaterialPlace(R);
+		TestTrue(FString::Printf(TEXT("%s: control: at rest, read where the near map is"), Name), Start.Is(FNearPlace{ Maps->GetNearCenter(), Maps->GetNearExtent() }));
+		Maps->FailCoverDrawsForTest(OnGameThread, OnRenderThread);
+		int32 Switch = INDEX_NONE, Off = 0, Wrong = 0, LateWrong = 0;
+		for (int32 i = 0; i < 12; ++i)
+		{
+			R.Frame(B);
+			if (Switch == INDEX_NONE && !Maps->GetNearCenter().Equals(Start.Center, 0.1))
+			{
+				Switch = i;
+			}
+			const FNearPlace Place = MaterialPlace(R);
+			if (Place.Extent <= 0.0)
+			{
+				++Off;
+				continue;
+			}
+			if (!AllSame(Read(Place), Right))
+			{
+				if (Switch != INDEX_NONE && i < Switch + Late)
+				{
+					++LateWrong;
+				}
+				else
+				{
+					++Wrong;
+					AddError(FString::Printf(TEXT("%s, frame %d (the near map moved in frame %d): the materials read the cover and the mask at %s, which do not hold that place's"),
+						Name, i, Switch, *Place.Text()));
+				}
+			}
+		}
+		Maps->FailCoverDrawsForTest(0, 0);
+		R.Frame(B, 2);
+		const FNearPlace After = MaterialPlace(R);
+		AddInfo(FString::Printf(TEXT("%s: the near map moved in frame %d; frames the materials read no near map %d, read it wrongly %d (in the frame%s before the failure was known %d)"),
+			Name, Switch, Off, Wrong, Late == 1 ? TEXT("") : TEXT("s"), LateWrong));
+		TestTrue(FString::Printf(TEXT("%s: control: the near map moved"), Name), Switch != INDEX_NONE);
+		TestTrue(FString::Printf(TEXT("%s: while the draws failed the materials stopped reading the near maps"), Name), Off > 0);
+		TestTrue(FString::Printf(TEXT("%s: nothing failing, they read them again where the near map is, %s"), Name, *After.Text()),
+			After.Extent > 0.0 && After.Is(FNearPlace{ Maps->GetNearCenter(), Maps->GetNearExtent() }));
+		TestTrue(FString::Printf(TEXT("%s: and the cover and the mask hold that place's"), Name), After.Extent > 0.0 && AllSame(Read(After), Right));
+	};
+	FailingMove(TEXT("on the render thread"), 0, 1000, 1);
+	FailingMove(TEXT("on the game thread"), 1000, 0, 0);
+
+	// A roof captured again, its draw failing once on the game thread: drawn the frame after, not at the next interval.
+	R.Settle(A);
+	auto RoofHeight = [&R, &RoofAt]()
+	{
+		const FDreamSurfaceMaps* M = R.Surface->GetMaps();
+		const FCoverAndMask Now(*M);
+		const int32 Index = Now.IsValid() ? Now.Texel(FNearPlace{ M->GetNearCenter(), M->GetNearExtent() }, RoofAt + FVector2D(25.0, 25.0)) : -1;
+		return Index >= 0 ? Now.Cover.Pixels[Index].R : -1.0e9f;
+	};
+	Box->Roof->CaptureNow();
+	R.Frame(A);
+	const float Before = RoofHeight();
+	RoofSlab->AddActorWorldOffset(FVector(0.0, 0.0, 100.0));
+	Maps->FailCoverDrawsForTest(1, 0);
+	Box->Roof->CaptureNow();
+	R.Frame(A);
+	const float Failed = RoofHeight();
+	R.Frame(A);
+	const float Then = RoofHeight();
+	AddInfo(FString::Printf(TEXT("the roof slab's top in the cover: captured %.1f; raised 1 m and captured again, its draw failing %.1f; the frame after %.1f"), Before, Failed, Then));
+	TestTrue(TEXT("control: the roof capture's slab is in the cover"), FMath::Abs(Before - 250.0f) < 6.0f);
+	TestTrue(TEXT("control: the failed draw left it as it was"), FMath::Abs(Failed - 250.0f) < 6.0f);
+	TestTrue(TEXT("the frame after, the cover has the slab raised"), FMath::Abs(Then - 350.0f) < 6.0f);
 	return true;
 }
 
