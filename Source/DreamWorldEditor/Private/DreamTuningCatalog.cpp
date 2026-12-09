@@ -416,7 +416,7 @@ namespace DreamWorld::Tuning::CatalogImpl
 		// Quality and performance.
 		Add(ECategory::Quality, "WorldUpdate", LOCTEXT("WorldUpdateCard", "Updates and the View Probe"), NAME_None,
 			{ Project(WorldSettings, { "SchedulerBudgetMs" },
-				{ "bTickInEditor", "DefaultClock", "bProbeViewOcclusion", "ProbeChannel", "ProbeDistance", "ProbeRoundSeconds", "ProbeResponseSeconds", "ProbeInteriorRange", "ProbeTeleportDistance" }) });
+				{ "bTickInEditor", "DefaultClock", "bProbeViewOcclusion", "ProbeChannel", "ProbeDistance", "ProbeRoundSeconds", "ProbeResponseSeconds", "ProbeInteriorRange", "ProbeTeleportDistance", "ViewFocusWarnDistance" }) });
 		Add(ECategory::Quality, "SkyTables", LOCTEXT("SkyTablesCard", "Sky Tables and Capture"), NAME_None,
 			{
 				Sky(TEXT(""), { "bRealTimeSkyCapture" }),
