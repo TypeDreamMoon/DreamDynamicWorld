@@ -315,6 +315,14 @@ struct DREAMSKY_API FDreamSkyMilkyWay
 	/** The city's light (the dome's LightPollution) that leaves a third of it. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Milky Way", meta = (ClampMin = "0.001", UIMax = "0.1"))
 	float CityWash = 0.02f;
+
+	/**
+	 * How far the Milky Way keeps to the world. The gate is how much the moon, the city and the air leave of it; kept
+	 * seeable, it still needs the dark. Placed, its core stands toward Azimuth (from north, or from the sun's bearing)
+	 * Elevation degrees up -- the stars turned with it, as one sky. Strength brightens it; Size is not used.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Milky Way")
+	FDreamSkyDirecting Directing;
 };
 
 /** Which stars the dome draws. */

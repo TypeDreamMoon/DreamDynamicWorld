@@ -81,6 +81,17 @@ namespace DreamSky::Subsystem
 		return Pin;
 	}
 
+	/** The direction of the Milky Way's core (right ascension 266.4, declination -28.9 degrees) on a celestial sphere
+	 *  set by its north pole and its March equinox (the catalogue stars' frame: x the equinox, z the pole). */
+	static FVector GalacticCore(const FVector& Pole, const FVector& Equinox)
+	{
+		const FVector X = (Equinox - Pole * FVector::DotProduct(Equinox, Pole)).GetSafeNormal();
+		const FVector Y = FVector::CrossProduct(X, Pole);
+		const double Ra = FMath::DegreesToRadians(266.405);
+		const double Dec = FMath::DegreesToRadians(-28.936);
+		return (FMath::Cos(Dec) * (FMath::Cos(Ra) * X + FMath::Sin(Ra) * Y) + FMath::Sin(Dec) * Pole).GetSafeNormal();
+	}
+
 	/** For a disk at a true elevation (degrees): how far to draw it higher and how tall, by the style's HorizonRefraction or DreamSky.HorizonRefraction. */
 	static FVector2f DiskAir(const UDreamSkyStyle& Style, float Elevation)
 	{
@@ -1046,15 +1057,26 @@ void UDreamSkySubsystem::WriteParameters(UDreamWorldSubsystem& Clock, const UDre
 	}
 	// The celestial sphere: its north pole as high as the latitude, toward north; the March equinox on the celestial
 	// equator, as far west of the meridian (its hour angle) as the local sidereal time.
+	FQuat StarTurn = FQuat::Identity;
 	{
 		using DreamWorld::Celestial::DirectionFromAngles;
 		const FDreamCelestialSettings& Settings = Clock.GetCelestialSettings();
 		const double Latitude = FMath::Clamp(Settings.Latitude, -89.9, 89.9);
-		const FVector Pole = DirectionFromAngles(Latitude, 0.0, Settings.NorthYaw);
+		FVector Pole = DirectionFromAngles(Latitude, 0.0, Settings.NorthYaw);
 		const FVector Meridian = DirectionFromAngles(90.0 - Latitude, 180.0, Settings.NorthYaw);
 		const FVector East = DirectionFromAngles(0.0, 90.0, Settings.NorthYaw);
 		const double Hour = FMath::DegreesToRadians(double(Clock.GetCelestial().StarRotation));
-		const FVector Equinox = FMath::Cos(Hour) * Meridian - FMath::Sin(Hour) * East;
+		FVector Equinox = FMath::Cos(Hour) * Meridian - FMath::Sin(Hour) * East;
+		// (The Milky Way placed: the whole sphere turned the least way that brings its core where it is directed.)
+		const FDreamSkyDirecting& Mw = Directed[int32(EDreamSkyDirected::MilkyWay)];
+		if (Mw.Frame != EDreamSkyPlaceFrame::Physical)
+		{
+			const double Bearing = double(Mw.Azimuth) + (Mw.Frame == EDreamSkyPlaceFrame::FromLight ? double(Clock.GetCelestial().SunAzimuth) : 0.0);
+			const FVector Toward = DirectionFromAngles(FMath::Clamp(double(Mw.Elevation), -90.0, 90.0), Bearing, Settings.NorthYaw);
+			StarTurn = FQuat::FindBetweenNormals(DreamSky::Subsystem::GalacticCore(Pole, Equinox), Toward);
+			Pole = StarTurn.RotateVector(Pole);
+			Equinox = StarTurn.RotateVector(Equinox);
+		}
 		const int32 Forced = CVarDreamSkyStarField.GetValueOnGameThread();
 		const bool bCatalogue = Forced >= 0 ? Forced > 0 : Style.StarField == EDreamSkyStarField::Catalogue;
 		Clock.SetVectorParameter(MPC_StarPole, FLinearColor(float(Pole.X), float(Pole.Y), float(Pole.Z), bCatalogue ? 1.0f : 0.0f));
@@ -1068,8 +1090,10 @@ void UDreamSkySubsystem::WriteParameters(UDreamWorldSubsystem& Clock, const UDre
 		const float MoonLight = Heavens.MoonIllumination * FMath::SmoothStep(-2.0f, 10.0f, Heavens.MoonElevation);
 		const float Moon = 1.0f - FMath::Clamp(MW.MoonWash, 0.0f, 1.0f) * FMath::Pow(FMath::Clamp(MoonLight, 0.0f, 1.0f), 0.6f);
 		const float City = FMath::Exp(-1.0986f * FMath::Max(Look.LightPollution, 0.0f) / FMath::Max(MW.CityWash, 1.0e-3f));
-		MilkyWayVisibility = Dark * Moon * City * NightThrough;
-		const float Shows = FMath::Max(Look.MilkyWay, 0.0f) * FMath::Max(Look.StarIntensity, 0.0f) * MilkyWayVisibility;
+		// (Directed: the wash as far as asked, the dark while it keeps seeable.)
+		const FDreamSkyDirecting& Mw = Directed[int32(EDreamSkyDirected::MilkyWay)];
+		MilkyWayVisibility = Mw.IsPhysical() ? Dark * Moon * City * NightThrough : (Mw.bKeepSeeable ? Dark : 1.0f) * Mw.Gate(Moon * City * NightThrough);
+		const float Shows = FMath::Max(Look.MilkyWay, 0.0f) * FMath::Max(Look.StarIntensity, 0.0f) * MilkyWayVisibility * FMath::Max(Mw.Strength, 0.0f);
 		const FLinearColor Light = MW.Tint * Shows;
 		Clock.SetVectorParameter(MPC_MilkyWay, FLinearColor(Light.R, Light.G, Light.B, FMath::Max(MW.Contrast, 0.25f)));
 		Clock.SetVectorParameter(MPC_MilkyWayDust, FLinearColor(FMath::Max(MW.Dust, 0.0f), FMath::Max(MW.Saturation, 0.0f), 0.0f, 0.0f));

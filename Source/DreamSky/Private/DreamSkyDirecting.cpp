@@ -112,6 +112,24 @@ FDreamSkyDirecting FDreamSkyDirecting::Preset(EDreamSkyDirected Effect, EDreamSk
 			D.Strength = 1.3f;
 		}
 		break;
+	case EDreamSkyDirected::MilkyWay:
+		if (bEnhanced)
+		{
+			// (Half as washed out by the moon, the city and the air; brighter.)
+			D.Gain = 2.0f;
+			D.Strength = 1.5f;
+		}
+		else if (bArt)
+		{
+			// (Not washed out at all; its core 40 degrees up, a little aside from the bearing away from the sun.)
+			D.Waive = 1.0f;
+			D.Presence = 1.0f;
+			D.Frame = EDreamSkyPlaceFrame::FromLight;
+			D.Azimuth = 150.0f;
+			D.Elevation = 40.0f;
+			D.Strength = 1.5f;
+		}
+		break;
 	default:
 		break;
 	}
