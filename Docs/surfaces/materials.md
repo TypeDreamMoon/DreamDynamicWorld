@@ -46,9 +46,10 @@ The weather functions take an optional **Softness** input: 0 a hard surface (sto
 paving, wood, metal), 1 soft ground (soil, grass). Wet, soft ground mostly darkens and barely turns glossy (it drinks
 the water), and its puddles are faint; the demo terrain is soft. **Where the water stands**: in small hollows of
 *Project Settings ▸ Dream Surface ▸ Water ▸ Puddle Scale* (1.5 m by default) on flat ground, and in the ground's own
-dips — where it lies below its surroundings within *Low Radius* (3 m), judged from the wind's baked level heights
-(`DSF_GroundLow`; the cover map's third channel), so a level with a baked wind terrain map gets puddles in its real
-valleys and hollows; without one, the small hollows only. Roofs over the cover map come from the wind's runtime
+dips — where it lies below its surroundings within *Low Radius* (3 m), judged from the wind's terrain heights: the
+runtime terrain map's where it has swept the ground, the baked map's elsewhere (`DSF_GroundLow`; the cover map's third
+channel). So the puddles follow the level's real valleys and hollows wherever either map reaches; where neither does,
+the small hollows only. (A contact's puddle, `SampleContact`, judges the dips from the baked map alone.) Roofs over the cover map come from the wind's runtime
 terrain map where it runs (the baked heights elsewhere). Walls, boxes and posts beside a point do not count as its
 surroundings. **Where snow thins out** — a zone's border, a light fall, a thaw — it breaks up over metres to tens of
 metres along a large pattern (`DSF_SnowEdge`), what faces up keeping it longest; the functions read the snow at four
