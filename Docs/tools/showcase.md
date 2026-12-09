@@ -35,8 +35,11 @@ on an `ADreamCloudPaint`, see [painted cloud cover](../weather/storms.md#painted
 Beyond the set the land runs on to the horizon (`SM_DreamShowcaseFarLand`, rings out to 35 km under
 the terrain material, so snow lies on it): it meets the set's ground without a step and rises into near hills 5–7.5 km
 out to the south-west and north-east (to some 600 m), mid mountains 12–16 km to the west (to 1.3 km) and a far range
-24–30 km to the south (to 2 km), with low ranges closing the horizon all round. It is there for what lies between the
-eye and the land — the aerial perspective, the fog — and has no collision.
+24–30 km to the south (to 2 km), with low ranges closing the horizon all round. Past them, on a coast some 30–34 km
+out, it sinks under a still sea (`SM_DreamShowcaseSea`), as it does from 700 m out in the open horizon to the east.
+The sea runs on 600 km, past the horizon seen from 20 km up, bending away with the sky's planet, so from high up the
+set is an island and the sea meets the sky on the planet's horizon, no edge of the land or the sea showing. The land
+is there for what lies between the eye and the land — the aerial perspective, the fog — and has no collision.
 
 ## The day
 
