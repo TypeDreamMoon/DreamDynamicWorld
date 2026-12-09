@@ -1622,6 +1622,10 @@ public:
 	/** The directing in effect for one effect (its tier's: FDreamSkyDirecting::Resolve). */
 	FDreamSkyDirecting Directed(EDreamSkyDirected Effect) const;
 
+	/** How far into the dusk the sky is for a directed moon (MoonByDay), 0 the sun up (2 degrees and more) .. 1 the sun
+	 *  6 degrees down. */
+	static float MoonDusk(float SunElevation);
+
 #if WITH_EDITOR
 	/** (Each directing shows its tier's fields.) */
 	virtual void PostEditChangeProperty(FPropertyChangedEvent& Event) override;
@@ -1816,6 +1820,11 @@ public:
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Moon")
 	FDreamSkyDirecting MoonDirecting;
+
+	/** How a directed moon (MoonDirecting not Realistic) shows while the sun is up: the dusk takes it over to its
+	 *  directing (MoonDusk), the dawn back. Its place stays the directed one. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Moon")
+	EDreamSkyMoonByDay MoonByDay = EDreamSkyMoonByDay::TrueSize;
 
 	/** How large the moon's disk is drawn, times MoonDiskSize, over its elevation: larger near the horizon. Only the disk
 	 *  as seen -- its glow, its corona and a lunar eclipse's shadow on it with it; the light's source angle stays. */

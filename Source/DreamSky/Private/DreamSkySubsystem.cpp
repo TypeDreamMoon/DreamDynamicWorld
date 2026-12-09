@@ -356,12 +356,28 @@ void UDreamSkySubsystem::Update(UDreamWorldSubsystem& Clock, float DeltaTime)
 	// (In cinematic updates every frame stands on its own: the fades are where they are heading.)
 	ApplyModifiers(Applied, Look, DeltaTime, Clock.IsCinematicMode());
 	ApplyEclipses(Applied, Look, *Style, Celestial);
-	// (The moon's disk as large and as bright as its directing makes it, its glow with it.)
+	// (The moon's disk as large and as bright as its directing makes it, its glow with it -- by day as the style's
+	// MoonByDay says, the dusk taking it over.)
 	{
 		const FDreamSkyDirecting& Moon = Directed[int32(EDreamSkyDirected::Moon)];
-		Look.MoonDiskScale *= FMath::Max(Moon.Size, 0.1f);
-		Look.MoonDisk *= FMath::Max(Moon.Strength, 0.0f);
-		Look.MoonHalo *= FMath::Max(Moon.Strength, 0.0f);
+		float Size = FMath::Max(Moon.Size, 0.1f);
+		float Bright = FMath::Max(Moon.Strength, 0.0f);
+		if (!Moon.IsPhysical() && Style->MoonByDay != EDreamSkyMoonByDay::AsDirected)
+		{
+			const float Dusk = UDreamSkyStyle::MoonDusk(Celestial.SunElevation);
+			if (Style->MoonByDay == EDreamSkyMoonByDay::Hidden)
+			{
+				Bright *= Dusk;
+			}
+			else
+			{
+				Size = FMath::Lerp(1.0f, Size, Dusk);
+				Bright = FMath::Lerp(1.0f, Bright, Dusk);
+			}
+		}
+		Look.MoonDiskScale *= Size;
+		Look.MoonDisk *= Bright;
+		Look.MoonHalo *= Bright;
 	}
 	UpdateScreen(Clock, *Style, DeltaTime, bJumped || Clock.IsCinematicMode());
 	UpdateLensSunReach(Clock, *Style, DeltaTime, bJumped || Clock.IsCinematicMode());

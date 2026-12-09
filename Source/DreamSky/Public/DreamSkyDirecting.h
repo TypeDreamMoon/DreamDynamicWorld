@@ -46,6 +46,18 @@ enum class EDreamSkyDirected : uint8
 	Num UMETA(Hidden),
 };
 
+/** How a directed moon shows while the sun is up (the dusk takes it over to its directing). */
+UENUM(BlueprintType)
+enum class EDreamSkyMoonByDay : uint8
+{
+	/** Not drawn while the sun is up. */
+	Hidden,
+	/** As large and as bright as the world's own moon while the sun is up. */
+	TrueSize,
+	/** As directed, day and night. */
+	AsDirected,
+};
+
 /**
  * One effect's directing: its tier (Mode) and, in the Custom tier, the three kinds of change it is given -- whether the
  * world's conditions are asked (the gate), where it stands (the place) and how large and bright it is (the scale).

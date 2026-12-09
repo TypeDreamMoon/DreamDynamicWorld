@@ -495,6 +495,11 @@ FDreamSkyDirecting UDreamSkyStyle::Directed(EDreamSkyDirected Effect) const
 	}
 }
 
+float UDreamSkyStyle::MoonDusk(float SunElevation)
+{
+	return 1.0f - FMath::SmoothStep(-6.0f, 2.0f, SunElevation);
+}
+
 #if WITH_EDITOR
 void UDreamSkyStyle::PostEditChangeProperty(FPropertyChangedEvent& Event)
 {

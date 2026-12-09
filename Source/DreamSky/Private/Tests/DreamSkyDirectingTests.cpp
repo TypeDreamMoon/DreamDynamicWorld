@@ -282,6 +282,31 @@ bool FDreamSkyDirectingMoonTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("the date's moon"), W.Clock->GetCelestial().MoonDirection, Dated.MoonDirection);
 	TestEqual(TEXT("the date's phase"), W.Clock->GetCelestial().MoonPhase, Dated.MoonPhase);
 	TestEqual(TEXT("the date's disk"), W.SkySubsystem->GetLook().MoonDiskScale, DatedScale);
+
+	// By day: as large as the world's moon (the default), as directed, or not at all; the dusk takes it over.
+	TestEqual(TEXT("no dusk with the sun up"), UDreamSkyStyle::MoonDusk(3.0f), 0.0f);
+	TestEqual(TEXT("all dusk six degrees down"), UDreamSkyStyle::MoonDusk(-6.0f), 1.0f);
+	const float Between = UDreamSkyStyle::MoonDusk(-2.0f);
+	TestTrue(FString::Printf(TEXT("in between at the sunset (%.3f)"), Between), Between > 0.1f && Between < 0.9f);
+	TestTrue(TEXT("the default: true size by day"), W.Style->MoonByDay == EDreamSkyMoonByDay::TrueSize);
+	{
+		FDirectingWorld Day(FDateTime(2026, 1, 3, 12, 0, 0));
+		if (TestTrue(TEXT("winter noon world"), Day.IsValid()))
+		{
+			Day.Style->MoonDirecting.Mode = EDreamSkyEffectMode::Art;
+			Day.Clock->Tick(0.0f);
+			const FDreamCelestialState& Noon = Day.Clock->GetCelestial();
+			const float TrueScale = Day.Style->EvaluateLook(Noon).MoonDiskScale;
+			TestNearlyEqual(TEXT("true size at noon"), Day.SkySubsystem->GetLook().MoonDiskScale, TrueScale, 1e-4f);
+			TestNearlyEqual(TEXT("still where it is directed"), Noon.MoonElevation, Art.Elevation, 1e-3f);
+			Day.Style->MoonByDay = EDreamSkyMoonByDay::AsDirected;
+			Day.Clock->Tick(0.0f);
+			TestNearlyEqual(TEXT("as directed: six times"), Day.SkySubsystem->GetLook().MoonDiskScale, Art.Size * TrueScale, 1e-3f);
+			Day.Style->MoonByDay = EDreamSkyMoonByDay::Hidden;
+			Day.Clock->Tick(0.0f);
+			TestTrue(TEXT("hidden: no disk"), Day.SkySubsystem->GetLook().MoonDisk.Equals(FLinearColor(0.0f, 0.0f, 0.0f, Day.SkySubsystem->GetLook().MoonDisk.A)));
+		}
+	}
 	return true;
 }
 
