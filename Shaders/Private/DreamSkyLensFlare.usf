@@ -16,6 +16,7 @@
 float4 SunDirection;   // toward the sun's disk as the dome draws it (lifted near the horizon; translated world = world for a
                        // direction), w = the disk's angular radius (rad)
 float SunSquash;       // MeasureCS: how tall the disk shows of its width (squashed near the horizon)
+float4 FlareDissolve;  // while the look dissolves: x the preset from, y how far (1: none), z the leak ghosts' preset from
 float4 Flare;          // x intensity (0: no flare in view), y threshold, z preset (1 natural, 2 anamorphic, 3 stylized), w the leak ghosts' preset
 float4 FlareTint;
 float4 Leak;           // x intensity (0: none), y veil, z ghosts, w arc
@@ -396,7 +397,18 @@ void FlarePS(float4 SvPosition : SV_POSITION, out float4 Out : SV_Target0)
 	if (Flare.x > 0.0 && Measured > 0.0 && Handover < 1.0)
 	{
 		float3 Light = MeasuredColour * FlareTint.rgb * Measured * Flare.x * (1.0 - Handover);
-		Sum += (DSkyF_FlareGlow(Q, L.Sun, Preset, Aa) + DSkyF_FlareGhosts(Q, L.Sun, Preset, Aa)) * Light;
+		// While its look dissolves, the preset it comes from fades out as the new one fades in: light adds, so the two are
+		// crossed linearly (no dither to show grain in the glow), the second drawn only then.
+		if (FlareDissolve.y < 1.0)
+		{
+			int From = int(FlareDissolve.x + 0.5);
+			Sum += (DSkyF_FlareGlow(Q, L.Sun, Preset, Aa) + DSkyF_FlareGhosts(Q, L.Sun, Preset, Aa)) * Light * FlareDissolve.y
+				+ (DSkyF_FlareGlow(Q, L.Sun, From, Aa) + DSkyF_FlareGhosts(Q, L.Sun, From, Aa)) * Light * (1.0 - FlareDissolve.y);
+		}
+		else
+		{
+			Sum += (DSkyF_FlareGlow(Q, L.Sun, Preset, Aa) + DSkyF_FlareGhosts(Q, L.Sun, Preset, Aa)) * Light;
+		}
 	}
 	// G: how far the pixel lies toward the sun's side, 0 on the far edge .. 1 on the near.
 	float G = saturate(0.5 + 0.5 * dot(Q, L.Dir) / max(length(L.Edge), 1.0e-3));
@@ -407,7 +419,17 @@ void FlarePS(float4 SvPosition : SV_POSITION, out float4 Out : SV_Target0)
 		int GhostPreset = int(Flare.w + 0.5);
 		if (GhostPreset > 0 && L.Ghosts > 0.0)
 		{
-			Sum += (DSkyF_FlareGlow(Q, L.Sun, GhostPreset, Aa) + DSkyF_FlareGhosts(Q, L.GhostSun, GhostPreset, Aa)) * Light * Flare.x * Leak.z * L.Ghosts;
+			if (FlareDissolve.y < 1.0)
+			{
+				int GhostFrom = int(FlareDissolve.z + 0.5);
+				Sum += ((DSkyF_FlareGlow(Q, L.Sun, GhostPreset, Aa) + DSkyF_FlareGhosts(Q, L.GhostSun, GhostPreset, Aa)) * FlareDissolve.y
+					+ (DSkyF_FlareGlow(Q, L.Sun, GhostFrom, Aa) + DSkyF_FlareGhosts(Q, L.GhostSun, GhostFrom, Aa)) * (1.0 - FlareDissolve.y))
+					* Light * Flare.x * Leak.z * L.Ghosts;
+			}
+			else
+			{
+				Sum += (DSkyF_FlareGlow(Q, L.Sun, GhostPreset, Aa) + DSkyF_FlareGhosts(Q, L.GhostSun, GhostPreset, Aa)) * Light * Flare.x * Leak.z * L.Ghosts;
+			}
 		}
 		// The veil: the side toward the sun washed pale, the far side less.
 		Sum += Light * Leak.x * Leak.y * L.Veil * 0.008 * (0.1 + 0.9 * G * G * G);

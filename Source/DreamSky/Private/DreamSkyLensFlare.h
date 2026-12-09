@@ -4,6 +4,8 @@
 
 #include "CoreMinimal.h"
 #include "ScreenPass.h"
+#include "DreamSkyStyle.h"
+#include "DreamSkyTypes.h"
 
 class FRDGBuilder;
 class FSceneView;
@@ -28,6 +30,9 @@ namespace DreamSky::LensFlare
 		/** x intensity (0: the flare in view is not drawn), y threshold, z preset (EDreamSkyLensFlarePreset), w the preset the
 		 *  leak's ghosts are drawn in (0: none). */
 		FVector4f Flare = FVector4f(0.0f, 1.0f, 0.0f, 0.0f);
+		/** While the flare's look dissolves (a sky modifier's LookDissolveSeconds): x the preset it dissolves from, y how far it
+		 *  is (1: no dissolve, the flare drawn in Flare's alone), z the preset the leak's ghosts dissolve from. */
+		FVector4f FlareDissolve = FVector4f(0.0f, 1.0f, 0.0f, 0.0f);
 		FVector4f Tint = FVector4f(1.0f, 1.0f, 1.0f, 1.0f);
 		/** x the ghosts' brightness, y the halo's, z the halo's radius (times the preset's), w the colours' dispersion. */
 		FVector4f Look = FVector4f(1.0f, 1.0f, 1.0f, 0.5f);
@@ -70,6 +75,10 @@ namespace DreamSky::LensFlare
 	 * half a degree under it at sunset. OutSquash: how tall the disk shows of its width (1 when not squashed).
 	 */
 	FVector SeenSunDirection(const UDreamWorldSubsystem& Clock, float* OutSquash = nullptr);
+
+	/** The preset a flare of its own preset is drawn in, in a layer look (unset: the style's own): toon and painted stylized,
+	 *  realistic not; never one where it has none. */
+	EDreamSkyLensFlarePreset PresetFor(EDreamSkyLensFlarePreset Own, const TOptional<EDreamSkyCloudLook>& Look);
 
 	/** The settings for this frame from the sky's style, look and lens state (game thread). */
 	void MakeSettings(FSettings& Out, const UDreamSkyStyle& Style, const UDreamSkySubsystem& Sky, const UDreamWorldSubsystem& Clock);

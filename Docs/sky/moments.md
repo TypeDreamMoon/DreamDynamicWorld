@@ -87,6 +87,12 @@ look and 2.29 ms in the new; the dome 0.22 ms against 0.19 and 0.20; the screen 
 dissolve is over the clouds draw nothing of it; the dome still carries it, with the sun's ways, at about 0.01 ms
 (measured at noon: 0.172 ms against 0.161–0.163 ms before either), dissolving or not.
 
+The lens flare is light added over the picture, so it crosses over instead: the flare in the look it comes from fades
+out as the one in the new look fades in (toon and painted draw it stylized, realistic in the style's own preset), with
+no pattern to show grain in its glow. Both are drawn while it lasts; at 960×540, natural to stylized held half way, the
+flare pass took 0.095 ms against 0.085 ms natural and 0.062 ms stylized. A preset forced from the console
+(`DreamSky.LensFlare.Preset`) holds through a dissolve.
+
 ## The sample moments
 
 `UnrealEditor-Cmd <project> -run=DreamDynamicWorldSetup -MomentSamples` writes three to
