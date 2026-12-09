@@ -3215,8 +3215,28 @@ namespace DreamWorld::Tuning::PanelTests
 		Update();
 		const FString SunSays = Panel->DescribeSun().ToString();
 		TestTrue(FString::Printf(TEXT("held: the sun held, the clock still (%s)"), *SunSays), SunSays.Contains(TEXT("held in place by a moment (90° from north, 10° up)")) && SunSays.Contains(TEXT("stands still")));
-		const FString InEffect = Panel->DescribeMoments().ToString();
-		TestTrue(FString::Printf(TEXT("the moments in the order they go on (%s)"), *InEffect), InEffect.Contains(FString::Printf(TEXT("%s, %s"), *Art->GetName(), *Held->GetName())));
+		TestTrue(TEXT("two in effect: says how many"), Panel->DescribeMoments().ToString().StartsWith(TEXT("2 in effect")));
+		const TArray<FText> Rows = Panel->DescribeStackRows();
+		if (TestEqual(TEXT("a row for each entry"), Rows.Num(), 2))
+		{
+			const FString First = Rows[0].ToString();
+			const FString Second = Rows[1].ToString();
+			TestTrue(FString::Printf(TEXT("in the order they go on, the lower priority first (%s | %s)"), *First, *Second), First.StartsWith(Art->GetName()) && Second.StartsWith(Held->GetName()));
+			TestTrue(FString::Printf(TEXT("the rainbow's row: who holds it, its priority, how far in, its fade, what it changes (%s)"), *First),
+				First.Contains(TEXT(" · Script · priority 0 · 100% · holds until removed · Rainbow: Artistic tier")));
+			TestTrue(FString::Printf(TEXT("the sun's row: where it holds the sun, and the clock (%s)"), *Second),
+				Second.Contains(TEXT("holds the sun 90° from north, 10° up · stops the clock")));
+		}
+		TestFalse(TEXT("a modifier made while running has no asset to locate"), SDreamTuningPanel::Locate(Held));
+		Held->Settings.bOverride_SunIntensity = true;
+		Held->Settings.bOverride_FogDensity = true;
+		Held->bUsePostProcess = true;
+		const FString Changes = SDreamTuningPanel::DescribeChanges(*Held).ToString();
+		TestTrue(FString::Printf(TEXT("its values named, and its post process (%s)"), *Changes), Changes.StartsWith(TEXT("Sun Intensity, Fog Density · holds the sun")) && Changes.EndsWith(TEXT("· post process")));
+		TestTrue(TEXT("one that changes nothing says so"), SDreamTuningPanel::DescribeChanges(*NewObject<UDreamSkyModifier>()).ToString() == TEXT("changes nothing"));
+		Held->bUsePostProcess = false;
+		Held->Settings.bOverride_SunIntensity = false;
+		Held->Settings.bOverride_FogDensity = false;
 		Held->bPauseClock = false;
 		Update();
 		TestTrue(TEXT("held, the clock running: says so"), Panel->DescribeSun().ToString().Contains(TEXT("the clock runs on")));
@@ -3224,6 +3244,32 @@ namespace DreamWorld::Tuning::PanelTests
 		Update();
 		Panel->ShowCategory(ECategory::Directing);
 		TestFalse(TEXT("another page: Moments not shown"), Panel->IsShowingMoments());
+
+		// A layer's look a moment sets: the Looks card says which, and from which moment.
+		TestTrue(TEXT("no moment: the clouds' look says nothing"), Panel->DescribeLayerLook(EDreamSkyLayer::Clouds).IsEmpty());
+		UDreamSkyModifier* Toon = Make(TEXT("DM_ToonClouds"), 2, EDreamSkyEffectMode::Real);
+		Toon->Settings.Directing.Reset();
+		FDreamSkyLayerLookOverride& LookOver = Toon->Settings.Looks.AddDefaulted_GetRef();
+		LookOver.Layer = EDreamSkyLayer::Clouds;
+		LookOver.Look = EDreamSkyLayerLook::Painted;
+		Skies->AddModifier(Toon, 0.0f);
+		Update();
+		const FString LookSays = Panel->DescribeLayerLook(EDreamSkyLayer::Clouds).ToString();
+		TestTrue(FString::Printf(TEXT("the clouds' look from the moment (%s)"), *LookSays), LookSays == FString::Printf(TEXT("Now Painted, from the moment %s"), *Toon->GetName()));
+		TestTrue(TEXT("another layer says nothing"), Panel->DescribeLayerLook(EDreamSkyLayer::Stars).IsEmpty());
+		Skies->RemoveModifier(Toon, 0.0f);
+		Update();
+		TestTrue(TEXT("removed: the clouds' look says nothing again"), Panel->DescribeLayerLook(EDreamSkyLayer::Clouds).IsEmpty());
+
+		// Every group of what a modifier does has its own name (translated with the panel's texts).
+		for (TFieldIterator<FProperty> It(FDreamSkyModifierSettings::StaticStruct()); It; ++It)
+		{
+			if (It->HasAnyPropertyFlags(CPF_Edit) && !It->HasMetaData(TEXT("InlineEditConditionToggle")))
+			{
+				const FString Category = It->GetMetaData(TEXT("Category"));
+				TestFalse(FString::Printf(TEXT("%s: its group (%s) has a name"), *It->GetName(), *Category), FDreamSkyModifierDetails::GroupName(FName(*Category)).IsEmpty());
+			}
+		}
 
 		// A modifier's details: each of its settings in its group, the fades' with the timing, the post process's alone.
 		for (TFieldIterator<FProperty> It(UDreamSkyModifier::StaticClass()); It; ++It)

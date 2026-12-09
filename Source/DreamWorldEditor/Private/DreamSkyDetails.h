@@ -41,6 +41,8 @@ public:
 
 	/** The group a setting of the modifier (one of its own, not of its Settings) is shown in. */
 	static EGroup GroupOf(FName Property);
+	/** The name of a group of what it does, by the category its settings are given; empty for one it does not know. */
+	static FText GroupName(FName Category);
 
 	/** The sky subsystem a preview plays in: the game's while one is played in the editor, else the level's. */
 	static UDreamSkySubsystem* GetPreviewSky();
