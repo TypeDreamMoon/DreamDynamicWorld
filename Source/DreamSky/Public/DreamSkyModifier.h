@@ -93,7 +93,7 @@ struct DREAMSKY_API FDreamSkySunSplit
 	FDreamSkySunWay SceneLight;
 
 	/** The clouds' light and the shadows they cast up there, the sky's colours, and the plugin's own fog and haze. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Sun")
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Sun", meta = (DisplayName = "Clouds and Fog"))
 	FDreamSkySunWay CloudsFog;
 };
 

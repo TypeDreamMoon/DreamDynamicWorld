@@ -1627,7 +1627,19 @@
     "EEasingFunc.SinusoidalIn": "正弦缓入",
     "EEasingFunc.SinusoidalInOut": "正弦缓入缓出",
     "EEasingFunc.SinusoidalOut": "正弦缓出",
-    "EEasingFunc.Step": "阶梯"
+    "EEasingFunc.Step": "阶梯",
+    "DreamSkyModifierSettings:SunSplit": "太阳分路",
+    "DreamSkyModifierSettings:bOverride_SunSplit": "覆盖太阳分路",
+    "DreamSkySunSplit:CloudsFog": "云和雾",
+    "DreamSkySunSplit:Picture": "画面",
+    "DreamSkySunSplit:SceneLight": "场景光",
+    "DreamSkySunWay:Azimuth": "方位角",
+    "DreamSkySunWay:Elevation": "高度角",
+    "DreamSkySunWay:Frame": "参照方向",
+    "DreamSkySunWay:Mode": "方式",
+    "EDreamSkySunFollow.Follow": "跟随",
+    "EDreamSkySunFollow.Offset": "偏移",
+    "EDreamSkySunFollow.Place": "钉住"
   },
   "UObjectToolTips": {
     "DreamSkyLensFlare:Intensity": "太阳亮度超过阈值的部分，光晕画多亮。",
@@ -2564,6 +2576,16 @@
     "EEasingFunc.SinusoidalIn": "正弦缓入插值。",
     "EEasingFunc.SinusoidalInOut": "正弦缓入缓出插值。",
     "EEasingFunc.SinusoidalOut": "正弦缓出插值。",
-    "EEasingFunc.Step": "简单的阶梯插值。"
+    "EEasingFunc.Step": "简单的阶梯插值。",
+    "DreamSkyModifierSettings:SunSplit": "把太阳分成几路——画面、场景光、云和雾——每一路从太阳现在的位置（钉住的也算）各走各的，按修改器的强度比例过去。",
+    "DreamSkySunSplit:CloudsFog": "云的受光和云在天上投的影子、天空的颜色，以及插件自己的雾和霾。",
+    "DreamSkySunSplit:Picture": "画面里看到的太阳：日盘和它周围的光晕、日晕和光柱、镜头光晕、日食月食，以及在它对面的彩虹和宝光。",
+    "DreamSkySunSplit:SceneLight": "太阳光：阴影、Lumen、体积雾和高度雾、读取太阳的材质和粒子、告诉其他插件的太阳方向，以及画进天光里的太阳。",
+    "DreamSkySunWay:Azimuth": "顺时针的度数：偏移时加到太阳的方位上；钉住时从正北或视线方向算起。",
+    "DreamSkySunWay:Elevation": "度数：偏移时加到太阳的高度上；钉住时是离地平线的高度。",
+    "DreamSkySunWay:Frame": "钉住时，位置相对什么来定。",
+    "EDreamSkySunFollow.Follow": "就在太阳所在的地方（时钟算的，或修改器钉住的）。",
+    "EDreamSkySunFollow.Offset": "从太阳所在的地方偏开：方位和高度各加上设的角度。",
+    "EDreamSkySunFollow.Place": "钉在自己的位置上。"
   }
 }
