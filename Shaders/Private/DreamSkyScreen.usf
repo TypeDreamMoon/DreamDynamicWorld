@@ -23,7 +23,7 @@ float4 Rainbow;         // x the rainbow's strength, y the second bow's, z how p
 float4 RainbowAxis;     // xyz away from the main light, w its illuminance (lux)
 float4 RainbowLight;    // rgb the light's colour, w the faint ring inside a fine bow
 float4 RainbowRange;    // x/y the distance (cm) the rain that shows it starts / shows fully, z/w the fog's
-float4 RainbowRain;     // the rain it stands in: x in the air at the view (or fog), y 1 to ask the weather map too, z the rain off the map
+float4 RainbowRain;     // the rain it stands in: x in the air at the view (or fog), y 1 to ask the weather map too, z the rain off the map, w how much more the map's rain counts (1 as it is)
 float4 RainMap;         // the weather map's placing: xy offset (cm), z 1 / its size (cm), w 1 in use
 float4 OpticsTone;      // x how much colour the bows and the glory keep, y how much darker the sky between the bows
 float4 RainHeight;      // the rain's height: x the view's (world cm), y the cloud base's, z how far under the base the rain thins out (cm), w how much a cloud the view looks down through hides the rain beyond
@@ -360,8 +360,10 @@ float3 DSkyS_Rainbow(float3 Ray, float Distance, inout float Shade, out float Bo
 	float3 Side = Ray - Axis * dot(Ray, Axis);
 	float2 Round = float2(dot(Side, Across), dot(Side, Up)) / max(length(Side), 1.0e-4);
 	float Whole = lerp(1.0, smoothstep(0.2, 0.65, DSkyS_Noise(Round * 2.5 + 7.1)), Rainbow.z * (1.0 - Fine));
-	// (Where there is rain to show it: in the air here, or the way it stands.)
-	float Strength = Rainbow.x * Reach * Whole * max(RainbowRain.x, DSkyS_RainToward(Ray, Distance));
+	// (Where there is rain to show it: in the air here, or the way it stands -- raised as the style directs it.)
+	float Toward = DSkyS_RainToward(Ray, Distance);
+	Toward = RainbowRain.w > 1.0 ? min(Toward * RainbowRain.w, 1.0) : Toward;
+	float Strength = Rainbow.x * Reach * Whole * max(RainbowRain.x, Toward);
 	if (Strength <= 0.0)
 	{
 		return 0.0;

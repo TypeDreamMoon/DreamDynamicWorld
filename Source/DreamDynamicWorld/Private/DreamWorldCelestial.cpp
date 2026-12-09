@@ -260,6 +260,24 @@ namespace DreamWorld::Celestial
 		return Out;
 	}
 
+	void PinMoon(FDreamCelestialState& State, const FDreamMoonPin& Pin, double NorthYawDeg)
+	{
+		if (!Pin.IsSet())
+		{
+			return;
+		}
+		const double Azimuth = Wrap360(double(Pin.Azimuth) + (Pin.Frame == FDreamMoonPin::EFrame::FromSun ? double(State.SunAzimuth) : 0.0));
+		State.MoonDirection = DirectionFromAngles(FMath::Clamp(double(Pin.Elevation), -90.0, 90.0), Azimuth, NorthYawDeg);
+		State.MoonElevation = float(ElevationOf(State.MoonDirection));
+		State.MoonAzimuth = float(Azimuth);
+		// (The phase the angle from the sun gives: waxing while the moon stands east of it -- a lower bearing, the sky
+		// turning west --, full opposite it.)
+		const double Apart = FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(State.SunDirection.GetSafeNormal(), State.MoonDirection), -1.0, 1.0)));
+		const bool bWaxing = Wrap360(Azimuth - double(State.SunAzimuth)) > 180.0;
+		State.MoonPhase = float(bWaxing ? Apart / 360.0 : 1.0 - Apart / 360.0);
+		State.MoonIllumination = float(IlluminationFromPhase(State.MoonPhase));
+	}
+
 	FDreamDayPhase DayPhase(float SunElevation, float DayBottom, float TwilightTop, float NightTop, float NightBottom)
 	{
 		FDreamDayPhase P;

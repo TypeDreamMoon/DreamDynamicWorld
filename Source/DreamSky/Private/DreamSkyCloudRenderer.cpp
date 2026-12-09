@@ -963,8 +963,9 @@ void FDreamSkyCloudViewExtension::SetupViewFamily(FSceneViewFamily& InViewFamily
 		// And the rainbow, while there is rain in the air in the low light -- at the view, or (following the rain) on the
 		// weather map the way the bow stands: the shader asks the map along each of its directions.
 		const FDreamSkyRainbow& Rb = Style->Rainbow;
+		const FDreamSkyDirecting BowDirected = Sky->GetDirected(EDreamSkyDirected::Rainbow);
 		const float ForcedBow = CVarDreamSkyRainbow.GetValueOnGameThread();
-		const float BowStrength = ForcedBow >= 0.0f ? ForcedBow : (Rb.bEnabled ? FMath::Max(Rb.Intensity, 0.0f) : 0.0f);
+		const float BowStrength = ForcedBow >= 0.0f ? ForcedBow : (Rb.bEnabled ? FMath::Max(Rb.Intensity * BowDirected.Strength, 0.0f) : 0.0f);
 		const bool bFollowRain = Rb.bFollowRain && Settings.Map;
 		const float Bow = (bFollowRain ? Sky->GetRainbowLight() : Sky->GetRainbow()) * BowStrength;
 		const float Saturation = FMath::Clamp(Style->OpticsSaturation, 0.0f, 1.0f);
@@ -972,13 +973,15 @@ void FDreamSkyCloudViewExtension::SetupViewFamily(FSceneViewFamily& InViewFamily
 		if (Bow > 1.0e-3f)
 		{
 			const FDreamSkyLighting& L = Sky->GetLighting();
-			// (Round the point away from the light, or held up as the style asks: FDreamSkyRainbow::Centre.)
-			const FVector Away = Rb.Centre(-L.MainLightDirection);
+			// (Round the point away from the light, or placed as its directing asks: FDreamSkyRainbow::Centre.)
+			const FVector Away = FDreamSkyRainbow::Centre(-L.MainLightDirection, BowDirected);
 			Settings.Screen.bEnabled = true;
-			Settings.Screen.Rainbow = FVector4f(Bow, FMath::Clamp(Rb.SecondBow, 0.0f, 1.0f), FMath::Clamp(Rb.Patchiness, 0.0f, 1.0f), FMath::Max(Rb.Width, 0.5f));
-			// (The weather map's placing, and the rain off it as the view has it: DDW_WeatherMap, DDW_CloudLayer.y's darkness.)
+			Settings.Screen.Rainbow = FVector4f(Bow, FMath::Clamp(Rb.SecondBow, 0.0f, 1.0f), FMath::Clamp(Rb.Patchiness, 0.0f, 1.0f),
+				FMath::Max(Rb.Width * BowDirected.Size, 0.5f));
+			// (The weather map's placing, and the rain off it as the view has it: DDW_WeatherMap, DDW_CloudLayer.y's darkness;
+			// the map's rain raised as the directing's gain raises the rain here.)
 			Settings.Screen.RainbowRain = FVector4f(bFollowRain ? Sky->GetRainbowRainHere() : 1.0f, bFollowRain ? 1.0f : 0.0f,
-				FMath::Clamp(Settings.Parameters[13].Y * 1.5f - 0.3f, 0.0f, 1.0f), 0.0f);
+				FMath::Clamp(Settings.Parameters[13].Y * 1.5f - 0.3f, 0.0f, 1.0f), FMath::Max(BowDirected.Gain, 1.0f));
 			Settings.Screen.RainMap = Settings.Parameters[14];
 			// (The rain under the layer's base it falls from, the clouds of the map hiding it from a view over them.)
 			Settings.Screen.RainHeight = FVector4f(0.0f, Settings.Parameters[13].X, 10000.0f, Settings.bClouds ? 1.0f : 0.0f);

@@ -1,0 +1,288 @@
+// Copyright DreamMoon. All Rights Reserved.
+
+#include "DreamSky.h"
+#include "DreamSkyDirecting.h"
+#include "DreamSkyModifier.h"
+#include "DreamSkyStyle.h"
+#include "DreamSkySubsystem.h"
+#include "DreamWorldCelestial.h"
+#include "DreamWorldSubsystem.h"
+
+#include "Engine/World.h"
+#include "HAL/IConsoleManager.h"
+#include "Misc/AutomationTest.h"
+#include "UObject/Package.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+
+namespace DreamSky::DirectingTests
+{
+	constexpr EAutomationTestFlags Flags = EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter;
+
+	/** A world with a sky of the test's own style, its clock stopped at Date at 35.7 N, 139.7 E (realistic), the
+	 *  day's draw off. */
+	struct FDirectingWorld
+	{
+		UWorld* World = nullptr;
+		UDreamWorldSubsystem* Clock = nullptr;
+		UDreamSkySubsystem* SkySubsystem = nullptr;
+		ADreamSky* Sky = nullptr;
+		UDreamSkyStyle* Style = nullptr;
+		IConsoleVariable* Days = nullptr;
+		FString DaysWas;
+
+		explicit FDirectingWorld(const FDateTime& Date)
+		{
+			Days = IConsoleManager::Get().FindConsoleVariable(TEXT("DreamSky.OpticsDays"));
+			if (Days)
+			{
+				DaysWas = Days->GetString();
+				Days->Set(0, ECVF_SetByCode);
+			}
+			World = UWorld::CreateWorld(EWorldType::Game, false);
+			if (!World)
+			{
+				return;
+			}
+			Clock = World->GetSubsystem<UDreamWorldSubsystem>();
+			SkySubsystem = World->GetSubsystem<UDreamSkySubsystem>();
+			FActorSpawnParameters Params;
+			Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+			Sky = World->SpawnActor<ADreamSky>(Params);
+			if (Sky)
+			{
+				Style = NewObject<UDreamSkyStyle>(GetTransientPackage());
+				Sky->Style = Style;
+			}
+			FDreamWorldClockConfig Config;
+			Config.StartTime = Date;
+			Config.bAnimate = false;
+			Config.Celestial.Mode = EDreamCelestialMode::Realistic;
+			Config.Celestial.Latitude = 35.68;
+			Config.Celestial.Longitude = 139.69;
+			Config.Celestial.UtcOffsetHours = 9.0f;
+			if (Clock)
+			{
+				Clock->ApplyClockConfig(Config, true);
+				Clock->Tick(0.016f);
+			}
+		}
+		~FDirectingWorld()
+		{
+			if (World)
+			{
+				World->DestroyWorld(false);
+			}
+			if (Days)
+			{
+				Days->Set(*DaysWas, ECVF_SetByCode);
+			}
+		}
+		bool IsValid() const { return World && Clock && SkySubsystem && Sky && Style && Sky->GetEffectiveStyle() == Style; }
+
+		/** The weather held for Seconds (in half second ticks). */
+		void Hold(float Rain, float Fog, float Coverage, float Seconds)
+		{
+			FDreamWorldEnvironment Env;
+			Env.bActive = true;
+			Env.Precipitation = Rain;
+			Env.Fog = Fog;
+			Env.CloudCoverage = Coverage;
+			Clock->SetEnvironment(Env);
+			for (float T = 0.0f; T < Seconds; T += 0.5f)
+			{
+				Clock->Tick(0.5f);
+			}
+		}
+	};
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyDirectingTiersTest, "DreamSky.Directing.Tiers", DreamSky::DirectingTests::Flags)
+bool FDreamSkyDirectingTiersTest::RunTest(const FString& Parameters)
+{
+	for (int32 Index = 0; Index < int32(EDreamSkyDirected::Num); ++Index)
+	{
+		const EDreamSkyDirected Effect = EDreamSkyDirected(Index);
+		const FDreamSkyDirecting Real = FDreamSkyDirecting().Resolve(Effect);
+		TestTrue(FString::Printf(TEXT("effect %d: the realistic tier changes nothing"), Index), Real.IsPhysical());
+		for (float X : { 0.0f, 0.03f, 0.25f, 0.5f, 0.9f, 1.0f })
+		{
+			TestEqual(FString::Printf(TEXT("effect %d: the realistic gate is the world's (%.2f)"), Index, X), Real.Gate(X), X);
+		}
+		TestFalse(FString::Printf(TEXT("effect %d: the artistic tier changes something"), Index),
+			FDreamSkyDirecting::Preset(Effect, EDreamSkyEffectMode::Art).IsPhysical());
+		TestFalse(FString::Printf(TEXT("effect %d: the enhanced tier changes something"), Index),
+			FDreamSkyDirecting::Preset(Effect, EDreamSkyEffectMode::Enhanced).IsPhysical());
+	}
+
+	// The rainbow's tiers: enhanced still needs some rain, artistic none.
+	const FDreamSkyDirecting Enhanced = FDreamSkyDirecting::Preset(EDreamSkyDirected::Rainbow, EDreamSkyEffectMode::Enhanced);
+	TestEqual(TEXT("enhanced: no rain, no bow"), Enhanced.Gate(0.0f), 0.0f);
+	TestNearlyEqual(TEXT("enhanced: a light shower as a heavier one"), Enhanced.Gate(0.1f), 0.3f, 1e-5f);
+	TestEqual(TEXT("enhanced: held at 1"), Enhanced.Gate(0.6f), 1.0f);
+	const FDreamSkyDirecting Art = FDreamSkyDirecting::Preset(EDreamSkyDirected::Rainbow, EDreamSkyEffectMode::Art);
+	TestEqual(TEXT("artistic: on a clear day"), Art.Gate(0.0f), 1.0f);
+	TestTrue(TEXT("artistic: still only with the light up"), Art.bKeepSeeable);
+
+	// Custom: the fields as they are; the other tiers show their presets in them.
+	FDreamSkyDirecting Custom;
+	Custom.Mode = EDreamSkyEffectMode::Custom;
+	Custom.Waive = 0.5f;
+	Custom.Presence = 0.8f;
+	Custom.Size = 2.0f;
+	const FDreamSkyDirecting Resolved = Custom.Resolve(EDreamSkyDirected::Rainbow);
+	TestEqual(TEXT("custom: its own size"), Resolved.Size, 2.0f);
+	TestNearlyEqual(TEXT("custom: half waived toward its presence"), Resolved.Gate(0.2f), 0.5f, 1e-5f);
+	FDreamSkyDirecting Shown;
+	Shown.Mode = EDreamSkyEffectMode::Art;
+	Shown.ShowPreset(EDreamSkyDirected::Moon);
+	TestEqual(TEXT("an artistic tier shows its preset"), Shown.Size, FDreamSkyDirecting::Preset(EDreamSkyDirected::Moon, EDreamSkyEffectMode::Art).Size);
+	Custom.ShowPreset(EDreamSkyDirected::Moon);
+	TestEqual(TEXT("a custom tier's fields stay"), Custom.Size, 2.0f);
+
+	// Blending (a modifier fading in): the numbers along the way, the frame at the halfway.
+	const FDreamSkyDirecting Real;
+	const FDreamSkyDirecting Quarter = FDreamSkyDirecting::Blend(Real, Art, 0.25f);
+	TestNearlyEqual(TEXT("a quarter of the waive"), Quarter.Waive, 0.25f, 1e-5f);
+	TestTrue(TEXT("before the halfway, the world's place"), Quarter.Frame == EDreamSkyPlaceFrame::Physical);
+	const FDreamSkyDirecting ThreeQuarters = FDreamSkyDirecting::Blend(Real, Art, 0.75f);
+	TestTrue(TEXT("past it, the directed place"), ThreeQuarters.Frame == EDreamSkyPlaceFrame::FromLight);
+	TestEqual(TEXT("and its height"), ThreeQuarters.Elevation, Art.Elevation);
+	TestTrue(TEXT("none of the way: as it was"), FDreamSkyDirecting::Blend(Real, Art, 0.0f).IsPhysical());
+
+	// The bow's centre: the world's, turned as a bearing turns, held up.
+	const FVector Away = FVector(1.0, 0.0, -0.8).GetSafeNormal();
+	TestEqual(TEXT("the world's place: the point away from the light"), FDreamSkyRainbow::Centre(Away, Real), Away);
+	const FVector Held = FDreamSkyRainbow::Centre(Away, Art);
+	TestNearlyEqual(TEXT("held at -10 degrees"), Held.Z, FMath::Sin(FMath::DegreesToRadians(-10.0)), 1e-6);
+	TestTrue(TEXT("its bearing kept"), Held.X > 0.9 && FMath::Abs(Held.Y) < 1e-6);
+	FDreamSkyDirecting Turned = Art;
+	Turned.Azimuth = 90.0f;
+	const FVector East = FDreamSkyRainbow::Centre(Away, Turned);
+	TestTrue(TEXT("turned a quarter, north to east (+x to +y)"), East.Y > 0.9 && FMath::Abs(East.X) < 1e-6);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyDirectingRainbowTest, "DreamSky.Directing.Rainbow", DreamSky::DirectingTests::Flags)
+bool FDreamSkyDirectingRainbowTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::DirectingTests;
+	// (A clear summer noon: the sun far too high for a bow.)
+	FDirectingWorld W(FDateTime(2026, 7, 13, 12, 0, 0));
+	if (!TestTrue(TEXT("summer noon world"), W.IsValid()))
+	{
+		return false;
+	}
+	W.Hold(0.0f, 0.0f, 0.2f, 2.0f);
+	if (W.Clock->GetEnvironment().Precipitation > 0.0f)
+	{
+		AddWarning(TEXT("the world's weather was set over the test's: the bow is not checked"));
+		return true;
+	}
+	TestEqual(TEXT("realistic: no bow at a clear noon"), W.SkySubsystem->GetRainbow(), 0.0f);
+	W.Style->Rainbow.Directing.Mode = EDreamSkyEffectMode::Enhanced;
+	W.Hold(0.0f, 0.0f, 0.2f, 1.0f);
+	TestEqual(TEXT("enhanced: still none without rain"), W.SkySubsystem->GetRainbow(), 0.0f);
+	W.Style->Rainbow.Directing.Mode = EDreamSkyEffectMode::Art;
+	W.Hold(0.0f, 0.0f, 0.2f, 1.0f);
+	const float Art = W.SkySubsystem->GetRainbow();
+	TestTrue(FString::Printf(TEXT("artistic: a bow on a clear noon (%.3f)"), Art), Art > 0.9f);
+	W.Hold(0.0f, 0.0f, 1.0f, 1.0f);
+	TestTrue(FString::Printf(TEXT("artistic: the overcast not asked either (%.3f)"), W.SkySubsystem->GetRainbow()), W.SkySubsystem->GetRainbow() > 0.9f);
+
+	// Back to the realistic tier, then a modifier directing it artistically as far as it has faded in.
+	W.Style->Rainbow.Directing.Mode = EDreamSkyEffectMode::Real;
+	W.Hold(0.0f, 0.0f, 0.2f, 1.0f);
+	TestEqual(TEXT("realistic again: none"), W.SkySubsystem->GetRainbow(), 0.0f);
+	UDreamSkyModifier* Picture = NewObject<UDreamSkyModifier>(GetTransientPackage());
+	FDreamSkyDirectingOverride& Over = Picture->Settings.Directing.AddDefaulted_GetRef();
+	Over.Effect = EDreamSkyDirected::Rainbow;
+	Over.Directing.Mode = EDreamSkyEffectMode::Art;
+	W.SkySubsystem->AddModifier(Picture, 0.0f);
+	W.Hold(0.0f, 0.0f, 0.2f, 1.0f);
+	TestTrue(TEXT("the modifier's tier in effect"), W.SkySubsystem->GetDirected(EDreamSkyDirected::Rainbow).Mode == EDreamSkyEffectMode::Art);
+	TestTrue(FString::Printf(TEXT("the modifier's bow (%.3f)"), W.SkySubsystem->GetRainbow()), W.SkySubsystem->GetRainbow() > 0.9f);
+	W.SkySubsystem->RemoveModifier(Picture, 0.0f);
+	W.Hold(0.0f, 0.0f, 0.2f, 1.0f);
+	TestTrue(TEXT("the modifier gone: the style's tier"), W.SkySubsystem->GetDirected(EDreamSkyDirected::Rainbow).Mode == EDreamSkyEffectMode::Real);
+	TestEqual(TEXT("and no bow"), W.SkySubsystem->GetRainbow(), 0.0f);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyDirectingMoonTest, "DreamSky.Directing.Moon", DreamSky::DirectingTests::Flags)
+bool FDreamSkyDirectingMoonTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::DirectingTests;
+
+	// The pin on its own: opposite a sun as far below as it stands above, a full moon.
+	{
+		FDreamCelestialState State;
+		State.SunDirection = DreamWorld::Celestial::DirectionFromAngles(-25.0, 300.0, 0.0);
+		State.SunElevation = -25.0f;
+		State.SunAzimuth = 300.0f;
+		FDreamMoonPin Pin;
+		Pin.Frame = FDreamMoonPin::EFrame::FromSun;
+		Pin.Azimuth = 180.0f;
+		Pin.Elevation = 25.0f;
+		DreamWorld::Celestial::PinMoon(State, Pin, 0.0);
+		TestNearlyEqual(TEXT("opposite the sun's bearing"), State.MoonAzimuth, 120.0f, 1e-3f);
+		TestNearlyEqual(TEXT("25 degrees up"), State.MoonElevation, 25.0f, 1e-3f);
+		TestNearlyEqual(TEXT("full"), State.MoonPhase, 0.5f, 1e-3f);
+		TestNearlyEqual(TEXT("all lit"), State.MoonIllumination, 1.0f, 1e-4f);
+		// (Some 40 degrees east of a setting sun -- a lower bearing --: a waxing crescent.)
+		State.SunDirection = DreamWorld::Celestial::DirectionFromAngles(-2.0, 290.0, 0.0);
+		State.SunElevation = -2.0f;
+		State.SunAzimuth = 290.0f;
+		Pin.Azimuth = -40.0f;
+		Pin.Elevation = 10.0f;
+		DreamWorld::Celestial::PinMoon(State, Pin, 0.0);
+		TestTrue(FString::Printf(TEXT("waxing (%.3f)"), State.MoonPhase), State.MoonPhase > 0.05f && State.MoonPhase < 0.25f);
+		Pin.Azimuth = 40.0f;
+		DreamWorld::Celestial::PinMoon(State, Pin, 0.0);
+		TestTrue(FString::Printf(TEXT("west of it, waning (%.3f)"), State.MoonPhase), State.MoonPhase > 0.75f && State.MoonPhase < 0.95f);
+	}
+
+	// (A winter night: the date's moon somewhere; the style takes it.)
+	FDirectingWorld W(FDateTime(2026, 1, 20, 21, 0, 0));
+	if (!TestTrue(TEXT("winter night world"), W.IsValid()))
+	{
+		return false;
+	}
+	W.Clock->Tick(0.0f);
+	const FDreamCelestialState Dated = W.Clock->GetCelestial();
+	const float DatedScale = W.SkySubsystem->GetLook().MoonDiskScale;
+	TestFalse(TEXT("realistic: the moon held nowhere"), W.Clock->GetMoonPin().IsSet());
+
+	W.Style->MoonDirecting.Mode = EDreamSkyEffectMode::Art;
+	W.Clock->Tick(0.0f);
+	const FDreamCelestialState& Held = W.Clock->GetCelestial();
+	const FDreamSkyDirecting Art = FDreamSkyDirecting::Preset(EDreamSkyDirected::Moon, EDreamSkyEffectMode::Art);
+	TestNearlyEqual(TEXT("artistic: at its height"), Held.MoonElevation, Art.Elevation, 1e-3f);
+	TestNearlyEqual(TEXT("opposite the sun's bearing"), FMath::Abs(FMath::FindDeltaAngleDegrees(Held.SunAzimuth, Held.MoonAzimuth)), 180.0f, 1e-2f);
+	TestTrue(FString::Printf(TEXT("all but full (%.3f)"), Held.MoonPhase), FMath::Abs(Held.MoonPhase - 0.5f) < 0.1f);
+	TestNearlyEqual(TEXT("its disk six times as large as there"), W.SkySubsystem->GetLook().MoonDiskScale, Art.Size * W.Style->EvaluateLook(Held).MoonDiskScale, 1e-4f);
+	TestEqual(TEXT("no eclipse of the date's"), W.SkySubsystem->GetLook().LunarEclipse, 0.0f);
+	TestTrue(TEXT("the moonlight from where it stands"), W.SkySubsystem->GetLighting().bMainLightIsMoon
+		? W.SkySubsystem->GetLighting().MainLightDirection.Equals(Held.MoonDirection, 1e-3) : true);
+
+	// Placed by the compass.
+	W.Style->MoonDirecting.Mode = EDreamSkyEffectMode::Custom;
+	W.Style->MoonDirecting.Frame = EDreamSkyPlaceFrame::Compass;
+	W.Style->MoonDirecting.Azimuth = 90.0f;
+	W.Style->MoonDirecting.Elevation = 30.0f;
+	W.Style->MoonDirecting.Size = 1.0f;
+	W.Clock->Tick(0.0f);
+	TestNearlyEqual(TEXT("custom: due east"), W.Clock->GetCelestial().MoonAzimuth, 90.0f, 1e-3f);
+	TestNearlyEqual(TEXT("30 degrees up"), W.Clock->GetCelestial().MoonElevation, 30.0f, 1e-3f);
+
+	// Let go: the date's moon again, exactly.
+	W.Style->MoonDirecting.Mode = EDreamSkyEffectMode::Real;
+	W.Clock->Tick(0.0f);
+	TestFalse(TEXT("realistic again: held nowhere"), W.Clock->GetMoonPin().IsSet());
+	TestEqual(TEXT("the date's moon"), W.Clock->GetCelestial().MoonDirection, Dated.MoonDirection);
+	TestEqual(TEXT("the date's phase"), W.Clock->GetCelestial().MoonPhase, Dated.MoonPhase);
+	TestEqual(TEXT("the date's disk"), W.SkySubsystem->GetLook().MoonDiskScale, DatedScale);
+	return true;
+}
+
+#endif // WITH_DEV_AUTOMATION_TESTS

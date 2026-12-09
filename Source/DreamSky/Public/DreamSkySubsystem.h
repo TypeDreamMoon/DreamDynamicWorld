@@ -238,6 +238,16 @@ public:
 	float GetGloryInFog() const { return GloryInFog; }
 	float GetGloryOnClouds() const { return GloryOnClouds; }
 
+	/**
+	 * How the sky directs one effect now: the style's tier for it (UDreamSkyStyle::Directed), the sky modifiers in effect
+	 * taking it their share of the way to theirs.
+	 */
+	UFUNCTION(BlueprintPure, Category = "Dream Sky")
+	FDreamSkyDirecting GetDirected(EDreamSkyDirected Effect) const
+	{
+		return Effect < EDreamSkyDirected::Num ? Directed[int32(Effect)] : FDreamSkyDirecting();
+	}
+
 	/** Of the rainbow's: the light's share (low, out of the clouds) and the rain's (or the fog's) in the air at the view. */
 	float GetRainbowLight() const { return RainbowLight; }
 	float GetRainbowRainHere() const { return RainbowRainHere; }
@@ -328,6 +338,8 @@ private:
 	 * coverage a modifier set gets the moon (or the umbra) a place to stand at.
 	 */
 	void UpdateScreen(const UDreamWorldSubsystem& Clock, const UDreamSkyStyle& Style, float DeltaTime, bool bAtOnce);
+	/** Each effect's directing (GetDirected), from the style and the modifiers at their present shares. */
+	void UpdateDirected(const UDreamSkyStyle& Style);
 	/** LensSunReach: the traces from the view toward the sun, while the lens leak or dirt is drawn. */
 	void UpdateLensSunReach(const UDreamWorldSubsystem& Clock, const UDreamSkyStyle& Style, float DeltaTime, bool bAtOnce);
 	/** LensTemperature and LensFog: the lens following the air round it, the mist over the difference. */
@@ -367,6 +379,7 @@ private:
 	float RainbowLight = 0.0f;
 	float RainbowRainHere = 0.0f;
 	float RainbowFineness = 0.0f;
+	FDreamSkyDirecting Directed[int32(EDreamSkyDirected::Num)];
 	float OpticsToday[int32(FDreamSkyOpticsDays::EWhich::Num)] = { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f };
 	float GloryInFog = 0.0f;
 	float GloryOnClouds = 0.0f;

@@ -68,6 +68,19 @@ static TAutoConsoleVariable<float> CVarDreamSkyGreenFlash(
 
 namespace DreamSky::Subsystem
 {
+	/** Where a moon's directing holds it: nowhere (where the date has it) unless it is placed. */
+	static FDreamMoonPin MoonPinOf(const FDreamSkyDirecting& Directed)
+	{
+		FDreamMoonPin Pin;
+		if (Directed.Frame != EDreamSkyPlaceFrame::Physical)
+		{
+			Pin.Frame = Directed.Frame == EDreamSkyPlaceFrame::Compass ? FDreamMoonPin::EFrame::Compass : FDreamMoonPin::EFrame::FromSun;
+			Pin.Azimuth = Directed.Azimuth;
+			Pin.Elevation = Directed.Elevation;
+		}
+		return Pin;
+	}
+
 	/** For a disk at a true elevation (degrees): how far to draw it higher and how tall, by the style's HorizonRefraction or DreamSky.HorizonRefraction. */
 	static FVector2f DiskAir(const UDreamSkyStyle& Style, float Elevation)
 	{
@@ -273,6 +286,7 @@ void UDreamSkySubsystem::Update(UDreamWorldSubsystem& Clock, float DeltaTime)
 	if (!Sky)
 	{
 		bHasApplied = false;
+		Clock.SetMoonPin(FDreamMoonPin());
 		return;
 	}
 	const UDreamSkyStyle* Style = Sky->GetEffectiveStyle();
@@ -281,12 +295,16 @@ void UDreamSkySubsystem::Update(UDreamWorldSubsystem& Clock, float DeltaTime)
 		return;
 	}
 
+	// How each effect is directed; the moon where its directing holds it before the sun and moon are read.
+	UpdateDirected(*Style);
+	Clock.SetMoonPin(DreamSky::Subsystem::MoonPinOf(Directed[int32(EDreamSkyDirected::Moon)]));
 	const FDreamCelestialState& Celestial = Clock.GetCelestial();
 	FDreamSkyLighting Target = Style->EvaluateLighting(Celestial);
 	Look = Style->EvaluateLook(Celestial);
 	Look.Aurora = Style->EvaluateAuroraPresence(Clock.GetCelestialSettings());
 	Look.Noctilucent = Style->EvaluateNoctilucentPresence(Clock.GetCelestialSettings(), Clock.GetDateTime());
-	if (Style->Eclipse.bFromSunAndMoon && Clock.GetCelestialSettings().Mode == EDreamCelestialMode::Realistic)
+	// (Not with the moon held elsewhere: the date's eclipses go with the date's moon.)
+	if (Style->Eclipse.bFromSunAndMoon && Clock.GetCelestialSettings().Mode == EDreamCelestialMode::Realistic && !Clock.GetMoonPin().IsSet())
 	{
 		FVector2D Offset;
 		Look.SolarEclipse = DreamSky::Eclipse::Solar(Celestial.SunDirection, Celestial.MoonDirection, Offset);
@@ -338,6 +356,13 @@ void UDreamSkySubsystem::Update(UDreamWorldSubsystem& Clock, float DeltaTime)
 	// (In cinematic updates every frame stands on its own: the fades are where they are heading.)
 	ApplyModifiers(Applied, Look, DeltaTime, Clock.IsCinematicMode());
 	ApplyEclipses(Applied, Look, *Style, Celestial);
+	// (The moon's disk as large and as bright as its directing makes it, its glow with it.)
+	{
+		const FDreamSkyDirecting& Moon = Directed[int32(EDreamSkyDirected::Moon)];
+		Look.MoonDiskScale *= FMath::Max(Moon.Size, 0.1f);
+		Look.MoonDisk *= FMath::Max(Moon.Strength, 0.0f);
+		Look.MoonHalo *= FMath::Max(Moon.Strength, 0.0f);
+	}
 	UpdateScreen(Clock, *Style, DeltaTime, bJumped || Clock.IsCinematicMode());
 	UpdateLensSunReach(Clock, *Style, DeltaTime, bJumped || Clock.IsCinematicMode());
 	UpdateLensFog(Clock, *Style, DeltaTime, bJumped || Clock.IsCinematicMode());
@@ -395,18 +420,20 @@ void UDreamSkySubsystem::UpdateScreen(const UDreamWorldSubsystem& Clock, const U
 	const float LightZ = float(Applied.MainLightDirection.Z);
 	const float FadesAbove = FMath::Sin(FMath::DegreesToRadians(FMath::Clamp(Rb.FadesAboveElevation, 0.0f, 89.0f)));
 	const float GoneAbove = FMath::Max(FMath::Sin(FMath::DegreesToRadians(FMath::Clamp(Rb.GoneAboveElevation, 0.0f, 90.0f))), FadesAbove + 0.01f);
-	// (How high the light stands goes by the centre the bow is drawn round: LowestCentre may hold it up.)
-	const float CentreZ = float(Rb.Centre(-Applied.MainLightDirection).Z);
-	const float Low = (1.0f - FMath::SmoothStep(FadesAbove, GoneAbove, -CentreZ)) * FMath::SmoothStep(-0.02f, 0.03f, LightZ);
+	// (How high the light stands goes by the centre the bow is drawn round: its directing may hold it up. Kept seeable,
+	// the light has to be up.)
+	const FDreamSkyDirecting& Bow = Directed[int32(EDreamSkyDirected::Rainbow)];
+	const float CentreZ = float(FDreamSkyRainbow::Centre(-Applied.MainLightDirection, Bow).Z);
+	const float Low = (1.0f - FMath::SmoothStep(FadesAbove, GoneAbove, -CentreZ)) * (Bow.bKeepSeeable ? FMath::SmoothStep(-0.02f, 0.03f, LightZ) : 1.0f);
 	const float CloudFull = FMath::Max(Rb.CloudCoverFull, Rb.CloudCoverFrom + 0.01f);
 	const float LightOut = (1.0f - FMath::SmoothStep(Rb.CloudCoverFrom, CloudFull, Env.bActive ? Env.CloudCoverage : 0.0f)) * (Applied.bMainLightIsMoon ? 1.0f : Applied.SunOvercastScale);
 	// (And the fog's: its drops are too small to part the colours -- a broad white fogbow; a drizzle's in between.)
 	const float RainAir = FMath::Min(2.0f * RainInAir, 1.0f);
 	const float FogAir = Env.bActive ? Rb.FogInAir(Env.Fog) : 0.0f;
 	RainbowFineness = Rb.Fineness(FogAir, RainAir, Rain);
-	RainbowLight = Low * LightOut;
-	// (ShowWithoutRain: as much rain in the air as the style asks, whatever falls.)
-	RainbowRainHere = FMath::Max(FMath::Max(RainAir, FogAir), FMath::Clamp(Rb.ShowWithoutRain, 0.0f, 1.0f));
+	// (The weather -- the clouds before the light, the rain or the fog in the air -- as far as the directing asks it.)
+	RainbowLight = Low * FMath::Lerp(FMath::Min(LightOut * FMath::Max(Bow.Gain, 1.0f), 1.0f), 1.0f, FMath::Clamp(Bow.Waive, 0.0f, 1.0f));
+	RainbowRainHere = Bow.Gate(FMath::Max(RainAir, FogAir));
 	Rainbow = RainbowRainHere * RainbowLight;
 
 	// The glory: the light up, round the point away from it -- on the fog it lights, or on the clouds' tops with the view
@@ -754,6 +781,39 @@ TArray<UDreamSkyModifier*> UDreamSkySubsystem::GetModifiers() const
 		Out.Add(M->Modifier);
 	}
 	return Out;
+}
+
+void UDreamSkySubsystem::UpdateDirected(const UDreamSkyStyle& Style)
+{
+	for (int32 Index = 0; Index < int32(EDreamSkyDirected::Num); ++Index)
+	{
+		Directed[Index] = Style.Directed(EDreamSkyDirected(Index));
+	}
+	// (The modifiers directing any, in the order they go on: ApplyModifiers.)
+	TArray<const FDreamSkyActiveModifier*> Sorted;
+	for (const FDreamSkyActiveModifier& M : Modifiers)
+	{
+		if (M.Modifier && M.Modifier->Settings.Directing.Num() > 0)
+		{
+			Sorted.Add(&M);
+		}
+	}
+	Sorted.StableSort([](const FDreamSkyActiveModifier& A, const FDreamSkyActiveModifier& B)
+	{
+		return A.Modifier->Priority != B.Modifier->Priority ? A.Modifier->Priority < B.Modifier->Priority : A.Order < B.Order;
+	});
+	for (const FDreamSkyActiveModifier* M : Sorted)
+	{
+		const float Alpha = M->GetAlpha();
+		for (const FDreamSkyDirectingOverride& Over : M->Modifier->Settings.Directing)
+		{
+			if (Over.Effect < EDreamSkyDirected::Num)
+			{
+				FDreamSkyDirecting& D = Directed[int32(Over.Effect)];
+				D = FDreamSkyDirecting::Blend(D, Over.Directing.Resolve(Over.Effect), Alpha);
+			}
+		}
+	}
 }
 
 void UDreamSkySubsystem::ApplyModifiers(FDreamSkyLighting& Lighting, FDreamSkyLook& InOutLook, float DeltaTime, bool bAtOnce)
