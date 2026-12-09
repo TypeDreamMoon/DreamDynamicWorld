@@ -101,6 +101,13 @@ if (-not $NoBuild)
 {
     Write-Host "== Build (${ProjectName}Editor)" -ForegroundColor Cyan
     $BuildLog = Join-Path $RunDir 'build.log'
+    # UBT keeps its list of source files while no source folder is newer than its makefile, and takes a folder's time
+    # from its parent's listing. On NTFS that entry can lag behind the folder itself: after a git switch adds a file to
+    # a folder that already held some, the listing still has the folder's old time until the folder is opened, and UBT
+    # builds without the new file. Reading each source folder's own time first brings the listings up to date.
+    # (Some 600 folders in a test host, a fifth of a second.)
+    $SourceTops = @(Get-ChildItem -LiteralPath $HostRoot -Directory | Where-Object Name -in 'Source', 'Plugins')
+    @($SourceTops) + @($SourceTops | Get-ChildItem -Directory -Recurse -ErrorAction SilentlyContinue) | ForEach-Object { [void][IO.File]::GetLastWriteTimeUtc($_.FullName) }
     & (Join-Path $EngineRoot 'Engine\Build\BatchFiles\Build.bat') "${ProjectName}Editor" Win64 Development "-Project=$Project" -WaitMutex -NoHotReloadFromIDE -NoEngineChanges *> $BuildLog
     if ($LASTEXITCODE -ne 0)
     {
