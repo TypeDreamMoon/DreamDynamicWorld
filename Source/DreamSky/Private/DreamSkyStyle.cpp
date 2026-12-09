@@ -323,7 +323,8 @@ float UDreamSkyStyle::NightSkyThrough(float Haze, float Fog, float CloudCover) c
 		* (1.0f - FMath::Clamp(NightSkyCloudHides, 0.0f, 1.0f) * FMath::Clamp(CloudCover, 0.0f, 1.0f));
 }
 
-float FDreamSkySunPillar::Evaluate(float LightElevation, float HighCover, float Temperature, float Fog, float Snow, float CloudCover) const
+float FDreamSkySunPillar::Evaluate(float LightElevation, float HighCover, float Temperature, float Fog, float Snow, float CloudCover,
+	const FDreamSkyDirecting* Directed) const
 {
 	if (!bEnabled)
 	{
@@ -341,7 +342,11 @@ float FDreamSkySunPillar::Evaluate(float LightElevation, float HighCover, float 
 	const float Ice = FMath::Max(High, Cold * FMath::Max3(FMath::Clamp(Fog, 0.0f, 1.0f), FMath::Min(2.0f * FMath::Max(Snow, 0.0f), 1.0f), Dust));
 	// (A closing overcast hides the light.)
 	const float Open = 1.0f - FMath::SmoothStep(0.7f, 0.95f, CloudCover);
-	return Low * Ice * Open;
+	if (!Directed || Directed->IsPhysical())
+	{
+		return Low * Ice * Open;
+	}
+	return (Directed->bKeepSeeable ? Low : 1.0f) * Directed->Gate(Ice * Open);
 }
 
 float FDreamSkyHorizonRefraction::Refraction(float Elevation)
@@ -491,8 +496,16 @@ FDreamSkyDirecting UDreamSkyStyle::Directed(EDreamSkyDirected Effect) const
 	{
 	case EDreamSkyDirected::Rainbow: return Rainbow.Directing.Resolve(Effect);
 	case EDreamSkyDirected::Moon: return MoonDirecting.Resolve(Effect);
+	case EDreamSkyDirected::Aurora: return Aurora.Directing.Resolve(Effect);
+	case EDreamSkyDirected::Halos: return Halos.Directing.Resolve(Effect);
+	case EDreamSkyDirected::SunPillar: return SunPillar.Directing.Resolve(Effect);
 	default: return FDreamSkyDirecting();
 	}
+}
+
+float UDreamSkyStyle::MoonDusk(float SunElevation)
+{
+	return 1.0f - FMath::SmoothStep(-6.0f, 2.0f, SunElevation);
 }
 
 #if WITH_EDITOR
@@ -501,6 +514,9 @@ void UDreamSkyStyle::PostEditChangeProperty(FPropertyChangedEvent& Event)
 	Super::PostEditChangeProperty(Event);
 	Rainbow.Directing.ShowPreset(EDreamSkyDirected::Rainbow);
 	MoonDirecting.ShowPreset(EDreamSkyDirected::Moon);
+	Aurora.Directing.ShowPreset(EDreamSkyDirected::Aurora);
+	Halos.Directing.ShowPreset(EDreamSkyDirected::Halos);
+	SunPillar.Directing.ShowPreset(EDreamSkyDirected::SunPillar);
 }
 #endif
 

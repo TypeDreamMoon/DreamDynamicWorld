@@ -301,7 +301,7 @@ void UDreamSkySubsystem::Update(UDreamWorldSubsystem& Clock, float DeltaTime)
 	const FDreamCelestialState& Celestial = Clock.GetCelestial();
 	FDreamSkyLighting Target = Style->EvaluateLighting(Celestial);
 	Look = Style->EvaluateLook(Celestial);
-	Look.Aurora = Style->EvaluateAuroraPresence(Clock.GetCelestialSettings());
+	Look.Aurora = Directed[int32(EDreamSkyDirected::Aurora)].Gate(Style->EvaluateAuroraPresence(Clock.GetCelestialSettings()));
 	Look.Noctilucent = Style->EvaluateNoctilucentPresence(Clock.GetCelestialSettings(), Clock.GetDateTime());
 	// (Not with the moon held elsewhere: the date's eclipses go with the date's moon.)
 	if (Style->Eclipse.bFromSunAndMoon && Clock.GetCelestialSettings().Mode == EDreamCelestialMode::Realistic && !Clock.GetMoonPin().IsSet())
@@ -356,12 +356,28 @@ void UDreamSkySubsystem::Update(UDreamWorldSubsystem& Clock, float DeltaTime)
 	// (In cinematic updates every frame stands on its own: the fades are where they are heading.)
 	ApplyModifiers(Applied, Look, DeltaTime, Clock.IsCinematicMode());
 	ApplyEclipses(Applied, Look, *Style, Celestial);
-	// (The moon's disk as large and as bright as its directing makes it, its glow with it.)
+	// (The moon's disk as large and as bright as its directing makes it, its glow with it -- by day as the style's
+	// MoonByDay says, the dusk taking it over.)
 	{
 		const FDreamSkyDirecting& Moon = Directed[int32(EDreamSkyDirected::Moon)];
-		Look.MoonDiskScale *= FMath::Max(Moon.Size, 0.1f);
-		Look.MoonDisk *= FMath::Max(Moon.Strength, 0.0f);
-		Look.MoonHalo *= FMath::Max(Moon.Strength, 0.0f);
+		float Size = FMath::Max(Moon.Size, 0.1f);
+		float Bright = FMath::Max(Moon.Strength, 0.0f);
+		if (!Moon.IsPhysical() && Style->MoonByDay != EDreamSkyMoonByDay::AsDirected)
+		{
+			const float Dusk = UDreamSkyStyle::MoonDusk(Celestial.SunElevation);
+			if (Style->MoonByDay == EDreamSkyMoonByDay::Hidden)
+			{
+				Bright *= Dusk;
+			}
+			else
+			{
+				Size = FMath::Lerp(1.0f, Size, Dusk);
+				Bright = FMath::Lerp(1.0f, Bright, Dusk);
+			}
+		}
+		Look.MoonDiskScale *= Size;
+		Look.MoonDisk *= Bright;
+		Look.MoonHalo *= Bright;
 	}
 	UpdateScreen(Clock, *Style, DeltaTime, bJumped || Clock.IsCinematicMode());
 	UpdateLensSunReach(Clock, *Style, DeltaTime, bJumped || Clock.IsCinematicMode());
@@ -1062,14 +1078,29 @@ void UDreamSkySubsystem::WriteParameters(UDreamWorldSubsystem& Clock, const UDre
 	// night shows it.
 	{
 		const FDreamCelestialSettings& Settings = Clock.GetCelestialSettings();
+		const FDreamSkyDirecting& Au = Directed[int32(EDreamSkyDirected::Aurora)];
 		const bool bSouth = Settings.Mode == EDreamCelestialMode::Realistic && Settings.Latitude < 0.0;
-		const FVector Pole = DreamWorld::Celestial::DirectionFromAngles(0.0, bSouth ? 180.0 : 0.0, Settings.NorthYaw);
+		// (Placed: toward a bearing of its own, its lower edge as high as asked -- the arc as far off as that puts it.)
+		double Bearing = bSouth ? 180.0 : 0.0;
+		float ArcDistance = Style.Aurora.ArcDistance;
+		if (Au.Frame != EDreamSkyPlaceFrame::Physical)
+		{
+			Bearing = double(Au.Azimuth) + (Au.Frame == EDreamSkyPlaceFrame::FromLight ? double(Clock.GetCelestial().SunAzimuth) : 0.0);
+			if (Au.Elevation > 0.0f)
+			{
+				ArcDistance = Style.Aurora.LowerEdge / FMath::Tan(FMath::DegreesToRadians(FMath::Clamp(Au.Elevation, 1.0f, 89.0f)));
+			}
+		}
+		const FVector Pole = DreamWorld::Celestial::DirectionFromAngles(0.0, Bearing, Settings.NorthYaw);
+		// (The dark it needs, kept seeable; the haze and the cloud as far as its directing asks them.)
+		const float Night = Au.bKeepSeeable ? UDreamSkyStyle::AuroraNight(Applied.SunElevation) : 1.0f;
+		const float Through = FMath::Lerp(FMath::Min(NightThrough * FMath::Max(Au.Gain, 1.0f), 1.0f), 1.0f, FMath::Clamp(Au.Waive, 0.0f, 1.0f));
 		const float Strength = (CVarDreamSkySkyDetail.GetValueOnGameThread() >= 1 ? 1.0f : 0.0f)
-			* FMath::Max(Look.Aurora, 0.0f) * UDreamSkyStyle::AuroraNight(Applied.SunElevation) * FMath::Max(Style.Aurora.Brightness, 0.0f) * NightThrough
+			* FMath::Max(Look.Aurora, 0.0f) * Night * FMath::Max(Style.Aurora.Brightness * Au.Strength, 0.0f) * Through
 			* (Style.Aurora.bStylizedTones && bStylizedClouds ? -1.0f : 1.0f);
 		Clock.SetVectorParameter(MPC_Aurora, FLinearColor(Strength, Style.Aurora.Speed, float(Pole.X), float(Pole.Y)));
-		Clock.SetVectorParameter(MPC_AuroraLow, With(Style.Aurora.LowColor, Style.Aurora.ArcDistance));
-		Clock.SetVectorParameter(MPC_AuroraHigh, With(Style.Aurora.HighColor, FMath::Max(Style.Aurora.ArcWidth, 1.0f)));
+		Clock.SetVectorParameter(MPC_AuroraLow, With(Style.Aurora.LowColor, ArcDistance));
+		Clock.SetVectorParameter(MPC_AuroraHigh, With(Style.Aurora.HighColor, FMath::Max(Style.Aurora.ArcWidth * Au.Size, 1.0f)));
 		const FDreamSkyAurora& AS = Style.Aurora;
 		Clock.SetVectorParameter(MPC_AuroraShape, FLinearColor(FMath::Max(AS.RibbonLength, 10.0f), FMath::Max(AS.RibbonWidth, 10.0f), FMath::Max(AS.RibbonSharpness, 1.0f), FMath::Max(AS.RaySpacing, 1.0f)));
 		Clock.SetVectorParameter(MPC_AuroraShape2, FLinearColor(FMath::Max(AS.RayContrast, 0.0f), FMath::Max(AS.UpwardFade, 0.1f), FMath::Clamp(AS.ToneLevel1, 0.0f, 1.0f), FMath::Clamp(AS.ToneLevel2, 0.0f, 1.0f)));
@@ -1224,17 +1255,24 @@ void UDreamSkySubsystem::WriteParameters(UDreamWorldSubsystem& Clock, const UDre
 	// The ice halos under a sheet of high cloud, the corona in thinner cloud (the dome hides both under a closing overcast).
 	{
 		const FDreamSkyHalos& H = Style.Halos;
-		const FVector2f Shows = Style.EvaluateHaloPresence(Look.HighCover) * (CVarDreamSkySkyDetail.GetValueOnGameThread() >= 1 ? 1.0f : 0.0f);
-		Clock.SetVectorParameter(MPC_Halo, FLinearColor(FMath::Max(H.Intensity, 0.0f) * Shows.X * GetOpticsToday(EOptic::Halo22),
-			FMath::Max(H.SunDogs, 0.0f) * Shows.X * GetOpticsToday(EOptic::SunDogs),
-			FMath::Max(H.Corona, 0.0f) * Shows.Y * GetOpticsToday(EOptic::Corona), FMath::Clamp(H.Milkiness, 0.0f, 1.0f) * Shows.X));
-		Clock.SetVectorParameter(MPC_Halo2, FLinearColor(FMath::Clamp(H.Radius, 10.0f, 40.0f), FMath::Max(H.Width, 0.2f), FMath::Max(H.CoronaRadius, 0.5f),
+		// (The high cloud and the day's draw as far as their directing asks them.)
+		const FDreamSkyDirecting& Ha = Directed[int32(EDreamSkyDirected::Halos)];
+		FVector2f Shows = Style.EvaluateHaloPresence(Look.HighCover);
+		Shows = H.bEnabled ? FVector2f(Ha.Gate(Shows.X), Ha.Gate(Shows.Y)) : Shows;
+		Shows *= (CVarDreamSkySkyDetail.GetValueOnGameThread() >= 1 ? 1.0f : 0.0f);
+		auto Today = [this, &Ha](EOptic Which) { return Ha.Today(GetOpticsToday(Which)); };
+		const float Bright = FMath::Max(Ha.Strength, 0.0f);
+		const float Wide = FMath::Max(Ha.Size, 0.1f);
+		Clock.SetVectorParameter(MPC_Halo, FLinearColor(FMath::Max(H.Intensity, 0.0f) * Bright * Shows.X * Today(EOptic::Halo22),
+			FMath::Max(H.SunDogs, 0.0f) * Bright * Shows.X * Today(EOptic::SunDogs),
+			FMath::Max(H.Corona, 0.0f) * Bright * Shows.Y * Today(EOptic::Corona), FMath::Clamp(H.Milkiness, 0.0f, 1.0f) * Shows.X));
+		Clock.SetVectorParameter(MPC_Halo2, FLinearColor(FMath::Clamp(H.Radius, 10.0f, 40.0f), FMath::Max(H.Width * Wide, 0.2f), FMath::Max(H.CoronaRadius, 0.5f),
 			FMath::Max(Style.MoonDiskSize * Look.MoonDiskScale, 0.0f)));
 		// (The 46 degree halo, and the circumzenithal arc as strongly as the light's height lets it show.)
 		const float LightHeight = FMath::RadiansToDegrees(FMath::Asin(FMath::Clamp(float(Applied.MainLightDirection.Z), -1.0f, 1.0f)));
-		Clock.SetVectorParameter(MPC_Halo3, FLinearColor(FMath::Max(H.Halo46, 0.0f) * Shows.X * GetOpticsToday(EOptic::Halo46),
-			FMath::Max(H.CircumzenithalArc, 0.0f) * Shows.X * UDreamSkyStyle::CircumzenithalArcStrength(LightHeight) * GetOpticsToday(EOptic::CircumzenithalArc),
-			FMath::Max(H.Halo46Width, 0.2f), FMath::Max(H.ArcSpread, 5.0f)));
+		Clock.SetVectorParameter(MPC_Halo3, FLinearColor(FMath::Max(H.Halo46, 0.0f) * Bright * Shows.X * Today(EOptic::Halo46),
+			FMath::Max(H.CircumzenithalArc, 0.0f) * Bright * Shows.X * UDreamSkyStyle::CircumzenithalArcStrength(LightHeight) * Today(EOptic::CircumzenithalArc),
+			FMath::Max(H.Halo46Width * Wide, 0.2f), FMath::Max(H.ArcSpread, 5.0f)));
 	}
 	// Iridescent clouds: the sun up, its thin cloud near it (the shaders find the thin cloud).
 	{
@@ -1251,14 +1289,15 @@ void UDreamSkySubsystem::WriteParameters(UDreamWorldSubsystem& Clock, const UDre
 		const FDreamSkySunPillar& P = Style.SunPillar;
 		const FDreamWorldEnvironment& Env = Clock.GetEnvironment();
 		const float Elevation = FMath::RadiansToDegrees(FMath::Asin(FMath::Clamp(float(Applied.MainLightDirection.Z), -1.0f, 1.0f)));
+		const FDreamSkyDirecting& Pd = Directed[int32(EDreamSkyDirected::SunPillar)];
 		SunPillar = Env.bActive
-			? P.Evaluate(Elevation, Look.HighCover, Env.Temperature, Env.Fog, Env.Precipitation * Env.SnowRatio, Env.CloudCoverage)
-			: P.Evaluate(Elevation, Look.HighCover, 15.0f, 0.0f, 0.0f, Look.CloudCoverage);
+			? P.Evaluate(Elevation, Look.HighCover, Env.Temperature, Env.Fog, Env.Precipitation * Env.SnowRatio, Env.CloudCoverage, &Pd)
+			: P.Evaluate(Elevation, Look.HighCover, 15.0f, 0.0f, 0.0f, Look.CloudCoverage, &Pd);
 		const float Shown = SunPillar * (CVarDreamSkySkyDetail.GetValueOnGameThread() >= 1 ? 1.0f : 0.0f);
 		const float Forced = CVarDreamSkySunPillar.GetValueOnGameThread();
-		const float Intensity = Forced >= 0.0f ? Forced : FMath::Max(P.Intensity, 0.0f);
-		Clock.SetVectorParameter(MPC_SunPillar, FLinearColor(Intensity * Shown * GetOpticsToday(EOptic::SunPillar), FMath::Max(P.Height, 0.5f), FMath::Max(P.Depth, 0.0f),
-			FMath::Max(P.Width, 0.1f)));
+		const float Intensity = Forced >= 0.0f ? Forced : FMath::Max(P.Intensity * Pd.Strength, 0.0f);
+		Clock.SetVectorParameter(MPC_SunPillar, FLinearColor(Intensity * Shown * Pd.Today(GetOpticsToday(EOptic::SunPillar)), FMath::Max(P.Height * Pd.Size, 0.5f),
+			FMath::Max(P.Depth, 0.0f), FMath::Max(P.Width, 0.1f)));
 	}
 	Clock.SetVectorParameter(MPC_CloudLit, With(Look.CloudLit, Style.CloudRim));
 	Clock.SetVectorParameter(MPC_CloudShadow, With(Look.CloudShadow, Style.CloudOpacity));

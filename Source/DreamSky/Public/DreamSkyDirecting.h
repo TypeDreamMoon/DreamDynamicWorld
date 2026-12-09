@@ -43,7 +43,23 @@ enum class EDreamSkyDirected : uint8
 {
 	Rainbow,
 	Moon,
+	Aurora,
+	/** The ice halos: the 22 and 46 degree halos, the sun dogs, the circumzenithal arc and the corona. */
+	Halos,
+	SunPillar,
 	Num UMETA(Hidden),
+};
+
+/** How a directed moon shows while the sun is up (the dusk takes it over to its directing). */
+UENUM(BlueprintType)
+enum class EDreamSkyMoonByDay : uint8
+{
+	/** Not drawn while the sun is up. */
+	Hidden,
+	/** As large and as bright as the world's own moon while the sun is up. */
+	TrueSize,
+	/** As directed, day and night. */
+	AsDirected,
 };
 
 /**
@@ -60,7 +76,8 @@ struct DREAMSKY_API FDreamSkyDirecting
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Directing")
 	EDreamSkyEffectMode Mode = EDreamSkyEffectMode::Real;
 
-	/** How much more readily the world lets it show: what the conditions allow (0..1) times this, held at 1. */
+	/** How much more readily the world lets it show: what the conditions allow (0..1) times this, held at 1. Above 1
+	 *  (or with anything waived) the day's draw of the rarer optics (OpticsDays) is not asked. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Directing|Gate", meta = (EditCondition = "Mode == EDreamSkyEffectMode::Custom", ClampMin = "1", UIMax = "10"))
 	float Gain = 1.0f;
 
@@ -100,6 +117,10 @@ struct DREAMSKY_API FDreamSkyDirecting
 	/** How much it shows of what the world's conditions allow (Physical, 0..1): raised by Gain, then toward Presence as
 	 *  far as Waive. */
 	float Gate(float Physical) const;
+
+	/** What the day's draw of the rarer optics (Drawn, FDreamSkyOpticsDays::Draw) leaves of it: all of it once the gate
+	 *  is directed at all (Gain over 1, or anything waived). */
+	float Today(float Drawn) const;
 
 	/** Whether it changes nothing: the world's own gate, place and scale. */
 	bool IsPhysical() const;

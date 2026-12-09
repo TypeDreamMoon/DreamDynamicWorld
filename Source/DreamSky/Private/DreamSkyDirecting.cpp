@@ -10,6 +10,11 @@ float FDreamSkyDirecting::Gate(float Physical) const
 	return FMath::Lerp(Raised, FMath::Clamp(Presence, 0.0f, 1.0f), FMath::Clamp(Waive, 0.0f, 1.0f));
 }
 
+float FDreamSkyDirecting::Today(float Drawn) const
+{
+	return Gain > 1.0f || Waive > 0.0f ? 1.0f : Drawn;
+}
+
 bool FDreamSkyDirecting::IsPhysical() const
 {
 	return Gain <= 1.0f && Waive <= 0.0f && bKeepSeeable && Frame == EDreamSkyPlaceFrame::Physical && Size == 1.0f && Strength == 1.0f;
@@ -60,6 +65,51 @@ FDreamSkyDirecting FDreamSkyDirecting::Preset(EDreamSkyDirected Effect, EDreamSk
 			D.Azimuth = 180.0f;
 			D.Elevation = 25.0f;
 			D.Size = 6.0f;
+		}
+		break;
+	case EDreamSkyDirected::Aurora:
+		if (bEnhanced)
+		{
+			// (Where it would show a little, as where it shows well; brighter.)
+			D.Gain = 3.0f;
+			D.Strength = 1.4f;
+		}
+		else if (bArt)
+		{
+			// (Wherever the world lies, through the haze and the cloud as well -- in the dark only; brighter.)
+			D.Waive = 1.0f;
+			D.Presence = 1.0f;
+			D.Strength = 1.3f;
+		}
+		break;
+	case EDreamSkyDirected::Halos:
+		if (bEnhanced)
+		{
+			// (A thinner veil of high cloud shows them as a sheet would, any day; brighter.)
+			D.Gain = 2.5f;
+			D.Strength = 1.4f;
+		}
+		else if (bArt)
+		{
+			// (Round the light whatever the high cloud; brighter.)
+			D.Waive = 1.0f;
+			D.Presence = 1.0f;
+			D.Strength = 1.3f;
+		}
+		break;
+	case EDreamSkyDirected::SunPillar:
+		if (bEnhanced)
+		{
+			D.Gain = 2.5f;
+			D.Strength = 1.4f;
+		}
+		else if (bArt)
+		{
+			// (Over a low light whatever the air's ice; taller and brighter.)
+			D.Waive = 1.0f;
+			D.Presence = 1.0f;
+			D.Size = 1.3f;
+			D.Strength = 1.3f;
 		}
 		break;
 	default:

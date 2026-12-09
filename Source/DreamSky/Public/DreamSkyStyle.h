@@ -111,6 +111,15 @@ struct DREAMSKY_API FDreamSkyAurora
 	/** Artistic mode (no latitude): how present it is, 0..1. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Aurora", meta = (ClampMin = "0", ClampMax = "1"))
 	float ArtisticPresence = 0.0f;
+
+	/**
+	 * How far the aurora keeps to the world. The gate is how present the latitude (or ArtisticPresence) makes it and how
+	 * much of the night sky the haze and the cloud let through; kept seeable, it shows only once the sky is dark. Placed,
+	 * it stands toward Azimuth from north (Compass) or from the sun's bearing (FromLight) instead of the magnetic pole,
+	 * its lower edge Elevation degrees up (0: ArcDistance as it is). Size widens the arc; Strength brightens it.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Aurora")
+	FDreamSkyDirecting Directing;
 };
 
 /**
@@ -1070,6 +1079,13 @@ struct DREAMSKY_API FDreamSkyHalos
 	float CircumzenithalArc = 0.6f;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Halos", meta = (ClampMin = "5", UIMax = "90"))
 	float ArcSpread = 40.0f;
+
+	/**
+	 * How far the halos keep to the world. The gate is the high cloud's cover (and the day's draw); they have no place
+	 * of their own (the light gives it). Size widens their bands; Strength brightens them all.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Halos")
+	FDreamSkyDirecting Directing;
 };
 
 /**
@@ -1258,9 +1274,18 @@ struct DREAMSKY_API FDreamSkySunPillar
 
 	/**
 	 * How strongly it shows, 0..1: the light's height (degrees), the high cloud's cover, and the weather's temperature
-	 * (C), fog, snow (precipitation times the snow share) and cloud cover (a closing overcast hides the light).
+	 * (C), fog, snow (precipitation times the snow share) and cloud cover (a closing overcast hides the light) -- the
+	 * ice and the overcast as far as Directed (resolved) asks them, the light's height kept while it keeps seeable.
 	 */
-	float Evaluate(float LightElevation, float HighCover, float Temperature, float Fog, float Snow, float CloudCover) const;
+	float Evaluate(float LightElevation, float HighCover, float Temperature, float Fog, float Snow, float CloudCover,
+		const FDreamSkyDirecting* Directed = nullptr) const;
+
+	/**
+	 * How far the pillar keeps to the world. The gate is the ice in the air and the overcast (and the day's draw); kept
+	 * seeable, it still needs the light low. Size makes it taller; Strength brightens it.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sun Pillar")
+	FDreamSkyDirecting Directing;
 };
 
 /**
@@ -1622,6 +1647,10 @@ public:
 	/** The directing in effect for one effect (its tier's: FDreamSkyDirecting::Resolve). */
 	FDreamSkyDirecting Directed(EDreamSkyDirected Effect) const;
 
+	/** How far into the dusk the sky is for a directed moon (MoonByDay), 0 the sun up (2 degrees and more) .. 1 the sun
+	 *  6 degrees down. */
+	static float MoonDusk(float SunElevation);
+
 #if WITH_EDITOR
 	/** (Each directing shows its tier's fields.) */
 	virtual void PostEditChangeProperty(FPropertyChangedEvent& Event) override;
@@ -1816,6 +1845,11 @@ public:
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Moon")
 	FDreamSkyDirecting MoonDirecting;
+
+	/** How a directed moon (MoonDirecting not Realistic) shows while the sun is up: the dusk takes it over to its
+	 *  directing (MoonDusk), the dawn back. Its place stays the directed one. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Moon")
+	EDreamSkyMoonByDay MoonByDay = EDreamSkyMoonByDay::TrueSize;
 
 	/** How large the moon's disk is drawn, times MoonDiskSize, over its elevation: larger near the horizon. Only the disk
 	 *  as seen -- its glow, its corona and a lunar eclipse's shadow on it with it; the light's source angle stays. */

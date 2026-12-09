@@ -155,7 +155,7 @@ namespace DreamWorld::Tuning::CatalogImpl
 			{
 				StyleOwn({ "MoonDiskSize", "MoonIlluminance", "MoonLightColor", "MoonPhaseDimming", "bNightLightAlwaysUp" },
 					{ "MoonDiskColor", "MoonHaloColor", "MoonHaloExponent", "MoonDiskScale", "MoonTerminatorSoftness", "MoonEarthshine",
-						"MoonDiffuseSourceAngle", "MoonFace", "MoonMaria", "MoonDustTint", "MoonlightCloudSaturation", "MoonDirecting" }),
+						"MoonDiffuseSourceAngle", "MoonFace", "MoonMaria", "MoonDustTint", "MoonlightCloudSaturation", "MoonDirecting", "MoonByDay" }),
 				Overrides(TEXT("LightOverrides"), { "MoonIntensity", "MoonSourceAngle", "MoonDiskSize" }),
 			});
 		AddStruct(ECategory::Time, "Eclipse", LOCTEXT("EclipseCard", "Eclipses"), NAME_None, { "bFromSunAndMoon", "Corona", "BloodMoonLight", "BloodMoonColor" });
