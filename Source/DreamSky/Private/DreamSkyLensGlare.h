@@ -55,6 +55,26 @@ namespace DreamSky::LensGlare
 	 *  when odd (the spikes of opposite blades fall on each other only when they stand opposite). */
 	int32 SpikeCount(int32 Blades);
 
+	/** Taps a streak pass takes along its line (0..StreakTaps-1, a step apart). */
+	constexpr int32 StreakTaps = 8;
+
+	/** The falloff per texel of a streak Length texels long. */
+	float StreakFalloff(float Length);
+
+	/**
+	 * The steps of a streak's passes one way, Length texels long: 1, 8, 64, 512 texels, as many as reach six lengths (at
+	 * most four, out to 4095 texels). Taps 0..7 at each step reach every texel out once (its offset's digits in base 8),
+	 * so the passes, multiplied, fall off along it exactly as one long blur would.
+	 */
+	TArray<float, TInlineAllocator<4>> StreakSteps(float Length);
+
+	/** What a pass's weights come to (it is drawn normalised; times this, the point itself at 1). */
+	float StreakPassSum(float Length, float Step);
+
+	/** How bright a streak one way is Offset texels out from a point (itself 1), from its passes as drawn: 0 past their
+	 *  reach. */
+	float StreakResponse(float Length, int32 Offset);
+
 	/** The bright points into a quarter-resolution texture, their spikes and streak from it, added over SceneColor
 	 *  (DreamSkyLensGlare.usf). */
 	void AddPasses(FRDGBuilder& GraphBuilder, const FSceneView& View, const FScreenPassTexture& SceneColor, const FSettings& Settings);

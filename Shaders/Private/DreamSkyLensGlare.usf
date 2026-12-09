@@ -4,10 +4,12 @@
 // depth of field, at a quarter of its resolution:
 //   BrightCS     the scene's bright points over the threshold (soft over its knee, held to the brightest they count as),
 //                the sun's disk left out when it takes its own spikes; each texel the mean of a 4 x 4 block.
-//   StreakCS     one step of a long streak along a line: seven taps each side of a texel, Step texels apart, weighed down
-//                the way the light falls off along it. Steps of 1, 4, 16 and 64 texels in turn draw it out to hundreds of
-//                texels in a few cheap passes (each pass's taps land between the last pass's).
-//   AccumulateCS a finished streak, tinted, added to the glare so far (GlareTexture) into a new one.
+//   StreakCS     one step of a long streak along a line: taps FirstTap..LastTap of a texel, Step texels apart, weighed
+//                down the way the light falls off along it. A streak runs one way at a time: taps 0..7 at steps of 1, 8
+//                and 64 texels reach every texel out to 511 once, and their weights, multiplied, are the falloff's at
+//                that texel to the bit (its offset's digits in base 8): no texel counted twice or skipped.
+//   AccumulateCS a finished streak -- its way out, its way back, less the point itself counted in both --, tinted,
+//                added to the glare so far (GlareTexture) into a new one.
 //   CompositePS  the glare over the scene.
 
 #include "/Engine/Private/Common.ush"
@@ -24,9 +26,14 @@ Texture2D InputTexture;
 float2 Direction;      // the line, in texels
 float Step;            // texels between taps
 float Falloff;         // per texel along it
-float FalloffBack;     // per texel back the other way (the same for a streak even both ways)
+float FalloffBack;     // per texel back the other way, for taps under 0
+int FirstTap;          // the taps, in steps along Direction (0..7 for a streak's one way)
+int LastTap;
 
 float4 Tint;           // AccumulateCS: rgb, w the streak's weight
+float4 Scales;         // AccumulateCS: x the way out's sum, y the way back's (0: none), z the point's own share to take off
+Texture2D BackTexture;
+Texture2D SourceTexture;
 
 
 Texture2D GlareTexture;
@@ -87,7 +94,7 @@ void StreakCS(uint2 Id : SV_DispatchThreadID)
 	float2 P = float2(Id) + 0.5;
 	float3 Sum = 0.0;
 	float Weights = 0.0;
-	for (int S = -3; S <= 3; ++S)
+	for (int S = FirstTap; S <= LastTap; ++S)
 	{
 		float W = exp(-(S >= 0 ? Falloff : FalloffBack) * Step * abs(float(S)));
 		Sum += InputTexture.SampleLevel(LinearSampler, (P + Direction * Step * float(S)) * InvSize, 0).rgb * W;
@@ -103,7 +110,10 @@ void AccumulateCS(uint2 Id : SV_DispatchThreadID)
 	{
 		return;
 	}
-	OutGlare[Id] = float4(GlareTexture.Load(int3(Id, 0)).rgb + InputTexture.Load(int3(Id, 0)).rgb * Tint.rgb * Tint.w, 0.0);
+	// (Each way normalised; times its sum, the falloff with the point itself at 1.)
+	float3 Streak = InputTexture.Load(int3(Id, 0)).rgb * Scales.x + BackTexture.Load(int3(Id, 0)).rgb * Scales.y
+		- SourceTexture.Load(int3(Id, 0)).rgb * Scales.z;
+	OutGlare[Id] = float4(GlareTexture.Load(int3(Id, 0)).rgb + max(Streak, 0.0) * Tint.rgb * Tint.w, 0.0);
 }
 
 void CompositePS(float4 SvPosition : SV_POSITION, out float4 Out : SV_Target0)
