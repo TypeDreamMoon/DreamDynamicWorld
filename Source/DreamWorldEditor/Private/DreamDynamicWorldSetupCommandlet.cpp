@@ -779,6 +779,10 @@ int32 UDreamDynamicWorldSetupCommandlet::Main(const FString& Params)
 	{
 		bOk &= BuildShowcaseMaps(Style);
 	}
+	if (FParse::Param(*Params, TEXT("MomentSamples")))
+	{
+		bOk &= BuildMomentSamples();
+	}
 	UE_LOG(LogDreamWorld, Display, TEXT("DreamDynamicWorldSetup: %s"), bOk ? TEXT("done") : TEXT("FAILED"));
 	return bOk ? 0 : 1;
 }
