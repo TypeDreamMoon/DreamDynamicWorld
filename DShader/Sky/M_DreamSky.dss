@@ -52,14 +52,16 @@ float3 DreamSky_Shade(float3 V, float4 SunDir, float4 MoonDir, float4 Time, floa
 	float4 LightPollution, float4 Eclipse, float4 LunarEclipse, float4 HaloRing, float4 HaloRing2, float4 HaloRing3, float4 EarthShadow, float4 EarthBelt, float4 Noctilucent, float4 NoctilucentColor, float4 Meteors, float4 MeteorRadiant, float4 MeteorLook, float4 FlatClouds, float4 CloudClearing, float4 SunPillar, float4 DiskRefraction, float4 GreenFlash, float4 GreenFlashBase, float4 Iridescence, Texture2D Map, VolumeTexture Noise,
 	Texture2D Panorama, float4 AuroraTones, float4 AuroraShape, float4 AuroraShape2, float4 AuroraShape3, float4 MoonLook, float4 StarLook, float4 StarPole, float4 StarEquinox, Texture2D StarCells, float4 MilkyWay, float4 MilkyWayDust,
 	Texture2D Galaxy, Texture2D MoonFace, float3 Camera, float2 ScreenUV, float Seconds, float Capture,
-	float4 SkyGrade0, float4 SkyGrade1, float4 SkyGrade2, float4 SkyGrade3, float4 AtmosphereSun, float4 AtmosphereMoon, VolumeTexture Air, float4 FlashColor, float4 BloodMoon, float4 AfterglowLow, float4 AfterglowHigh, float4 SkyDetail, float4 StarShape)
+	float4 SkyGrade0, float4 SkyGrade1, float4 SkyGrade2, float4 SkyGrade3, float4 AtmosphereSun, float4 AtmosphereMoon, VolumeTexture Air, float4 FlashColor, float4 BloodMoon, float4 AfterglowLow, float4 AfterglowHigh, float4 SkyDetail, float4 StarShape,
+	float4 DomeZenith, float4 DomeHorizon, float4 DomeGround)
 {
 	#include "/Plugin/DreamDynamicWorld/Private/DreamSkyStylized.ush"
 	return DSky_Shade(V, SunDir, MoonDir, Time, Zenith, Horizon, Ground, SunHalo, SunDisk, MoonDisk, MoonHalo, Stars,
 		Cloud0, Cloud1, Cloud2, Cloud3, CloudLit, CloudShadow, MainLight, MainLightColor, CloudLayer, MapParams, Flash, Extra,
 		Haze, Aurora, AuroraLow, AuroraHigh, NightGlow, LightPollution, Eclipse, LunarEclipse, HaloRing, HaloRing2, HaloRing3, EarthShadow, EarthBelt, Noctilucent, NoctilucentColor, Meteors, MeteorRadiant, MeteorLook, FlatClouds, CloudClearing, SunPillar, DiskRefraction, GreenFlash, GreenFlashBase, Iridescence, Map, MapSampler, Noise, NoiseSampler, Panorama,
 		PanoramaSampler, AuroraTones, AuroraShape, AuroraShape2, AuroraShape3, MoonLook, StarLook, StarPole, StarEquinox, StarCells, MilkyWay, MilkyWayDust, Galaxy, GalaxySampler, MoonFace, MoonFaceSampler, Camera, ScreenUV,
-		Seconds, Capture, SkyGrade0, SkyGrade1, SkyGrade2, SkyGrade3, AtmosphereSun, AtmosphereMoon, Air, AirSampler, FlashColor, BloodMoon, AfterglowLow, AfterglowHigh, SkyDetail, StarShape);
+		Seconds, Capture, SkyGrade0, SkyGrade1, SkyGrade2, SkyGrade3, AtmosphereSun, AtmosphereMoon, Air, AirSampler, FlashColor, BloodMoon, AfterglowLow, AfterglowHigh, SkyDetail, StarShape,
+		DomeZenith, DomeHorizon, DomeGround);
 }
 
 export void M_DreamSky(inout material m)
@@ -119,6 +121,10 @@ export void M_DreamSky(inout material m)
 	float4 AfterglowHigh = UE.CollectionParameter(Collection = "/DreamDynamicWorld/MPC_DreamDynamicWorld.MPC_DreamDynamicWorld", Parameter = "DDW_AfterglowHigh");
 	float4 SkyDetail   = UE.CollectionParameter(Collection = "/DreamDynamicWorld/MPC_DreamDynamicWorld.MPC_DreamDynamicWorld", Parameter = "DDW_SkyDetail");
 	float4 StarShape   = UE.CollectionParameter(Collection = "/DreamDynamicWorld/MPC_DreamDynamicWorld.MPC_DreamDynamicWorld", Parameter = "DDW_StarShape");
+	// The dome as seen in a look of its own (FDreamSkyLayerLooks::Dome): its colours, its share of the gradient.
+	float4 DomeZenith  = UE.CollectionParameter(Collection = "/DreamDynamicWorld/MPC_DreamDynamicWorld.MPC_DreamDynamicWorld", Parameter = "DDW_DomeZenith");
+	float4 DomeHorizon = UE.CollectionParameter(Collection = "/DreamDynamicWorld/MPC_DreamDynamicWorld.MPC_DreamDynamicWorld", Parameter = "DDW_DomeHorizon");
+	float4 DomeGround  = UE.CollectionParameter(Collection = "/DreamDynamicWorld/MPC_DreamDynamicWorld.MPC_DreamDynamicWorld", Parameter = "DDW_DomeGround");
 	float4 StarLook    = UE.CollectionParameter(Collection = "/DreamDynamicWorld/MPC_DreamDynamicWorld.MPC_DreamDynamicWorld", Parameter = "DDW_StarLook");
 	float4 MoonLook    = UE.CollectionParameter(Collection = "/DreamDynamicWorld/MPC_DreamDynamicWorld.MPC_DreamDynamicWorld", Parameter = "DDW_MoonLook");
 	float4 AuroraTones = UE.CollectionParameter(Collection = "/DreamDynamicWorld/MPC_DreamDynamicWorld.MPC_DreamDynamicWorld", Parameter = "DDW_AuroraTones");
@@ -143,5 +149,6 @@ export void M_DreamSky(inout material m)
 		AuroraTones, AuroraShape, AuroraShape2, AuroraShape3, MoonLook, StarLook, StarPole, StarEquinox, StarMap, MilkyWay, MilkyWayDust, MilkyWayMap, MoonMap,
 		UE.CameraPositionWS(),
 		UE.ScreenPosition().ViewportUV,
-		UE.Time(), Capture, SkyGrade0, SkyGrade1, SkyGrade2, SkyGrade3, AtmosphereSun, AtmosphereMoon, SkyTable, FlashColor, BloodMoon, AfterglowLow, AfterglowHigh, SkyDetail, StarShape);
+		UE.Time(), Capture, SkyGrade0, SkyGrade1, SkyGrade2, SkyGrade3, AtmosphereSun, AtmosphereMoon, SkyTable, FlashColor, BloodMoon, AfterglowLow, AfterglowHigh, SkyDetail, StarShape,
+		DomeZenith, DomeHorizon, DomeGround);
 }

@@ -26,6 +26,20 @@ namespace DreamSky::AtmosphereBridge
 	 * After the style's weather (the lighting and the look as the style's curves have them, weather included): the
 	 * physical sky in, as far as the grade says. Writes the grade parameters and binds the sky table to the dome.
 	 */
+	/** The dome's own colours and share of the gradient while it is in a look of its own (FDreamSkyLayerLooks::Dome). */
+	struct FDomeOwn
+	{
+		bool bSet = false;
+		FLinearColor Zenith = FLinearColor::Black;
+		FLinearColor Horizon = FLinearColor::Black;
+		FLinearColor Ground = FLinearColor::Black;
+		float Share = 0.0f;
+	};
+
+	/**
+	 * DomeGradient: the dome's own share of the gradient (0 the physical sky, 1 the style's gradient; below 0 the style's
+	 * own), given in OutDome where the physical sky is drawn at all; everything else keeps the style's.
+	 */
 	void Apply(UDreamWorldSubsystem& Clock, ADreamSky& Sky, const UDreamSkyStyle& Style, FDreamSkyLighting& Lighting, FDreamSkyLook& Look,
-		float DomeGradient = -1.0f);
+		float DomeGradient = -1.0f, FDomeOwn* OutDome = nullptr);
 }

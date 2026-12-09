@@ -14,7 +14,8 @@
 UENUM(BlueprintType)
 enum class EDreamSkyLayer : uint8
 {
-	/** The dome: the physical sky, or the style's gradient. Only the dome's: the light and the fog keep the grade's. */
+	/** The dome as seen: the physical sky, or the style's gradient. The sky light, the light and the fog keep the
+	 *  style's. */
 	Dome,
 	/** The sky cloud renderer's clouds (ADreamSky::CloudLook). */
 	Clouds,
@@ -45,8 +46,8 @@ struct DREAMSKY_API FDreamSkyLayerLooks
 {
 	GENERATED_BODY()
 
-	/** The dome: realistic the physical sky, toon and painted the style's gradient (a painted dome of its own is to
-	 *  come). */
+	/** The dome as seen: realistic the physical sky (where the style draws it at all: a grade all gradient has none),
+	 *  toon and painted the style's gradient (a painted dome of its own is to come). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Looks")
 	EDreamSkyLayerLook Dome = EDreamSkyLayerLook::AsStyle;
 

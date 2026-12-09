@@ -2074,12 +2074,21 @@ float3 DSky_Shade(float3 V, float4 SunDir, float4 MoonDir, float4 Time, float4 Z
 	float2 ScreenUV, float Seconds, float Capture,
 	float4 SkyGrade0, float4 SkyGrade1, float4 SkyGrade2, float4 SkyGrade3, float4 AtmosphereSun, float4 AtmosphereMoon,
 	Texture3D SkyTable, SamplerState SkyTableSampler, float4 FlashColor, float4 BloodMoon, float4 AfterglowLow, float4 AfterglowHigh,
-	float4 SkyDetail, float4 StarShape)
+	float4 SkyDetail, float4 StarShape, float4 DomeZenith, float4 DomeHorizon, float4 DomeGround)
 {
 	V = normalize(V);
 	float3 Sun = normalize(SunDir.xyz);
 	float3 Moon = normalize(MoonDir.xyz);
 	float3 LightDir = normalize(MainLight.xyz);
+	// The dome as seen in a look of its own (DomeZenith.a 1): its own colours and share of the gradient. The sky light's
+	// capture keeps the style's, so the light on the ground is the style's whatever the dome as seen.
+	if (DomeZenith.a > 0.5 && Capture < 0.5)
+	{
+		Zenith.rgb = DomeZenith.rgb;
+		Horizon.rgb = DomeHorizon.rgb;
+		Ground.rgb = DomeGround.rgb;
+		SkyGrade2.w = DomeHorizon.a;
+	}
 
 	// The sky's own colour (DSky_SkyBackdrop: the physical sky through the grade, or the style's gradient as far as it says).
 	float3 Halo;

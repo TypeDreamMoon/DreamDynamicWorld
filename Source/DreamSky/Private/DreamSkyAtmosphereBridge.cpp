@@ -125,7 +125,7 @@ void DreamSky::AtmosphereBridge::RegisterParameters(FName Owner)
 }
 
 void DreamSky::AtmosphereBridge::Apply(UDreamWorldSubsystem& Clock, ADreamSky& Sky, const UDreamSkyStyle& Style, FDreamSkyLighting& L, FDreamSkyLook& Look,
-	float DomeGradient)
+	float DomeGradient, FDomeOwn* OutDome)
 {
 	using namespace DreamSkyAtmosphereBridgeImpl;
 	UDreamAtmosphereSubsystem* Atmosphere = UDreamAtmosphereSubsystem::Get(Sky.GetWorld());
@@ -146,15 +146,16 @@ void DreamSky::AtmosphereBridge::Apply(UDreamWorldSubsystem& Clock, ADreamSky& S
 	{
 		Grade.GradientBlend = FMath::Clamp(CVarDreamSkyGradientBlendOverride.GetValueOnGameThread(), 0.0f, 1.0f);
 	}
-	// (A dome in a look of its own may draw the physical sky where the style's grade draws none.)
-	const float Least = DomeGradient >= 0.0f ? FMath::Min(Grade.GradientBlend, DomeGradient) : Grade.GradientBlend;
-	const bool bPhysical = CVarDreamSkyPhysicalSky.GetValueOnGameThread() != 0 && Atmosphere && Atmosphere->IsSkyReady() && Least < 1.0f;
+	const bool bPhysical = CVarDreamSkyPhysicalSky.GetValueOnGameThread() != 0 && Atmosphere && Atmosphere->IsSkyReady() && Grade.GradientBlend < 1.0f;
+	if (OutDome)
+	{
+		*OutDome = FDomeOwn();
+	}
 	if (Atmosphere)
 	{
 		Atmosphere->SetWeather(AerialWeather(Style, Environment));
 	}
 
-	float DomeShare = -1.0f;
 	if (bPhysical)
 	{
 		const FLinearColor SunTop = Atmosphere->GetSunLight();
@@ -179,10 +180,7 @@ void DreamSky::AtmosphereBridge::Apply(UDreamWorldSubsystem& Clock, ADreamSky& S
 		const float Night = 1.0f - FMath::SmoothStep(1.0e-6f, 1.0e-5f, Have / Want);
 		Grade.GradientBlend = FMath::Max(Grade.GradientBlend, Night);
 		const float B = Grade.GradientBlend;
-		// (The dome's own share of the gradient, in a look of its own: its colours and the share it draws; the night's
-		// still the style's.)
-		const float BDome = DomeGradient >= 0.0f ? FMath::Max(FMath::Min(DomeGradient, 1.0f), Night) : B;
-		DomeShare = BDome;
+
 		// Airborne dust turns the air's own colours to its hue as the style's sky (UDreamSkyStyle::ApplyWeather): the grade's
 		// dust tint only multiplies them, and a blue sky times a sandy tint is a grey-green, not a dust storm.
 		const float Dust = Environment.bActive ? FMath::Clamp(Environment.Dust, 0.0f, 1.0f) : 0.0f;
@@ -191,10 +189,21 @@ void DreamSky::AtmosphereBridge::Apply(UDreamWorldSubsystem& Clock, ADreamSky& S
 		const FLinearColor HorizonGraded = Style.DustTinted(HorizonAir, 0.8f * Dust);
 		const FLinearColor GroundGraded = Opaque(Grade.Apply(Ground, 0.0f));
 
+		// A dome in a look of its own: its colours and its share of the gradient (the night's still the style's), for the
+		// dome as seen and the clouds' sky only. The sky light's capture, the light and the fog keep the style's.
+		if (OutDome && DomeGradient >= 0.0f)
+		{
+			OutDome->bSet = true;
+			OutDome->Share = FMath::Max(FMath::Min(DomeGradient, 1.0f), Night);
+			OutDome->Zenith = Blend(ZenithGraded, Look.Zenith, OutDome->Share);
+			OutDome->Horizon = Blend(HorizonGraded, Look.Horizon, OutDome->Share);
+			OutDome->Ground = Blend(GroundGraded, Look.Ground, OutDome->Share);
+		}
+
 		// The dome's zenith and horizon (the sky light's capture watches them; the clouds' sky reads them).
-		Look.Zenith = Blend(ZenithGraded, Look.Zenith, BDome);
-		Look.Horizon = Blend(HorizonGraded, Look.Horizon, BDome);
-		Look.Ground = Blend(GroundGraded, Look.Ground, BDome);
+		Look.Zenith = Blend(ZenithGraded, Look.Zenith, B);
+		Look.Horizon = Blend(HorizonGraded, Look.Horizon, B);
+		Look.Ground = Blend(GroundGraded, Look.Ground, B);
 
 		// The ambient light, from the sky as the style's from its curves.
 		const float Ambient = FMath::Max(Eval(Style.AmbientScale, E, 1.0f), 0.0f);
@@ -239,10 +248,6 @@ void DreamSky::AtmosphereBridge::Apply(UDreamWorldSubsystem& Clock, ADreamSky& S
 
 	FVector4f Packed[4];
 	Grade.Pack(Packed);
-	if (DomeShare >= 0.0f && DomeGradient >= 0.0f)
-	{
-		Packed[2].W = DomeShare;
-	}
 	// (The last one's spare component: the falloff of the glow beside the sun, 0 while there is none. Its strength and
 	// radius go with the zenith's and the ground's colours: UDreamSkySubsystem::WriteParameters.)
 	Packed[3].W = Look.SunGlow > 0.0f ? FMath::Clamp(Style.SunGlow.Falloff, 1.0f, 4.0f) : 0.0f;

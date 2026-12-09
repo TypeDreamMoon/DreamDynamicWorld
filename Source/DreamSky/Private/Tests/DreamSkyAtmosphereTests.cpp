@@ -406,41 +406,56 @@ bool FDreamSkyLooksDomeTest::RunTest(const FString& Parameters)
 			&& A.FogDensity == B.FogDensity && A.FogColor.Equals(B.FogColor, 1.0e-6f);
 	};
 
+	const FName DomeZenith(TEXT("DDW_DomeZenith")), DomeHorizon(TEXT("DDW_DomeHorizon"));
+	auto Vector = [&](FName Name)
+	{
+		FLinearColor Value = FLinearColor::Transparent;
+		const UMaterialParameterCollection* Collection = Cast<UMaterialParameterCollection>(UDreamWorldSettings::Get()->ParameterCollection.TryLoad());
+		const UMaterialParameterCollectionInstance* Instance = Collection ? World->GetParameterCollectionInstance(Collection) : nullptr;
+		if (Instance)
+		{
+			Instance->GetVectorParameterValue(Name, Value);
+		}
+		return Value;
+	};
+
 	// Half the style's gradient: the dome and the light alike.
 	GradientBlend.Set(TEXT("0.5"));
 	Settle();
 	const FDreamSkyLighting Half = SkySubsystem->GetLighting();
 	const FDreamSkyLook HalfLook = SkySubsystem->GetLook();
 	TestNearlyEqual(TEXT("as the style: half the gradient"), Share(), 0.5f, 1.0e-6f);
+	TestEqual(TEXT("as the style: no dome of its own"), Vector(DomeZenith).A, 0.0f);
 
-	// A toon dome: the style's gradient on the dome, the light the grade's.
+	// A toon dome: the style's gradient on the dome as seen; everything else, the sky light's capture of the dome among
+	// it, the style's.
 	Style->Looks.Dome = EDreamSkyLayerLook::Toon;
 	Settle();
-	TestEqual(TEXT("toon: all the gradient on the dome"), Share(), 1.0f);
-	TestFalse(TEXT("toon: the dome's colours the gradient's"), SkySubsystem->GetLook().Zenith.Equals(HalfLook.Zenith, 1.0e-4f));
+	const FLinearColor ToonZenith = Vector(DomeZenith);
+	TestEqual(TEXT("toon: a dome of its own"), ToonZenith.A, 1.0f);
+	TestEqual(TEXT("toon: all the gradient on it"), Vector(DomeHorizon).A, 1.0f);
+	TestFalse(TEXT("toon: its colours the gradient's"), FLinearColor(ToonZenith.R, ToonZenith.G, ToonZenith.B, HalfLook.Zenith.A).Equals(HalfLook.Zenith, 1.0e-4f));
+	TestNearlyEqual(TEXT("toon: the style's share as it was"), Share(), 0.5f, 1.0e-6f);
 	TestTrue(TEXT("toon: the light as it was"), SameLight(SkySubsystem->GetLighting(), Half));
+	TestTrue(TEXT("toon: the style's colours as they were"), SkySubsystem->GetLook().Zenith == HalfLook.Zenith && SkySubsystem->GetLook().Horizon == HalfLook.Horizon);
 
-	// A realistic dome: the physical sky on it, the light the grade's.
+	// A realistic dome: the physical sky on the dome as seen.
 	Style->Looks.Dome = EDreamSkyLayerLook::Realistic;
 	Settle();
-	TestEqual(TEXT("realistic: none of the gradient on the dome"), Share(), 0.0f);
+	TestEqual(TEXT("realistic: none of the gradient on the dome as seen"), Vector(DomeHorizon).A, 0.0f);
 	TestTrue(TEXT("realistic: the light as it was"), SameLight(SkySubsystem->GetLighting(), Half));
 
-	// A realistic dome under a style all gradient: the physical sky there too, the light still the style's.
-	Style->Looks.Dome = EDreamSkyLayerLook::AsStyle;
+	// A style all gradient draws no physical sky: a realistic dome is the style's there.
 	GradientBlend.Set(TEXT("1"));
 	Settle();
-	const FDreamSkyLighting Curves = SkySubsystem->GetLighting();
-	Style->Looks.Dome = EDreamSkyLayerLook::Realistic;
-	Settle();
-	TestEqual(TEXT("realistic under all the gradient: the physical sky"), Share(), 0.0f);
-	TestTrue(TEXT("and the light the style's curves"), SameLight(SkySubsystem->GetLighting(), Curves));
+	TestEqual(TEXT("realistic under all the gradient: no dome of its own"), Vector(DomeZenith).A, 0.0f);
 
 	// As the style again: as it was, to the last digit.
 	Style->Looks.Dome = EDreamSkyLayerLook::AsStyle;
 	GradientBlend.Set(TEXT("0.5"));
 	Settle();
 	TestEqual(TEXT("as the style again: half the gradient"), Share(), 0.5f);
+	TestEqual(TEXT("as the style again: no dome of its own"), Vector(DomeZenith).A, 0.0f);
 	TestTrue(TEXT("its light as it was"), SameLight(SkySubsystem->GetLighting(), Half));
 	TestTrue(TEXT("its colours as they were"), SkySubsystem->GetLook().Zenith.Equals(HalfLook.Zenith, 1.0e-6f)
 		&& SkySubsystem->GetLook().Horizon.Equals(HalfLook.Horizon, 1.0e-6f));

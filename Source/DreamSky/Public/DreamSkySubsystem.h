@@ -409,6 +409,10 @@ private:
 	float RainbowFineness = 0.0f;
 	FDreamSkyDirecting Directed[int32(EDreamSkyDirected::Num)];
 	EDreamSkyLayerLook LayerLooks[int32(EDreamSkyLayer::Num)] = {};
+	/** The dome in a look of its own (the bridge's FDomeOwn): its share of the gradient, its colours over the style's. */
+	bool bDomeOwn = false;
+	float DomeShare = 0.0f;
+	FLinearColor DomeRatio[3] = { FLinearColor::White, FLinearColor::White, FLinearColor::White };
 	/** Why each directed effect shows as much as it does (GetWhy). */
 	FDreamSkyWhy Why[int32(EDreamSkyDirected::Num)];
 	/** The effects shown for a preview, a bit each (SetPreview). */

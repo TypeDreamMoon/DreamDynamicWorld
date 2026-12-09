@@ -344,10 +344,26 @@ void UDreamSkySubsystem::Update(UDreamWorldSubsystem& Clock, float DeltaTime)
 		Look.SunGlow = FMath::Max(Forced >= 0.0f ? Forced : Style->SunGlow.Strength, 0.0f) * Style->SunGlow.AtElevation(Celestial.SunElevation) * DustLeft;
 	}
 	// The physical sky (DreamAtmosphere) over the style's curves, as far as its grade says.
-	// (The dome in a look of its own: the physical sky, or the style's gradient. The light and the fog keep the grade's.)
+	// (The dome in a look of its own: the physical sky, or the style's gradient, on the dome as seen only. The sky light's
+	// capture, the light and the fog keep the style's. The modifiers' and eclipses' changes to the style's colours reach
+	// the dome's through how far its own are from them: DomeRatio.)
 	const TOptional<EDreamSkyCloudLook> DomeLook = FDreamSkyLayerLooks::Resolve(GetLayerLook(EDreamSkyLayer::Dome), Sky->GetSkyLook());
 	const float DomeGradient = DomeLook.IsSet() ? (*DomeLook == EDreamSkyCloudLook::Realistic ? 0.0f : 1.0f) : -1.0f;
-	DreamSky::AtmosphereBridge::Apply(Clock, *Sky, *Style, Target, Look, DomeGradient);
+	DreamSky::AtmosphereBridge::FDomeOwn Dome;
+	DreamSky::AtmosphereBridge::Apply(Clock, *Sky, *Style, Target, Look, DomeGradient, &Dome);
+	bDomeOwn = Dome.bSet;
+	DomeShare = Dome.Share;
+	if (Dome.bSet)
+	{
+		auto Ratio = [](const FLinearColor& Own, const FLinearColor& Style)
+		{
+			auto One = [](float O, float S) { return S > 1.0e-8f ? FMath::Min(O / S, 1.0e3f) : 1.0f; };
+			return FLinearColor(One(Own.R, Style.R), One(Own.G, Style.G), One(Own.B, Style.B), 1.0f);
+		};
+		DomeRatio[0] = Ratio(Dome.Zenith, Look.Zenith);
+		DomeRatio[1] = Ratio(Dome.Horizon, Look.Horizon);
+		DomeRatio[2] = Ratio(Dome.Ground, Look.Ground);
+	}
 	// Indoors goes in before the easing, so walking through a door fades the exposure rather than cutting it.
 	Style->ApplyInterior(Clock.GetViewOcclusion(), Target);
 	// The level's own scales over the style's lighting (everything below, lights and parameters alike, sees them).
@@ -1216,6 +1232,10 @@ void UDreamSkySubsystem::WriteParameters(UDreamWorldSubsystem& Clock, const UDre
 	Clock.SetVectorParameter(MPC_Zenith, With(Look.Zenith, Look.SunGlow));
 	Clock.SetVectorParameter(MPC_Horizon, With(Look.Horizon, Look.HorizonExponent));
 	Clock.SetVectorParameter(MPC_Ground, With(Look.Ground, Look.SunGlow > 0.0f ? FMath::Clamp(Style.SunGlow.Radius, 2.0f, 90.0f) : 0.0f));
+	// The dome as seen in a look of its own (its zenith's a 1, its horizon's a its share of the gradient); all 0 without.
+	Clock.SetVectorParameter(MPC_DomeZenith, bDomeOwn ? With(Look.Zenith * DomeRatio[0], 1.0f) : FLinearColor::Transparent);
+	Clock.SetVectorParameter(MPC_DomeHorizon, bDomeOwn ? With(Look.Horizon * DomeRatio[1], DomeShare) : FLinearColor::Transparent);
+	Clock.SetVectorParameter(MPC_DomeGround, bDomeOwn ? With(Look.Ground * DomeRatio[2], 0.0f) : FLinearColor::Transparent);
 	// (The disks as large as the look draws them -- larger near the horizon -- and their glows with them: a glow's
 	// exponent, its tightness, over the scale squared.)
 	const float SunScale = FMath::Max(Look.SunDiskScale, 0.05f);
