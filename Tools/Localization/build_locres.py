@@ -37,7 +37,7 @@ NATIVE = 'en'
 CULTURES = ['zh-Hans']
 EDITOR = 'Source/DreamWorldEditor/Private/'
 SOURCES = [EDITOR + name for name in (
-    'DreamSkyDetails.cpp', 'DreamTuningCatalog.cpp', 'DreamTuningModel.cpp', 'DreamTuningPanel.cpp', 'DreamTuningSunWays.cpp',
+    'DreamSkyDetails.cpp', 'DreamTuningCatalog.cpp', 'DreamTuningModel.cpp', 'DreamTuningMoments.cpp', 'DreamTuningPanel.cpp', 'DreamTuningSunWays.cpp',
     'DreamWorldEditorMenu.cpp', 'DreamWorldEditorModule.cpp')]
 
 LOCRES_MAGIC = struct.pack('<4I', 0x7574140E, 0xFC034A67, 0x9D90154A, 0x1B7F37C3)
