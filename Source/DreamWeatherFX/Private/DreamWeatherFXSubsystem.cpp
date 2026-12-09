@@ -44,6 +44,46 @@ namespace DreamWeatherFX
 	static const FName Anywhere(TEXT("User.Anywhere"));
 	static const FName Presence(TEXT("User.Presence"));
 
+	/** How the layer looks, from the settings, as its effect's user parameters (their defaults in the effects are the settings'). */
+	static void SetLookParameters(UNiagaraComponent& Effect, int32 Index, const UDreamWeatherFXSettings& S)
+	{
+		static const FName Tint(TEXT("User.Tint"));
+		static const FName SplashSize(TEXT("User.SplashSize"));
+		if (Index == UDreamWeatherFXSubsystem::RainLayer)
+		{
+			Effect.SetVariableFloat(TEXT("User.DropWidth"), S.RainLook.Width);
+			Effect.SetVariableFloat(TEXT("User.DropLength"), S.RainLook.Length);
+			Effect.SetVariableFloat(SplashSize, S.RainLook.SplashSize);
+			Effect.SetVariableLinearColor(Tint, S.RainLook.Color);
+		}
+		else if (Index == UDreamWeatherFXSubsystem::SleetLayer)
+		{
+			Effect.SetVariableFloat(TEXT("User.StreakWidth"), S.SleetLook.Width);
+			Effect.SetVariableFloat(TEXT("User.StreakLength"), S.SleetLook.Length);
+			Effect.SetVariableFloat(SplashSize, S.SleetLook.SplashSize);
+			Effect.SetVariableLinearColor(Tint, S.SleetLook.Color);
+		}
+		else if (Index == UDreamWeatherFXSubsystem::SnowLayer)
+		{
+			Effect.SetVariableFloat(TEXT("User.FlakeSize"), S.SnowLook.Size);
+			Effect.SetVariableFloat(TEXT("User.Sway"), S.SnowLook.Sway);
+			Effect.SetVariableLinearColor(Tint, S.SnowLook.Color);
+		}
+		else if (Index == UDreamWeatherFXSubsystem::HailLayer)
+		{
+			Effect.SetVariableFloat(TEXT("User.PelletSize"), S.HailLook.Size);
+			Effect.SetVariableFloat(TEXT("User.PelletStretch"), S.HailLook.Stretch);
+			Effect.SetVariableLinearColor(Tint, S.HailLook.Color);
+		}
+		else if (Index == UDreamWeatherFXSubsystem::DustLayer)
+		{
+			Effect.SetVariableFloat(TEXT("User.MoteSize"), S.DustLook.MoteSize);
+			Effect.SetVariableFloat(TEXT("User.PuffSize"), S.DustLook.PuffSize);
+			Effect.SetVariableLinearColor(Tint, S.DustLook.Color);
+			Effect.SetVariableLinearColor(TEXT("User.PuffTint"), S.DustLook.PuffColor);
+		}
+	}
+
 	static const TCHAR* LayerName(int32 Index)
 	{
 		static const TCHAR* Names[] = { TEXT("Rain"), TEXT("Snow"), TEXT("Dust"), TEXT("Hail"), TEXT("Sleet") };
@@ -99,6 +139,10 @@ UDreamWeatherFXSettings::UDreamWeatherFXSettings()
 	Sleet.WindDrift = 0.45f;
 	Sleet.MaxSlant = 1.0f;
 	Sleet.WindResponse = 0.5f;
+	SleetLook.Width = 3.5f;
+	SleetLook.Length = 22.0f;
+	SleetLook.SplashSize = 14.0f;
+	SleetLook.Color = FLinearColor(0.85f, 0.88f, 0.92f, 0.7f);
 	DiamondDust = FSoftObjectPath(TEXT("/DreamDynamicWorld/Weather/Effects/NS_DreamDiamondDust.NS_DreamDiamondDust"));
 }
 
@@ -600,6 +644,7 @@ void UDreamWeatherFXSubsystem::UpdateLayer(int32 Index, const FDreamPrecipitatio
 	Effect->SetVariableFloat(SplashRate, State.SplashRate);
 	Effect->SetVariableFloat(TEXT("User.WindResponse"), FMath::Max(Layer.WindResponse, 0.0f));
 	Effect->SetVariableFloat(Anywhere, SpawnAnywhere);
+	DreamWeatherFX::SetLookParameters(*Effect, Index, *S);
 	if (Index == DustLayer)
 	{
 		Effect->SetVariableFloat(Presence, State.Presence);

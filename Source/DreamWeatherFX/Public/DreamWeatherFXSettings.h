@@ -9,6 +9,93 @@
 
 class UNiagaraSystem;
 
+/**
+ * How rain or sleet looks: streaks along the way it falls, splashes where it lands. Given to its effect every frame
+ * (User.DropWidth / StreakWidth, User.DropLength / StreakLength, User.SplashSize, User.Tint).
+ */
+USTRUCT(BlueprintType)
+struct DREAMWEATHERFX_API FDreamStreakLook
+{
+	GENERATED_BODY()
+
+	/** How wide a streak is, cm (wider than a real drop, so far streaks stay a pixel wide). */
+	UPROPERTY(Config, EditAnywhere, Category = "Look", meta = (ClampMin = "0.1", UIMax = "20", Units = "cm"))
+	float Width = 2.5f;
+
+	/** How long a streak is, cm: the drop's fall blurred over the frame. */
+	UPROPERTY(Config, EditAnywhere, Category = "Look", meta = (ClampMin = "1", UIMax = "300", Units = "cm"))
+	float Length = 80.0f;
+
+	/** How big a splash is where it lands, cm. */
+	UPROPERTY(Config, EditAnywhere, Category = "Look", meta = (ClampMin = "0", UIMax = "100", Units = "cm"))
+	float SplashSize = 22.0f;
+
+	/** Its colour, lit by the sky (over 1 lifts it above the light round it); alpha how much of it shows. */
+	UPROPERTY(Config, EditAnywhere, Category = "Look")
+	FLinearColor Color = FLinearColor(0.78f, 0.85f, 0.97f, 0.75f);
+};
+
+/** How snow looks: flakes drifting down, swaying (User.FlakeSize, User.Sway, User.Tint). */
+USTRUCT(BlueprintType)
+struct DREAMWEATHERFX_API FDreamFlakeLook
+{
+	GENERATED_BODY()
+
+	/** How big a flake is, cm (larger than real flakes, so far ones still read). */
+	UPROPERTY(Config, EditAnywhere, Category = "Look", meta = (ClampMin = "0.1", UIMax = "30", Units = "cm"))
+	float Size = 5.0f;
+
+	/** How fast a flake sways from side to side as it falls, cm/s. */
+	UPROPERTY(Config, EditAnywhere, Category = "Look", meta = (ClampMin = "0", UIMax = "200"))
+	float Sway = 35.0f;
+
+	/** Its colour, lit by the sky; alpha how much of it shows. */
+	UPROPERTY(Config, EditAnywhere, Category = "Look")
+	FLinearColor Color = FLinearColor(0.95f, 0.97f, 1.0f, 0.85f);
+};
+
+/** How hail looks: icy pellets, a little blurred as they fall (User.PelletSize, User.PelletStretch, User.Tint). */
+USTRUCT(BlueprintType)
+struct DREAMWEATHERFX_API FDreamPelletLook
+{
+	GENERATED_BODY()
+
+	/** How big a pellet is, cm (larger than most hail, so far ones still read). */
+	UPROPERTY(Config, EditAnywhere, Category = "Look", meta = (ClampMin = "0.1", UIMax = "30", Units = "cm"))
+	float Size = 5.5f;
+
+	/** A falling pellet's length over its width: its motion blur (1 = round). */
+	UPROPERTY(Config, EditAnywhere, Category = "Look", meta = (ClampMin = "1", UIMax = "10"))
+	float Stretch = 2.2f;
+
+	/** Its colour, lit by the sky: over 1 keeps it icy white even under a dark sky; alpha how much of it shows. */
+	UPROPERTY(Config, EditAnywhere, Category = "Look")
+	FLinearColor Color = FLinearColor(1.6f, 1.6f, 1.65f, 1.0f);
+};
+
+/** How blown dust looks: motes streaming past, and puffs of haze among them (User.MoteSize, User.PuffSize, User.Tint, User.PuffTint). */
+USTRUCT(BlueprintType)
+struct DREAMWEATHERFX_API FDreamDustLook
+{
+	GENERATED_BODY()
+
+	/** How big a mote is, cm. */
+	UPROPERTY(Config, EditAnywhere, Category = "Look", meta = (ClampMin = "0.1", UIMax = "30", Units = "cm"))
+	float MoteSize = 3.0f;
+
+	/** How big a puff of haze is, cm. */
+	UPROPERTY(Config, EditAnywhere, Category = "Look", meta = (ClampMin = "10", UIMax = "3000", Units = "cm"))
+	float PuffSize = 700.0f;
+
+	/** The motes' colour; alpha how much of them shows. */
+	UPROPERTY(Config, EditAnywhere, Category = "Look")
+	FLinearColor Color = FLinearColor(0.78f, 0.64f, 0.46f, 0.7f);
+
+	/** The puffs' colour; alpha how thick they are. */
+	UPROPERTY(Config, EditAnywhere, Category = "Look")
+	FLinearColor PuffColor = FLinearColor(0.72f, 0.60f, 0.44f, 0.12f);
+};
+
 /** One kind of precipitation: the effect that draws it, how much of it falls at full strength and how it falls. */
 USTRUCT(BlueprintType)
 struct DREAMWEATHERFX_API FDreamPrecipitationLayer
@@ -117,6 +204,26 @@ public:
 	 */
 	UPROPERTY(Config, EditAnywhere, Category = "Dust and Debris")
 	FDreamPrecipitationLayer Dust;
+
+	/**
+	 * How each kind looks, given to its effect every frame (an effect of your own reads the same user parameters, and
+	 * keeps its own where it has none of them).
+	 */
+	UPROPERTY(Config, EditAnywhere, Category = "Look")
+	FDreamStreakLook RainLook;
+
+	UPROPERTY(Config, EditAnywhere, Category = "Look")
+	FDreamFlakeLook SnowLook;
+
+	UPROPERTY(Config, EditAnywhere, Category = "Look")
+	FDreamPelletLook HailLook;
+
+	/** Sleet: shorter, wider streaks than rain, and slush splashes. */
+	UPROPERTY(Config, EditAnywhere, Category = "Look")
+	FDreamStreakLook SleetLook;
+
+	UPROPERTY(Config, EditAnywhere, Category = "Look")
+	FDreamDustLook DustLook;
 
 	/**
 	 * Debris in a strong wind (leaves, twigs, scraps): spawned on the dust layer's paths like the motes and carried by
