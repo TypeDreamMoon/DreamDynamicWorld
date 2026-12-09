@@ -519,6 +519,8 @@ private:
 	void UpdateSunPin(UDreamWorldSubsystem& Clock);
 	/** The moment volumes' and the holders' modifiers into the stack, by where the view is. */
 	void TakeHeldModifiers(const UDreamWorldSubsystem& Clock);
+	/** Where the modifiers take the sun's three ways from where it is (FDreamSkySunSplit; DreamSkySunSplit.cpp). */
+	void UpdateSunSplit(UDreamWorldSubsystem& Clock);
 	/** LensSunReach: the traces from the view toward the sun, while the lens leak or dirt is drawn. */
 	void UpdateLensSunReach(const UDreamWorldSubsystem& Clock, const UDreamSkyStyle& Style, float DeltaTime, bool bAtOnce);
 	/** LensTemperature and LensFog: the lens following the air round it, the mist over the difference. */
