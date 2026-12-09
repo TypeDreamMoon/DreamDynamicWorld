@@ -97,7 +97,13 @@ void StreakCS(uint2 Id : SV_DispatchThreadID)
 	for (int S = FirstTap; S <= LastTap; ++S)
 	{
 		float W = exp(-(S >= 0 ? Falloff : FalloffBack) * Step * abs(float(S)));
-		Sum += InputTexture.SampleLevel(LinearSampler, (P + Direction * Step * float(S)) * InvSize, 0).rgb * W;
+		// (Nothing past the picture: clamped, a tap there would read its edge again, more of them the nearer the edge,
+		// and a long streak would grow toward it.)
+		float2 Tap = P + Direction * Step * float(S);
+		if (all(Tap > 0.0) && all(Tap < float2(GlareSize)))
+		{
+			Sum += InputTexture.SampleLevel(LinearSampler, Tap * InvSize, 0).rgb * W;
+		}
 		Weights += W;
 	}
 	OutGlare[Id] = float4(Sum / Weights, 0.0);
