@@ -214,6 +214,9 @@ public:
 	 *  evaluated again at once. A sky's directing sets it. */
 	void SetMoonPin(const FDreamMoonPin& Pin);
 	const FDreamMoonPin& GetMoonPin() const { return MoonPin; }
+	/** Holds the sun where Pin says over where the clock has it (none: where the clock has it). The clock runs on. */
+	void SetSunPin(const FDreamSunPin& Pin);
+	const FDreamSunPin& GetSunPin() const { return SunPin; }
 
 	/** Day / twilight / night weights from the sun's elevation, with the default thresholds. */
 	UFUNCTION(BlueprintPure, Category = "Dream World|Celestial")
@@ -397,6 +400,7 @@ private:
 
 	FDreamCelestialState Celestial;
 	FDreamMoonPin MoonPin;
+	FDreamSunPin SunPin;
 	FDreamWorldEnvironment Environment;
 	double LastEventSeconds = 0.0;
 	TMap<FName, float> TimeEvents;

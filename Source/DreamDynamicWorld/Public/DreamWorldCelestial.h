@@ -39,6 +39,8 @@ namespace DreamWorld::Celestial
 	/** Where the sun and the moon are. */
 	DREAMDYNAMICWORLD_API FDreamCelestialState Evaluate(const FDreamCelestialSettings& Settings, double WorldSeconds);
 
+	/** The sun moved toward each place Pin holds it at in turn, its weight of the way (nothing if it holds none). */
+	DREAMDYNAMICWORLD_API void PinSun(FDreamCelestialState& State, const FDreamSunPin& Pin, double NorthYawDeg);
 	/** The moon moved where Pin holds it (nothing if it holds none), its phase and lit fraction as the sun and that
 	 *  place give them. */
 	DREAMDYNAMICWORLD_API void PinMoon(FDreamCelestialState& State, const FDreamMoonPin& Pin, double NorthYawDeg);
