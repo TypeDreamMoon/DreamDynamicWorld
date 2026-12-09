@@ -2423,7 +2423,7 @@ public:
 	 * the base, in every look (its colour the air's, whatever the look's tones).
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Clouds", meta = (ClampMin = "0", ClampMax = "2"))
-	float CloudAfterglow = 0.0f;
+	float CloudAfterglow = 1.0f;
 
 	/**
 	 * How far the realistic and painted clouds' shading toward the light reaches, cm: a cloud's shade toward the sun fades
