@@ -328,4 +328,49 @@ bool FDreamSkyMomentPauseTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyMomentStackViewTest, "DreamSky.Moments.StackView", DreamSky::MomentTests::Flags)
+bool FDreamSkyMomentStackViewTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::MomentTests;
+	FMomentWorld W;
+	if (!TestTrue(TEXT("test world"), W.IsValid()))
+	{
+		return false;
+	}
+	UDreamSkyModifier* Played = MakeModifier(TEXT("Played"), 1.0f);
+	Played->Priority = 2;
+	UDreamSkyModifier* Set = MakeModifier(TEXT("Set"), 0.0f);
+	UDreamSkyModifier* Weather = MakeModifier(TEXT("Weather"), 0.0f);
+	Weather->Priority = 1;
+	W.SkySubsystem->PlayMoment(Played, 3.0f);
+	W.SkySubsystem->SetModifierAlpha(Set, 0.5f);
+	W.Clock->Tick(0.5f);
+	// (Held for this update by the weather: read before the next drops it.)
+	W.SkySubsystem->SetDrivenModifier(Weather, 0.7f, EDreamSkyModifierSource::Weather);
+	TArray<FDreamSkyModifierView> Stack = W.SkySubsystem->GetModifierStack();
+	if (TestEqual(TEXT("three in the stack"), Stack.Num(), 3))
+	{
+		TestTrue(TEXT("in the order they go on"), Stack[0].Modifier == Set && Stack[1].Modifier == Weather && Stack[2].Modifier == Played);
+		TestTrue(TEXT("set by hand: a script's, driven, at its alpha"), Stack[0].Source == EDreamSkyModifierSource::Script
+			&& Stack[0].Fade == EDreamSkyModifierFade::Driven && FMath::IsNearlyEqual(Stack[0].Alpha, 0.5f, 1e-4f));
+		TestTrue(TEXT("the weather's: driven, its priority, at its weight"), Stack[1].Source == EDreamSkyModifierSource::Weather
+			&& Stack[1].Fade == EDreamSkyModifierFade::Driven && Stack[1].Priority == 1 && FMath::IsNearlyEqual(Stack[1].Alpha, 0.7f, 1e-4f));
+		TestTrue(TEXT("played: fading in, half way, its hold"), Stack[2].Fade == EDreamSkyModifierFade::FadingIn
+			&& FMath::IsNearlyEqual(Stack[2].Alpha, 0.5f, 1e-3f) && Stack[2].HoldFor == 3.0f && Stack[2].Held == 0.0f);
+	}
+	W.Clock->Tick(0.6f);
+	Stack = W.SkySubsystem->GetModifierStack();
+	const FDreamSkyModifierView* View = Stack.FindByPredicate([Played](const FDreamSkyModifierView& V) { return V.Modifier == Played; });
+	if (TestNotNull(TEXT("played, still in"), View))
+	{
+		TestTrue(TEXT("in, held a while"), View->Fade == EDreamSkyModifierFade::In && View->Held > 0.0f && View->Held < View->HoldFor);
+	}
+	TestTrue(TEXT("the weather's gone, not held again"), !Stack.ContainsByPredicate([Weather](const FDreamSkyModifierView& V) { return V.Modifier == Weather; }));
+	W.SkySubsystem->RemoveModifier(Played);
+	Stack = W.SkySubsystem->GetModifierStack();
+	View = Stack.FindByPredicate([Played](const FDreamSkyModifierView& V) { return V.Modifier == Played; });
+	TestTrue(TEXT("removed: fading out"), View && View->Fade == EDreamSkyModifierFade::FadingOut);
+	return true;
+}
+
 #endif
