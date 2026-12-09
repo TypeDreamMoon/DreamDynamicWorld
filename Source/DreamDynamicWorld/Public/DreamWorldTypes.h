@@ -123,6 +123,34 @@ struct DREAMDYNAMICWORLD_API FDreamCelestialState
 	float StarRotation = 0.0f;
 };
 
+/**
+ * Where something directing the sky holds the moon, over where the date has it (UDreamWorldSubsystem::SetMoonPin): its
+ * phase and its light go with the place it is given.
+ */
+struct FDreamMoonPin
+{
+	enum class EFrame : uint8
+	{
+		/** Where the date has it. */
+		None,
+		/** Azimuth clockwise from the sun's bearing (180 = opposite it). */
+		FromSun,
+		/** Azimuth clockwise from north. */
+		Compass,
+	};
+	EFrame Frame = EFrame::None;
+	float Azimuth = 0.0f;
+	/** Degrees above the horizon. */
+	float Elevation = 0.0f;
+
+	bool IsSet() const { return Frame != EFrame::None; }
+	bool operator==(const FDreamMoonPin& Other) const
+	{
+		return Frame == Other.Frame && (Frame == EFrame::None || (Azimuth == Other.Azimuth && Elevation == Other.Elevation));
+	}
+	bool operator!=(const FDreamMoonPin& Other) const { return !(*this == Other); }
+};
+
 /** How time runs in a world. A level sets it through its ADreamSky (or any actor) and gameplay can change it. */
 USTRUCT(BlueprintType)
 struct DREAMDYNAMICWORLD_API FDreamWorldClockConfig

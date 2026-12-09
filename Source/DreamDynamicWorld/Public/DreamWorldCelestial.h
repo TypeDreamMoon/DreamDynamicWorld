@@ -39,6 +39,10 @@ namespace DreamWorld::Celestial
 	/** Where the sun and the moon are. */
 	DREAMDYNAMICWORLD_API FDreamCelestialState Evaluate(const FDreamCelestialSettings& Settings, double WorldSeconds);
 
+	/** The moon moved where Pin holds it (nothing if it holds none), its phase and lit fraction as the sun and that
+	 *  place give them. */
+	DREAMDYNAMICWORLD_API void PinMoon(FDreamCelestialState& State, const FDreamMoonPin& Pin, double NorthYawDeg);
+
 	/**
 	 * Day / twilight / night weights from the sun's elevation. Day fades in from TwilightTop to DayBottom
 	 * degrees, night fades in from NightTop down to NightBottom; twilight fills the rest.

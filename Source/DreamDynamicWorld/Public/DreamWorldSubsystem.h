@@ -210,6 +210,11 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Dream World|Celestial")
 	const FDreamCelestialState& GetCelestial() const { return Celestial; }
 
+	/** Holds the moon where Pin says, over where the date has it (a default pin lets it go): the sun and moon are
+	 *  evaluated again at once. A sky's directing sets it. */
+	void SetMoonPin(const FDreamMoonPin& Pin);
+	const FDreamMoonPin& GetMoonPin() const { return MoonPin; }
+
 	/** Day / twilight / night weights from the sun's elevation, with the default thresholds. */
 	UFUNCTION(BlueprintPure, Category = "Dream World|Celestial")
 	FDreamDayPhase GetDayPhase() const;
@@ -391,6 +396,7 @@ private:
 	float TransitionElapsed = 0.0f;
 
 	FDreamCelestialState Celestial;
+	FDreamMoonPin MoonPin;
 	FDreamWorldEnvironment Environment;
 	double LastEventSeconds = 0.0;
 	TMap<FName, float> TimeEvents;
