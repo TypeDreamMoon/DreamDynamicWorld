@@ -458,6 +458,88 @@ float RuntimeHeightAt(float2 P, out bool bWhole)
 	return dot(W, Known * H) / dot(W, float4(1.0f, 1.0f, 1.0f, 1.0f));
 }
 
+// The cubic B-spline's four weights at a fraction (they sum to 1, and a texel comes into and leaves the four with none).
+float4 CoverSplineWeights(float T)
+{
+	const float S = 1.0f - T;
+	return float4(S * S * S, 4.0f - 6.0f * T * T + 3.0f * T * T * T, 4.0f - 6.0f * S * S + 3.0f * S * S * S, T * T * T) / 6.0f;
+}
+
+// The height a cover texel holds at a crown's or a roof's edge, where the runtime map's top surface steps from something
+// overhead down to the ground beneath. Blended across the step, the height comes down to the ground's only some cm
+// from the ground texels, so a texel next to any texel of the crown is covered nearly to its far side, and the cover's
+// edge runs along the texels' sides: a staircase of the map's metre texels. Here the texels round the point are each
+// taken as up (over the window's middle height) or down, those 4 x 4 are blended with the B-spline into how far up the
+// point is (0..1: a smooth line, rounded at the corners, where it is half), and the height is the up texels' (blended
+// among themselves) beyond that line and the down texels' before it. Nothing changes where no two texels side by side
+// part by Step cm or more (ground, however steep), or where any of the 4 x 4 has no height: Top is the height there.
+static const float CoverEdgeStep = 150.0f;
+
+float CoverEdgeHeight(float2 P, float Top)
+{
+	const float2 UV = DW_L1UV(float3(P.x, P.y, 0.0f), DW_UnpackL1Level(L1Level));
+	uint Width, Rows;
+	L1HeightMap.GetDimensions(Width, Rows);
+	const int2 Size = int2(Width, Rows);
+	const float2 Texel = frac(UV) * float2(Size) - 0.5f;
+	const float2 F = frac(Texel);
+	const int2 T0 = int2(floor(Texel)) - 1 + Size;   // the window's first texel (the map wraps)
+	float H[4][4];
+	float Lo = 1.0e9f;
+	float Hi = -1.0e9f;
+	float MaxStep = 0.0f;
+	for (int j = 0; j < 4; ++j)
+	{
+		for (int i = 0; i < 4; ++i)
+		{
+			const float V = L1HeightMap.Load(int3((T0 + int2(i, j)) % Size, 0)).r;
+			if (!DW_HeightKnown(V))
+			{
+				return Top;
+			}
+			H[j][i] = V;
+			Lo = min(Lo, V);
+			Hi = max(Hi, V);
+			if (i > 0) { MaxStep = max(MaxStep, abs(V - H[j][i - 1])); }
+			if (j > 0) { MaxStep = max(MaxStep, abs(V - H[j - 1][i])); }
+		}
+	}
+	if (MaxStep < CoverEdgeStep)
+	{
+		return Top;
+	}
+	const float Mid = 0.5f * (Lo + Hi);
+	const float4 WX = CoverSplineWeights(F.x);
+	const float4 WY = CoverSplineWeights(F.y);
+	float Up = 0.0f;
+	for (int y = 0; y < 4; ++y)
+	{
+		for (int x = 0; x < 4; ++x)
+		{
+			Up += (H[y][x] > Mid ? WX[x] * WY[y] : 0.0f);
+		}
+	}
+	// The inner four's heights, the up ones and the down ones each blended among themselves (bilinear weights).
+	float UpSum = 0.0f, UpWeight = 0.0f, DownSum = 0.0f, DownWeight = 0.0f;
+	for (int b = 1; b <= 2; ++b)
+	{
+		for (int a = 1; a <= 2; ++a)
+		{
+			const float W = (a == 1 ? 1.0f - F.x : F.x) * (b == 1 ? 1.0f - F.y : F.y) + 1.0e-6f;
+			if (H[b][a] > Mid) { UpSum += W * H[b][a]; UpWeight += W; }
+			else { DownSum += W * H[b][a]; DownWeight += W; }
+		}
+	}
+	// With the inner four all up or all down the line is not near (the spline's weights on them are 25/36 of the whole at
+	// least: all four up, the point is over two thirds up; all down, under a third), and Top is the height.
+	if (UpWeight <= 0.0f || DownWeight <= 0.0f)
+	{
+		return Top;
+	}
+	const float K = saturate((Up - 0.5f) * 10.0f + 0.5f);
+	return lerp(DownSum / DownWeight, UpSum / UpWeight, K);
+}
+
 // The level height (the top surface) at a world point: the runtime map's where it covers it, else the baked map's (a
 // point beyond the baked map stands at its edge's height). The baked map also stands in for what the runtime map has not
 // captured yet, as on the CPU. Not every point has one (DW_HeightKnown); with no baked map, none beyond the runtime
@@ -543,7 +625,8 @@ void CoverCS(uint3 DispatchThreadId : SV_DispatchThreadID)
 	}
 	if (DW_HeightKnown(Top))
 	{
-		Height = Top;
+		// (At a crown's or a roof's edge the height steps along a smooth line, not the texels' sides; the lows go by Top.)
+		Height = RuntimeCovers(P) ? CoverEdgeHeight(P, Top) : Top;
 		Strength = 1.0f;
 		// The ground's lows (DSF_GroundLow): the heights on a ring around the texel, and halfway in. None right where the
 		// ground ends.
@@ -551,9 +634,9 @@ void CoverCS(uint3 DispatchThreadId : SV_DispatchThreadID)
 		{
 			float R = LowRadius;
 			float H = R * 0.5f;
-			float4 A = float4(LowPair(P, float2(R, 0.0f), Height, T), LowPair(P, float2(0.0f, R), Height, T));
-			float4 B = float4(LowPair(P, float2(H, H), Height, T), LowPair(P, float2(H, -H), Height, T));
-			Low = DSF_GroundLow(Height, A, B);
+			float4 A = float4(LowPair(P, float2(R, 0.0f), Top, T), LowPair(P, float2(0.0f, R), Top, T));
+			float4 B = float4(LowPair(P, float2(H, H), Top, T), LowPair(P, float2(H, -H), Top, T));
+			Low = DSF_GroundLow(Top, A, B);
 		}
 	}
 	for (uint i = 0; i < NumShelters; ++i)
