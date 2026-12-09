@@ -55,6 +55,22 @@ enum class EDreamSkyWhy : uint8
 	SeaHorizon,
 	/** Not the moment the sun's last or first sliver shows (the green flash; none while the clock stands still). */
 	SunsetWindow,
+	/** No eclipse now: when one comes stays the sun's and the moon's (or a sky modifier's); no tier makes one. */
+	EclipseNow,
+	/** Too little of the sun covered to darken the sky, or of the moon in the umbra to turn it copper. */
+	Covered,
+	/** Not near totality: the corona and the stars come only then. */
+	Totality,
+	/** The air not hot enough (the shimmer). */
+	AirHeat,
+	/** The ground not hot enough (the road mirage). */
+	GroundHeat,
+	/** Cloud or rain: the heat's shimmer wants clear dry air. */
+	ClearDry,
+	/** The sun not high enough to heat the air and the ground. */
+	SunHigh,
+	/** No ice near the ground: no cold fog or snow in the cold (the light pillars). */
+	GroundIce,
 	Num
 };
 
@@ -76,6 +92,8 @@ struct FDreamSkyWhy
 	bool bRainOnMap = false;
 	/** Whether, for the iridescence, the thin cloud near the sun it needs is still to be found (the shader's). */
 	bool bThinCloudInShader = false;
+	/** Whether, for the light pillars, the bright lights they stand over are still to be found (the glare pass's). */
+	bool bLightsInShader = false;
 	float Shares[int32(EDreamSkyWhy::Num)];
 
 	FDreamSkyWhy() { Begin(); bKnown = false; }
@@ -86,6 +104,7 @@ struct FDreamSkyWhy
 		bKnown = true;
 		bRainOnMap = false;
 		bThinCloudInShader = false;
+		bLightsInShader = false;
 		Shown = 0.0f;
 		for (float& Share : Shares)
 		{
