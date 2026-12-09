@@ -150,6 +150,69 @@ FDreamSkyDirecting FDreamSkyDirecting::Preset(EDreamSkyDirected Effect, EDreamSk
 			D.Strength = 1.5f;
 		}
 		break;
+	case EDreamSkyDirected::Glory:
+		if (bEnhanced)
+		{
+			// (In thinner fog, through thinner cloud before the light, any day; brighter.)
+			D.Gain = 2.0f;
+			D.Strength = 1.4f;
+		}
+		else if (bArt)
+		{
+			// (Round the point away from the light whatever the fog -- with the light up; wider rings, brighter.)
+			D.Waive = 1.0f;
+			D.Presence = 1.0f;
+			D.Size = 1.5f;
+			D.Strength = 1.3f;
+		}
+		break;
+	case EDreamSkyDirected::Iridescence:
+		if (bEnhanced)
+		{
+			// (Any day the thin cloud is there; brighter.)
+			D.Gain = 2.0f;
+			D.Strength = 1.4f;
+		}
+		else if (bArt)
+		{
+			// (Any day, further from the sun and brighter -- still only in the thin cloud near it.)
+			D.Waive = 1.0f;
+			D.Presence = 1.0f;
+			D.Size = 1.3f;
+			D.Strength = 1.8f;
+		}
+		break;
+	case EDreamSkyDirected::Noctilucent:
+		if (bEnhanced)
+		{
+			// (Where they would show a little, as where they show well; brighter.)
+			D.Gain = 3.0f;
+			D.Strength = 1.4f;
+		}
+		else if (bArt)
+		{
+			// (Whatever the latitude, the season and the air -- in the deep twilight only; brighter.)
+			D.Waive = 1.0f;
+			D.Presence = 1.0f;
+			D.Strength = 1.5f;
+		}
+		break;
+	case EDreamSkyDirected::GreenFlash:
+		if (bEnhanced)
+		{
+			// (In hazier air; brighter.)
+			D.Gain = 2.0f;
+			D.Strength = 1.3f;
+		}
+		else if (bArt)
+		{
+			// (Whatever the air, on any horizon; a deeper band of green, brighter.)
+			D.Waive = 1.0f;
+			D.Presence = 1.0f;
+			D.Size = 1.5f;
+			D.Strength = 1.5f;
+		}
+		break;
 	default:
 		break;
 	}

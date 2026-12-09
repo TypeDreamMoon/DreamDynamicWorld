@@ -1017,6 +1017,14 @@ struct DREAMSKY_API FDreamSkyGlory
 	float CloudCoverFrom = 0.1f;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Glory", meta = (ClampMin = "0", ClampMax = "1"))
 	float CloudCoverFull = 0.4f;
+
+	/**
+	 * How far the glory keeps to the world. The gate is the fog, or the cloud cover below (with the view over the
+	 * clouds' base), the cloud before the light and the day's draw; kept seeable, it needs the light up. It has no place
+	 * of its own (always away from the light). Size widens its rings; Strength brightens it.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Glory")
+	FDreamSkyDirecting Directing;
 };
 
 /**
@@ -1178,6 +1186,14 @@ struct DREAMSKY_API FDreamSkyIridescence
 	/** How many bands of colour a degree away from the sun (before the droplets' unevenness breaks them up). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Iridescence", meta = (ClampMin = "0.05", UIMax = "2"))
 	float Bands = 0.35f;
+
+	/**
+	 * How far the iridescence keeps to the world. The gate is the day's draw (the thin cloud near the sun it needs is
+	 * found as drawn, whatever the tier); kept seeable, it needs the sun up. Size takes its colours further from the
+	 * sun; Strength brightens them. (Off with bEnabled whatever the tier.)
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Iridescence")
+	FDreamSkyDirecting Directing;
 };
 
 /**
@@ -1410,6 +1426,14 @@ struct DREAMSKY_API FDreamSkyGreenFlash
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Green Flash", meta = (ClampMin = "0", ClampMax = "1"))
 	float CoverBelow = 0.7f;
 
+	/**
+	 * How far the flash keeps to the world. The gate is the clean air (CleanAir); waived at all, it needs no sea horizon
+	 * either. It shows only as the sun sets or rises, whatever the tier. Size deepens its band of green; Strength
+	 * brightens it. (Off with bEnabled whatever the tier.)
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Green Flash")
+	FDreamSkyDirecting Directing;
+
 	/** How clean the air is for it, 0..1, from the weather's fog, dust, the sky's haze and the cloud cover. */
 	float CleanAir(float Fog, float Dust, float Haze, float CloudCover) const;
 
@@ -1500,6 +1524,14 @@ struct DREAMSKY_API FDreamSkyNoctilucent
 	/** Artistic mode: how present they are (none unless told). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Noctilucent Clouds", meta = (ClampMin = "0", ClampMax = "1"))
 	float ArtisticPresence = 0.0f;
+
+	/**
+	 * How far noctilucent clouds keep to the world. The gate is how present the latitude and the season (or
+	 * ArtisticPresence) make them and how much of the night sky the haze and the cloud let through; kept seeable, they
+	 * show only in the deep twilight. No place of their own. Size widens their bands and billows; Strength brightens them.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Noctilucent Clouds")
+	FDreamSkyDirecting Directing;
 };
 
 /** A yearly meteor shower: when it peaks, where its radiant stands among the stars, how strong it is. */

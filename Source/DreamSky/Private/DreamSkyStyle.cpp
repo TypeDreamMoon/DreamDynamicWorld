@@ -501,6 +501,10 @@ FDreamSkyDirecting UDreamSkyStyle::Directed(EDreamSkyDirected Effect) const
 	case EDreamSkyDirected::SunPillar: return SunPillar.Directing.Resolve(Effect);
 	case EDreamSkyDirected::Meteors: return Meteors.Directing.Resolve(Effect);
 	case EDreamSkyDirected::MilkyWay: return MilkyWay.Directing.Resolve(Effect);
+	case EDreamSkyDirected::Glory: return Glory.Directing.Resolve(Effect);
+	case EDreamSkyDirected::Iridescence: return Iridescence.Directing.Resolve(Effect);
+	case EDreamSkyDirected::Noctilucent: return Noctilucent.Directing.Resolve(Effect);
+	case EDreamSkyDirected::GreenFlash: return GreenFlash.Directing.Resolve(Effect);
 	default: return FDreamSkyDirecting();
 	}
 }
@@ -521,6 +525,10 @@ void UDreamSkyStyle::PostEditChangeProperty(FPropertyChangedEvent& Event)
 	SunPillar.Directing.ShowPreset(EDreamSkyDirected::SunPillar);
 	Meteors.Directing.ShowPreset(EDreamSkyDirected::Meteors);
 	MilkyWay.Directing.ShowPreset(EDreamSkyDirected::MilkyWay);
+	Glory.Directing.ShowPreset(EDreamSkyDirected::Glory);
+	Iridescence.Directing.ShowPreset(EDreamSkyDirected::Iridescence);
+	Noctilucent.Directing.ShowPreset(EDreamSkyDirected::Noctilucent);
+	GreenFlash.Directing.ShowPreset(EDreamSkyDirected::GreenFlash);
 }
 #endif
 

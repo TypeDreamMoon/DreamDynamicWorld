@@ -998,9 +998,10 @@ void FDreamSkyCloudViewExtension::SetupViewFamily(FSceneViewFamily& InViewFamily
 
 		// And the glory, round the point away from the light, on the fog or the clouds below.
 		const FDreamSkyGlory& Gl = Style->Glory;
+		const FDreamSkyDirecting GloryDirected = Sky->GetDirected(EDreamSkyDirected::Glory);
 		const float ForcedGlory = CVarDreamSkyGlory.GetValueOnGameThread();
-		const float GloryStrength = ForcedGlory >= 0.0f ? ForcedGlory : (Gl.bEnabled ? FMath::Max(Gl.Intensity, 0.0f) : 0.0f);
-		const float GloryToday = Sky->GetOpticsToday(FDreamSkyOpticsDays::EWhich::Glory);
+		const float GloryStrength = ForcedGlory >= 0.0f ? ForcedGlory : (Gl.bEnabled ? FMath::Max(Gl.Intensity * GloryDirected.Strength, 0.0f) : 0.0f);
+		const float GloryToday = GloryDirected.Today(Sky->GetOpticsToday(FDreamSkyOpticsDays::EWhich::Glory));
 		const float GloryFog = Sky->GetGloryInFog() * GloryStrength * GloryToday;
 		const float GloryClouds = Sky->GetGloryOnClouds() * GloryStrength * GloryToday;
 		if (FMath::Max(GloryFog, GloryClouds) > 1.0e-3f)
@@ -1008,7 +1009,7 @@ void FDreamSkyCloudViewExtension::SetupViewFamily(FSceneViewFamily& InViewFamily
 			const FDreamSkyLighting& L = Sky->GetLighting();
 			const FVector Away = -L.MainLightDirection.GetSafeNormal();
 			Settings.Screen.bEnabled = true;
-			Settings.Screen.Glory = FVector4f(GloryFog, GloryClouds, FMath::Max(Gl.Radius, 0.5f), FMath::Max(Gl.Fade, 0.5f));
+			Settings.Screen.Glory = FVector4f(GloryFog, GloryClouds, FMath::Max(Gl.Radius * GloryDirected.Size, 0.5f), FMath::Max(Gl.Fade, 0.5f));
 			Settings.Screen.GloryAxis = FVector4f(float(Away.X), float(Away.Y), float(Away.Z), FMath::Max(L.MainLightIlluminance, 0.0f));
 			Settings.Screen.GloryLight = FVector4f(L.MainLightColor.R, L.MainLightColor.G, L.MainLightColor.B, 0.0f);
 			const float Near = FMath::Max(Gl.FogNearDistance, 0.0f) * 100.0f;

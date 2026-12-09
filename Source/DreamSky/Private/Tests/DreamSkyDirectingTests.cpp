@@ -494,4 +494,176 @@ bool FDreamSkyDirectingMilkyWayTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyDirectingGloryTest, "DreamSky.Directing.Glory", DreamSky::DirectingTests::Flags)
+bool FDreamSkyDirectingGloryTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::DirectingTests;
+	// (The day's draw: asked in the realistic tier only.)
+	TestEqual(TEXT("realistic: the day's draw"), FDreamSkyDirecting::Preset(EDreamSkyDirected::Glory, EDreamSkyEffectMode::Real).Today(0.0f), 0.0f);
+	TestEqual(TEXT("enhanced: any day"), FDreamSkyDirecting::Preset(EDreamSkyDirected::Glory, EDreamSkyEffectMode::Enhanced).Today(0.0f), 1.0f);
+	TestEqual(TEXT("artistic: any day"), FDreamSkyDirecting::Preset(EDreamSkyDirected::Glory, EDreamSkyEffectMode::Art).Today(0.0f), 1.0f);
+
+	// A summer noon in a thin fog: a little of a glory, twice as much enhanced; in clear air only in the artistic tier.
+	FDirectingWorld W(FDateTime(2026, 7, 13, 12, 0, 0));
+	if (!TestTrue(TEXT("summer noon world"), W.IsValid()))
+	{
+		return false;
+	}
+	W.Hold(0.0f, 0.4f, 0.0f, 1.0f);
+	const float Real = W.SkySubsystem->GetGloryInFog();
+	TestTrue(FString::Printf(TEXT("realistic: a little in a thin fog (%.3f)"), Real), Real > 0.05f && Real < 0.5f);
+	W.Style->Glory.Directing.Mode = EDreamSkyEffectMode::Enhanced;
+	W.Hold(0.0f, 0.4f, 0.0f, 1.0f);
+	TestTrue(FString::Printf(TEXT("enhanced: at least twice as much (%.3f)"), W.SkySubsystem->GetGloryInFog()), W.SkySubsystem->GetGloryInFog() >= 1.999f * Real);
+	W.Hold(0.0f, 0.0f, 0.0f, 1.0f);
+	TestEqual(TEXT("enhanced: none in clear air"), W.SkySubsystem->GetGloryInFog(), 0.0f);
+	W.Style->Glory.Directing.Mode = EDreamSkyEffectMode::Art;
+	W.Hold(0.0f, 0.0f, 0.0f, 1.0f);
+	TestEqual(TEXT("artistic: in full in clear air"), W.SkySubsystem->GetGloryInFog(), 1.0f);
+	W.Style->Glory.Directing.Mode = EDreamSkyEffectMode::Real;
+	W.Hold(0.0f, 0.4f, 0.0f, 1.0f);
+	TestEqual(TEXT("realistic again: as it was"), W.SkySubsystem->GetGloryInFog(), Real);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyDirectingIridescenceTest, "DreamSky.Directing.Iridescence", DreamSky::DirectingTests::Flags)
+bool FDreamSkyDirectingIridescenceTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::DirectingTests;
+	using namespace DreamSky::Names;
+	FDirectingWorld W(FDateTime(2026, 7, 13, 12, 0, 0));
+	if (!TestTrue(TEXT("summer noon world"), W.IsValid()))
+	{
+		return false;
+	}
+	W.Hold(0.0f, 0.0f, 0.0f, 1.0f);
+	TestEqual(TEXT("off by default: none"), W.Parameter(MPC_Iridescence).R, 0.0f);
+	W.Style->Iridescence.Directing.Mode = EDreamSkyEffectMode::Art;
+	W.Hold(0.0f, 0.0f, 0.0f, 1.0f);
+	TestEqual(TEXT("off by default: none in the artistic tier either"), W.Parameter(MPC_Iridescence).R, 0.0f);
+	W.Style->Iridescence.Directing.Mode = EDreamSkyEffectMode::Real;
+	W.Style->Iridescence.bEnabled = true;
+	W.Hold(0.0f, 0.0f, 0.0f, 1.0f);
+	const FLinearColor Real = W.Parameter(MPC_Iridescence);
+	TestTrue(FString::Printf(TEXT("on: the dome is told (%.3f)"), Real.R), Real.R > 0.0f);
+	W.Style->Iridescence.Directing.Mode = EDreamSkyEffectMode::Art;
+	W.Hold(0.0f, 0.0f, 0.0f, 1.0f);
+	const FDreamSkyDirecting Art = FDreamSkyDirecting::Preset(EDreamSkyDirected::Iridescence, EDreamSkyEffectMode::Art);
+	TestNearlyEqual(TEXT("artistic: brighter"), W.Parameter(MPC_Iridescence).R, Real.R * Art.Strength, 1e-4f);
+	TestNearlyEqual(TEXT("artistic: further from the sun"), W.Parameter(MPC_Iridescence).B, Real.B * Art.Size, 1e-4f);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyDirectingNoctilucentTest, "DreamSky.Directing.Noctilucent", DreamSky::DirectingTests::Flags)
+bool FDreamSkyDirectingNoctilucentTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::DirectingTests;
+	using namespace DreamSky::Names;
+	// (A summer evening's deep twilight, too far south for them.)
+	FDirectingWorld W(FDateTime(2026, 7, 13, 20, 0, 0));
+	if (!TestTrue(TEXT("summer twilight world"), W.IsValid()))
+	{
+		return false;
+	}
+	const float Sun = W.Clock->GetCelestial().SunElevation;
+	TestTrue(FString::Printf(TEXT("in the deep twilight (sun %.1f)"), Sun), Sun < -7.0f && Sun > -13.0f);
+	W.Hold(0.0f, 0.0f, 0.0f, 1.0f);
+	TestEqual(TEXT("realistic: none this far south"), W.Parameter(MPC_Noctilucent).R, 0.0f);
+	W.Style->Noctilucent.Directing.Mode = EDreamSkyEffectMode::Enhanced;
+	W.Hold(0.0f, 0.0f, 0.0f, 1.0f);
+	TestEqual(TEXT("enhanced: still none where none would be"), W.Parameter(MPC_Noctilucent).R, 0.0f);
+	W.Style->Noctilucent.Directing.Mode = EDreamSkyEffectMode::Art;
+	W.Hold(0.0f, 0.0f, 0.0f, 1.0f);
+	TestEqual(TEXT("artistic: present"), W.SkySubsystem->GetLook().Noctilucent, 1.0f);
+	const FDreamSkyDirecting Art = FDreamSkyDirecting::Preset(EDreamSkyDirected::Noctilucent, EDreamSkyEffectMode::Art);
+	TestNearlyEqual(TEXT("artistic: drawn, brighter"), W.Parameter(MPC_Noctilucent).R,
+		W.Style->Noctilucent.Brightness * Art.Strength * UDreamSkyStyle::NoctilucentTwilight(Sun), 1e-5f);
+
+	FDirectingWorld Night(FDateTime(2026, 7, 13, 23, 30, 0));
+	if (TestTrue(TEXT("summer midnight world"), Night.IsValid()))
+	{
+		Night.Style->Noctilucent.Directing.Mode = EDreamSkyEffectMode::Art;
+		Night.Hold(0.0f, 0.0f, 0.0f, 1.0f);
+		TestEqual(TEXT("artistic: not out of the twilight"), Night.Parameter(MPC_Noctilucent).R, 0.0f);
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyDirectingGreenFlashTest, "DreamSky.Directing.GreenFlash", DreamSky::DirectingTests::Flags)
+bool FDreamSkyDirectingGreenFlashTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::DirectingTests;
+	using namespace DreamSky::Names;
+	// (A winter sunset run at a day an hour as twenty-four minutes: the flash's peak, and its band's depth drawn.)
+	auto Sunset = [](EDreamSkyEffectMode Mode, bool bSea, float Dust, float& Peak, float& Band)
+	{
+		Peak = 0.0f;
+		Band = 0.0f;
+		FDirectingWorld W(FDateTime(2026, 1, 20, 16, 50, 0));
+		if (!W.IsValid())
+		{
+			return false;
+		}
+		FDreamWorldClockConfig Config;
+		Config.StartTime = FDateTime(2026, 1, 20, 16, 50, 0);
+		Config.bAnimate = true;
+		Config.DayLengthMinutes = 24.0f;
+		Config.Celestial.Mode = EDreamCelestialMode::Realistic;
+		Config.Celestial.Latitude = 35.68;
+		Config.Celestial.Longitude = 139.69;
+		Config.Celestial.UtcOffsetHours = 9.0f;
+		W.Clock->ApplyClockConfig(Config, true);
+		W.Sky->bSeaHorizon = bSea;
+		W.Style->GreenFlash.bEnabled = true;
+		W.Style->GreenFlash.Directing.Mode = Mode;
+		FDreamWorldEnvironment Env;
+		Env.bActive = true;
+		Env.CloudCoverage = 0.1f;
+		Env.Dust = Dust;
+		for (int32 Tick = 0; Tick < 400; ++Tick)
+		{
+			W.Clock->SetEnvironment(Env);
+			W.Clock->Tick(0.05f);
+			if (W.SkySubsystem->GetGreenFlash() > Peak)
+			{
+				Peak = W.SkySubsystem->GetGreenFlash();
+				Band = W.Parameter(MPC_GreenFlash).A;
+			}
+		}
+		return W.Clock->GetCelestial().SunElevation < -1.0f;
+	};
+	float Peak = 0.0f, Band = 0.0f, Hazy = 0.0f, HazyBand = 0.0f;
+	if (!TestTrue(TEXT("the sun set within the run"), Sunset(EDreamSkyEffectMode::Real, true, 0.0f, Peak, Band)))
+	{
+		return false;
+	}
+	TestTrue(FString::Printf(TEXT("realistic: over the sea in clean air (%.2f)"), Peak), Peak > 0.9f);
+	const float RealBand = Band;
+	Sunset(EDreamSkyEffectMode::Real, false, 0.0f, Peak, Band);
+	TestEqual(TEXT("realistic: not over hills"), Peak, 0.0f);
+	// (Dust enough to weaken it: the first of a few amounts that leaves some of it.)
+	float Dust = 0.0f;
+	FString Tried;
+	for (const float Each : { 0.02f, 0.04f, 0.06f, 0.08f, 0.1f, 0.12f, 0.15f, 0.2f })
+	{
+		Sunset(EDreamSkyEffectMode::Real, true, Each, Hazy, HazyBand);
+		Tried += FString::Printf(TEXT(" %.2f:%.2f"), Each, Hazy);
+		if (Hazy > 0.05f && Hazy < 0.45f)
+		{
+			Dust = Each;
+			break;
+		}
+	}
+	if (TestTrue(FString::Printf(TEXT("realistic: weaker in some dusty air (dust:peak%s)"), *Tried), Dust > 0.0f))
+	{
+		Sunset(EDreamSkyEffectMode::Enhanced, true, Dust, Peak, Band);
+		TestTrue(FString::Printf(TEXT("enhanced: stronger in that air (%.2f, %.2f)"), Peak, Hazy), Peak > 1.5f * Hazy);
+	}
+	Sunset(EDreamSkyEffectMode::Art, false, 0.6f, Peak, Band);
+	TestTrue(FString::Printf(TEXT("artistic: over hills, in dusty air (%.2f)"), Peak), Peak > 0.9f);
+	const FDreamSkyDirecting Art = FDreamSkyDirecting::Preset(EDreamSkyDirected::GreenFlash, EDreamSkyEffectMode::Art);
+	TestNearlyEqual(TEXT("artistic: a deeper band"), Band, FMath::Min(RealBand * Art.Size, 1.0f), 1e-4f);
+	return true;
+}
+
 #endif // WITH_DEV_AUTOMATION_TESTS

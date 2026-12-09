@@ -51,6 +51,14 @@ enum class EDreamSkyDirected : uint8
 	Meteors,
 	/** The Milky Way: its wash by the moon, the city and the air, and where its core stands (the stars turned with it). */
 	MilkyWay,
+	/** The glory round the point away from the light, on fog or on the clouds below. */
+	Glory,
+	/** The iridescent colours of thin cloud near the sun. */
+	Iridescence,
+	/** Noctilucent clouds in the deep twilight. */
+	Noctilucent,
+	/** The green flash on the sun's last (or first) sliver. */
+	GreenFlash,
 	Num UMETA(Hidden),
 };
 

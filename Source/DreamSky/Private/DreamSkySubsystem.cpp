@@ -313,7 +313,7 @@ void UDreamSkySubsystem::Update(UDreamWorldSubsystem& Clock, float DeltaTime)
 	FDreamSkyLighting Target = Style->EvaluateLighting(Celestial);
 	Look = Style->EvaluateLook(Celestial);
 	Look.Aurora = Directed[int32(EDreamSkyDirected::Aurora)].Gate(Style->EvaluateAuroraPresence(Clock.GetCelestialSettings()));
-	Look.Noctilucent = Style->EvaluateNoctilucentPresence(Clock.GetCelestialSettings(), Clock.GetDateTime());
+	Look.Noctilucent = Directed[int32(EDreamSkyDirected::Noctilucent)].Gate(Style->EvaluateNoctilucentPresence(Clock.GetCelestialSettings(), Clock.GetDateTime()));
 	// (Not with the moon held elsewhere: the date's eclipses go with the date's moon.)
 	if (Style->Eclipse.bFromSunAndMoon && Clock.GetCelestialSettings().Mode == EDreamCelestialMode::Realistic && !Clock.GetMoonPin().IsSet())
 	{
@@ -468,11 +468,25 @@ void UDreamSkySubsystem::UpdateScreen(const UDreamWorldSubsystem& Clock, const U
 	const FDreamSkyGlory& Gl = Style.Glory;
 	const float LightUp = FMath::SmoothStep(-0.02f, 0.03f, LightZ);
 	const float GloryFogAir = Env.bActive ? FMath::SmoothStep(FMath::Min(Gl.FogFrom, Gl.FogFull - 0.01f), Gl.FogFull, Env.Fog) : 0.0f;
-	GloryInFog = GloryFogAir * LightUp * LightOut;
 	const float ViewZ = Clock.HasViewLocation() ? float(Clock.GetViewLocation().Z) : -UE_BIG_NUMBER;
 	const float OverBase = FMath::SmoothStep(Style.CloudLayerHeight - 20000.0f, Style.CloudLayerHeight, ViewZ);
 	const float Cover = Env.bActive ? Env.CloudCoverage : Look.CloudCoverage;
-	GloryOnClouds = FMath::SmoothStep(FMath::Min(Gl.CloudCoverFrom, Gl.CloudCoverFull - 0.01f), Gl.CloudCoverFull, Cover) * OverBase * LightUp;
+	const float CloudsBelow = FMath::SmoothStep(FMath::Min(Gl.CloudCoverFrom, Gl.CloudCoverFull - 0.01f), Gl.CloudCoverFull, Cover);
+	// (Directed: the fog, the clouds below and the cloud before the light as far as asked; the light up while it keeps
+	// seeable. The view still has to be over the clouds' base to see it on them.)
+	const FDreamSkyDirecting& GloryDirected = Directed[int32(EDreamSkyDirected::Glory)];
+	if (GloryDirected.IsPhysical())
+	{
+		GloryInFog = GloryFogAir * LightUp * LightOut;
+		GloryOnClouds = CloudsBelow * OverBase * LightUp;
+	}
+	else
+	{
+		const float Up = GloryDirected.bKeepSeeable ? LightUp : 1.0f;
+		const float Out = FMath::Lerp(FMath::Min(LightOut * FMath::Max(GloryDirected.Gain, 1.0f), 1.0f), 1.0f, FMath::Clamp(GloryDirected.Waive, 0.0f, 1.0f));
+		GloryInFog = GloryDirected.Gate(GloryFogAir) * Up * Out;
+		GloryOnClouds = GloryDirected.Gate(CloudsBelow) * OverBase * Up;
+	}
 
 	// The green flash: the sun's disk as it is last seen (or first) -- its upper edge, as drawn (lifted and squashed by
 	// the air), going under the horizon, or, in a style whose disk fades as it sets, its colour going -- whichever comes
@@ -493,7 +507,10 @@ void UDreamSkySubsystem::UpdateScreen(const UDreamWorldSubsystem& Clock, const U
 		const float Flash = Edge > 0.0f && Shown > 0.0f ? FMath::Max(G.Envelope(Edge, Rate), G.Envelope(Shown, ShownRate)) : 0.0f;
 		const ADreamSky* SkyActor = GetSky();
 		const float Clean = Env.bActive ? G.CleanAir(Env.Fog, Env.Dust, Look.Haze.A, Env.CloudCoverage) : G.CleanAir(0.0f, 0.0f, Look.Haze.A, Look.CloudCoverage);
-		GreenFlash = G.bEnabled && SkyActor && SkyActor->bSeaHorizon ? Flash * Clean : 0.0f;
+		// (Directed: the clean air as far as asked; waived at all, any horizon.)
+		const FDreamSkyDirecting& Gf = Directed[int32(EDreamSkyDirected::GreenFlash)];
+		const bool bHorizon = SkyActor && (SkyActor->bSeaHorizon || Gf.Waive > 0.0f);
+		GreenFlash = G.bEnabled && bHorizon ? Flash * Gf.Gate(Clean) : 0.0f;
 		const float Forced = CVarDreamSkyGreenFlash.GetValueOnGameThread();
 		if (Forced >= 0.0f)
 		{
@@ -1027,11 +1044,12 @@ void UDreamSkySubsystem::WriteParameters(UDreamWorldSubsystem& Clock, const UDre
 	{
 		const FDreamSkyGreenFlash& G = Style.GreenFlash;
 		// (By the disk on the horizon -- by the time of the flash a style may have faded its disk away --, dimmer, its limb.)
-		const float Dim = FMath::Clamp(G.Brightness, 0.01f, 1.0f);
+		const FDreamSkyDirecting& Gf = Directed[int32(EDreamSkyDirected::GreenFlash)];
+		const float Dim = FMath::Clamp(G.Brightness * Gf.Strength, 0.01f, 1.0f);
 		const float Bright = Dim * Style.SunDiskColor.GetLinearColorValue(0.0f).GetLuminance() / FMath::Max(G.Tint.GetLuminance(), 1.0e-3f);
 		const FLinearColor Tint = G.Tint * (GreenFlash * Bright);
 		const FLinearColor Base = Style.SunDiskColor.GetLinearColorValue(0.0f) * (Dim * GreenFlash);
-		Clock.SetVectorParameter(MPC_GreenFlash, FLinearColor(Tint.R, Tint.G, Tint.B, FMath::Clamp(G.Band, 0.05f, 1.0f)));
+		Clock.SetVectorParameter(MPC_GreenFlash, FLinearColor(Tint.R, Tint.G, Tint.B, FMath::Clamp(G.Band * Gf.Size, 0.05f, 1.0f)));
 		Clock.SetVectorParameter(MPC_GreenFlashBase, FLinearColor(Base.R, Base.G, Base.B, FMath::Clamp(G.Intensity, 0.0f, 1.0f)));
 	}
 	// The lightning's colour where it lights the sky and the clouds, as in the flash light and the ambient light.
@@ -1282,10 +1300,15 @@ void UDreamSkySubsystem::WriteParameters(UDreamWorldSubsystem& Clock, const UDre
 	// Noctilucent clouds, as present as the world (or a modifier) says, in the deep twilight.
 	{
 		const FDreamSkyNoctilucent& N = Style.Noctilucent;
+		// (Directed: the haze and the cloud as far as asked; the deep twilight while they keep seeable.)
+		const FDreamSkyDirecting& Nd = Directed[int32(EDreamSkyDirected::Noctilucent)];
+		const float Twilight = Nd.bKeepSeeable ? UDreamSkyStyle::NoctilucentTwilight(Applied.SunElevation) : 1.0f;
+		const float Through = FMath::Lerp(FMath::Min(NightThrough * FMath::Max(Nd.Gain, 1.0f), 1.0f), 1.0f, FMath::Clamp(Nd.Waive, 0.0f, 1.0f));
 		const float Strength = N.bEnabled && CVarDreamSkySkyDetail.GetValueOnGameThread() >= 2
-			? FMath::Max(Look.Noctilucent, 0.0f) * UDreamSkyStyle::NoctilucentTwilight(Applied.SunElevation) * FMath::Max(N.Brightness, 0.0f) * NightThrough : 0.0f;
-		Clock.SetVectorParameter(MPC_Noctilucent, FLinearColor(Strength, FMath::Clamp(N.Altitude, 40.0f, 150.0f), FMath::Max(N.BandSpacing, 1.0f), FMath::Max(N.Drift, 0.0f)));
-		Clock.SetVectorParameter(MPC_NoctilucentColor, With(N.Color, FMath::Max(N.BillowSpacing, 0.5f)));
+			? FMath::Max(Look.Noctilucent, 0.0f) * Twilight * FMath::Max(N.Brightness * Nd.Strength, 0.0f) * Through : 0.0f;
+		const float Wide = FMath::Max(Nd.Size, 0.1f);
+		Clock.SetVectorParameter(MPC_Noctilucent, FLinearColor(Strength, FMath::Clamp(N.Altitude, 40.0f, 150.0f), FMath::Max(N.BandSpacing * Wide, 1.0f), FMath::Max(N.Drift, 0.0f)));
+		Clock.SetVectorParameter(MPC_NoctilucentColor, With(N.Color, FMath::Max(N.BillowSpacing * Wide, 0.5f)));
 	}
 	// The earth's shadow and the Belt of Venus over the style's gradient (the physical sky has its own).
 	{
@@ -1331,12 +1354,14 @@ void UDreamSkySubsystem::WriteParameters(UDreamWorldSubsystem& Clock, const UDre
 	// Iridescent clouds: the sun up, its thin cloud near it (the shaders find the thin cloud).
 	{
 		const FDreamSkyIridescence& I = Style.Iridescence;
+		// (Directed: the day's draw as far as asked; the sun up while it keeps seeable.)
+		const FDreamSkyDirecting& Ir = Directed[int32(EDreamSkyDirected::Iridescence)];
 		const float Forced = CVarDreamSkyIridescence.GetValueOnGameThread();
-		const float Strength = Forced >= 0.0f ? Forced : (I.bEnabled ? FMath::Max(I.Intensity, 0.0f) : 0.0f);
-		const float SunUp = FMath::SmoothStep(-1.0f, 2.0f, Clock.GetCelestial().SunElevation);
+		const float Strength = Forced >= 0.0f ? Forced : (I.bEnabled ? FMath::Max(I.Intensity * Ir.Strength, 0.0f) : 0.0f);
+		const float SunUp = Ir.bKeepSeeable ? FMath::SmoothStep(-1.0f, 2.0f, Clock.GetCelestial().SunElevation) : 1.0f;
 		// (y: how much of their colour the halos and the iridescence give up, the style's OpticsSaturation.)
-		Clock.SetVectorParameter(MPC_Iridescence, FLinearColor(Strength * SunUp * GetOpticsToday(EOptic::Iridescence),
-			1.0f - FMath::Clamp(Style.OpticsSaturation, 0.0f, 1.0f), FMath::Max(I.Radius, 1.0f), FMath::Max(I.Bands, 0.05f)));
+		Clock.SetVectorParameter(MPC_Iridescence, FLinearColor(Strength * SunUp * Ir.Today(GetOpticsToday(EOptic::Iridescence)),
+			1.0f - FMath::Clamp(Style.OpticsSaturation, 0.0f, 1.0f), FMath::Max(I.Radius * Ir.Size, 1.0f), FMath::Max(I.Bands, 0.05f)));
 	}
 	// The sun pillar: a low light in the cold air's ice.
 	{
