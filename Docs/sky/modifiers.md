@@ -22,7 +22,8 @@ snapshots (`FDreamWorldSnapshot`), so a save restores it mid-fade. Console: `Dre
 [seconds]`, `.Remove`, `.Alpha <asset> <alpha> [seconds]`, `.Clear`, `.List`; instead of a path, `Gloom`,
 `Crimson` or `Clear` take a ready-made one to try. A weather preset can carry a modifier too (its
 *Sky Modifier*): the sky then holds it at that weather's weight at the view, apart from the scripted stack and
-not saved with it (the weather gives it again).
+not saved with it (the weather gives it again). A modifier played for a while — a quest done, a memory, a boss — is a
+[moment](moments.md).
 
 <a id="sun-ways"></a>
 

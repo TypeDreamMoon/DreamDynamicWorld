@@ -25,7 +25,7 @@ They share one set of conventions:
 | Subsystem | Modules | Content | Pages |
 | :-- | :-- | :-- | :-- |
 | World clock, sun and moon, shared parameters | `DreamDynamicWorld`, `DreamWorldEditor` | `/DreamDynamicWorld/MPC_DreamDynamicWorld` | [world clock](world/clock.md), [indoors](world/interiors.md) |
-| Sky | `DreamSky` | `/DreamDynamicWorld/Sky/**` | [sky](sky/index.md), [clouds](sky/clouds.md), [night sky](sky/night.md), [optics](sky/optics.md), [modifiers](sky/modifiers.md) |
+| Sky | `DreamSky` | `/DreamDynamicWorld/Sky/**` | [sky](sky/index.md), [clouds](sky/clouds.md), [night sky](sky/night.md), [optics](sky/optics.md), [modifiers](sky/modifiers.md), [moments](sky/moments.md) |
 | Cloud volumes | `DreamCloud` | `/DreamDynamicWorld/Cloud/**` | [cloud volumes](sky/cloud-volumes.md) |
 | Atmosphere | `DreamAtmosphere` | — | [atmosphere](atmosphere.md) |
 | Weather | `DreamWeather`, `DreamWeatherFX` | `/DreamDynamicWorld/Weather/**` | [weather](weather/index.md), [fog](weather/fog.md), [precipitation](weather/precipitation.md), [storms](weather/storms.md), [climate](weather/climate.md), [radar](weather/radar.md) |

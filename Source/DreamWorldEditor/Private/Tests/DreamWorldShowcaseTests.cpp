@@ -13,6 +13,8 @@
 #include "DreamSkyConditions.h"
 #include "DreamSkyModifier.h"
 #include "DreamSkyStyle.h"
+#include "DreamSkySubsystem.h"
+#include "DreamWorldSubsystem.h"
 #include "DreamSurfaceRoofCapture.h"
 #include "DreamWeather.h"
 #include "DreamWeatherCloudPaint.h"
@@ -463,6 +465,145 @@ bool FDreamWorldShowcaseDuskTest::RunTest(const FString& Parameters)
 			Presets.Add(AsPreset && AsPreset->Preset ? AsPreset->Preset->GetName() : FString());
 		}
 		TestTrue(TEXT("clear, then rain"), Presets.Contains(TEXT("WP_Clear")) && Presets.Contains(TEXT("WP_Rain")));
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamWorldShowcaseMomentSamplesTest, "DreamWorld.Showcase.MomentSamples", DreamWorld::ShowcaseTests::Flags)
+bool FDreamWorldShowcaseMomentSamplesTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamWorld::Setup;
+	// The assets as Setup -MomentSamples writes them.
+	for (int32 Which = 0; Which < int32(EMomentSample::Num); ++Which)
+	{
+		const FString Path = FString::Printf(TEXT("%s.%s"), MomentSamplePackages[Which], *FPackageName::GetShortName(MomentSamplePackages[Which]));
+		const UDreamSkyModifier* Asset = LoadObject<UDreamSkyModifier>(nullptr, *Path);
+		if (!TestNotNull(FString::Printf(TEXT("%s written"), MomentSamplePackages[Which]), Asset))
+		{
+			continue;
+		}
+		UDreamSkyModifier* Fresh = NewObject<UDreamSkyModifier>(GetTransientPackage());
+		FillMomentSample(*Fresh, EMomentSample(Which));
+		// (Field by field as text, as the asset keeps them: a curve's runtime handles differ once loaded.)
+		for (TFieldIterator<FProperty> It(UDreamSkyModifier::StaticClass()); It; ++It)
+		{
+			if (!It->HasAnyPropertyFlags(CPF_Edit))
+			{
+				continue;
+			}
+			FString Was, Is;
+			It->ExportText_InContainer(0, Was, Asset, Asset, nullptr, PPF_None);
+			It->ExportText_InContainer(0, Is, Fresh, Fresh, nullptr, PPF_None);
+			TestEqual(FString::Printf(TEXT("%s: %s as the sample has it"), MomentSamplePackages[Which], *It->GetName()), Was, Is);
+		}
+	}
+
+	// Each played in a world of its own, at noon on midsummer's day with the clock running.
+	struct FMomentWorld
+	{
+		UWorld* World = nullptr;
+		UDreamWorldSubsystem* Clock = nullptr;
+		UDreamSkySubsystem* Sky = nullptr;
+		FMomentWorld()
+		{
+			World = UWorld::CreateWorld(EWorldType::Game, false);
+			Clock = World ? World->GetSubsystem<UDreamWorldSubsystem>() : nullptr;
+			Sky = World ? World->GetSubsystem<UDreamSkySubsystem>() : nullptr;
+			if (!Clock || !Sky)
+			{
+				return;
+			}
+			FActorSpawnParameters Spawn;
+			Spawn.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+			World->SpawnActor<ADreamSky>(Spawn);
+			FDreamWorldClockConfig Config;
+			Config.StartTime = FDateTime(2026, 6, 21, 12, 0, 0);
+			Config.bAnimate = true;
+			Config.DayLengthMinutes = 24.0f;
+			Clock->ApplyClockConfig(Config, true);
+			Clock->ReportView(FVector(0, 0, 170), FRotator(0, 90, 0), true);
+			Clock->Tick(0.016f);
+		}
+		~FMomentWorld()
+		{
+			if (World)
+			{
+				World->DestroyWorld(false);
+			}
+		}
+		void Run(float Seconds)
+		{
+			for (float Left = Seconds; Left > 0.0f; Left -= 0.1f)
+			{
+				Clock->Tick(0.1f);
+			}
+		}
+	};
+	auto Sample = [](EMomentSample Which)
+	{
+		UDreamSkyModifier* Moment = NewObject<UDreamSkyModifier>(GetTransientPackage(), MakeUniqueObjectName(GetTransientPackage(), UDreamSkyModifier::StaticClass(), TEXT("Sample")));
+		FillMomentSample(*Moment, Which);
+		return Moment;
+	};
+
+	{
+		// The rainbow: artistic once faded in; gone by itself after its eight seconds and its fade.
+		FMomentWorld W;
+		if (!TestTrue(TEXT("rainbow: world"), W.Clock && W.Sky))
+		{
+			return false;
+		}
+		const FDreamSkyDirecting Before = W.Sky->GetDirected(EDreamSkyDirected::Rainbow);
+		W.Sky->PlayMoment(Sample(EMomentSample::QuestRainbow));
+		W.Run(3.0f);
+		const FDreamSkyDirecting Bow = W.Sky->GetDirected(EDreamSkyDirected::Rainbow);
+		TestTrue(TEXT("rainbow: in the artistic tier"), Bow.Mode == EDreamSkyEffectMode::Art);
+		TestEqual(TEXT("rainbow: in the stack"), W.Sky->GetModifierStack().Num(), 1);
+		W.Run(13.0f);
+		TestEqual(TEXT("rainbow: gone by itself"), W.Sky->GetModifierStack().Num(), 0);
+		TestTrue(TEXT("rainbow: as the style has it again"), W.Sky->GetDirected(EDreamSkyDirected::Rainbow).Mode == Before.Mode);
+	}
+	{
+		// The memory: every layer toon once the dissolve is through, back as the style has them once let go.
+		FMomentWorld W;
+		if (!TestTrue(TEXT("memory: world"), W.Clock && W.Sky))
+		{
+			return false;
+		}
+		UDreamSkyModifier* Memory = Sample(EMomentSample::Memory);
+		W.Sky->PlayMoment(Memory);
+		W.Run(1.5f);
+		TestTrue(TEXT("memory: dissolving half way into its fade"), W.Sky->GetLayerLookMix() < 1.0f);
+		W.Run(3.0f);
+		TestEqual(TEXT("memory: the dissolve through"), W.Sky->GetLayerLookMix(), 1.0f);
+		for (int32 Layer = 0; Layer < int32(EDreamSkyLayer::Num); ++Layer)
+		{
+			TestTrue(FString::Printf(TEXT("memory: layer %d toon"), Layer), W.Sky->GetLayerLook(EDreamSkyLayer(Layer)) == EDreamSkyLayerLook::Toon);
+		}
+		W.Sky->RemoveModifier(Memory);
+		W.Run(6.0f);
+		for (int32 Layer = 0; Layer < int32(EDreamSkyLayer::Num); ++Layer)
+		{
+			TestTrue(FString::Printf(TEXT("memory: layer %d as the style has it again"), Layer), W.Sky->GetLayerLook(EDreamSkyLayer(Layer)) == EDreamSkyLayerLook::AsStyle);
+		}
+	}
+	{
+		// The boss: the sun held ahead of the view and the clock stopped while it does; both let go with the moment.
+		FMomentWorld W;
+		if (!TestTrue(TEXT("boss: world"), W.Clock && W.Sky))
+		{
+			return false;
+		}
+		UDreamSkyModifier* Boss = Sample(EMomentSample::BossEclipse);
+		W.Sky->PlayMoment(Boss);
+		W.Run(5.0f);
+		TestTrue(TEXT("boss: the sun held"), W.Clock->GetSunPin().IsSet());
+		TestTrue(TEXT("boss: the clock stopped"), W.Clock->IsPaused());
+		TestEqual(TEXT("boss: the eclipse directed, its conditions waived"), W.Sky->GetDirected(EDreamSkyDirected::Eclipse).Waive, 1.0f);
+		W.Sky->RemoveModifier(Boss);
+		W.Run(6.0f);
+		TestFalse(TEXT("boss: the sun let go"), W.Clock->GetSunPin().IsSet());
+		TestFalse(TEXT("boss: the clock running"), W.Clock->IsPaused());
 	}
 	return true;
 }

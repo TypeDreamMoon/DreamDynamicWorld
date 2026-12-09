@@ -148,6 +148,10 @@ static bool GDSkyR_NoStorms = false;
 #ifndef DSKY_LOOK
 #define DSKY_LOOK 0
 #endif
+// MarchCS: 1 while the look dissolves (each pass its share of the rays, LookRays).
+#ifndef DSKY_LOOK_RAYS
+#define DSKY_LOOK_RAYS 0
+#endif
 
 // (LookParameters, declared above:)
 #define LP_Extinction           LookParameters[0].x   // per cm
@@ -1559,13 +1563,14 @@ void DSkyR_March(int2 Ray);
 void MarchCS(uint3 Id : SV_DispatchThreadID, uint3 Group : SV_GroupID, uint Index : SV_GroupIndex)
 {
 	int2 Ray = int2(Id.xy);
-	if (LookRays.y > 0)
+#if DSKY_LOOK_RAYS
 	{
 		uint I = Group.x * uint(THREADGROUP_SIZE * THREADGROUP_SIZE) + Index;
 		uint Tile = I / uint(LookRays.y);
 		uint2 Place = DSkyR_DitherPlace(uint(LookRays.x) + I % uint(LookRays.y));
 		Ray = int2(uint2(Tile % uint(LookRays.z), Tile / uint(LookRays.z)) * 8u + Place);
 	}
+#endif
 	DSkyR_March(Ray);
 }
 void DSkyR_March(int2 Ray)

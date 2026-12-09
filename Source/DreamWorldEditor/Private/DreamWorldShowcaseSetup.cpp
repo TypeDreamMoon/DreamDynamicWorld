@@ -1530,3 +1530,70 @@ bool DreamWorld::Setup::BuildShowcaseMaps(UDreamSkyStyle* Style)
 	bOk &= ShowcaseSetup::BuildOne(ShowcaseDuskMapPackage, Style, Kit, Aurora, Halo, Shine, Storm, Dusk, Clouds);
 	return bOk;
 }
+
+void DreamWorld::Setup::FillMomentSample(UDreamSkyModifier& Modifier, EMomentSample Which)
+{
+	FDreamSkyModifierSettings& S = Modifier.Settings;
+	switch (Which)
+	{
+	case EMomentSample::QuestRainbow:
+	{
+		// (The artistic tier: the weather and the day not asked, placed and sized for the picture.)
+		FDreamSkyDirectingOverride& Bow = S.Directing.AddDefaulted_GetRef();
+		Bow.Effect = EDreamSkyDirected::Rainbow;
+		Bow.Directing.Mode = EDreamSkyEffectMode::Art;
+		Modifier.Priority = 10;
+		Modifier.FadeInSeconds = 2.0f;
+		Modifier.HoldSeconds = 8.0f;
+		Modifier.FadeOutSeconds = 4.0f;
+		break;
+	}
+	case EMomentSample::Memory:
+		for (int32 Layer = 0; Layer < int32(EDreamSkyLayer::Num); ++Layer)
+		{
+			FDreamSkyLayerLookOverride& Look = S.Looks.AddDefaulted_GetRef();
+			Look.Layer = EDreamSkyLayer(Layer);
+			Look.Look = EDreamSkyLayerLook::Toon;
+		}
+		S.bOverride_SkySaturation = true;
+		S.SkySaturation = 0.6f;
+		Modifier.Priority = 20;
+		Modifier.FadeInSeconds = 2.0f;
+		Modifier.FadeOutSeconds = 2.0f;
+		Modifier.LookDissolveSeconds = 2.0f;
+		break;
+	case EMomentSample::BossEclipse:
+	{
+		S.bOverride_SolarEclipse = true;
+		S.SolarEclipse = 1.0f;
+		FDreamSkyDirectingOverride& Dark = S.Directing.AddDefaulted_GetRef();
+		Dark.Effect = EDreamSkyDirected::Eclipse;
+		Dark.Directing.Mode = EDreamSkyEffectMode::Custom;
+		Dark.Directing.Waive = 1.0f;
+		Dark.Directing.Presence = 1.0f;
+		S.bOverride_SunPlace = true;
+		S.SunPlace.Frame = EDreamSkySunFrame::FromView;
+		S.SunPlace.Azimuth = 0.0f;
+		S.SunPlace.Elevation = 15.0f;
+		Modifier.bPauseClock = true;
+		Modifier.Priority = 30;
+		Modifier.FadeInSeconds = 4.0f;
+		Modifier.FadeOutSeconds = 4.0f;
+		break;
+	}
+	default:
+		break;
+	}
+}
+
+bool DreamWorld::Setup::BuildMomentSamples()
+{
+	bool bOk = true;
+	for (int32 Which = 0; Which < int32(EMomentSample::Num); ++Which)
+	{
+		UDreamSkyModifier* Moment = ShowcaseSetup::FreshAsset<UDreamSkyModifier>(MomentSamplePackages[Which]);
+		FillMomentSample(*Moment, EMomentSample(Which));
+		bOk &= SurfaceSetup::SaveAsset(Moment);
+	}
+	return bOk;
+}

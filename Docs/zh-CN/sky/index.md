@@ -3,7 +3,7 @@ title: 天空
 description: 天空 Actor、其风格、天空光照以及关卡级覆盖设置。
 ---
 
-模块 `DreamSky`。一个 Actor，`ADreamSky`，绘制天空并驱动场景中的光照；`UDreamSkySubsystem` 保存它计算出的光照以及天空修饰器。其云、夜空、光学效果和修饰器各有独立页面：[云](clouds.md)、[夜空](night.md)、[光照与光学](optics.md)、[修饰器与条件](modifiers.md)，以及构成它的空气，[大气](../atmosphere.md)。
+模块 `DreamSky`。一个 Actor，`ADreamSky`，绘制天空并驱动场景中的光照；`UDreamSkySubsystem` 保存它计算出的光照以及天空修饰器。其云、夜空、光学效果和修饰器各有独立页面：[云](clouds.md)、[夜空](night.md)、[光照与光学](optics.md)、[修饰器与条件](modifiers.md)、[天空时刻](moments.md)，以及构成它的空气，[大气](../atmosphere.md)。
 
 <a id="the-sky-actor-and-its-style"></a>
 

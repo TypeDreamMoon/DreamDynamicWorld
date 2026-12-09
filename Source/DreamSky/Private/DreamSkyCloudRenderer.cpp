@@ -178,7 +178,10 @@ class FDreamSkyCloudMarchCS : public FGlobalShader
 	SHADER_USE_PARAMETER_STRUCT(FDreamSkyCloudMarchCS, FGlobalShader);
 
 	class FLook : SHADER_PERMUTATION_INT("DSKY_LOOK", 3);
-	using FPermutationDomain = TShaderPermutationDomain<FLook>;
+	/** While a look dissolves: each pass marches its share of the rays (LookRays). Apart, so the march at other times
+	 *  carries none of it (it cost the plain march its occupancy). */
+	class FLookRays : SHADER_PERMUTATION_BOOL("DSKY_LOOK_RAYS");
+	using FPermutationDomain = TShaderPermutationDomain<FLook, FLookRays>;
 
 	BEGIN_SHADER_PARAMETER_STRUCT(FParameters, )
 		SHADER_PARAMETER_STRUCT_INCLUDE(DreamSkyCloudRender::FCommonParameters, Common)
@@ -1214,6 +1217,7 @@ void FDreamSkyCloudViewExtension::RenderClouds(FRDGBuilder& GraphBuilder, FScene
 			{
 				FDreamSkyCloudMarchCS::FPermutationDomain Permutation;
 				Permutation.Set<FDreamSkyCloudMarchCS::FLook>(Look);
+				Permutation.Set<FDreamSkyCloudMarchCS::FLookRays>(bDissolving);
 				TShaderMapRef<FDreamSkyCloudMarchCS> Shader(ShaderMap, Permutation);
 				if (!bDissolving)
 				{

@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 
+class UDreamSkyModifier;
 class UDreamSkyStyle;
 
 namespace DreamWorld::Setup
@@ -76,4 +77,31 @@ namespace DreamWorld::Setup
 	 * Built afresh every time (rerun Setup -WorldShowcase to take in what the plugin has gained since).
 	 */
 	bool BuildShowcaseMaps(UDreamSkyStyle* Style);
+
+	/** The sample moments: sky modifiers a game plays (UDreamSkySubsystem::PlayMoment), holds in a sky moment volume or
+	 *  puts on a sequence's sky track. */
+	enum class EMomentSample : uint8
+	{
+		/** A quest done: a rainbow in the artistic tier (whatever the weather, placed for the picture), eight seconds, then
+		 *  gone. */
+		QuestRainbow,
+		/** A memory: every layer of the sky in toon and the colours drawn back, dissolving in and out over two seconds;
+		 *  held until let go. */
+		Memory,
+		/** A boss coming on: the sun eclipsed and held straight ahead of the view, a little up, the clock stopped
+		 *  meanwhile; held until let go. */
+		BossEclipse,
+		Num
+	};
+	inline const TCHAR* MomentSamplePackages[] = {
+		TEXT("/DreamDynamicWorld/Showcase/Moments/DSM_MomentQuestRainbow"),
+		TEXT("/DreamDynamicWorld/Showcase/Moments/DSM_MomentMemory"),
+		TEXT("/DreamDynamicWorld/Showcase/Moments/DSM_MomentBossEclipse"),
+	};
+	static_assert(UE_ARRAY_COUNT(MomentSamplePackages) == int32(EMomentSample::Num));
+
+	/** Sets a modifier up as the sample moment is. */
+	void FillMomentSample(UDreamSkyModifier& Modifier, EMomentSample Which);
+	/** Writes the sample moments' assets afresh (Setup -MomentSamples). */
+	bool BuildMomentSamples();
 }

@@ -10,7 +10,7 @@
 - [概览](index.md)、[安装与设置](getting-started/setup.md)
 - [世界时钟](world/clock.md)、[室内、房间与门窗](world/interiors.md)、[从别的代码使用](world/interface.md)
 - [天空](sky/index.md)：[云](sky/clouds.md)、[云体积](sky/cloud-volumes.md)、[夜空](sky/night.md)、
-  [光与光学现象](sky/optics.md)、[修饰器与条件](sky/modifiers.md)；[大气](atmosphere.md)
+  [光与光学现象](sky/optics.md)、[修饰器与条件](sky/modifiers.md)、[天空时刻](sky/moments.md)；[大气](atmosphere.md)
 - [天气](weather/index.md)：[雾](weather/fog.md)、[降水、沙尘与碎屑](weather/precipitation.md)、
   [风暴与手绘云量](weather/storms.md)、[温度、气候与角色](weather/climate.md)、
   [雷达与 HUD 控件](weather/radar.md)；[声音](sound.md)
