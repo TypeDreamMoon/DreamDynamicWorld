@@ -346,6 +346,25 @@ public:
 		return FDreamSkyLayerLooks::Resolve(GetLayerLook(Layer), SkyLook);
 	}
 
+	/** The look a layer is dissolving from (a sky modifier's LookDissolveSeconds): drawn where the dissolve has not
+	 *  reached yet (GetLayerLookMix). The layer's look itself (GetLayerLook) while it is not dissolving. */
+	UFUNCTION(BlueprintPure, Category = "Dream Sky")
+	EDreamSkyLayerLook GetLayerLookFrom(EDreamSkyLayer Layer) const
+	{
+		return Layer < EDreamSkyLayer::Num ? LayerLooksFrom[int32(Layer)] : EDreamSkyLayerLook::AsStyle;
+	}
+
+	/** How far the layers' looks have dissolved from their old looks into the new (0..1): the share of the pixels drawn
+	 *  in the new. 1 while none is dissolving. */
+	UFUNCTION(BlueprintPure, Category = "Dream Sky")
+	float GetLayerLookMix() const { return LookMix; }
+
+	/** GetLayerLookFrom against the sky's look; unset as the style has it. */
+	TOptional<EDreamSkyCloudLook> ResolveLayerLookFrom(EDreamSkyLayer Layer) const
+	{
+		return FDreamSkyLayerLooks::Resolve(GetLayerLookFrom(Layer), SkyLook);
+	}
+
 	/**
 	 * Why a directed effect shows as much as it does now: the shares this update let it through by, as it reckoned them
 	 * (not known before the sky's first update, nor for an effect no update has reached).
@@ -486,7 +505,10 @@ private:
 	 */
 	void UpdateScreen(const UDreamWorldSubsystem& Clock, const UDreamSkyStyle& Style, float DeltaTime, bool bAtOnce);
 	/** Each effect's directing (GetDirected), from the style and the modifiers at their present shares. */
-	void UpdateDirected(const UDreamSkyStyle& Style);
+	void UpdateDirected(const UDreamSkyStyle& Style, float DeltaTime, bool bAtOnce);
+	/** The layers' looks dissolving into the ones UpdateDirected gave them (Was: the looks before, WasSeconds: their
+	 *  dissolve times). */
+	void UpdateLookDissolve(const EDreamSkyLayerLook* Was, const float* WasSeconds, float DeltaTime, bool bAtOnce);
 	/** Where the modifiers hold the sun, and the clock stood still while one asks for it (bPauseClock). */
 	void UpdateSunPin(UDreamWorldSubsystem& Clock);
 	/** The moment volumes' and the holders' modifiers into the stack, by where the view is. */
@@ -532,8 +554,18 @@ private:
 	float RainbowFineness = 0.0f;
 	FDreamSkyDirecting Directed[int32(EDreamSkyDirected::Num)];
 	EDreamSkyLayerLook LayerLooks[int32(EDreamSkyLayer::Num)] = {};
+	/** The looks dissolving from (GetLayerLookFrom), how far (GetLayerLookMix), over how long; each layer's dissolve time
+	 *  as the modifier that set its look asks (0 the style's). */
+	EDreamSkyLayerLook LayerLooksFrom[int32(EDreamSkyLayer::Num)] = {};
+	float LayerLookSeconds[int32(EDreamSkyLayer::Num)] = {};
+	float LookMix = 1.0f;
+	float LookDissolveSeconds = 0.0f;
+	bool bLooksSet = false;
 	/** The dome in a look of its own (the bridge's FDomeOwn): its share of the gradient, its colours over the style's. */
 	bool bDomeOwn = false;
+	/** Where the dome draws its own colours (DDW_DomeZenith's a): up to 1 under that share of a dissolve's pixels (1
+	 *  all), from 2 over the share less 2 (dissolving out of them). */
+	float DomeOwnShare = 0.0f;
 	float DomeShare = 0.0f;
 	FLinearColor DomeRatio[3] = { FLinearColor::White, FLinearColor::White, FLinearColor::White };
 	/** Why each directed effect shows as much as it does (GetWhy). */

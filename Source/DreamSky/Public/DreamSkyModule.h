@@ -89,6 +89,8 @@ namespace DreamSky::Names
 	inline const FName MPC_DomeHorizon(TEXT("DDW_DomeHorizon"));          // its horizon; a = its share of the style's gradient (SkyGrade2.w for the dome as seen)
 	inline const FName MPC_DomeGround(TEXT("DDW_DomeGround"));            // its ground; a -
 	inline const FName MPC_LayerLooks(TEXT("DDW_LayerLooks"));            // the layers' own looks as the dome draws them (FDreamSkyLayerLooks): x the sun and the moon, y a painted dome, z the optics, w the Milky Way; 0 as ever, 1 toon, 2 painted
+	inline const FName MPC_LayerLooksFrom(TEXT("DDW_LayerLooksFrom"));    // the looks the layers dissolve from, as DDW_LayerLooks
+	inline const FName MPC_LayerLooksDissolve(TEXT("DDW_LayerDissolve"));  // x how far the looks have dissolved (the share of the pixels in the new), and as they were: y the flat clouds' tones, z the aurora's sign (-1 tones), w 1 the catalogue's stars
 	inline const FName MPC_PaintedSky(TEXT("DDW_PaintedSky"));            // a painted dome's painting (FDreamSkyPaintedSky::DomeParameters): how much it takes (0 none), the horizon's row, the turn, the flow's push
 	inline const FName MPC_PaintedFlow(TEXT("DDW_PaintedFlow"));          // the painted dome's flow: how fast, the strokes' size (radians)
 	inline const FName MPC_PaintedTint(TEXT("DDW_PaintedTint"));          // the painting's tint

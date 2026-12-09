@@ -32,6 +32,18 @@ static TAutoConsoleVariable<int32> CVarDreamSkyStarField(
 	TEXT("The dome's stars whatever the style says: 0 the stylized scatter, 1 the catalogue's; -1 = the style's StarField."),
 	ECVF_Default);
 
+static TAutoConsoleVariable<float> CVarDreamSkyLookDissolveSeconds(
+	TEXT("DreamSky.LookDissolveSeconds"), -1.0f,
+	TEXT("Every change of a layer's look, the style's too, dissolves over this many seconds; -1 = as the sky modifiers ask")
+	TEXT(" (their LookDissolveSeconds)."),
+	ECVF_Default);
+
+static TAutoConsoleVariable<float> CVarDreamSkyLookDissolveHold(
+	TEXT("DreamSky.LookDissolveHold"), -1.0f,
+	TEXT("A dissolve under way between looks stays at this share of the pixels in the new look (0..1, to look at it or")
+	TEXT(" measure it); -1 = it runs on."),
+	ECVF_Default);
+
 static TAutoConsoleVariable<int32> CVarDreamSkySkyDetail(
 	TEXT("DreamSky.SkyDetail"), 2,
 	TEXT("How much of the night's and the high sky's detail the dome draws (the quality levels set it): 2 all of it; 1 no meteors,")
@@ -328,7 +340,7 @@ void UDreamSkySubsystem::Update(UDreamWorldSubsystem& Clock, float DeltaTime)
 	}
 
 	// How each effect is directed; the moon where its directing holds it before the sun and moon are read.
-	UpdateDirected(*Style);
+	UpdateDirected(*Style, DeltaTime, Clock.IsCinematicMode());
 	Clock.SetMoonPin(DreamSky::Subsystem::MoonPinOf(Directed[int32(EDreamSkyDirected::Moon)]));
 	UpdateSunPin(Clock);
 	const FDreamCelestialState& Celestial = Clock.GetCelestial();
@@ -361,12 +373,17 @@ void UDreamSkySubsystem::Update(UDreamWorldSubsystem& Clock, float DeltaTime)
 	// (The dome in a look of its own: the physical sky, or the style's gradient, on the dome as seen only. The sky light's
 	// capture, the light and the fog keep the style's. The modifiers' and eclipses' changes to the style's colours reach
 	// the dome's through how far its own are from them: DomeRatio.)
-	const TOptional<EDreamSkyCloudLook> DomeLook = FDreamSkyLayerLooks::Resolve(GetLayerLook(EDreamSkyLayer::Dome), Sky->GetSkyLook());
+	// (Dissolving into a look of its own, its colours on that share of the pixels; out of one, its colours on the rest.
+	// From one look of its own into another the new one's colours at once.)
+	const TOptional<EDreamSkyCloudLook> DomeTo = FDreamSkyLayerLooks::Resolve(GetLayerLook(EDreamSkyLayer::Dome), Sky->GetSkyLook());
+	const TOptional<EDreamSkyCloudLook> DomeFrom = FDreamSkyLayerLooks::Resolve(GetLayerLookFrom(EDreamSkyLayer::Dome), Sky->GetSkyLook());
+	const TOptional<EDreamSkyCloudLook> DomeLook = DomeTo.IsSet() ? DomeTo : DomeFrom;
 	const float DomeGradient = DomeLook.IsSet() ? (*DomeLook == EDreamSkyCloudLook::Realistic ? 0.0f : 1.0f) : -1.0f;
 	DreamSky::AtmosphereBridge::FDomeOwn Dome;
 	DreamSky::AtmosphereBridge::Apply(Clock, *Sky, *Style, Target, Look, DomeGradient, &Dome);
 	bDomeOwn = Dome.bSet;
 	DomeShare = Dome.Share;
+	DomeOwnShare = !Dome.bSet ? 0.0f : DomeTo.IsSet() ? (DomeFrom.IsSet() ? 1.0f : LookMix) : 2.0f + LookMix;
 	if (Dome.bSet)
 	{
 		auto Ratio = [](const FLinearColor& Own, const FLinearColor& Style)
@@ -1144,8 +1161,58 @@ TArray<FDreamSkyModifierView> UDreamSkySubsystem::GetModifierStack() const
 	return Out;
 }
 
-void UDreamSkySubsystem::UpdateDirected(const UDreamSkyStyle& Style)
+void UDreamSkySubsystem::UpdateLookDissolve(const EDreamSkyLayerLook* Was, const float* WasSeconds, float DeltaTime, bool bAtOnce)
 {
+	constexpr int32 Num = int32(EDreamSkyLayer::Num);
+	// (The dissolve under way runs on; a layer changing look starts one over again, as long as the modifier giving it
+	// the look or taking its own away asks -- the layers still dissolving then go straight to their new looks.)
+	const float Forced = CVarDreamSkyLookDissolveSeconds.GetValueOnGameThread();
+	const float Hold = CVarDreamSkyLookDissolveHold.GetValueOnGameThread();
+	if (LookMix < 1.0f)
+	{
+		LookMix = !bAtOnce && LookDissolveSeconds > 0.0f ? FMath::Min(LookMix + FMath::Max(DeltaTime, 0.0f) / LookDissolveSeconds, 1.0f) : 1.0f;
+		LookMix = Hold >= 0.0f && LookMix < 1.0f ? FMath::Min(Hold, 0.999f) : LookMix;
+	}
+	float Seconds = 0.0f;
+	bool bChanged = false;
+	for (int32 Index = 0; Index < Num && bLooksSet; ++Index)
+	{
+		if (LayerLooks[Index] != Was[Index])
+		{
+			bChanged = true;
+			Seconds = FMath::Max(Seconds, Forced >= 0.0f ? Forced : FMath::Max(LayerLookSeconds[Index], WasSeconds[Index]));
+		}
+	}
+	if (bChanged && Seconds > 0.0f && !bAtOnce)
+	{
+		for (int32 Index = 0; Index < Num; ++Index)
+		{
+			LayerLooksFrom[Index] = LayerLooks[Index] != Was[Index] ? Was[Index] : LayerLooks[Index];
+		}
+		LookMix = 0.0f;
+		LookDissolveSeconds = Seconds;
+	}
+	else if (bChanged)
+	{
+		for (int32 Index = 0; Index < Num; ++Index)
+		{
+			LayerLooksFrom[Index] = LayerLooks[Index] != Was[Index] ? LayerLooks[Index] : LayerLooksFrom[Index];
+		}
+	}
+	if (LookMix >= 1.0f || !bLooksSet)
+	{
+		FMemory::Memcpy(LayerLooksFrom, LayerLooks, sizeof(LayerLooksFrom));
+		LookMix = 1.0f;
+	}
+	bLooksSet = true;
+}
+
+void UDreamSkySubsystem::UpdateDirected(const UDreamSkyStyle& Style, float DeltaTime, bool bAtOnce)
+{
+	EDreamSkyLayerLook Was[int32(EDreamSkyLayer::Num)];
+	float WasSeconds[int32(EDreamSkyLayer::Num)];
+	FMemory::Memcpy(Was, LayerLooks, sizeof(Was));
+	FMemory::Memcpy(WasSeconds, LayerLookSeconds, sizeof(WasSeconds));
 	for (int32 Index = 0; Index < int32(EDreamSkyDirected::Num); ++Index)
 	{
 		Directed[Index] = Style.Directed(EDreamSkyDirected(Index));
@@ -1154,6 +1221,7 @@ void UDreamSkySubsystem::UpdateDirected(const UDreamSkyStyle& Style)
 	for (int32 Index = 0; Index < int32(EDreamSkyLayer::Num); ++Index)
 	{
 		LayerLooks[Index] = Style.Looks.Get(EDreamSkyLayer(Index));
+		LayerLookSeconds[Index] = 0.0f;
 	}
 	// (The modifiers directing any, in the order they go on: ApplyModifiers.)
 	TArray<const FDreamSkyActiveModifier*> Sorted;
@@ -1185,9 +1253,11 @@ void UDreamSkySubsystem::UpdateDirected(const UDreamSkyStyle& Style)
 			if (Over.Layer < EDreamSkyLayer::Num && Alpha >= 0.5f)
 			{
 				LayerLooks[int32(Over.Layer)] = Over.Look;
+				LayerLookSeconds[int32(Over.Layer)] = FMath::Max(M->Modifier->LookDissolveSeconds, 0.0f);
 			}
 		}
 	}
+	UpdateLookDissolve(Was, WasSeconds, DeltaTime, bAtOnce);
 	// (A preview over them all: the conditions and the hours not asked, placed as the Artistic tier would where the world
 	// would put it.)
 	for (int32 Index = 0; Index < int32(EDreamSkyDirected::Num); ++Index)
@@ -1458,6 +1528,9 @@ void UDreamSkySubsystem::WriteParameters(UDreamWorldSubsystem& Clock, const UDre
 {
 	using namespace DreamSky::Names;
 	auto With = [](const FLinearColor& C, float A) { return FLinearColor(C.R, C.G, C.B, A); };
+	// (The layers' looks dissolving (DDW_LayerDissolve): how far, the flat clouds' tones, the aurora's and the stars'
+	// as they were.)
+	FVector4f DissolveFrom(1.0f, 0.0f, 1.0f, 0.0f);
 	// How much of the night sky -- the stars, the Milky Way, the aurora, meteors and satellites, noctilucent clouds, the
 	// moon to a dull disk -- the weather's haze, fog and cloud let through: one share for them all.
 	{
@@ -1473,21 +1546,26 @@ void UDreamSkySubsystem::WriteParameters(UDreamWorldSubsystem& Clock, const UDre
 	Clock.SetVectorParameter(MPC_Horizon, With(Look.Horizon, Look.HorizonExponent));
 	Clock.SetVectorParameter(MPC_Ground, With(Look.Ground, Look.SunGlow > 0.0f ? FMath::Clamp(Style.SunGlow.Radius, 2.0f, 90.0f) : 0.0f));
 	// The dome as seen in a look of its own (its zenith's a 1, its horizon's a its share of the gradient); all 0 without.
-	Clock.SetVectorParameter(MPC_DomeZenith, bDomeOwn ? With(Look.Zenith * DomeRatio[0], 1.0f) : FLinearColor::Transparent);
+	Clock.SetVectorParameter(MPC_DomeZenith, bDomeOwn ? With(Look.Zenith * DomeRatio[0], DomeOwnShare) : FLinearColor::Transparent);
 	Clock.SetVectorParameter(MPC_DomeHorizon, bDomeOwn ? With(Look.Horizon * DomeRatio[1], DomeShare) : FLinearColor::Transparent);
 	Clock.SetVectorParameter(MPC_DomeGround, bDomeOwn ? With(Look.Ground * DomeRatio[2], 0.0f) : FLinearColor::Transparent);
 	// The layers' own looks the dome draws (0 as ever, 1 toon, 2 painted), and a painted dome's painting.
 	{
-		auto Code = [this](EDreamSkyLayer Layer)
+		auto CodeOf = [](const TOptional<EDreamSkyCloudLook>& Own)
 		{
-			const TOptional<EDreamSkyCloudLook> Own = ResolveLayerLook(Layer);
 			return !Own || *Own == EDreamSkyCloudLook::Realistic ? 0.0f : *Own == EDreamSkyCloudLook::Toon ? 1.0f : 2.0f;
 		};
+		auto Code = [this, &CodeOf](EDreamSkyLayer Layer) { return CodeOf(ResolveLayerLook(Layer)); };
+		auto CodeFrom = [this, &CodeOf](EDreamSkyLayer Layer) { return CodeOf(ResolveLayerLookFrom(Layer)); };
 		const bool bPainted = Code(EDreamSkyLayer::Dome) > 1.5f;
+		const bool bPaintedFrom = CodeFrom(EDreamSkyLayer::Dome) > 1.5f;
 		Clock.SetVectorParameter(MPC_LayerLooks, FLinearColor(Code(EDreamSkyLayer::SunMoon), bPainted ? 2.0f : 0.0f, Code(EDreamSkyLayer::Optics),
 			Code(EDreamSkyLayer::Stars)));
+		// (The looks the layers dissolve from, drawn over the share of the pixels the dissolve has not reached.)
+		Clock.SetVectorParameter(MPC_LayerLooksFrom, FLinearColor(CodeFrom(EDreamSkyLayer::SunMoon), bPaintedFrom ? 2.0f : 0.0f,
+			CodeFrom(EDreamSkyLayer::Optics), CodeFrom(EDreamSkyLayer::Stars)));
 		const FDreamSkyPaintedSky& P = Style.PaintedSky;
-		Painting = bPainted && P.IsSet() ? P.Panorama.LoadSynchronous() : nullptr;
+		Painting = (bPainted || bPaintedFrom) && P.IsSet() ? P.Panorama.LoadSynchronous() : nullptr;
 		FVector4f Flow;
 		FVector4f Painted = P.DomeParameters(Flow);
 		Painted.X = Painting ? Painted.X : 0.0f;
@@ -1566,9 +1644,12 @@ void UDreamSkySubsystem::WriteParameters(UDreamWorldSubsystem& Clock, const UDre
 			Equinox = StarTurn.RotateVector(Equinox);
 		}
 		const int32 Forced = CVarDreamSkyStarField.GetValueOnGameThread();
-		const TOptional<EDreamSkyCloudLook> StarsLook = ResolveLayerLook(EDreamSkyLayer::Stars);
-		const bool bCatalogue = Forced >= 0 ? Forced > 0
-			: StarsLook ? *StarsLook == EDreamSkyCloudLook::Realistic : Style.StarField == EDreamSkyStarField::Catalogue;
+		auto CatalogueOf = [&](const TOptional<EDreamSkyCloudLook>& StarsLook)
+		{
+			return Forced >= 0 ? Forced > 0 : StarsLook ? *StarsLook == EDreamSkyCloudLook::Realistic : Style.StarField == EDreamSkyStarField::Catalogue;
+		};
+		const bool bCatalogue = CatalogueOf(ResolveLayerLook(EDreamSkyLayer::Stars));
+		DissolveFrom.W = CatalogueOf(ResolveLayerLookFrom(EDreamSkyLayer::Stars)) ? 1.0f : 0.0f;
 		Clock.SetVectorParameter(MPC_StarPole, FLinearColor(float(Pole.X), float(Pole.Y), float(Pole.Z), bCatalogue ? 1.0f : 0.0f));
 		Clock.SetVectorParameter(MPC_StarEquinox, FLinearColor(float(Equinox.X), float(Equinox.Y), float(Equinox.Z), FMath::Clamp(Style.StarContrast, 0.1f, 1.0f)));
 	}
@@ -1622,8 +1703,12 @@ void UDreamSkySubsystem::WriteParameters(UDreamWorldSubsystem& Clock, const UDre
 		// (The dark it needs, kept seeable; the haze and the cloud as far as its directing asks them.)
 		const float Night = Au.bKeepSeeable ? UDreamSkyStyle::AuroraNight(Applied.SunElevation) : 1.0f;
 		// (In tones: the aurora's own look's, else as the style asks and the clouds are not realistic.)
-		const TOptional<EDreamSkyCloudLook> AuroraLook = ResolveLayerLook(EDreamSkyLayer::Aurora);
-		const bool bAuroraTones = AuroraLook ? *AuroraLook != EDreamSkyCloudLook::Realistic : Style.Aurora.bStylizedTones && bStylizedClouds;
+		auto TonesOf = [&](const TOptional<EDreamSkyCloudLook>& AuroraLook)
+		{
+			return AuroraLook ? *AuroraLook != EDreamSkyCloudLook::Realistic : Style.Aurora.bStylizedTones && bStylizedClouds;
+		};
+		const bool bAuroraTones = TonesOf(ResolveLayerLook(EDreamSkyLayer::Aurora));
+		DissolveFrom.Z = TonesOf(ResolveLayerLookFrom(EDreamSkyLayer::Aurora)) ? -1.0f : 1.0f;
 		const float Through = FMath::Lerp(FMath::Min(NightThrough * FMath::Max(Au.Gain, 1.0f), 1.0f), 1.0f, FMath::Clamp(Au.Waive, 0.0f, 1.0f));
 		const float Strength = (CVarDreamSkySkyDetail.GetValueOnGameThread() >= 1 ? 1.0f : 0.0f)
 			* FMath::Max(Look.Aurora, 0.0f) * Night * FMath::Max(Style.Aurora.Brightness * Au.Strength, 0.0f) * Through
@@ -1733,9 +1818,14 @@ void UDreamSkySubsystem::WriteParameters(UDreamWorldSubsystem& Clock, const UDre
 	{
 		const FDreamSkyFlatClouds& F = Style.FlatClouds;
 		// (A look of their own: toon in tones, the style's own or as many as the clouds' bands; otherwise smooth.)
-		const TOptional<EDreamSkyCloudLook> FlatLook = ResolveLayerLook(EDreamSkyLayer::FlatClouds);
-		const int32 Tones = !FlatLook ? F.Tones
-			: *FlatLook == EDreamSkyCloudLook::Toon ? (F.Tones >= 2 ? F.Tones : FMath::Clamp(Style.CloudBands, 2, 4)) : 0;
+		auto TonesOf = [&](const TOptional<EDreamSkyCloudLook>& FlatLook)
+		{
+			return !FlatLook ? F.Tones : *FlatLook == EDreamSkyCloudLook::Toon ? (F.Tones >= 2 ? F.Tones : FMath::Clamp(Style.CloudBands, 2, 4)) : 0;
+		};
+		const int32 Tones = TonesOf(ResolveLayerLook(EDreamSkyLayer::FlatClouds));
+		DissolveFrom.Y = float(FMath::Clamp(TonesOf(ResolveLayerLookFrom(EDreamSkyLayer::FlatClouds)), 0, 4));
+		DissolveFrom.X = LookMix;
+		Clock.SetVectorParameter(MPC_LayerLooksDissolve, FLinearColor(DissolveFrom.X, DissolveFrom.Y, DissolveFrom.Z, DissolveFrom.W));
 		Clock.SetVectorParameter(MPC_FlatClouds, FLinearColor(bFlatClouds ? FMath::Clamp(F.Opacity, 0.0f, 1.0f) : 0.0f, float(FMath::Clamp(Tones, 0, 4)),
 			FMath::Max(F.Scale, 0.1f), FMath::Clamp(F.ShadowStrength, 0.0f, 1.0f)));
 	}
