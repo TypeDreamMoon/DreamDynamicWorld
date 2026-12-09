@@ -81,7 +81,9 @@ namespace DreamWorld::Tuning::SunWays
 			const EWay Way = EWay(Index);
 			const FDreamSkyModifierView* By = MovedBy(Stack, Way);
 			const double Apart = DegreesApart(DirectionOf(C, Way), C.SunMainDirection);
-			Lines.Add(!By ? FText::Format(LOCTEXT("SunWayFollows", "{0}: follows the sun."), NameOf(Way))
+			// (Moved with no modifier moving it: the console's DreamSky.SunSplit.)
+			Lines.Add(!By && Apart < 0.01 ? FText::Format(LOCTEXT("SunWayFollows", "{0}: follows the sun."), NameOf(Way))
+				: !By ? FText::Format(LOCTEXT("SunWayConsole", "{0}: {1}° from where the sun is, moved from the console."), NameOf(Way), FText::AsNumber(Apart, &OneDecimal))
 				: FText::Format(LOCTEXT("SunWayMoved", "{0}: {1}° from where the sun is, moved by {2} ({3})."), NameOf(Way),
 					FText::AsNumber(Apart, &OneDecimal), FText::FromName(By->Modifier->GetFName()), FText::AsPercent(By->Alpha)));
 		}
@@ -142,7 +144,7 @@ namespace DreamWorld::Tuning::SunWays
 
 		virtual FVector2D ComputeDesiredSize(float) const override
 		{
-			return FVector2D(140.0, 140.0);
+			return FVector2D(180.0, 180.0);
 		}
 
 		// (Drawn anew each frame: the sun moves with the clock.)
@@ -203,7 +205,7 @@ namespace DreamWorld::Tuning::SunWays
 				{
 					FSlateDrawElement::MakeLines(Out, Layer + 1, Geometry.ToPaintGeometry(), { Main, At }, ESlateDrawEffect::None, ColourOf(EWay(Index)).CopyWithNewOpacity(0.5f));
 				}
-				Ring(At, 6.0 + 3.0 * Index, ColourOf(EWay(Index)), 1.5f, Layer + 2);
+				Ring(At, 6.0 + 4.0 * Index, ColourOf(EWay(Index)), 2.0f, Layer + 2);
 			}
 			return Layer + 2;
 		}

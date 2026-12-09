@@ -337,7 +337,8 @@
     "SunSplitSeparator": "，",
     "SunWayLegend": "○ {0}",
     "SunWayLegendMain": "■ 太阳所在的地方（时钟算的，或被钉住的）",
-    "WhySunParted": "太阳分路被 {0} 改过（见「时刻」）"
+    "WhySunParted": "太阳分路被 {0} 改过（见「时刻」）",
+    "SunWayConsole": "{0}：离太阳所在的地方 {1}°，由控制台挪开。"
   },
   "DreamWorldEditor": {
     "TimeSection": "一天中的时间",
