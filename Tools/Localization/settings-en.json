@@ -1249,7 +1249,7 @@
 		"DreamAtmosphereParameters:RayleighScaleHeight": "The height over which the gas thins to a third.",
 		"DreamAtmosphereParameters:RayleighScattering": "The gas's scattering per megametre at the ground: what makes the sky blue and the low sun red.",
 		"DreamAtmosphereSettings:AerialDistanceScale": "Stretches the world's distances for the air: above 1 a game's few kilometres read as a landscape's tens.",
-		"DreamAtmosphereSettings:AerialFarSlices": "Slices past Aerial Max Distance out to Sky Distance, evenly in ratio, each walked with twice Aerial Steps: the\nair over far land, hundreds of kilometres of it. 0: none (farther than the volume takes its last slice).",
+		"DreamAtmosphereSettings:AerialFarSlices": "Slices past Aerial Max Distance out to Sky Distance, evenly in ratio, each walked with Aerial Steps: the air over\nfar land, hundreds of kilometres of it. 0: none (farther than the volume takes its last slice).",
 		"DreamAtmosphereSettings:AerialMaxDistance": "How far the volume reaches; farther, up to the sky, the far slices (Aerial Far Slices) take over.",
 		"DreamAtmosphereSettings:AerialSteps": "Steps along each cell's ray.",
 		"DreamAtmosphereSettings:AerialVolumeSize": "The volume's cells: across, down, depth slices.",

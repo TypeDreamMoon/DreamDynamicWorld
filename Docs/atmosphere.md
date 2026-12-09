@@ -99,7 +99,7 @@ the moon and what it lets through, from the same model and tables
 (`Shaders/Private/DreamAtmosphereAerial.usf`); a full-screen pass lays it over the opaque scene by its depth, before the
 depth of field. Distant land turns blue and pale and meets the sky at the horizon; at night only the moon's faint light
 is in it. Past the volume a second, small one takes over: 4 far slices (*Aerial Far Slices*) out to *Sky Distance*,
-evenly in ratio (about 124, 240, 465 and 900 km by default), each walked with twice the steps, so land and sea hundreds
+evenly in ratio (about 124, 240, 465 and 900 km by default), each walked with the volume's steps, so land and sea hundreds
 of kilometres off, seen from high up, take all the air in front of them and meet the sky at the horizon instead of a
 darker rim; nearer than 64 km nothing changes. The sky is left alone (the far plane, and the dome beyond *Sky
 Distance*, 900 km by default): the dome (1000 km off by default) carries the air already, so keep *Sky Distance* inside

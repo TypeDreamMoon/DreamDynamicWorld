@@ -205,7 +205,7 @@ bool FDreamAtmosphereGpuAerialTest::RunTest(const FString& Parameters)
 	}
 	TestTrue(FString::Printf(TEXT("the aerial perspective volume is the model's within 4%% (%d of %d off)%s"), Off, Count, *Worst), Count > 0 && Off == 0);
 
-	// Its far slices: past the volume, evenly in ratio out to the sky, each the same walk (with twice the steps).
+	// Its far slices: past the volume, evenly in ratio out to the sky, each the same walk.
 	const int32 FarCount = DreamAtmosphere::Aerial::FarSliceCount(Frame);
 	if (!TestTrue(FString::Printf(TEXT("far slices past the volume (%d)"), FarCount), FarCount > 0))
 	{

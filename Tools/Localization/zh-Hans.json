@@ -1736,7 +1736,7 @@
     "DreamAtmosphereParameters:RayleighScaleHeight": "气体稀薄到三分之一所经过的高度。",
     "DreamAtmosphereParameters:RayleighScattering": "地面处气体每百万米的散射量：天空为什么是蓝的、低处的太阳为什么是红的。",
     "DreamAtmosphereSettings:AerialDistanceScale": "把世界里的距离拉长再算空气：大于 1 时，游戏里的几公里看起来像风景里的几十公里。",
-    "DreamAtmosphereSettings:AerialFarSlices": "空气透视最大距离之外、直到天空距离的远层数，按距离比例均匀排开，每层用两倍的空气透视步数：远处陆地上几百公里的空气。\n0：不要远层（体积以外沿用它最后一层）。",
+    "DreamAtmosphereSettings:AerialFarSlices": "空气透视最大距离之外、直到天空距离的远层数，按距离比例均匀排开，每层用空气透视步数：远处陆地上几百公里的空气。\n0：不要远层（体积以外沿用它最后一层）。",
     "DreamAtmosphereSettings:AerialMaxDistance": "体积能延伸多远；更远的部分（直到天空）交给远层（空气透视远层数）。",
     "DreamAtmosphereSettings:MoonIlluminance": "满月在大气层外的照度，按场景单位（月相会让它变暗）。",
     "DreamAtmosphereSettings:MoonSkyIlluminance": "天空自身颜色所见的满月光照度，按场景单位：真实月亮相对太阳的比例，约百万分之 2.5（这里太阳取 11.5）。场景里的月光（月亮照度）比这亮得多，游戏的夜晚就得这样；但如果天空颜色也用它，就会在曙暮光上盖一层白天的蓝，而曙暮光自己的光要低上千倍。夜里天空有多亮，反正由风格决定（调色里的「匹配风格亮度」）：这里只决定天空取谁的颜色，是曙暮光的，还是月亮的。",
