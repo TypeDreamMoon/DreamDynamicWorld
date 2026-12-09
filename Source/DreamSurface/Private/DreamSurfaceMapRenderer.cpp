@@ -160,8 +160,10 @@ void FDreamSurfaceMapRenderer::EnqueueCover(FCoverArgs&& Args)
 		[Self, Args = MoveTemp(Args)](FRHICommandListImmediate& RHICmdList)
 		{
 			FRDGBuilder GraphBuilder(RHICmdList, RDG_EVENT_NAME("DreamSurfaceCover"));
-			Self->Cover_RenderThread(GraphBuilder, Args);
+			const bool bDrawn = !Args.bFailForTest && Self->Cover_RenderThread(GraphBuilder, Args);
 			GraphBuilder.Execute();
+			// (The game thread learns of it a frame or so later, without waiting: FDreamSurfaceMaps::Update.)
+			(bDrawn ? Self->CoverDrawnSerial : Self->CoverFailedSerial).store(Args.Serial);
 		});
 }
 
@@ -296,14 +298,14 @@ void FDreamSurfaceMapRenderer::State_RenderThread(FRDGBuilder& GraphBuilder, int
 	}
 }
 
-void FDreamSurfaceMapRenderer::Cover_RenderThread(FRDGBuilder& GraphBuilder, const FCoverArgs& Args)
+bool FDreamSurfaceMapRenderer::Cover_RenderThread(FRDGBuilder& GraphBuilder, const FCoverArgs& Args)
 {
 	using namespace DreamSurface::Render;
 	check(IsInRenderingThread());
 	FRHITexture* TargetRHI = Args.Target ? Args.Target->GetRenderTargetTexture() : nullptr;
 	if (!TargetRHI || !EnumHasAnyFlags(TargetRHI->GetFlags(), TexCreate_UAV))
 	{
-		return;
+		return false;
 	}
 	const FIntVector Size = TargetRHI->GetSizeXYZ();
 	const FIntPoint Resolution(Size.X, Size.Y);
@@ -384,6 +386,7 @@ void FDreamSurfaceMapRenderer::Cover_RenderThread(FRDGBuilder& GraphBuilder, con
 		GraphBuilder.SetTextureAccessFinal(MaskMap, ERHIAccess::SRVMask);
 	}
 	DrawCount.fetch_add(1);
+	return true;
 }
 
 class FDreamSurfaceTrailsCS : public FGlobalShader

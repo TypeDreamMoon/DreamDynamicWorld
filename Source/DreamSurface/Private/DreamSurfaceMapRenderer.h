@@ -95,6 +95,10 @@ public:
 		/** The mask map the pass writes beside the cover (null: none), and three float4 per mask brush. */
 		FTextureRenderTargetResource* MaskTarget = nullptr;
 		TArray<FVector4f> Masks;
+		/** Which draw this is (GetCoverDrawnSerial, GetCoverFailedSerial); and, for tests, a draw that fails as one whose
+		 *  target cannot be written does. */
+		uint32 Serial = 0;
+		bool bFailForTest = false;
 	};
 
 	struct FTrailArgs
@@ -129,9 +133,14 @@ public:
 	uint32 GetDrawCount() const { return DrawCount.load(); }
 	uint32 GetIntegrateCount() const { return IntegrateCount.load(); }
 
+	/** The last cover draw the render thread did, and the last it could not do (FCoverArgs::Serial; 0: none). Any thread. */
+	uint32 GetCoverDrawnSerial() const { return CoverDrawnSerial.load(); }
+	uint32 GetCoverFailedSerial() const { return CoverFailedSerial.load(); }
+
 private:
 	void State_RenderThread(FRDGBuilder& GraphBuilder, int32 Slot, const FStateArgs& Args);
-	void Cover_RenderThread(FRDGBuilder& GraphBuilder, const FCoverArgs& Args);
+	/** False when the cover map could not be written. */
+	bool Cover_RenderThread(FRDGBuilder& GraphBuilder, const FCoverArgs& Args);
 	void Trails_RenderThread(FRDGBuilder& GraphBuilder, const FTrailArgs& Args);
 
 	/** Render thread: the previous trail map (what an update carries over). */
@@ -144,4 +153,6 @@ private:
 
 	std::atomic<uint32> DrawCount { 0 };
 	std::atomic<uint32> IntegrateCount { 0 };
+	std::atomic<uint32> CoverDrawnSerial { 0 };
+	std::atomic<uint32> CoverFailedSerial { 0 };
 };
