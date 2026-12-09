@@ -32,6 +32,7 @@
 #include "Misc/App.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/Crc.h"
+#include "Misc/ScopeExit.h"
 #include "RenderingThread.h"
 #include "ShaderCompiler.h"
 #include "TextureResource.h"
@@ -383,6 +384,79 @@ bool FDreamSurfaceGroundEdgeLowTest::RunTest(const FString& Parameters)
 		TestEqual(FString::Printf(TEXT("view at %.0f cm: every island was found"), Z), Worst.Num(), int32(UE_ARRAY_COUNT(Islands)));
 		TestTrue(FString::Printf(TEXT("view at %.0f cm: no low beside the islands"), Z), InVoid > 0 && WorstVoid == 0.0f);
 	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSurfaceRuntimeEdgeLowTest, "DreamSurface.Gpu.RuntimeEdgeLow", DreamSurfaceUnknownGroundTests::Flags)
+bool FDreamSurfaceRuntimeEdgeLowTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSurfaceUnknownGroundTests;
+	if (!CanRun(*this))
+	{
+		return true;
+	}
+	// No baked map, and the runtime map's window narrowed (128 m) so that where it stops covering lies inside the cover map
+	// (its ±64 m): beyond that edge there is no height at all, and the lows of the ground just inside it may not be judged
+	// against one. Even ground 30 cm under the world's origin all over; a trough 2 m wide and 20 cm deeper at x 20 m is the
+	// control.
+	UDreamWindSettings* WindSettings = GetMutableDefault<UDreamWindSettings>();
+	const float OldExtent = WindSettings->RuntimeNearExtent;
+	ON_SCOPE_EXIT { WindSettings->RuntimeNearExtent = OldExtent; };
+	WindSettings->RuntimeNearExtent = 12800.0f;
+	FRig R({ { Channel_CloudCoverage, 0.05f } });
+	constexpr double Top = -30.0;
+	R.Slab(FVector(-3050.0, 0.0, Top), FVector2D(9900.0, 16000.0));
+	R.Slab(FVector(2000.0, 0.0, Top - 20.0), FVector2D(200.0, 16000.0));
+	R.Slab(FVector(5050.0, 0.0, Top), FVector2D(5900.0, 16000.0));
+	R.Settle(FVector(0.0, 0.0, 300.0));
+
+	const FDreamSurfaceMaps* Maps = R.Surface->GetMaps();
+	const FDreamWindFrameData& F = R.Wind->GetFrameData();
+	const FReadMap Height(F.L1NearHeight.Get());
+	const FReadMap Cover(Maps ? Maps->GetCoverMap() : nullptr);
+	if (!TestTrue(TEXT("the terrain map and the cover map run in this world"), Height.IsValid() && Cover.IsValid() && F.L1Near.W > 0.5f))
+	{
+		return false;
+	}
+	TestTrue(TEXT("no baked map here"), F.T1.X < 0.5f);
+	TestEqual(TEXT("the runtime window is 128 m"), F.L1Near.Z, 1.0f / 12800.0f, 1.0e-9f);
+	const float Radius = UDreamSurfaceSettings::Get()->LowRadius;
+	// How far inside the runtime map's covered square a point is (cm; DW_L1Weight > 0.99 inside it).
+	const double Covered = 0.5 / F.L1Near.Z * (1.0 - 0.99 / 8.0);
+	auto Inside = [&F, Covered](const FVector2D& P)
+	{
+		return Covered - FMath::Max(FMath::Abs(P.X - F.L1Near.X), FMath::Abs(P.Y - F.L1Near.Y));
+	};
+	float WorstBand = 0.0f, WorstMiddle = 0.0f;
+	int32 InBand = 0, InMiddle = 0, BandCaptured = 0;
+	const double Texel = Maps->GetNearExtent() / Cover.Size;
+	for (int32 Ty = 0; Ty < Cover.Size; ++Ty)
+	{
+		for (int32 Tx = 0; Tx < Cover.Size; ++Tx)
+		{
+			const FVector2D P = Maps->GetNearCenter() + (FVector2D(Tx + 0.5, Ty + 0.5) * Texel - Maps->GetNearExtent() * 0.5);
+			const double In = Inside(P);
+			const float Low = FMath::Abs(Cover.Pixels[Ty * Cover.Size + Tx].B);
+			if (In > 0.0 && In <= Radius + Texel && FMath::Abs(P.X - 2000.0) > Radius + 200.0)
+			{
+				WorstBand = FMath::Max(WorstBand, Low);
+				++InBand;
+				BandCaptured += FMath::Abs(Height.Ring(F.L1Near, P.X, P.Y).R - Top) < 1.0f ? 1 : 0;
+			}
+			else if (In > Radius + Texel && FMath::Abs(P.X - 2000.0) > Radius + 200.0)
+			{
+				WorstMiddle = FMath::Max(WorstMiddle, Low);
+				++InMiddle;
+			}
+		}
+	}
+	const float InTrough = Cover.Near(*Maps, FVector2D(2000.0, 0.0)).B;
+	AddInfo(FString::Printf(TEXT("the band %.0f cm inside the runtime map's edge: largest |Low| %.3f cm over %d texels (%d captured at the ground's top); "
+		"the middle: %.3f cm over %d; the trough's low %.2f cm"), Radius, WorstBand, InBand, BandCaptured, WorstMiddle, InMiddle, InTrough));
+	TestTrue(TEXT("control: the band lies in the cover map, its ground captured"), InBand > 0 && BandCaptured == InBand);
+	TestTrue(TEXT("control: the trough is a low"), InTrough > 5.0f);
+	TestTrue(TEXT("even ground in the middle is no low"), InMiddle > 0 && WorstMiddle < 0.5f);
+	TestTrue(TEXT("nor by the runtime map's edge, with no baked map beyond it"), WorstBand < 0.5f);
 	return true;
 }
 
