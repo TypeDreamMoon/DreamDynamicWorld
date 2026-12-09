@@ -503,7 +503,7 @@ bool FDreamSkyDirectingGloryTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("enhanced: any day"), FDreamSkyDirecting::Preset(EDreamSkyDirected::Glory, EDreamSkyEffectMode::Enhanced).Today(0.0f), 1.0f);
 	TestEqual(TEXT("artistic: any day"), FDreamSkyDirecting::Preset(EDreamSkyDirected::Glory, EDreamSkyEffectMode::Art).Today(0.0f), 1.0f);
 
-	// A summer noon in a thin fog: a little of a glory, twice as much enhanced; none in clear air but in the artistic tier.
+	// A summer noon in a thin fog: a little of a glory, twice as much enhanced; in clear air only in the artistic tier.
 	FDirectingWorld W(FDateTime(2026, 7, 13, 12, 0, 0));
 	if (!TestTrue(TEXT("summer noon world"), W.IsValid()))
 	{
