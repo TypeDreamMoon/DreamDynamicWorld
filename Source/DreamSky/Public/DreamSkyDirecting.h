@@ -43,6 +43,7 @@ enum class EDreamSkyDirected : uint8
 {
 	Rainbow,
 	Moon,
+	Aurora,
 	Num UMETA(Hidden),
 };
 

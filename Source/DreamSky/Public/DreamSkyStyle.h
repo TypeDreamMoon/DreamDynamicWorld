@@ -111,6 +111,15 @@ struct DREAMSKY_API FDreamSkyAurora
 	/** Artistic mode (no latitude): how present it is, 0..1. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Aurora", meta = (ClampMin = "0", ClampMax = "1"))
 	float ArtisticPresence = 0.0f;
+
+	/**
+	 * How far the aurora keeps to the world. The gate is how present the latitude (or ArtisticPresence) makes it and how
+	 * much of the night sky the haze and the cloud let through; kept seeable, it shows only once the sky is dark. Placed,
+	 * it stands toward Azimuth from north (Compass) or from the sun's bearing (FromLight) instead of the magnetic pole,
+	 * its lower edge Elevation degrees up (0: ArcDistance as it is). Size widens the arc; Strength brightens it.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Aurora")
+	FDreamSkyDirecting Directing;
 };
 
 /**

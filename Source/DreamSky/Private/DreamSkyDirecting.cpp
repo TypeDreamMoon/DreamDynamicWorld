@@ -62,6 +62,21 @@ FDreamSkyDirecting FDreamSkyDirecting::Preset(EDreamSkyDirected Effect, EDreamSk
 			D.Size = 6.0f;
 		}
 		break;
+	case EDreamSkyDirected::Aurora:
+		if (bEnhanced)
+		{
+			// (Where it would show a little, as where it shows well; brighter.)
+			D.Gain = 3.0f;
+			D.Strength = 1.4f;
+		}
+		else if (bArt)
+		{
+			// (Wherever the world lies, through the haze and the cloud as well -- in the dark only; brighter.)
+			D.Waive = 1.0f;
+			D.Presence = 1.0f;
+			D.Strength = 1.3f;
+		}
+		break;
 	default:
 		break;
 	}

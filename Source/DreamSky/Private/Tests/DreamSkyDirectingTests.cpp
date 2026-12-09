@@ -3,13 +3,17 @@
 #include "DreamSky.h"
 #include "DreamSkyDirecting.h"
 #include "DreamSkyModifier.h"
+#include "DreamSkyModule.h"
 #include "DreamSkyStyle.h"
 #include "DreamSkySubsystem.h"
 #include "DreamWorldCelestial.h"
+#include "DreamWorldSettings.h"
 #include "DreamWorldSubsystem.h"
 
 #include "Engine/World.h"
 #include "HAL/IConsoleManager.h"
+#include "Materials/MaterialParameterCollection.h"
+#include "Materials/MaterialParameterCollectionInstance.h"
 #include "Misc/AutomationTest.h"
 #include "UObject/Package.h"
 
@@ -79,6 +83,19 @@ namespace DreamSky::DirectingTests
 			}
 		}
 		bool IsValid() const { return World && Clock && SkySubsystem && Sky && Style && Sky->GetEffectiveStyle() == Style; }
+
+		/** A vector of the shared parameter collection, as this world's instance holds it. */
+		FLinearColor Parameter(FName Name) const
+		{
+			FLinearColor Value = FLinearColor::Transparent;
+			const UMaterialParameterCollection* Collection = Cast<UMaterialParameterCollection>(UDreamWorldSettings::Get()->ParameterCollection.TryLoad());
+			const UMaterialParameterCollectionInstance* Instance = Collection ? World->GetParameterCollectionInstance(Collection) : nullptr;
+			if (Instance)
+			{
+				Instance->GetVectorParameterValue(Name, Value);
+			}
+			return Value;
+		}
 
 		/** The weather held for Seconds (in half second ticks). */
 		void Hold(float Rain, float Fog, float Coverage, float Seconds)
@@ -306,6 +323,51 @@ bool FDreamSkyDirectingMoonTest::RunTest(const FString& Parameters)
 			Day.Clock->Tick(0.0f);
 			TestTrue(TEXT("hidden: no disk"), Day.SkySubsystem->GetLook().MoonDisk.Equals(FLinearColor(0.0f, 0.0f, 0.0f, Day.SkySubsystem->GetLook().MoonDisk.A)));
 		}
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyDirectingAuroraTest, "DreamSky.Directing.Aurora", DreamSky::DirectingTests::Flags)
+bool FDreamSkyDirectingAuroraTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::DirectingTests;
+	using namespace DreamSky::Names;
+	// (A clear winter night far from the pole: no aurora in the world.)
+	FDirectingWorld W(FDateTime(2026, 1, 20, 23, 0, 0));
+	if (!TestTrue(TEXT("winter night world"), W.IsValid()))
+	{
+		return false;
+	}
+	W.Hold(0.0f, 0.0f, 0.0f, 1.0f);
+	TestEqual(TEXT("realistic: none this far south"), W.Parameter(MPC_Aurora).R, 0.0f);
+	W.Style->Aurora.Directing.Mode = EDreamSkyEffectMode::Enhanced;
+	W.Hold(0.0f, 0.0f, 0.0f, 1.0f);
+	TestEqual(TEXT("enhanced: still none where none would be"), W.Parameter(MPC_Aurora).R, 0.0f);
+	W.Style->Aurora.Directing.Mode = EDreamSkyEffectMode::Art;
+	W.Hold(0.0f, 0.0f, 0.0f, 1.0f);
+	TestEqual(TEXT("artistic: present"), W.SkySubsystem->GetLook().Aurora, 1.0f);
+	TestTrue(FString::Printf(TEXT("artistic: drawn (%.4f)"), W.Parameter(MPC_Aurora).R), FMath::Abs(W.Parameter(MPC_Aurora).R) > 0.0f);
+	const FLinearColor North = W.Parameter(MPC_Aurora);
+	TestTrue(TEXT("toward the pole, north"), North.B > 0.99f);
+
+	// Placed by the compass: due east, its lower edge 30 degrees up.
+	W.Style->Aurora.Directing.Mode = EDreamSkyEffectMode::Custom;
+	W.Style->Aurora.Directing.Frame = EDreamSkyPlaceFrame::Compass;
+	W.Style->Aurora.Directing.Azimuth = 90.0f;
+	W.Style->Aurora.Directing.Elevation = 30.0f;
+	W.Hold(0.0f, 0.0f, 0.0f, 1.0f);
+	const FLinearColor East = W.Parameter(MPC_Aurora);
+	TestTrue(FString::Printf(TEXT("toward the east (%.3f, %.3f)"), East.B, East.A), East.A > 0.99f && FMath::Abs(East.B) < 1e-3f);
+	TestNearlyEqual(TEXT("as far off as 30 degrees puts the lower edge"), W.Parameter(MPC_AuroraLow).A,
+		W.Style->Aurora.LowerEdge / FMath::Tan(FMath::DegreesToRadians(30.0f)), 1e-2f);
+
+	// Not by day, kept seeable.
+	FDirectingWorld Day(FDateTime(2026, 1, 20, 12, 0, 0));
+	if (TestTrue(TEXT("winter noon world"), Day.IsValid()))
+	{
+		Day.Style->Aurora.Directing.Mode = EDreamSkyEffectMode::Art;
+		Day.Hold(0.0f, 0.0f, 0.0f, 1.0f);
+		TestEqual(TEXT("artistic: not by day"), Day.Parameter(MPC_Aurora).R, 0.0f);
 	}
 	return true;
 }

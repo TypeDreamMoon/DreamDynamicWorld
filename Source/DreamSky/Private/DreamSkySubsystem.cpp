@@ -301,7 +301,7 @@ void UDreamSkySubsystem::Update(UDreamWorldSubsystem& Clock, float DeltaTime)
 	const FDreamCelestialState& Celestial = Clock.GetCelestial();
 	FDreamSkyLighting Target = Style->EvaluateLighting(Celestial);
 	Look = Style->EvaluateLook(Celestial);
-	Look.Aurora = Style->EvaluateAuroraPresence(Clock.GetCelestialSettings());
+	Look.Aurora = Directed[int32(EDreamSkyDirected::Aurora)].Gate(Style->EvaluateAuroraPresence(Clock.GetCelestialSettings()));
 	Look.Noctilucent = Style->EvaluateNoctilucentPresence(Clock.GetCelestialSettings(), Clock.GetDateTime());
 	// (Not with the moon held elsewhere: the date's eclipses go with the date's moon.)
 	if (Style->Eclipse.bFromSunAndMoon && Clock.GetCelestialSettings().Mode == EDreamCelestialMode::Realistic && !Clock.GetMoonPin().IsSet())
@@ -1078,14 +1078,29 @@ void UDreamSkySubsystem::WriteParameters(UDreamWorldSubsystem& Clock, const UDre
 	// night shows it.
 	{
 		const FDreamCelestialSettings& Settings = Clock.GetCelestialSettings();
+		const FDreamSkyDirecting& Au = Directed[int32(EDreamSkyDirected::Aurora)];
 		const bool bSouth = Settings.Mode == EDreamCelestialMode::Realistic && Settings.Latitude < 0.0;
-		const FVector Pole = DreamWorld::Celestial::DirectionFromAngles(0.0, bSouth ? 180.0 : 0.0, Settings.NorthYaw);
+		// (Placed: toward a bearing of its own, its lower edge as high as asked -- the arc as far off as that puts it.)
+		double Bearing = bSouth ? 180.0 : 0.0;
+		float ArcDistance = Style.Aurora.ArcDistance;
+		if (Au.Frame != EDreamSkyPlaceFrame::Physical)
+		{
+			Bearing = double(Au.Azimuth) + (Au.Frame == EDreamSkyPlaceFrame::FromLight ? double(Clock.GetCelestial().SunAzimuth) : 0.0);
+			if (Au.Elevation > 0.0f)
+			{
+				ArcDistance = Style.Aurora.LowerEdge / FMath::Tan(FMath::DegreesToRadians(FMath::Clamp(Au.Elevation, 1.0f, 89.0f)));
+			}
+		}
+		const FVector Pole = DreamWorld::Celestial::DirectionFromAngles(0.0, Bearing, Settings.NorthYaw);
+		// (The dark it needs, kept seeable; the haze and the cloud as far as its directing asks them.)
+		const float Night = Au.bKeepSeeable ? UDreamSkyStyle::AuroraNight(Applied.SunElevation) : 1.0f;
+		const float Through = FMath::Lerp(FMath::Min(NightThrough * FMath::Max(Au.Gain, 1.0f), 1.0f), 1.0f, FMath::Clamp(Au.Waive, 0.0f, 1.0f));
 		const float Strength = (CVarDreamSkySkyDetail.GetValueOnGameThread() >= 1 ? 1.0f : 0.0f)
-			* FMath::Max(Look.Aurora, 0.0f) * UDreamSkyStyle::AuroraNight(Applied.SunElevation) * FMath::Max(Style.Aurora.Brightness, 0.0f) * NightThrough
+			* FMath::Max(Look.Aurora, 0.0f) * Night * FMath::Max(Style.Aurora.Brightness * Au.Strength, 0.0f) * Through
 			* (Style.Aurora.bStylizedTones && bStylizedClouds ? -1.0f : 1.0f);
 		Clock.SetVectorParameter(MPC_Aurora, FLinearColor(Strength, Style.Aurora.Speed, float(Pole.X), float(Pole.Y)));
-		Clock.SetVectorParameter(MPC_AuroraLow, With(Style.Aurora.LowColor, Style.Aurora.ArcDistance));
-		Clock.SetVectorParameter(MPC_AuroraHigh, With(Style.Aurora.HighColor, FMath::Max(Style.Aurora.ArcWidth, 1.0f)));
+		Clock.SetVectorParameter(MPC_AuroraLow, With(Style.Aurora.LowColor, ArcDistance));
+		Clock.SetVectorParameter(MPC_AuroraHigh, With(Style.Aurora.HighColor, FMath::Max(Style.Aurora.ArcWidth * Au.Size, 1.0f)));
 		const FDreamSkyAurora& AS = Style.Aurora;
 		Clock.SetVectorParameter(MPC_AuroraShape, FLinearColor(FMath::Max(AS.RibbonLength, 10.0f), FMath::Max(AS.RibbonWidth, 10.0f), FMath::Max(AS.RibbonSharpness, 1.0f), FMath::Max(AS.RaySpacing, 1.0f)));
 		Clock.SetVectorParameter(MPC_AuroraShape2, FLinearColor(FMath::Max(AS.RayContrast, 0.0f), FMath::Max(AS.UpwardFade, 0.1f), FMath::Clamp(AS.ToneLevel1, 0.0f, 1.0f), FMath::Clamp(AS.ToneLevel2, 0.0f, 1.0f)));

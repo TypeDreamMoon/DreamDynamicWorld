@@ -491,6 +491,7 @@ FDreamSkyDirecting UDreamSkyStyle::Directed(EDreamSkyDirected Effect) const
 	{
 	case EDreamSkyDirected::Rainbow: return Rainbow.Directing.Resolve(Effect);
 	case EDreamSkyDirected::Moon: return MoonDirecting.Resolve(Effect);
+	case EDreamSkyDirected::Aurora: return Aurora.Directing.Resolve(Effect);
 	default: return FDreamSkyDirecting();
 	}
 }
@@ -506,6 +507,7 @@ void UDreamSkyStyle::PostEditChangeProperty(FPropertyChangedEvent& Event)
 	Super::PostEditChangeProperty(Event);
 	Rainbow.Directing.ShowPreset(EDreamSkyDirected::Rainbow);
 	MoonDirecting.ShowPreset(EDreamSkyDirected::Moon);
+	Aurora.Directing.ShowPreset(EDreamSkyDirected::Aurora);
 }
 #endif
 
