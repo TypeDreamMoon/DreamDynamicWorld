@@ -47,6 +47,10 @@ enum class EDreamSkyDirected : uint8
 	/** The ice halos: the 22 and 46 degree halos, the sun dogs, the circumzenithal arc and the corona. */
 	Halos,
 	SunPillar,
+	/** The meteors: their rate and the shower's radiant. */
+	Meteors,
+	/** The Milky Way: its wash by the moon, the city and the air, and where its core stands (the stars turned with it). */
+	MilkyWay,
 	Num UMETA(Hidden),
 };
 

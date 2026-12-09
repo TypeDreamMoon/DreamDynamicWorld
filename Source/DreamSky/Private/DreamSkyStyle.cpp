@@ -499,6 +499,8 @@ FDreamSkyDirecting UDreamSkyStyle::Directed(EDreamSkyDirected Effect) const
 	case EDreamSkyDirected::Aurora: return Aurora.Directing.Resolve(Effect);
 	case EDreamSkyDirected::Halos: return Halos.Directing.Resolve(Effect);
 	case EDreamSkyDirected::SunPillar: return SunPillar.Directing.Resolve(Effect);
+	case EDreamSkyDirected::Meteors: return Meteors.Directing.Resolve(Effect);
+	case EDreamSkyDirected::MilkyWay: return MilkyWay.Directing.Resolve(Effect);
 	default: return FDreamSkyDirecting();
 	}
 }
@@ -517,6 +519,8 @@ void UDreamSkyStyle::PostEditChangeProperty(FPropertyChangedEvent& Event)
 	Aurora.Directing.ShowPreset(EDreamSkyDirected::Aurora);
 	Halos.Directing.ShowPreset(EDreamSkyDirected::Halos);
 	SunPillar.Directing.ShowPreset(EDreamSkyDirected::SunPillar);
+	Meteors.Directing.ShowPreset(EDreamSkyDirected::Meteors);
+	MilkyWay.Directing.ShowPreset(EDreamSkyDirected::MilkyWay);
 }
 #endif
 

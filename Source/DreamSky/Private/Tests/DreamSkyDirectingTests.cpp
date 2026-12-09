@@ -404,4 +404,94 @@ bool FDreamSkyDirectingIceTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyDirectingMeteorsTest, "DreamSky.Directing.Meteors", DreamSky::DirectingTests::Flags)
+bool FDreamSkyDirectingMeteorsTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::DirectingTests;
+	using namespace DreamSky::Names;
+	// (A clear night in March: no shower on the calendar.)
+	FDirectingWorld W(FDateTime(2026, 3, 10, 23, 0, 0));
+	if (!TestTrue(TEXT("March night world"), W.IsValid()))
+	{
+		return false;
+	}
+	W.Hold(0.0f, 0.0f, 0.0f, 1.0f);
+	const FLinearColor Real = W.Parameter(MPC_Meteors);
+	TestTrue(FString::Printf(TEXT("realistic: sporadic ones (%.3f)"), Real.R), Real.R > 0.0f);
+	TestEqual(TEXT("realistic: no shower"), Real.G, 0.0f);
+	const float Trail = W.Parameter(MPC_MeteorLook).A;
+
+	W.Style->Meteors.Directing.Mode = EDreamSkyEffectMode::Enhanced;
+	W.Hold(0.0f, 0.0f, 0.0f, 1.0f);
+	TestNearlyEqual(TEXT("enhanced: twice as many"), W.Parameter(MPC_Meteors).R, 2.0f * Real.R, 1e-4f);
+	TestEqual(TEXT("enhanced: still no shower"), W.Parameter(MPC_Meteors).G, 0.0f);
+
+	W.Style->Meteors.Directing.Mode = EDreamSkyEffectMode::Art;
+	W.Hold(0.0f, 0.0f, 0.0f, 1.0f);
+	const FDreamSkyDirecting Art = FDreamSkyDirecting::Preset(EDreamSkyDirected::Meteors, EDreamSkyEffectMode::Art);
+	const FLinearColor Shower = W.Parameter(MPC_Meteors);
+	TestNearlyEqual(TEXT("artistic: thrice as many sporadic ones"), Shower.R, Art.Strength * Real.R, 1e-4f);
+	TestTrue(FString::Printf(TEXT("artistic: a shower (%.3f)"), Shower.G), Shower.G > 0.0f);
+	TestNearlyEqual(TEXT("its radiant 50 degrees up"), W.Parameter(MPC_MeteorRadiant).B, FMath::Sin(FMath::DegreesToRadians(Art.Elevation)), 1e-3f);
+	TestNearlyEqual(TEXT("their trails longer"), W.Parameter(MPC_MeteorLook).A, Trail * Art.Size, 1e-4f);
+	W.Hold(0.0f, 0.0f, 1.0f, 1.0f);
+	TestNearlyEqual(TEXT("artistic: as many under an overcast"), W.Parameter(MPC_Meteors).R, Shower.R, 1e-4f);
+
+	FDirectingWorld Day(FDateTime(2026, 3, 10, 12, 0, 0));
+	if (TestTrue(TEXT("March noon world"), Day.IsValid()))
+	{
+		Day.Style->Meteors.Directing.Mode = EDreamSkyEffectMode::Art;
+		Day.Hold(0.0f, 0.0f, 0.0f, 1.0f);
+		TestEqual(TEXT("artistic: none by day"), Day.Parameter(MPC_Meteors).R + Day.Parameter(MPC_Meteors).G, 0.0f);
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyDirectingMilkyWayTest, "DreamSky.Directing.MilkyWay", DreamSky::DirectingTests::Flags)
+bool FDreamSkyDirectingMilkyWayTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::DirectingTests;
+	using namespace DreamSky::Names;
+	// (A full moon high on a winter night: the Milky Way washed out.)
+	FDirectingWorld W(FDateTime(2026, 1, 3, 23, 0, 0));
+	if (!TestTrue(TEXT("full moon night world"), W.IsValid()))
+	{
+		return false;
+	}
+	W.Hold(0.0f, 0.0f, 0.0f, 1.0f);
+	const float Real = W.SkySubsystem->GetMilkyWayVisibility();
+	const FLinearColor Pole = W.Parameter(MPC_StarPole);
+	const FLinearColor Equinox = W.Parameter(MPC_StarEquinox);
+	TestTrue(FString::Printf(TEXT("realistic: washed out by the moon (%.3f)"), Real), Real < 0.3f);
+	W.Style->MilkyWay.Directing.Mode = EDreamSkyEffectMode::Enhanced;
+	W.Hold(0.0f, 0.0f, 0.0f, 1.0f);
+	const float Enhanced = W.SkySubsystem->GetMilkyWayVisibility();
+	TestTrue(FString::Printf(TEXT("enhanced: half as washed out (%.3f, %.3f)"), Enhanced, Real), Enhanced > 1.9f * Real && Enhanced <= 1.0f);
+	TestTrue(TEXT("enhanced: the stars where they are"), W.Parameter(MPC_StarPole).Equals(Pole, 1e-6f));
+
+	W.Style->MilkyWay.Directing.Mode = EDreamSkyEffectMode::Art;
+	W.Hold(0.0f, 0.0f, 0.0f, 1.0f);
+	TestTrue(FString::Printf(TEXT("artistic: not washed out (%.3f)"), W.SkySubsystem->GetMilkyWayVisibility()), W.SkySubsystem->GetMilkyWayVisibility() > 0.99f);
+	// (Its core where it is directed: the turned sphere's core, by the stars' own frame.)
+	const FDreamSkyDirecting Art = FDreamSkyDirecting::Preset(EDreamSkyDirected::MilkyWay, EDreamSkyEffectMode::Art);
+	const FLinearColor P = W.Parameter(MPC_StarPole);
+	const FLinearColor E = W.Parameter(MPC_StarEquinox);
+	const FVector Z(P.R, P.G, P.B);
+	const FVector X = (FVector(E.R, E.G, E.B) - Z * FVector::DotProduct(FVector(E.R, E.G, E.B), Z)).GetSafeNormal();
+	const FVector Y = FVector::CrossProduct(X, Z);
+	const double Ra = FMath::DegreesToRadians(266.405);
+	const double Dec = FMath::DegreesToRadians(-28.936);
+	const FVector Core = FMath::Cos(Dec) * (FMath::Cos(Ra) * X + FMath::Sin(Ra) * Y) + FMath::Sin(Dec) * Z;
+	const FDreamCelestialState& Sky = W.Clock->GetCelestial();
+	const FVector Toward = DreamWorld::Celestial::DirectionFromAngles(Art.Elevation, Sky.SunAzimuth + Art.Azimuth, W.Clock->GetCelestialSettings().NorthYaw);
+	TestTrue(FString::Printf(TEXT("its core 40 degrees up, aside from the sun's bearing (%.4f)"), FVector::DotProduct(Core, Toward)), FVector::DotProduct(Core, Toward) > 0.9999);
+	TestNearlyEqual(TEXT("the sphere only turned"), FVector(P.R, P.G, P.B).Size(), 1.0, 1e-4);
+
+	W.Style->MilkyWay.Directing.Mode = EDreamSkyEffectMode::Real;
+	W.Hold(0.0f, 0.0f, 0.0f, 1.0f);
+	TestTrue(TEXT("realistic again: the stars back"), W.Parameter(MPC_StarPole) == Pole && W.Parameter(MPC_StarEquinox) == Equinox);
+	TestEqual(TEXT("and as washed out"), W.SkySubsystem->GetMilkyWayVisibility(), Real);
+	return true;
+}
+
 #endif // WITH_DEV_AUTOMATION_TESTS
