@@ -11,6 +11,8 @@
 
 #include "Engine/Engine.h"
 #include "Engine/EngineCustomTimeStep.h"
+#include "Engine/GameInstance.h"
+#include "Engine/LocalPlayer.h"
 #include "Engine/World.h"
 #include "HAL/IConsoleManager.h"
 #include "GameFramework/Pawn.h"
@@ -130,6 +132,12 @@ void UDreamWorldSubsystem::Tick(float DeltaTime)
 	UpdateCelestial();
 	FireClockEvents(PrevSeconds, bJumped);
 	WriteClockParameters();
+	// (A player followed has moved since; the camera has been reported again.)
+	if (ViewFocuses.Num() > 0)
+	{
+		ResolveViewFocus();
+		NoteFarViewFocus();
+	}
 	UpdateViewProbe(DeltaTime, bCinematic);
 
 	OnWorldPreTick.Broadcast(*this, DeltaTime);
@@ -493,6 +501,117 @@ void UDreamWorldSubsystem::ReportViewLocation(const FVector& Location, bool bIsG
 	ViewLocation = Location;
 	bHasViewLocation = true;
 	bHasGameViewLocation |= bIsGameView;
+}
+
+// View focus
+// -------------------------------------------------------------------------------------------------
+
+int32 UDreamWorldSubsystem::PushViewFocus(FVector Location, int32 Priority, FName Reason)
+{
+	FViewFocus& Focus = ViewFocuses.AddDefaulted_GetRef();
+	Focus.Id = NextViewFocusId++;
+	Focus.Priority = Priority;
+	Focus.Reason = Reason;
+	Focus.Location = Location;
+	ResolveViewFocus();
+	return Focus.Id;
+}
+
+int32 UDreamWorldSubsystem::PushViewFocusPlayer(int32 PlayerIndex, int32 Priority, FName Reason)
+{
+	if (PlayerIndex < 0)
+	{
+		return 0;
+	}
+	FViewFocus& Focus = ViewFocuses.AddDefaulted_GetRef();
+	Focus.Id = NextViewFocusId++;
+	Focus.Priority = Priority;
+	Focus.Reason = Reason;
+	Focus.PlayerIndex = PlayerIndex;
+	ResolveViewFocus();
+	return Focus.Id;
+}
+
+bool UDreamWorldSubsystem::UpdateViewFocus(int32 Id, FVector Location)
+{
+	FViewFocus* Focus = ViewFocuses.FindByPredicate([Id](const FViewFocus& F) { return F.Id == Id; });
+	if (!Focus || Focus->PlayerIndex != INDEX_NONE)
+	{
+		return false;
+	}
+	Focus->Location = Location;
+	ResolveViewFocus();
+	return true;
+}
+
+bool UDreamWorldSubsystem::PopViewFocus(int32 Id)
+{
+	if (ViewFocuses.RemoveAll([Id](const FViewFocus& F) { return F.Id == Id; }) == 0)
+	{
+		return false;
+	}
+	FarFocusesLogged.Remove(Id);
+	ResolveViewFocus();
+	return true;
+}
+
+FName UDreamWorldSubsystem::GetViewFocusReason() const
+{
+	const FViewFocus* Focus = ViewFocuses.FindByPredicate([this](const FViewFocus& F) { return F.Id == FocusId; });
+	return Focus && FocusId != 0 ? Focus->Reason : NAME_None;
+}
+
+void UDreamWorldSubsystem::ResolveViewFocus()
+{
+	FocusLocation.Reset();
+	FocusId = 0;
+	int32 Best = MIN_int32;
+	const UWorld* World = GetWorld();
+	const UGameInstance* Game = World ? World->GetGameInstance() : nullptr;
+	// (The last pushed of equal priority holds: later ones win the ties.)
+	for (const FViewFocus& Focus : ViewFocuses)
+	{
+		if (Focus.Priority < Best)
+		{
+			continue;
+		}
+		FVector At = Focus.Location;
+		if (Focus.PlayerIndex != INDEX_NONE)
+		{
+			const TArray<ULocalPlayer*>& Players = Game ? Game->GetLocalPlayers() : TArray<ULocalPlayer*>();
+			const ULocalPlayer* Player = Players.IsValidIndex(Focus.PlayerIndex) ? Players[Focus.PlayerIndex] : nullptr;
+			const APlayerController* Controller = Player ? Player->GetPlayerController(World) : nullptr;
+			if (!Controller)
+			{
+				continue;
+			}
+			FRotator Unused;
+			Controller->GetPlayerViewPoint(At, Unused);
+		}
+		Best = Focus.Priority;
+		FocusLocation = At;
+		FocusId = Focus.Id;
+	}
+}
+
+void UDreamWorldSubsystem::NoteFarViewFocus()
+{
+	const float Far = UDreamWorldSettings::Get()->ViewFocusWarnDistance;
+	if (FocusId == 0 || !bHasViewLocation || Far <= 0.0f)
+	{
+		return;
+	}
+	const double Distance = FVector::Dist(FocusLocation.GetValue(), ViewLocation);
+	if (Distance <= Far)
+	{
+		FarFocusesLogged.Remove(FocusId);
+	}
+	else if (!FarFocusesLogged.Contains(FocusId))
+	{
+		FarFocusesLogged.Add(FocusId);
+		UE_LOG(LogDreamWorld, Warning, TEXT("The view focus '%s' (%d) is %.0f m from the camera: the camera's surroundings have no surface maps or weather particles of their own (ViewFocusWarnDistance %.0f m)."),
+			*GetViewFocusReason().ToString(), FocusId, Distance / 100.0, Far / 100.0);
+	}
 }
 
 void UDreamWorldSubsystem::RegisterInterior(const UDreamInteriorComponent* Interior)
