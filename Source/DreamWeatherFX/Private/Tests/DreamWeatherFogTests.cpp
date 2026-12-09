@@ -85,6 +85,25 @@ bool FDreamWeatherFogTest::RunTest(const FString& Parameters)
 		AddInfo(FString::Printf(TEXT("wind (%.0f, %.0f) cm/s; the drift moved (%.0f, %.0f) cm in a second"), Air.X, Air.Y, Moved.X, Moved.Y));
 		TestTrue(TEXT("it blows"), Air.Size2D() > 50.0);
 		TestTrue(TEXT("the drift follows the wind over a second"), (Moved - FVector2D(Air)).Size() < FVector2D(Air).Size() * 0.25 + 5.0);
+		// On the wind's own time: still with the wind's time scale at 0, a quarter as far at a quarter (slow motion and
+		// the game's pause come in by the frame's time already: the world's ticks are dilated, and do not run paused).
+		auto MovedOverASecond = [&](float Scale)
+		{
+			Wind->SetTimeScale(Scale);
+			const FVector2D From = Effects->GetFogDrift();
+			for (int32 i = 0; i < 10; ++i)
+			{
+				Frame(0.1f);
+			}
+			Wind->SetTimeScale(1.0f);
+			return Effects->GetFogDrift() - From;
+		};
+		const FVector2D Still = MovedOverASecond(0.0f);
+		const FVector2D Slow = MovedOverASecond(0.25f);
+		AddInfo(FString::Printf(TEXT("over a second at the wind's time scale 0: (%.1f, %.1f) cm; at 0.25: (%.0f, %.0f) cm"),
+			Still.X, Still.Y, Slow.X, Slow.Y));
+		TestTrue(TEXT("the wind's time scale 0: the drift stands still"), Still.Size() < 1.0e-3);
+		TestTrue(TEXT("at a quarter: a quarter as far"), (Slow - FVector2D(Air) * 0.25).Size() < FVector2D(Air).Size() * 0.25 * 0.25 + 5.0);
 	}
 
 	// A fog bank as thick as the weather's fog makes it.
@@ -127,6 +146,15 @@ bool FDreamWeatherFogTest::RunTest(const FString& Parameters)
 		AddInfo(FString::Printf(TEXT("a patch moved in %d of 20 half-second steps"), Moving));
 		TestTrue(TEXT("the patches drift"), Moving >= 15);
 		TestTrue(TEXT("and stay in the box"), bInside);
+		// Ticked with the wind's time scale at 0, they stand still too.
+		if (Wind)
+		{
+			Wind->SetTimeScale(0.0f);
+			const FVector Before = Bank->GetPatchLocation(0);
+			Bank->Tick(0.5f);
+			Wind->SetTimeScale(1.0f);
+			TestTrue(TEXT("the wind's time scale 0: the patches stand still"), FVector::Dist(Before, Bank->GetPatchLocation(0)) < 1.0e-3);
+		}
 	}
 
 	// The wind fog's pass knows its slab.

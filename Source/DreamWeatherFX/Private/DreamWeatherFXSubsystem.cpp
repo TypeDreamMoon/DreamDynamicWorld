@@ -356,15 +356,19 @@ void UDreamWeatherFXSubsystem::HandleWeatherFrame(UDreamWorldSubsystem& Clock, U
 	const UDreamWeatherFXSettings* S = UDreamWeatherFXSettings::Get();
 	UWorld* World = GetWorld();
 	{
-		// The fog's drift: the wind at the view summed (wrapped every 100 km, far beyond any noise's reach in a session).
+		// The fog's drift: the wind at the view summed (wrapped every 100 km, far beyond any noise's reach in a
+		// session), over the wind's own time -- the game's (still while the game is paused, slower in slow motion) by
+		// the wind's time scale (still at 0, as the wind is).
 		FVector Air = FVector::ZeroVector;
+		float WindDelta = DeltaTime;
 		if (const UDreamWindSubsystem* WindSubsystem = World ? World->GetSubsystem<UDreamWindSubsystem>() : nullptr)
 		{
 			Air = WindSubsystem->SampleWindVelocity(Clock.HasViewLocation() ? Clock.GetViewLocation() : FVector::ZeroVector);
+			WindDelta *= WindSubsystem->GetTimeScale();
 		}
 		const double Wrap = 1.0e7;
-		FogDrift.X = FMath::Fmod(FogDrift.X + Air.X * DeltaTime, Wrap);
-		FogDrift.Y = FMath::Fmod(FogDrift.Y + Air.Y * DeltaTime, Wrap);
+		FogDrift.X = FMath::Fmod(FogDrift.X + Air.X * WindDelta, Wrap);
+		FogDrift.Y = FMath::Fmod(FogDrift.Y + Air.Y * WindDelta, Wrap);
 		Clock.SetVectorParameter(DreamWeatherFX::Names::MPC_FogDrift, FLinearColor(float(FogDrift.X), float(FogDrift.Y), float(Air.X), float(Air.Y)));
 	}
 	if (World && World->IsGameWorld() && S->bWindCameraShake)

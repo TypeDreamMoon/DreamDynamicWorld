@@ -439,6 +439,11 @@ bool UDreamWindSubsystem::IsTickableInEditor() const
 	return UDreamWindSettings::Get()->bTickInEditor;
 }
 
+float UDreamWindSubsystem::GetTimeScale() const
+{
+	return DreamWind::GCVarTimeScale >= 0.0f ? DreamWind::GCVarTimeScale : TimeScale;
+}
+
 TStatId UDreamWindSubsystem::GetStatId() const
 {
 	RETURN_QUICK_DECLARE_CYCLE_STAT(UDreamWindSubsystem, STATGROUP_Tickables);
@@ -471,8 +476,7 @@ void UDreamWindSubsystem::Tick(float DeltaTime)
 		return;
 	}
 
-	const float EffectiveTimeScale = DreamWind::GCVarTimeScale >= 0.0f ? DreamWind::GCVarTimeScale : TimeScale;
-	const float WindDelta = DeltaTime * EffectiveTimeScale;
+	const float WindDelta = DeltaTime * GetTimeScale();
 	WindTime += WindDelta;
 
 	AdvanceGlobalWind(DeltaTime);

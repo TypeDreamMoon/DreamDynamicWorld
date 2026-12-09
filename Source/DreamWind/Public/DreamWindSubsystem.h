@@ -311,6 +311,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "DreamWind")
 	void SetTimeScale(float NewTimeScale) { TimeScale = FMath::Max(0.0f, NewTimeScale); }
 
+	/** The multiplier in force: DreamWind.TimeScale when that is set, else SetTimeScale's (1 by default). */
+	UFUNCTION(BlueprintPure, Category = "DreamWind")
+	float GetTimeScale() const;
+
 	// ---- Sampling (CPU) -----------------------------------------------------------------------
 
 	/**

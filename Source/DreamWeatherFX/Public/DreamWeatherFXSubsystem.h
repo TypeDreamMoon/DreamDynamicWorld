@@ -118,7 +118,8 @@ public:
 
 	/**
 	 * How far the wind has carried the air at the view, cm: the wind summed frame by frame (so a change of wind never
-	 * jumps it), what the fog's noise drifts by (DDW_FogDrift).
+	 * jumps it) over the wind's own time (still while the game is paused or the wind's time scale is 0), what the fog's
+	 * noise drifts by (DDW_FogDrift).
 	 */
 	FVector2D GetFogDrift() const { return FogDrift; }
 
