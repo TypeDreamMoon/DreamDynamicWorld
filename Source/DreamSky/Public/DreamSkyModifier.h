@@ -8,6 +8,7 @@
 #include "Kismet/KismetMathLibrary.h"
 #include "DreamSkyTypes.h"
 #include "DreamSkyDirecting.h"
+#include "DreamSkyLayerLook.h"
 #include "DreamSkyModifier.generated.h"
 
 /**
@@ -240,6 +241,11 @@ struct DREAMSKY_API FDreamSkyModifierSettings
 	 *  Alpha of the way to each (UDreamSkySubsystem::GetDirected). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Directing")
 	TArray<FDreamSkyDirectingOverride> Directing;
+
+	/** Layers of the sky to draw in another look than the style's, from half way through the modifier's fade (a look does
+	 *  not blend: UDreamSkySubsystem::GetLayerLook). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Looks")
+	TArray<FDreamSkyLayerLookOverride> Looks;
 
 	/**
 	 * Goes Alpha (0..1) of the way from the sky as it stands to the sky with these settings. The sun's and the moon's

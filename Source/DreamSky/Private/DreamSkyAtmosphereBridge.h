@@ -26,5 +26,6 @@ namespace DreamSky::AtmosphereBridge
 	 * After the style's weather (the lighting and the look as the style's curves have them, weather included): the
 	 * physical sky in, as far as the grade says. Writes the grade parameters and binds the sky table to the dome.
 	 */
-	void Apply(UDreamWorldSubsystem& Clock, ADreamSky& Sky, const UDreamSkyStyle& Style, FDreamSkyLighting& Lighting, FDreamSkyLook& Look);
+	void Apply(UDreamWorldSubsystem& Clock, ADreamSky& Sky, const UDreamSkyStyle& Style, FDreamSkyLighting& Lighting, FDreamSkyLook& Look,
+		float DomeGradient = -1.0f);
 }

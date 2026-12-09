@@ -344,7 +344,10 @@ void UDreamSkySubsystem::Update(UDreamWorldSubsystem& Clock, float DeltaTime)
 		Look.SunGlow = FMath::Max(Forced >= 0.0f ? Forced : Style->SunGlow.Strength, 0.0f) * Style->SunGlow.AtElevation(Celestial.SunElevation) * DustLeft;
 	}
 	// The physical sky (DreamAtmosphere) over the style's curves, as far as its grade says.
-	DreamSky::AtmosphereBridge::Apply(Clock, *Sky, *Style, Target, Look);
+	// (The dome in a look of its own: the physical sky, or the style's gradient. The light and the fog keep the grade's.)
+	const TOptional<EDreamSkyCloudLook> DomeLook = FDreamSkyLayerLooks::Resolve(GetLayerLook(EDreamSkyLayer::Dome), Sky->GetSkyLook());
+	const float DomeGradient = DomeLook.IsSet() ? (*DomeLook == EDreamSkyCloudLook::Realistic ? 0.0f : 1.0f) : -1.0f;
+	DreamSky::AtmosphereBridge::Apply(Clock, *Sky, *Style, Target, Look, DomeGradient);
 	// Indoors goes in before the easing, so walking through a door fades the exposure rather than cutting it.
 	Style->ApplyInterior(Clock.GetViewOcclusion(), Target);
 	// The level's own scales over the style's lighting (everything below, lights and parameters alike, sees them).
@@ -980,11 +983,15 @@ void UDreamSkySubsystem::UpdateDirected(const UDreamSkyStyle& Style)
 		Directed[Index] = Style.Directed(EDreamSkyDirected(Index));
 		Why[Index].bModified = false;
 	}
+	for (int32 Index = 0; Index < int32(EDreamSkyLayer::Num); ++Index)
+	{
+		LayerLooks[Index] = Style.Looks.Get(EDreamSkyLayer(Index));
+	}
 	// (The modifiers directing any, in the order they go on: ApplyModifiers.)
 	TArray<const FDreamSkyActiveModifier*> Sorted;
 	for (const FDreamSkyActiveModifier& M : Modifiers)
 	{
-		if (M.Modifier && M.Modifier->Settings.Directing.Num() > 0)
+		if (M.Modifier && (M.Modifier->Settings.Directing.Num() > 0 || M.Modifier->Settings.Looks.Num() > 0))
 		{
 			Sorted.Add(&M);
 		}
@@ -1003,6 +1010,13 @@ void UDreamSkySubsystem::UpdateDirected(const UDreamSkyStyle& Style)
 				FDreamSkyDirecting& D = Directed[int32(Over.Effect)];
 				D = FDreamSkyDirecting::Blend(D, Over.Directing.Resolve(Over.Effect), Alpha);
 				Why[int32(Over.Effect)].bModified |= Alpha > 0.0f;
+			}
+		}
+		for (const FDreamSkyLayerLookOverride& Over : M->Modifier->Settings.Looks)
+		{
+			if (Over.Layer < EDreamSkyLayer::Num && Alpha >= 0.5f)
+			{
+				LayerLooks[int32(Over.Layer)] = Over.Look;
 			}
 		}
 	}

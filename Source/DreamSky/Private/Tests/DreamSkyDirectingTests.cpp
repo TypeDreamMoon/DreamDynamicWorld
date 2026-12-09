@@ -2,6 +2,7 @@
 
 #include "DreamSky.h"
 #include "DreamSkyDirecting.h"
+#include "DreamSkyLayerLook.h"
 #include "DreamSkyLensGlare.h"
 #include "DreamSkyModifier.h"
 #include "DreamSkyModule.h"
@@ -825,6 +826,83 @@ bool FDreamSkyDirectingLightPillarsTest::RunTest(const FString& Parameters)
 	W.Clock->Tick(0.016f);
 	TestEqual(TEXT("the style's tier in effect"), W.SkySubsystem->GetDirected(EDreamSkyDirected::LightPillars).Size, Art.Size);
 	Ice->Set(*IceWas, ECVF_SetByCode);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyLooksResolveTest, "DreamSky.Looks.Resolve", DreamSky::DirectingTests::Flags)
+bool FDreamSkyLooksResolveTest::RunTest(const FString& Parameters)
+{
+	const FDreamSkyLayerLooks Defaults;
+	for (int32 Index = 0; Index < int32(EDreamSkyLayer::Num); ++Index)
+	{
+		TestEqual(FString::Printf(TEXT("layer %d: as the style by default"), Index), Defaults.Get(EDreamSkyLayer(Index)), EDreamSkyLayerLook::AsStyle);
+	}
+	TestFalse(TEXT("as the style: nothing set"), FDreamSkyLayerLooks::Resolve(EDreamSkyLayerLook::AsStyle, EDreamSkyCloudLook::Painted).IsSet());
+	TestEqual(TEXT("the sky's"), FDreamSkyLayerLooks::Resolve(EDreamSkyLayerLook::FollowSky, EDreamSkyCloudLook::Painted).Get(EDreamSkyCloudLook::Toon),
+		EDreamSkyCloudLook::Painted);
+	TestEqual(TEXT("its own"), FDreamSkyLayerLooks::Resolve(EDreamSkyLayerLook::Realistic, EDreamSkyCloudLook::Painted).Get(EDreamSkyCloudLook::Toon),
+		EDreamSkyCloudLook::Realistic);
+	FDreamSkyLayerLooks Set;
+	for (int32 Index = 0; Index < int32(EDreamSkyLayer::Num); ++Index)
+	{
+		Set.Set(EDreamSkyLayer(Index), EDreamSkyLayerLook::Painted);
+		TestEqual(FString::Printf(TEXT("layer %d: set"), Index), Set.Get(EDreamSkyLayer(Index)), EDreamSkyLayerLook::Painted);
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyLooksCloudsTest, "DreamSky.Looks.Clouds", DreamSky::DirectingTests::Flags)
+bool FDreamSkyLooksCloudsTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::DirectingTests;
+	IConsoleVariable* Console = IConsoleManager::Get().FindConsoleVariable(TEXT("DreamSky.CloudRender.Look"));
+	const FString ConsoleWas = Console ? Console->GetString() : FString();
+	if (Console)
+	{
+		Console->Set(-1, ECVF_SetByCode);
+	}
+	FDirectingWorld W(FDateTime(2026, 7, 13, 12, 0, 0));
+	if (!TestTrue(TEXT("summer noon world"), W.IsValid()))
+	{
+		return false;
+	}
+	W.Sky->CloudLook = EDreamSkyCloudLook::Toon;
+	W.Clock->Tick(0.016f);
+	TestEqual(TEXT("as the style: the sky's look"), W.Sky->GetEffectiveCloudLook(), EDreamSkyCloudLook::Toon);
+	W.Style->Looks.Clouds = EDreamSkyLayerLook::Realistic;
+	W.Clock->Tick(0.016f);
+	TestEqual(TEXT("their own look"), W.Sky->GetEffectiveCloudLook(), EDreamSkyCloudLook::Realistic);
+	TestEqual(TEXT("the sky's look as a whole as it was"), W.Sky->GetSkyLook(), EDreamSkyCloudLook::Toon);
+	W.Style->Looks.Clouds = EDreamSkyLayerLook::FollowSky;
+	W.Sky->CloudLook = EDreamSkyCloudLook::Painted;
+	W.Clock->Tick(0.016f);
+	TestEqual(TEXT("following the sky's"), W.Sky->GetEffectiveCloudLook(), EDreamSkyCloudLook::Painted);
+
+	// A modifier's look: from half way in (its alpha as set taking a tick to tell).
+	W.Style->Looks.Clouds = EDreamSkyLayerLook::AsStyle;
+	W.Sky->CloudLook = EDreamSkyCloudLook::Toon;
+	UDreamSkyModifier* Modifier = NewObject<UDreamSkyModifier>(GetTransientPackage());
+	FDreamSkyLayerLookOverride Over;
+	Over.Layer = EDreamSkyLayer::Clouds;
+	Over.Look = EDreamSkyLayerLook::Painted;
+	Modifier->Settings.Looks.Add(Over);
+	W.SkySubsystem->SetModifierAlpha(Modifier, 0.4f);
+	W.Clock->Tick(0.016f);
+	W.Clock->Tick(0.016f);
+	TestEqual(TEXT("a modifier under half way: the style's"), W.Sky->GetEffectiveCloudLook(), EDreamSkyCloudLook::Toon);
+	W.SkySubsystem->SetModifierAlpha(Modifier, 0.6f);
+	W.Clock->Tick(0.016f);
+	W.Clock->Tick(0.016f);
+	TestEqual(TEXT("over half way: the modifier's"), W.Sky->GetEffectiveCloudLook(), EDreamSkyCloudLook::Painted);
+	TestEqual(TEXT("the layer's look told"), W.SkySubsystem->GetLayerLook(EDreamSkyLayer::Clouds), EDreamSkyLayerLook::Painted);
+	W.SkySubsystem->SetModifierAlpha(Modifier, 0.0f);
+	W.Clock->Tick(0.016f);
+	W.Clock->Tick(0.016f);
+	TestEqual(TEXT("gone: the style's again"), W.Sky->GetEffectiveCloudLook(), EDreamSkyCloudLook::Toon);
+	if (Console)
+	{
+		Console->Set(*ConsoleWas, ECVF_SetByCode);
+	}
 	return true;
 }
 

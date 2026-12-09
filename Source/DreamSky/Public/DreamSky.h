@@ -260,7 +260,11 @@ public:
 	 */
 	void UpdateCloudShadow(const FVector& ViewLocation);
 
-	/** CloudLook, or the console's DreamSky.CloudRender.Look. */
+	/** The sky's look as a whole: CloudLook, or the console's DreamSky.CloudRender.Look. */
+	EDreamSkyCloudLook GetSkyLook() const;
+
+	/** The look the clouds are drawn in: the sky's (GetSkyLook), or the clouds' own (the style's Looks.Clouds, or a sky
+	 *  modifier's). */
 	EDreamSkyCloudLook GetEffectiveCloudLook() const;
 
 	/** The settings the sky cloud renderer's realistic and painted looks are drawn with this frame. */

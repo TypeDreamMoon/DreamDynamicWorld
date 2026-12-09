@@ -5,11 +5,15 @@
 #include "DreamAtmosphereSubsystem.h"
 #include "DreamAtmosphereTables.h"
 #include "DreamSky.h"
+#include "DreamSkyLayerLook.h"
 #include "DreamSkyStyle.h"
 #include "DreamSkySubsystem.h"
 #include "DreamSkyTestHelpers.h"
 #include "Engine/VolumeTexture.h"
+#include "DreamWorldSettings.h"
 #include "DreamWorldSubsystem.h"
+#include "Materials/MaterialParameterCollection.h"
+#include "Materials/MaterialParameterCollectionInstance.h"
 
 #include "Engine/World.h"
 #include "Misc/App.h"
@@ -330,6 +334,116 @@ bool FDreamSkyAtmosphereWeatherTest::RunTest(const FString& Parameters)
 	Clock->SetEnvironment(FDreamWorldEnvironment());
 	Clock->Tick(0.016f);
 	TestTrue(TEXT("no weather: clear air again"), Atmosphere->GetWeather().IsClear());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyLooksDomeTest, "DreamSky.Looks.Dome", DreamSkyAtmosphereTests::Flags)
+bool FDreamSkyLooksDomeTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSkyAtmosphereTests;
+	if (!FApp::CanEverRender() || GUsingNullRHI)
+	{
+		AddInfo(TEXT("No renderer (-nullrhi): no physical sky for the dome to draw. Run with a renderer (-RenderOffscreen)."));
+		return true;
+	}
+	FKeptSetting GradientBlend(TEXT("r.DreamSky.GradientBlendOverride"));
+	if (!TestNotNull(TEXT("the gradient's switch"), GradientBlend.Variable))
+	{
+		return false;
+	}
+	UWorld* World = UWorld::CreateWorld(EWorldType::Game, false);
+	if (!TestNotNull(TEXT("world"), World))
+	{
+		return false;
+	}
+	ON_SCOPE_EXIT { World->DestroyWorld(false); };
+	UDreamWorldSubsystem* Clock = World->GetSubsystem<UDreamWorldSubsystem>();
+	UDreamSkySubsystem* SkySubsystem = World->GetSubsystem<UDreamSkySubsystem>();
+	UDreamAtmosphereSubsystem* Atmosphere = UDreamAtmosphereSubsystem::Get(World);
+	FActorSpawnParameters Spawn;
+	Spawn.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	ADreamSky* Sky = World->SpawnActor<ADreamSky>(Spawn);
+	if (!TestNotNull(TEXT("clock"), Clock) || !TestNotNull(TEXT("sky"), SkySubsystem) || !TestNotNull(TEXT("atmosphere"), Atmosphere)
+		|| !TestNotNull(TEXT("sky actor"), Sky) || !TestNotNull(TEXT("style"), Sky->GetEffectiveStyle()))
+	{
+		return false;
+	}
+	UDreamSkyStyle* Style = DuplicateObject<UDreamSkyStyle>(Sky->GetEffectiveStyle(), GetTransientPackage());
+	Sky->Style = Style;
+	FDreamWorldClockConfig Config;
+	Config.StartTime = FDateTime(2026, 6, 21, 14, 0, 0);
+	Config.bAnimate = false;
+	Clock->ApplyClockConfig(Config, true);
+	auto Settle = [&]()
+	{
+		for (int32 i = 0; i < 3; ++i)
+		{
+			Atmosphere->Tick(0.0f);
+			Clock->Tick(0.0f);
+		}
+		FlushRenderingCommands();
+	};
+	Settle();
+	if (!TestTrue(TEXT("the physical sky ready"), Atmosphere->IsSkyReady()))
+	{
+		return false;
+	}
+	const FName Grade2(TEXT("DDW_SkyGrade2"));
+	auto Share = [&]()
+	{
+		FLinearColor Value = FLinearColor::Transparent;
+		const UMaterialParameterCollection* Collection = Cast<UMaterialParameterCollection>(UDreamWorldSettings::Get()->ParameterCollection.TryLoad());
+		const UMaterialParameterCollectionInstance* Instance = Collection ? World->GetParameterCollectionInstance(Collection) : nullptr;
+		if (Instance)
+		{
+			Instance->GetVectorParameterValue(Grade2, Value);
+		}
+		return Value.A;
+	};
+	auto SameLight = [](const FDreamSkyLighting& A, const FDreamSkyLighting& B)
+	{
+		return A.SunIlluminance == B.SunIlluminance && A.SunColor.Equals(B.SunColor, 1.0e-6f) && A.AmbientSky.Equals(B.AmbientSky, 1.0e-6f)
+			&& A.FogDensity == B.FogDensity && A.FogColor.Equals(B.FogColor, 1.0e-6f);
+	};
+
+	// Half the style's gradient: the dome and the light alike.
+	GradientBlend.Set(TEXT("0.5"));
+	Settle();
+	const FDreamSkyLighting Half = SkySubsystem->GetLighting();
+	const FDreamSkyLook HalfLook = SkySubsystem->GetLook();
+	TestNearlyEqual(TEXT("as the style: half the gradient"), Share(), 0.5f, 1.0e-6f);
+
+	// A toon dome: the style's gradient on the dome, the light the grade's.
+	Style->Looks.Dome = EDreamSkyLayerLook::Toon;
+	Settle();
+	TestEqual(TEXT("toon: all the gradient on the dome"), Share(), 1.0f);
+	TestFalse(TEXT("toon: the dome's colours the gradient's"), SkySubsystem->GetLook().Zenith.Equals(HalfLook.Zenith, 1.0e-4f));
+	TestTrue(TEXT("toon: the light as it was"), SameLight(SkySubsystem->GetLighting(), Half));
+
+	// A realistic dome: the physical sky on it, the light the grade's.
+	Style->Looks.Dome = EDreamSkyLayerLook::Realistic;
+	Settle();
+	TestEqual(TEXT("realistic: none of the gradient on the dome"), Share(), 0.0f);
+	TestTrue(TEXT("realistic: the light as it was"), SameLight(SkySubsystem->GetLighting(), Half));
+
+	// A realistic dome under a style all gradient: the physical sky there too, the light still the style's.
+	Style->Looks.Dome = EDreamSkyLayerLook::AsStyle;
+	GradientBlend.Set(TEXT("1"));
+	Settle();
+	const FDreamSkyLighting Curves = SkySubsystem->GetLighting();
+	Style->Looks.Dome = EDreamSkyLayerLook::Realistic;
+	Settle();
+	TestEqual(TEXT("realistic under all the gradient: the physical sky"), Share(), 0.0f);
+	TestTrue(TEXT("and the light the style's curves"), SameLight(SkySubsystem->GetLighting(), Curves));
+
+	// As the style again: as it was, to the last digit.
+	Style->Looks.Dome = EDreamSkyLayerLook::AsStyle;
+	GradientBlend.Set(TEXT("0.5"));
+	Settle();
+	TestEqual(TEXT("as the style again: half the gradient"), Share(), 0.5f);
+	TestTrue(TEXT("its light as it was"), SameLight(SkySubsystem->GetLighting(), Half));
+	TestTrue(TEXT("its colours as they were"), SkySubsystem->GetLook().Zenith.Equals(HalfLook.Zenith, 1.0e-6f)
+		&& SkySubsystem->GetLook().Horizon.Equals(HalfLook.Horizon, 1.0e-6f));
 	return true;
 }
 

@@ -10,6 +10,7 @@
 #include "DreamAtmosphereTypes.h"
 #include "DreamSkyGrade.h"
 #include "DreamSkyDirecting.h"
+#include "DreamSkyLayerLook.h"
 #include "DreamSkyStyle.generated.h"
 
 class UTexture2D;
@@ -1788,6 +1789,13 @@ public:
 
 	/** A lightning flash on top of the (eased) lighting: instant, never smoothed. Always sets Lighting.FlashGain. */
 	void ApplyFlash(const FDreamWorldEnvironment& Environment, FDreamSkyLighting& Lighting) const;
+
+	/**
+	 * Each layer of the sky in a look of its own (toon clouds over a realistic sky, say), or as these settings have it
+	 * (the default: the sky as it was). The sky's look (ADreamSky::CloudLook) is the look as a whole.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Looks", meta = (ShowOnlyInnerProperties))
+	FDreamSkyLayerLooks Looks;
 
 	/** Colour of a lightning flash in the ambient light, the sky and the flash light. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lightning")
