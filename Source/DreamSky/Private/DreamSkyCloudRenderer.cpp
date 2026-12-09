@@ -851,6 +851,7 @@ void FDreamSkyCloudViewExtension::SetupViewFamily(FSceneViewFamily& InViewFamily
 			Settings.SkyTable = Tables->GetSky()->GetResource();
 		}
 		Settings.Look = int32(Actor->GetEffectiveCloudLook());
+		Settings.PanoramaLook = int32(Actor->GetLightingCloudLook());
 		FDreamSkyCloudLookParameters Look;
 		Actor->GetCloudLookParameters(Look);
 		if (CVarDreamSkyCloudRenderMultipleScattering.GetValueOnGameThread() >= 0)
@@ -1527,7 +1528,8 @@ void FDreamSkyCloudViewExtension::UpdateSunMaps(FRDGBuilder& GraphBuilder, const
 		Params->PanoramaRows = Rows;
 		Params->OutPanorama = GraphBuilder.CreateUAV(Panorama);
 		FDreamSkyCloudMarchCS::FPermutationDomain Permutation;
-		Permutation.Set<FDreamSkyCloudMarchCS::FLook>(RenderSettings.Look);
+		// (In the look the clouds are lit by: clouds in a look of their own change the clouds as seen, not the sky light.)
+		Permutation.Set<FDreamSkyCloudMarchCS::FLook>(RenderSettings.PanoramaLook);
 		TShaderMapRef<FDreamSkyCloudPanoramaCS> Shader(ShaderMap, Permutation);
 		FComputeShaderUtils::AddPass(GraphBuilder, RDG_EVENT_NAME("Panorama %dx%d", Resolution.X, Resolution.Y), Shader, Params,
 			FComputeShaderUtils::GetGroupCount(FIntPoint(Resolution.X, Rows), FDreamSkyCloudMarchCS::GroupSize));

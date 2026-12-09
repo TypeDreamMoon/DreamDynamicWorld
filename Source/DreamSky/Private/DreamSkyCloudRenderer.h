@@ -56,6 +56,7 @@ private:
 		int32 DebugMode = 0;
 		bool bClouds = false;
 		int32 Look = 0;
+		int32 PanoramaLook = 0;   // the sky light's panorama of the clouds: ADreamSky::GetLightingCloudLook
 		int32 Downsample = 2;
 		int32 MaxSamples = 160;
 		float HistoryWeight = 0.9f;
