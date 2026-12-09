@@ -39,6 +39,64 @@ struct DREAMSKY_API FDreamSkySunPlace
 	float Elevation = 20.0f;
 };
 
+/** Where one of the sun's ways goes (FDreamSkySunSplit). */
+UENUM(BlueprintType)
+enum class EDreamSkySunFollow : uint8
+{
+	/** Where the sun is (as the clock has it, or a modifier holds it). */
+	Follow,
+	/** Away from where the sun is: its bearing and its height plus the angles. */
+	Offset,
+	/** At a place of its own. */
+	Place,
+};
+
+/** One of the sun's ways (FDreamSkySunSplit). */
+USTRUCT(BlueprintType)
+struct DREAMSKY_API FDreamSkySunWay
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Sun")
+	EDreamSkySunFollow Mode = EDreamSkySunFollow::Follow;
+
+	/** What a place of its own is placed against (Place). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Sun", meta = (EditCondition = "Mode == EDreamSkySunFollow::Place", EditConditionHides))
+	EDreamSkySunFrame Frame = EDreamSkySunFrame::Compass;
+
+	/** Degrees clockwise: added to the sun's bearing (Offset), or from north or where the view looks (Place). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Sun", meta = (EditCondition = "Mode != EDreamSkySunFollow::Follow", UIMin = "-180", UIMax = "360"))
+	float Azimuth = 0.0f;
+
+	/** Degrees: added to the sun's height (Offset), or above the horizon (Place). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Sun", meta = (EditCondition = "Mode != EDreamSkySunFollow::Follow", ClampMin = "-90", ClampMax = "90"))
+	float Elevation = 0.0f;
+};
+
+/**
+ * The sun parted into its three ways (FDreamSkyModifierSettings::SunSplit), each its own way from where the sun is. The
+ * engine's height fog and volumetric fog are lit by the sun light itself, so they go with the scene light.
+ */
+USTRUCT(BlueprintType)
+struct DREAMSKY_API FDreamSkySunSplit
+{
+	GENERATED_BODY()
+
+	/** The sun as the picture shows it: its disk and glow, the halos and the pillar round it, the lens's flare, the eclipses,
+	 *  and the rainbow and the glory opposite it. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Sun")
+	FDreamSkySunWay Picture;
+
+	/** The sun light: the shadows, Lumen, the volumetric and height fog, the materials and particles that read the sun, what
+	 *  other plugins are told of it, and the sun drawn into the sky light. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Sun")
+	FDreamSkySunWay SceneLight;
+
+	/** The clouds' light and the shadows they cast up there, the sky's colours, and the plugin's own fog and haze. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Sun", meta = (DisplayName = "Clouds and Fog"))
+	FDreamSkySunWay CloudsFog;
+};
+
 /**
  * What a sky modifier does to the sky as the style lights it each frame: tick a setting to use it. Intensities and
  * densities are scaled, tints multiply, the exposure is offset, and the few settings that are absolute (a colour to turn
@@ -245,6 +303,12 @@ struct DREAMSKY_API FDreamSkyModifierSettings
 	 *  the sun go with it, the modifier's alpha of the way (the clock runs on, unless the modifier's bPauseClock). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Sun and Moon", meta = (EditCondition = "bOverride_SunPlace"))
 	FDreamSkySunPlace SunPlace;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Sun and Moon", meta = (InlineEditConditionToggle))
+	bool bOverride_SunSplit = false;
+	/** The sun parted into its ways -- the picture, the scene light, the clouds and the air --, each taken its own way from
+	 *  where the sun is (held or not), the modifier's alpha of the way. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Sun and Moon", meta = (EditCondition = "bOverride_SunSplit"))
+	FDreamSkySunSplit SunSplit;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Clouds", meta = (InlineEditConditionToggle))
 	bool bOverride_CloudClearing = false;

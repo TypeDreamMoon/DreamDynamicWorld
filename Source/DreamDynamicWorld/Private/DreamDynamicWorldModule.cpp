@@ -36,6 +36,8 @@ void FDreamDynamicWorldModule::StartupModule()
 	FDreamWorldParameters::RegisterVector(Owner, DreamWorld::Names::MPC_Time, FLinearColor(0.5f, 0.5f, 0.0f, 0.0f));
 	FDreamWorldParameters::RegisterVector(Owner, DreamWorld::Names::MPC_SunDir, FLinearColor(0.0f, 0.0f, 1.0f, 1.0f));
 	FDreamWorldParameters::RegisterVector(Owner, DreamWorld::Names::MPC_MoonDir, FLinearColor(0.0f, 0.0f, -1.0f, 0.5f));
+	FDreamWorldParameters::RegisterVector(Owner, DreamWorld::Names::MPC_SunDiskDir, FLinearColor(0.0f, 0.0f, 1.0f, 1.0f));
+	FDreamWorldParameters::RegisterVector(Owner, DreamWorld::Names::MPC_AirSunDir, FLinearColor(0.0f, 0.0f, 1.0f, 1.0f));
 	FDreamWorldParameters::RegisterVector(Owner, DreamWorld::Names::MPC_Interior, FLinearColor(0.0f, 0.0f, 0.0f, 0.0f));
 
 	// A config keeps the time of day (to the half minute).

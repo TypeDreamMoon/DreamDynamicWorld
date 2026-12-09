@@ -140,12 +140,14 @@ FDreamSkyLook UDreamSkyStyle::EvaluateLook(const FDreamCelestialState& Celestial
 {
 	using namespace DreamSky::Style;
 	const float E = Celestial.SunElevation;
+	// (The disk, its glow and its size by the sun as the picture has it.)
+	const float Disk = Celestial.SunDiskElevation;
 	FDreamSkyLook Look;
 	Look.Zenith = Eval(ZenithColor, E);
 	Look.Horizon = Eval(HorizonColor, E);
 	Look.Ground = Eval(GroundColor, E);
-	Look.SunHalo = Eval(SunHaloColor, E);
-	Look.SunDisk = Eval(SunDiskColor, E);
+	Look.SunHalo = Eval(SunHaloColor, Disk);
+	Look.SunDisk = Eval(SunDiskColor, Disk);
 	Look.MoonDisk = Eval(MoonDiskColor, E);
 	Look.MoonHalo = Eval(MoonHaloColor, E) * FMath::Lerp(1.0f, Celestial.MoonIllumination, MoonPhaseDimming);
 	Look.CloudLit = Eval(CloudLitColor, E);
@@ -158,7 +160,7 @@ FDreamSkyLook UDreamSkyStyle::EvaluateLook(const FDreamCelestialState& Celestial
 	Look.MoonClearing = CloudClearing.bEnabled ? FMath::Clamp(Eval(CloudClearing.MoonStrength, Celestial.MoonElevation), 0.0f, 1.0f) : 0.0f;
 	Look.ClearingRadius = FMath::Max(CloudClearing.Radius, 1.0f);
 	Look.ClearingExponent = FMath::Max(CloudClearing.Exponent, 0.5f);
-	Look.SunDiskScale = FMath::Max(Eval(SunDiskScale, Celestial.SunElevation, 1.0f), 0.05f);
+	Look.SunDiskScale = FMath::Max(Eval(SunDiskScale, Disk, 1.0f), 0.05f);
 	Look.MoonDiskScale = FMath::Max(Eval(MoonDiskScale, Celestial.MoonElevation, 1.0f), 0.05f);
 	Look.Meteors = 1.0f;
 	Look.LightPollution = FMath::Max(NightGlow.LightPollution, 0.0f);

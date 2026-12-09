@@ -157,6 +157,19 @@ void UDreamWorldSubsystem::UpdateCelestial()
 	// (The sun first: a moon placed from the sun, and its phase, go by the sun as it is shown.)
 	DreamWorld::Celestial::PinSun(Celestial, SunPin, Clock.Celestial.NorthYaw);
 	DreamWorld::Celestial::PinMoon(Celestial, MoonPin, Clock.Celestial.NorthYaw);
+	// (Last: the sun's ways part from where it is shown, the moon going by that.)
+	DreamWorld::Celestial::SplitSun(Celestial, SunSplit, Clock.Celestial.NorthYaw);
+}
+
+void UDreamWorldSubsystem::SetSunSplit(const FDreamSunSplit& Split)
+{
+	if (Split == SunSplit)
+	{
+		return;
+	}
+	SunSplit = Split;
+	UpdateCelestial();
+	WriteClockParameters();
 }
 
 void UDreamWorldSubsystem::SetSunPin(const FDreamSunPin& Pin)
@@ -241,6 +254,8 @@ void UDreamWorldSubsystem::WriteClockParameters()
 	const float SeedFraction = float(uint32(Clock.Seed) % 65536u) / 65536.0f;
 	SetVectorParameter(DreamWorld::Names::MPC_Time, FLinearColor(float(HoursOfDay(WorldSeconds) / 24.0), DayOfYear, Celestial.StarRotation / 360.0f, SeedFraction));
 	SetVectorParameter(DreamWorld::Names::MPC_SunDir, FLinearColor(float(Celestial.SunDirection.X), float(Celestial.SunDirection.Y), float(Celestial.SunDirection.Z), Celestial.SunElevation / 90.0f));
+	SetVectorParameter(DreamWorld::Names::MPC_SunDiskDir, FLinearColor(float(Celestial.SunDiskDirection.X), float(Celestial.SunDiskDirection.Y), float(Celestial.SunDiskDirection.Z), Celestial.SunDiskElevation / 90.0f));
+	SetVectorParameter(DreamWorld::Names::MPC_AirSunDir, FLinearColor(float(Celestial.AirSunDirection.X), float(Celestial.AirSunDirection.Y), float(Celestial.AirSunDirection.Z), Celestial.AirSunElevation / 90.0f));
 	SetVectorParameter(DreamWorld::Names::MPC_MoonDir, FLinearColor(float(Celestial.MoonDirection.X), float(Celestial.MoonDirection.Y), float(Celestial.MoonDirection.Z), Celestial.MoonPhase));
 }
 

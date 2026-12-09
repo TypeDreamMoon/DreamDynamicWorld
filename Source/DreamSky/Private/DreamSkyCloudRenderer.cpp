@@ -10,6 +10,7 @@
 #include "DreamSkyModule.h"
 #include "DreamSkyStyle.h"
 #include "DreamSkySubsystem.h"
+#include "DreamSkySunSplit.h"
 #include "DreamWorldSubsystem.h"
 #include "DreamWorldViews.h"
 
@@ -1002,7 +1003,7 @@ void FDreamSkyCloudViewExtension::SetupViewFamily(FSceneViewFamily& InViewFamily
 		{
 			const FDreamSkyLighting& L = Sky->GetLighting();
 			// (Round the point away from the light, or placed as its directing asks: FDreamSkyRainbow::Centre.)
-			const FVector Away = FDreamSkyRainbow::Centre(-L.MainLightDirection, BowDirected);
+			const FVector Away = FDreamSkyRainbow::Centre(Clock ? -DreamSky::SunSplit::PictureLight(L, Clock->GetCelestial()) : -L.MainLightDirection, BowDirected);
 			Settings.Screen.bEnabled = true;
 			Settings.Screen.Rainbow = FVector4f(Bow, FMath::Clamp(Rb.SecondBow, 0.0f, 1.0f), FMath::Clamp(Rb.Patchiness, 0.0f, 1.0f),
 				FMath::Max(Rb.Width * BowDirected.Size, 0.5f));
@@ -1035,7 +1036,7 @@ void FDreamSkyCloudViewExtension::SetupViewFamily(FSceneViewFamily& InViewFamily
 		if (FMath::Max(GloryFog, GloryClouds) > 1.0e-3f)
 		{
 			const FDreamSkyLighting& L = Sky->GetLighting();
-			const FVector Away = -L.MainLightDirection.GetSafeNormal();
+			const FVector Away = -(Clock ? DreamSky::SunSplit::PictureLight(L, Clock->GetCelestial()) : L.MainLightDirection).GetSafeNormal();
 			Settings.Screen.bEnabled = true;
 			Settings.Screen.Glory = FVector4f(GloryFog, GloryClouds, FMath::Max(Gl.Radius * GloryDirected.Size, 0.5f), FMath::Max(Gl.Fade, 0.5f));
 			Settings.Screen.GloryAxis = FVector4f(float(Away.X), float(Away.Y), float(Away.Z), FMath::Max(L.MainLightIlluminance, 0.0f));

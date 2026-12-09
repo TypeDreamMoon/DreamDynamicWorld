@@ -938,6 +938,8 @@ bool FDreamSkyCloudClearingTest::RunTest(const FString& Parameters)
 	{
 		FDreamCelestialState Celestial;
 		Celestial.SunElevation = SunElevation;
+		// (The disk goes by the sun as the picture has it: one sun here.)
+		Celestial.SunDiskElevation = SunElevation;
 		Celestial.MoonElevation = MoonElevation;
 		return Style->EvaluateLook(Celestial);
 	};
@@ -984,6 +986,8 @@ bool FDreamSkyDiskScaleTest::RunTest(const FString& Parameters)
 	{
 		FDreamCelestialState Celestial;
 		Celestial.SunElevation = SunElevation;
+		// (The disk goes by the sun as the picture has it: one sun here.)
+		Celestial.SunDiskElevation = SunElevation;
 		Celestial.MoonElevation = MoonElevation;
 		return Style->EvaluateLook(Celestial);
 	};

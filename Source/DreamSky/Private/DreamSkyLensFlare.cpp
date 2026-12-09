@@ -169,7 +169,8 @@ FVector DreamSky::LensFlare::LiftDirection(const FVector& Dir, float LiftDegrees
 
 FVector DreamSky::LensFlare::SeenSunDirection(const UDreamWorldSubsystem& Clock, float* OutSquash)
 {
-	const FVector Sun = Clock.GetCelestial().SunDirection.GetSafeNormal();
+	// (The sun as the picture has it: the flare is the disk's.)
+	const FVector Sun = Clock.GetCelestial().SunDiskDirection.GetSafeNormal();
 	// (Read back from the shared parameters as the sky wrote them: the style's refraction and the console's over it, in
 	// one place. A collection made before the parameter was added has none: no lift.)
 	FLinearColor Air(0.0f, 1.0f, 0.0f, 1.0f);

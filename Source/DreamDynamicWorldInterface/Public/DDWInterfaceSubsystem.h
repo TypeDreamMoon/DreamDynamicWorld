@@ -134,9 +134,14 @@ public:
 	UFUNCTION(BlueprintPure, Category = "DDW|Time")
 	bool GetSeasonOverrideDrivesLooks() const { return bSeasonDrivesLooks; }
 
-	/** Toward the sun. */
+	/** Toward the sun: the sun that lights the scene and casts its shadows. */
 	UFUNCTION(BlueprintPure, Category = "DDW|Time")
 	FVector GetSunDirection() const;
+
+	/** Toward the sun's disk as the sky shows it. The same as GetSunDirection unless a sky moment parts them (the disk
+	 *  set apart from the light for the picture's sake). */
+	UFUNCTION(BlueprintPure, Category = "DDW|Time")
+	FVector GetSunDiskDirection() const;
 
 	/** Degrees above the horizon (below 0 at night). */
 	UFUNCTION(BlueprintPure, Category = "DDW|Time")

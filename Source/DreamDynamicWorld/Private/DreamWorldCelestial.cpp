@@ -257,6 +257,9 @@ namespace DreamWorld::Celestial
 		Out.MoonElevation = float(ElevationOf(Out.MoonDirection));
 		Out.MoonAzimuth = float(AzimuthOf(Out.MoonDirection, B));
 		Out.MoonIllumination = float(IlluminationFromPhase(Out.MoonPhase));
+		// (One sun, none of its ways split.)
+		Out.SunMainDirection = Out.SunDiskDirection = Out.AirSunDirection = Out.SunDirection;
+		Out.SunDiskElevation = Out.AirSunElevation = Out.SunElevation;
 		return Out;
 	}
 
