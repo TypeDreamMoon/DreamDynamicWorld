@@ -460,7 +460,8 @@ float RuntimeHeightAt(float2 P, out bool bWhole)
 
 // The level height (the top surface) at a world point: the runtime map's where it covers it, else the baked map's (a
 // point beyond the baked map stands at its edge's height). The baked map also stands in for what the runtime map has not
-// captured yet, as on the CPU. Not every point has one (DW_HeightKnown). bWhole: as RuntimeHeightAt's.
+// captured yet, as on the CPU. Not every point has one (DW_HeightKnown); with no baked map, none beyond the runtime
+// map (DW_HEIGHT_NOT_CAPTURED, not whole). bWhole: as RuntimeHeightAt's.
 float TerrainHeightAt(float2 P, FDreamWindTerrainParams T, out bool bWhole)
 {
 	bWhole = true;
@@ -473,6 +474,12 @@ float TerrainHeightAt(float2 P, FDreamWindTerrainParams T, out bool bWhole)
 			return Height;
 		}
 		bWhole = true;
+	}
+	if (T.Enabled < 0.5f)
+	{
+		// No baked map: no height to give (what is bound in its place holds none), and nothing to judge a low against.
+		bWhole = false;
+		return DW_HEIGHT_NOT_CAPTURED;
 	}
 	float2 UV = saturate(BakedUV);
 	return DW_TerrainHeight(TerrainTexture.SampleLevel(TerrainSampler, DW_TerrainAtlasUV(UV, 0, T), 0), T);
