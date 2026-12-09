@@ -1118,4 +1118,77 @@ bool FDreamSkyLooksLayersTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("the flare as it was"), Flare(), EDreamSkyLensFlarePreset::Natural);
 	return true;
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyLooksFlareDissolveTest, "DreamSky.Looks.FlareDissolve", DreamSky::DirectingTests::Flags)
+bool FDreamSkyLooksFlareDissolveTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::DirectingTests;
+	using DreamSky::LensFlare::PresetFor;
+	// The preset a look draws the flare in.
+	const TOptional<EDreamSkyCloudLook> Style;
+	TestEqual(TEXT("as the style: its own"), PresetFor(EDreamSkyLensFlarePreset::Natural, Style), EDreamSkyLensFlarePreset::Natural);
+	TestEqual(TEXT("toon: stylized"), PresetFor(EDreamSkyLensFlarePreset::Natural, EDreamSkyCloudLook::Toon), EDreamSkyLensFlarePreset::Stylized);
+	TestEqual(TEXT("painted: stylized"), PresetFor(EDreamSkyLensFlarePreset::Anamorphic, EDreamSkyCloudLook::Painted), EDreamSkyLensFlarePreset::Stylized);
+	TestEqual(TEXT("realistic over stylized: natural"), PresetFor(EDreamSkyLensFlarePreset::Stylized, EDreamSkyCloudLook::Realistic), EDreamSkyLensFlarePreset::Natural);
+	TestEqual(TEXT("realistic: its own otherwise"), PresetFor(EDreamSkyLensFlarePreset::Anamorphic, EDreamSkyCloudLook::Realistic), EDreamSkyLensFlarePreset::Anamorphic);
+	TestEqual(TEXT("none stays none"), PresetFor(EDreamSkyLensFlarePreset::None, EDreamSkyCloudLook::Toon), EDreamSkyLensFlarePreset::None);
+
+	FDirectingWorld D(FDateTime(2026, 7, 13, 12, 0, 0));
+	if (!TestTrue(TEXT("summer noon world"), D.IsValid()))
+	{
+		return false;
+	}
+	D.Style->LensFlare.Preset = EDreamSkyLensFlarePreset::Natural;
+	auto Frame = [&D](float Seconds)
+	{
+		D.Clock->Tick(Seconds);
+		DreamSky::LensFlare::FSettings Settings;
+		DreamSky::LensFlare::MakeSettings(Settings, *D.Style, *D.SkySubsystem, *D.Clock);
+		return Settings;
+	};
+	auto Preset = [](float Value) { return EDreamSkyLensFlarePreset(uint8(Value + 0.5f)); };
+	const FVector4f None(0.0f, 1.0f, 0.0f, 0.0f);
+	DreamSky::LensFlare::FSettings S = Frame(0.016f);
+	TestTrue(TEXT("a flare by day"), S.bEnabled);
+	TestTrue(TEXT("nothing dissolving: drawn in its own alone"), S.FlareDissolve == None);
+
+	// A moment draws it toon, dissolving over two seconds.
+	UDreamSkyModifier* Toon = NewObject<UDreamSkyModifier>(GetTransientPackage(), TEXT("DM_FlareToon"));
+	Toon->FadeInSeconds = 0.0f;
+	Toon->FadeOutSeconds = 0.0f;
+	Toon->LookDissolveSeconds = 2.0f;
+	FDreamSkyLayerLookOverride& Look = Toon->Settings.Looks.AddDefaulted_GetRef();
+	Look.Layer = EDreamSkyLayer::LensFlare;
+	Look.Look = EDreamSkyLayerLook::Toon;
+	D.SkySubsystem->AddModifier(Toon);
+	for (int32 Index = 0; Index < 4 && D.SkySubsystem->GetLayerLook(EDreamSkyLayer::LensFlare) != EDreamSkyLayerLook::Toon; ++Index)
+	{
+		Frame(0.016f);
+	}
+	S = Frame(0.5f);
+	TestEqual(TEXT("in: drawn stylized"), Preset(S.Flare.Z), EDreamSkyLensFlarePreset::Stylized);
+	TestEqual(TEXT("in: from the natural"), Preset(S.FlareDissolve.X), EDreamSkyLensFlarePreset::Natural);
+	TestNearlyEqual(TEXT("in: a quarter of the way"), S.FlareDissolve.Y, 0.25f, 1.0e-3f);
+	TestEqual(TEXT("in: the leak's ghosts from the natural too"), Preset(S.FlareDissolve.Z), EDreamSkyLensFlarePreset::Natural);
+	S = Frame(2.0f);
+	TestTrue(TEXT("done: stylized alone"), S.FlareDissolve == None);
+	TestEqual(TEXT("done: stylized"), Preset(S.Flare.Z), EDreamSkyLensFlarePreset::Stylized);
+
+	// A look that changes another layer only draws the flare as it was.
+	D.SkySubsystem->RemoveModifier(Toon);
+	for (int32 Index = 0; Index < 4 && D.SkySubsystem->GetLayerLook(EDreamSkyLayer::LensFlare) != EDreamSkyLayerLook::AsStyle; ++Index)
+	{
+		Frame(0.016f);
+	}
+	Frame(3.0f);
+	TestTrue(TEXT("out: done"), Frame(0.016f).FlareDissolve == None);
+	Look.Layer = EDreamSkyLayer::Clouds;
+	D.SkySubsystem->AddModifier(Toon);
+	Frame(0.016f);
+	S = Frame(0.5f);
+	TestTrue(FString::Printf(TEXT("another layer's dissolve (%.2f)"), D.SkySubsystem->GetLayerLookMix()), D.SkySubsystem->GetLayerLookMix() < 1.0f);
+	TestTrue(TEXT("another layer's: the flare drawn in its own alone"), S.FlareDissolve == None);
+	D.SkySubsystem->RemoveModifier(Toon);
+	return true;
+}
 #endif // WITH_DEV_AUTOMATION_TESTS
