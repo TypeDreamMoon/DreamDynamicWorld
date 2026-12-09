@@ -78,6 +78,7 @@ what the [quality levels](../quality.md) set; most `-1` values mean "the style's
 | Variable | What it does |
 | :-- | :-- |
 | `r.DreamAtmosphere.AerialPerspective` | 0 takes the aerial perspective off the scene |
+| `r.DreamAtmosphere.AerialFar` | 0 leaves what lies past the aerial perspective's volume (64 km) only its last slice's air, not the far slices' |
 | `r.DreamAtmosphere.AerialWeather` | 0 keeps the aerial perspective clear air whatever the weather |
 | `r.DreamAtmosphere.ForceBakedSky` | 1 takes the sky from the style's baked table, as on mobile |
 
