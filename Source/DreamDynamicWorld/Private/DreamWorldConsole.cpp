@@ -388,6 +388,8 @@ namespace DreamWorld::Console
 		}
 
 		virtual bool IsTickable() const override { return !bDone; }
+		// (On while the game is paused too, so a script can hold a frame still with 'pause' and go on.)
+		virtual bool IsTickableWhenPaused() const override { return true; }
 		virtual bool IsTickableInEditor() const override { return true; }
 		virtual TStatId GetStatId() const override { RETURN_QUICK_DECLARE_CYCLE_STAT(FDreamWorldScriptRun, STATGROUP_Tickables); }
 

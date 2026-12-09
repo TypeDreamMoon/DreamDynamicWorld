@@ -98,17 +98,21 @@ The air between the eye and the scene: every frame a froxel volume in front of t
 the moon and what it lets through, from the same model and tables
 (`Shaders/Private/DreamAtmosphereAerial.usf`); a full-screen pass lays it over the opaque scene by its depth, before the
 depth of field. Distant land turns blue and pale and meets the sky at the horizon; at night only the moon's faint light
-is in it. The sky is left alone (the far plane, and the dome beyond *Sky Distance*): the dome carries the air already,
-and the sky cloud renderer lays its own haze over its clouds by their depth. The world's own view extension draws it
+is in it. Past the volume a second, small one takes over: 4 far slices (*Aerial Far Slices*) out to *Sky Distance*,
+evenly in ratio (about 124, 240, 465 and 900 km by default), each walked with the volume's steps, so land and sea hundreds
+of kilometres off, seen from high up, take all the air in front of them and meet the sky at the horizon instead of a
+darker rim; nearer than 64 km nothing changes. The sky is left alone (the far plane, and the dome beyond *Sky
+Distance*, 900 km by default): the dome (1000 km off by default) carries the air already, so keep *Sky Distance* inside
+it. The sky cloud renderer lays its own haze over its clouds by their depth. The world's own view extension draws it
 (`FDreamAtmosphereViewExtension`, priority 10: extensions run highest first, so it comes before every pass the sky's
 extension adds there, the clouds it lays over the scene from above the cloud base among them, which therefore never
 take this air twice). No extension hook comes between the lighting and the translucency, where the engine's fog goes
 (`PrePostProcessPass` takes the renderer's internal inputs, out of a plugin's reach), so near translucency takes the air
 of what stands behind it: little, that near. The way to have it exact later: a material function for translucent
 materials that reads the volume at the pixel's own depth, and the composite leaving those pixels to it. *Project Settings ▸ Dream Atmosphere ▸ Aerial Perspective*: on or off, how far, *Distance
-Scale* (above 1 a game's few kilometres read as a landscape's tens), the sea level, the volume's cells and steps;
-`r.DreamAtmosphere.AerialPerspective 0` turns it off to compare. **The height fog is the weather's**: the air itself is
-the aerial perspective's, so a sky's base haze in the height fog would count it twice (the sky style hands its haze over
+Scale* (above 1 a game's few kilometres read as a landscape's tens), the sea level, the volume's cells and steps, the far
+slices; `r.DreamAtmosphere.AerialPerspective 0` turns it off to compare, `r.DreamAtmosphere.AerialFar 0` only the far
+slices. **The height fog is the weather's**: the air itself is the aerial perspective's, so a sky's base haze in the height fog would count it twice (the sky style hands its haze over
 when it takes the atmosphere on). The lights it uses until the sky style drives them: *Lights* (the sun's and the full
 moon's illuminance outside the air, in the scene's units; the clock's sun and moon give the directions, the moon's
 phase dims it). **It follows the weather** (`FDreamAtmosphereWeather`, which a sky sets every frame): under a cloud
@@ -117,5 +121,5 @@ Dimming* (and dust's *Dust Sun Dimming*), the rest given back as an even grey as
 (darker under a storm, *Storm Darkening*), and the grade's weather (*Overcast Saturation*, *Overcast Exposure*, *Fog
 Grey*, the dust's tint) over it as over the sky, so overcast hills turn grey and dim, not a fair day's blue. Fair
 weather leaves the air exactly as it was; `r.DreamAtmosphere.AerialWeather 0` keeps it clear air whatever the weather,
-to compare. `DreamAtmosphere.Gpu.AerialMatchesCpu` holds the volume to the CPU's walk
+to compare. `DreamAtmosphere.Gpu.AerialMatchesCpu` holds the volume and its far slices to the CPU's walk
 along each cell's ray; `DreamSky.Atmosphere.AerialWeather` the weather the sky hands it.

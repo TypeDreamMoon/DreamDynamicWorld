@@ -420,7 +420,7 @@ namespace DreamWorld::Tuning::CatalogImpl
 		Add(ECategory::Quality, "SkyTables", LOCTEXT("SkyTablesCard", "Sky Tables and Capture"), NAME_None,
 			{
 				Sky(TEXT(""), { "bRealTimeSkyCapture" }),
-				Project(AtmosphereSettings, { "bEnabled" }, { "TransmittanceSize", "MultiScatteringSize", "SkySize", "SkySteps", "AerialVolumeSize", "AerialSteps", "Parameters" }),
+				Project(AtmosphereSettings, { "bEnabled" }, { "TransmittanceSize", "MultiScatteringSize", "SkySize", "SkySteps", "AerialVolumeSize", "AerialSteps", "AerialFarSlices", "Parameters" }),
 			});
 		Add(ECategory::Quality, "WindVolume", LOCTEXT("WindVolumeCard", "Wind Volume"), NAME_None,
 			{ Project(WindSettings, { "VolumeResolution" },

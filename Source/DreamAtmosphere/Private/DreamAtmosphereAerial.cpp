@@ -8,6 +8,7 @@
 #include "DataDrivenShaderPlatformInfo.h"
 #include "Engine/TextureRenderTarget2D.h"
 #include "GlobalShader.h"
+#include "HAL/IConsoleManager.h"
 #include "PixelShaderUtils.h"
 #include "PostProcess/PostProcessMaterialInputs.h"
 #include "RenderGraphBuilder.h"
@@ -20,6 +21,13 @@
 #include "SystemTextures.h"
 #include "TextureResource.h"
 #include "UObject/Package.h"
+
+static TAutoConsoleVariable<int32> CVarDreamAtmosphereAerialFar(
+	TEXT("r.DreamAtmosphere.AerialFar"),
+	1,
+	TEXT("Give what lies past the aerial perspective's volume the air out to the sky from its far slices (1, the project ")
+	TEXT("settings permitting) or only the volume's last slice's (0)."),
+	ECVF_RenderThreadSafe);
 
 namespace DreamAtmosphere::AerialRender
 {
@@ -50,6 +58,7 @@ BEGIN_SHADER_PARAMETER_STRUCT(FDreamAtmosphereAerialCommon, )
 	SHADER_PARAMETER(float, SkyDistance)
 	SHADER_PARAMETER(FIntVector, VolumeSize)
 	SHADER_PARAMETER(uint32, Steps)
+	SHADER_PARAMETER(int32, FarSlices)
 END_SHADER_PARAMETER_STRUCT()
 
 class FDreamAtmosphereAerialVolumeCS : public FGlobalShader
@@ -65,6 +74,16 @@ class FDreamAtmosphereAerialVolumeCS : public FGlobalShader
 	static bool ShouldCompilePermutation(const FGlobalShaderPermutationParameters& Parameters) { return DreamAtmosphere::AerialRender::ShouldCompile(Parameters); }
 };
 
+class FDreamAtmosphereAerialFarVolumeCS : public FGlobalShader
+{
+	DECLARE_GLOBAL_SHADER(FDreamAtmosphereAerialFarVolumeCS);
+	SHADER_USE_PARAMETER_STRUCT(FDreamAtmosphereAerialFarVolumeCS, FGlobalShader);
+
+	using FParameters = FDreamAtmosphereAerialVolumeCS::FParameters;
+
+	static bool ShouldCompilePermutation(const FGlobalShaderPermutationParameters& Parameters) { return DreamAtmosphere::AerialRender::ShouldCompile(Parameters); }
+};
+
 class FDreamAtmosphereAerialCompositePS : public FGlobalShader
 {
 	DECLARE_GLOBAL_SHADER(FDreamAtmosphereAerialCompositePS);
@@ -74,6 +93,7 @@ class FDreamAtmosphereAerialCompositePS : public FGlobalShader
 		SHADER_PARAMETER_STRUCT_INCLUDE(FDreamAtmosphereAerialCommon, Common)
 		SHADER_PARAMETER_STRUCT_REF(FViewUniformShaderParameters, View)
 		SHADER_PARAMETER_RDG_TEXTURE(Texture3D<float4>, AerialVolume)
+		SHADER_PARAMETER_RDG_TEXTURE(Texture3D<float4>, FarVolume)
 		SHADER_PARAMETER_SAMPLER(SamplerState, AerialSampler)
 		SHADER_PARAMETER_RDG_TEXTURE(Texture2D<float>, SceneDepth)
 		SHADER_PARAMETER(FVector4f, ViewRect)
@@ -104,6 +124,7 @@ class FDreamAtmosphereAerialSliceCS : public FGlobalShader
 };
 
 IMPLEMENT_GLOBAL_SHADER(FDreamAtmosphereAerialVolumeCS, "/Plugin/DreamDynamicWorld/Private/DreamAtmosphereAerial.usf", "VolumeCS", SF_Compute);
+IMPLEMENT_GLOBAL_SHADER(FDreamAtmosphereAerialFarVolumeCS, "/Plugin/DreamDynamicWorld/Private/DreamAtmosphereAerial.usf", "FarVolumeCS", SF_Compute);
 IMPLEMENT_GLOBAL_SHADER(FDreamAtmosphereAerialCompositePS, "/Plugin/DreamDynamicWorld/Private/DreamAtmosphereAerial.usf", "CompositePS", SF_Pixel);
 // (The sky table's slice copy reads any volume: the test reads the aerial volume with it.)
 IMPLEMENT_GLOBAL_SHADER(FDreamAtmosphereAerialSliceCS, "/Plugin/DreamDynamicWorld/Private/DreamAtmosphereLuts.usf", "SkySliceCS", SF_Compute);
@@ -162,20 +183,47 @@ namespace DreamAtmosphere::Aerial
 		P.SkyDistance = Frame.SkyDistanceKm;
 		P.VolumeSize = Frame.VolumeSize;
 		P.Steps = uint32(FMath::Clamp(Frame.Steps, 2, 32));
+		P.FarSlices = 0;
 	}
 
-	FRDGTexture* AddVolumePass(FRDGBuilder& GraphBuilder, const FFrame& Frame, const FCamera& Camera)
+	int32 FarSliceCount(const FFrame& Frame)
 	{
-		const FIntVector Size(FMath::Max(Frame.VolumeSize.X, 1), FMath::Max(Frame.VolumeSize.Y, 1), FMath::Max(Frame.VolumeSize.Z, 1));
+		return Frame.SkyDistanceKm > Frame.MaxDistanceKm ? FMath::Clamp(Frame.FarSlices, 0, 16) : 0;
+	}
+
+	float FarSliceDistanceKm(const FFrame& Frame, int32 Z)
+	{
+		const float Max = FMath::Max(Frame.MaxDistanceKm, 0.01f);
+		return Max * FMath::Pow(FMath::Max(Frame.SkyDistanceKm / Max, 1.0f), float(Z + 1) / float(FMath::Max(FarSliceCount(Frame), 1)));
+	}
+
+	int32 FarSliceSteps(const FFrame& Frame)
+	{
+		// (As many as the volume's: twice as many looked the same over the far sea and at dusk, at twice the cost.)
+		return FMath::Clamp(Frame.Steps, 2, 32);
+	}
+
+	FRDGTexture* AddVolumePass(FRDGBuilder& GraphBuilder, const FFrame& Frame, const FCamera& Camera, bool bFar)
+	{
+		const int32 Slices = bFar ? FarSliceCount(Frame) : Frame.VolumeSize.Z;
+		const FIntVector Size(FMath::Max(Frame.VolumeSize.X, 1), FMath::Max(Frame.VolumeSize.Y, 1), FMath::Max(Slices, 1));
 		FRDGTextureRef Volume = GraphBuilder.CreateTexture(FRDGTextureDesc::Create3D(Size, PF_FloatRGBA, FClearValueBinding::Black,
-			TexCreate_ShaderResource | TexCreate_UAV), TEXT("DreamAtmosphere.AerialVolume"));
+			TexCreate_ShaderResource | TexCreate_UAV), bFar ? TEXT("DreamAtmosphere.AerialFarVolume") : TEXT("DreamAtmosphere.AerialVolume"));
 		auto* Params = GraphBuilder.AllocParameters<FDreamAtmosphereAerialVolumeCS::FParameters>();
 		FillCommon(GraphBuilder, Frame, Camera, Params->Common);
 		Params->Common.VolumeSize = Size;
 		Params->OutVolume = GraphBuilder.CreateUAV(Volume);
+		const FIntVector Groups = FComputeShaderUtils::GetGroupCount(FIntPoint(Size.X, Size.Y), 8);
+		if (bFar)
+		{
+			Params->Common.FarSlices = Size.Z;
+			Params->Common.Steps = uint32(FarSliceSteps(Frame));
+			FComputeShaderUtils::AddPass(GraphBuilder, RDG_EVENT_NAME("AerialFarVolume %dx%dx%d", Size.X, Size.Y, Size.Z),
+				TShaderMapRef<FDreamAtmosphereAerialFarVolumeCS>(GetGlobalShaderMap(GMaxRHIFeatureLevel)), Params, Groups);
+			return Volume;
+		}
 		FComputeShaderUtils::AddPass(GraphBuilder, RDG_EVENT_NAME("AerialVolume %dx%dx%d", Size.X, Size.Y, Size.Z),
-			TShaderMapRef<FDreamAtmosphereAerialVolumeCS>(GetGlobalShaderMap(GMaxRHIFeatureLevel)), Params,
-			FComputeShaderUtils::GetGroupCount(FIntPoint(Size.X, Size.Y), 8));
+			TShaderMapRef<FDreamAtmosphereAerialVolumeCS>(GetGlobalShaderMap(GMaxRHIFeatureLevel)), Params, Groups);
 		return Volume;
 	}
 
@@ -194,11 +242,15 @@ namespace DreamAtmosphere::Aerial
 		RDG_EVENT_SCOPE(GraphBuilder, "DreamAtmosphere.AerialPerspective");
 		const FCamera Camera = FCamera::FromView(View, Frame);
 		FRDGTextureRef Volume = AddVolumePass(GraphBuilder, Frame, Camera);
+		const int32 FarSlices = CVarDreamAtmosphereAerialFar.GetValueOnRenderThread() != 0 ? FarSliceCount(Frame) : 0;
+		FRDGTextureRef FarVolume = FarSlices > 0 ? AddVolumePass(GraphBuilder, Frame, Camera, true) : GSystemTextures.GetVolumetricBlackDummy(GraphBuilder);
 
 		auto* Params = GraphBuilder.AllocParameters<FDreamAtmosphereAerialCompositePS::FParameters>();
 		FillCommon(GraphBuilder, Frame, Camera, Params->Common);
+		Params->Common.FarSlices = FarSlices;
 		Params->View = View.ViewUniformBuffer;
 		Params->AerialVolume = Volume;
+		Params->FarVolume = FarVolume;
 		Params->AerialSampler = TStaticSamplerState<SF_Bilinear, AM_Clamp, AM_Clamp, AM_Clamp>::GetRHI();
 		Params->SceneDepth = Depth;
 		const FIntRect Rect = SceneColor.ViewRect;
@@ -211,8 +263,13 @@ namespace DreamAtmosphere::Aerial
 		return SceneColor;
 	}
 
-	bool ReadVolumeSlice(const FFrame& Frame, const FCamera& Camera, int32 Z, TArray<FLinearColor>& OutPixels)
+	bool ReadVolumeSlice(const FFrame& Frame, const FCamera& Camera, int32 Z, TArray<FLinearColor>& OutPixels, bool bFar)
 	{
+		if (bFar && FarSliceCount(Frame) == 0)
+		{
+			OutPixels.Reset();
+			return false;
+		}
 		OutPixels.Reset();
 		UTextureRenderTarget2D* Slice = NewObject<UTextureRenderTarget2D>(GetTransientPackage(), NAME_None, RF_Transient);
 		Slice->bSupportsUAV = true;
@@ -224,8 +281,8 @@ namespace DreamAtmosphere::Aerial
 		{
 			return false;
 		}
-		const uint32 SliceIndex = uint32(FMath::Clamp(Z, 0, FMath::Max(Frame.VolumeSize.Z, 1) - 1));
-		ENQUEUE_RENDER_COMMAND(DreamAtmosphereAerialSlice)([Frame, Camera, SliceIndex, SliceResource](FRHICommandListImmediate& RHICmdList)
+		const uint32 SliceIndex = uint32(FMath::Clamp(Z, 0, FMath::Max(bFar ? FarSliceCount(Frame) : Frame.VolumeSize.Z, 1) - 1));
+		ENQUEUE_RENDER_COMMAND(DreamAtmosphereAerialSlice)([Frame, Camera, SliceIndex, SliceResource, bFar](FRHICommandListImmediate& RHICmdList)
 			{
 				FRHITexture* SliceRHI = SliceResource->GetRenderTargetTexture();
 				if (!SliceRHI)
@@ -233,9 +290,9 @@ namespace DreamAtmosphere::Aerial
 					return;
 				}
 				FRDGBuilder GraphBuilder(RHICmdList, RDG_EVENT_NAME("DreamAtmosphere.AerialSlice"));
-				FRDGTextureRef Volume = AddVolumePass(GraphBuilder, Frame, Camera);
+				FRDGTextureRef Volume = AddVolumePass(GraphBuilder, Frame, Camera, bFar);
 				auto* Params = GraphBuilder.AllocParameters<FDreamAtmosphereAerialSliceCS::FParameters>();
-				Params->SkySize = Frame.VolumeSize;
+				Params->SkySize = FIntVector(Frame.VolumeSize.X, Frame.VolumeSize.Y, bFar ? FarSliceCount(Frame) : Frame.VolumeSize.Z);
 				Params->SkySlice = SliceIndex;
 				Params->SkyLut = Volume;
 				Params->OutSlice = GraphBuilder.CreateUAV(RegisterExternalTexture(GraphBuilder, SliceRHI, TEXT("DreamAtmosphere.AerialSlice")));
@@ -274,6 +331,7 @@ namespace DreamAtmosphere::Aerial
 		F.SeaLevel = S->SeaLevel;
 		F.VolumeSize = FIntVector(FMath::Clamp(S->AerialVolumeSize.X, 4, 128), FMath::Clamp(S->AerialVolumeSize.Y, 4, 128), FMath::Clamp(S->AerialVolumeSize.Z, 4, 128));
 		F.Steps = FMath::Clamp(S->AerialSteps, 2, 32);
+		F.FarSlices = FMath::Clamp(S->AerialFarSlices, 0, 16);
 		F.bEnabled = S->bAerialPerspective;
 		return F;
 	}

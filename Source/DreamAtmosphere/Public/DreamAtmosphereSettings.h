@@ -76,7 +76,7 @@ public:
 	UPROPERTY(Config, EditAnywhere, Category = "Aerial Perspective")
 	bool bAerialPerspective = true;
 
-	/** How far the volume reaches; farther (up to the sky) takes its last slice. */
+	/** How far the volume reaches; farther, up to the sky, the far slices (Aerial Far Slices) take over. */
 	UPROPERTY(Config, EditAnywhere, Category = "Aerial Perspective", meta = (ClampMin = "1", Units = "km"))
 	float AerialMaxDistance = 64.0f;
 
@@ -84,9 +84,12 @@ public:
 	UPROPERTY(Config, EditAnywhere, Category = "Aerial Perspective", meta = (ClampMin = "0", ClampMax = "100"))
 	float AerialDistanceScale = 1.0f;
 
-	/** Farther than this is the sky (the sky dome, which carries the air already) and is left alone. */
+	/**
+	 * Farther than this is the sky (the sky dome, which carries the air already) and is left alone. Keep it inside the
+	 * dome (1000 km off by default): the far slices reach out to it, so far land meets the sky with all its air.
+	 */
 	UPROPERTY(Config, EditAnywhere, Category = "Aerial Perspective", meta = (ClampMin = "1", Units = "km"))
-	float SkyDistance = 500.0f;
+	float SkyDistance = 900.0f;
 
 	/** The volume's cells: across, down, depth slices. */
 	UPROPERTY(Config, EditAnywhere, Category = "Aerial Perspective", meta = (ClampMin = "4", ClampMax = "128"))
@@ -95,6 +98,13 @@ public:
 	/** Steps along each cell's ray. */
 	UPROPERTY(Config, EditAnywhere, Category = "Aerial Perspective", meta = (ClampMin = "2", ClampMax = "32"))
 	int32 AerialSteps = 8;
+
+	/**
+	 * Slices past Aerial Max Distance out to Sky Distance, evenly in ratio, each walked with Aerial Steps: the air over
+	 * far land, hundreds of kilometres of it. 0: none (farther than the volume takes its last slice).
+	 */
+	UPROPERTY(Config, EditAnywhere, Category = "Aerial Perspective", meta = (ClampMin = "0", ClampMax = "16"))
+	int32 AerialFarSlices = 4;
 
 	/** The world height of the planet's surface (the air's altitudes count from here). */
 	UPROPERTY(Config, EditAnywhere, Category = "Aerial Perspective", meta = (Units = "cm"))

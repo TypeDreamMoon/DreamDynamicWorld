@@ -204,6 +204,58 @@ bool FDreamAtmosphereGpuAerialTest::RunTest(const FString& Parameters)
 		}
 	}
 	TestTrue(FString::Printf(TEXT("the aerial perspective volume is the model's within 4%% (%d of %d off)%s"), Off, Count, *Worst), Count > 0 && Off == 0);
+
+	// Its far slices: past the volume, evenly in ratio out to the sky, each the same walk.
+	const int32 FarCount = DreamAtmosphere::Aerial::FarSliceCount(Frame);
+	if (!TestTrue(FString::Printf(TEXT("far slices past the volume (%d)"), FarCount), FarCount > 0))
+	{
+		return true;
+	}
+	bool bRising = DreamAtmosphere::Aerial::FarSliceDistanceKm(Frame, 0) > Frame.MaxDistanceKm;
+	FString Ends = FString::Printf(TEXT("%.0f"), Frame.MaxDistanceKm);
+	for (int32 Z = 0; Z < FarCount; ++Z)
+	{
+		const float End = DreamAtmosphere::Aerial::FarSliceDistanceKm(Frame, Z);
+		bRising &= Z == 0 || End > DreamAtmosphere::Aerial::FarSliceDistanceKm(Frame, Z - 1);
+		Ends += FString::Printf(TEXT(", %.0f"), End);
+	}
+	TestTrue(FString::Printf(TEXT("they end farther and farther (%s km)"), *Ends), bRising);
+	TestNearlyEqual(TEXT("the last at the sky"), DreamAtmosphere::Aerial::FarSliceDistanceKm(Frame, FarCount - 1), Frame.SkyDistanceKm, 0.01f);
+	Off = 0;
+	Count = 0;
+	for (const int32 Z : { 0, FarCount - 1 })
+	{
+		TArray<FLinearColor> Pixels;
+		if (!TestTrue(FString::Printf(TEXT("far slice %d read back"), Z), DreamAtmosphere::Aerial::ReadVolumeSlice(Frame, Camera, Z, Pixels, true) && Pixels.Num() == Size.X * Size.Y))
+		{
+			continue;
+		}
+		// (Rays over the horizon: hundreds of kilometres along a ray under it would run through the planet.)
+		for (const FIntPoint& Cell : { FIntPoint(Size.X / 2, Size.Y / 2 - 3), FIntPoint(2, Size.Y / 2 - 3), FIntPoint(Size.X - 3, 4) })
+		{
+			const FVector2D Uv((Cell.X + 0.5) / Size.X, (Cell.Y + 0.5) / Size.Y);
+			const FVector4 Clip(Uv.X * 2.0 - 1.0, 1.0 - Uv.Y * 2.0, 0.5, 1.0);
+			const FVector4 P = FMatrix(Camera.ClipToTranslatedWorld).TransformFVector4(Clip);
+			const FVector Dir = (FVector(P.X, P.Y, P.Z) / P.W - FVector(Camera.TranslatedCamera)).GetSafeNormal();
+			const float Distance = DreamAtmosphere::Aerial::FarSliceDistanceKm(Frame, Z) * Frame.DistanceScale;
+			const FDSA_Ray Ray = DSA_WalkRay(A, ToHlsl(FVector(Camera.CameraKm)), ToHlsl(Dir), ToHlsl(FVector(Frame.SunDirection)), Distance,
+				DreamAtmosphere::Aerial::FarSliceSteps(Frame), false);
+			const float3 Cpu = Ray.Luminance * ToHlsl(FVector(Frame.SunLight));
+			const FLinearColor& Gpu = Pixels[Cell.Y * Size.X + Cell.X];
+			const float CpuT = (Ray.Transmittance.x + Ray.Transmittance.y + Ray.Transmittance.z) / 3.0f;
+			if (!Near(Gpu, Cpu, 0.04f, 1.0e-4f) || !FMath::IsNearlyEqual(Gpu.A, CpuT, 0.01f))
+			{
+				++Off;
+				Worst = FString::Printf(TEXT(" e.g. far slice %d (%d, %d): GPU (%.4f, %.4f, %.4f; %.3f), CPU (%.4f, %.4f, %.4f; %.3f)"), Z, Cell.X, Cell.Y, Gpu.R, Gpu.G, Gpu.B, Gpu.A, Cpu.x, Cpu.y, Cpu.z, CpuT);
+			}
+			else if (Count == 0)
+			{
+				Worst = FString::Printf(TEXT(" (far slice %d (%d, %d): GPU (%.4f, %.4f, %.4f; %.3f))"), Z, Cell.X, Cell.Y, Gpu.R, Gpu.G, Gpu.B, Gpu.A);
+			}
+			++Count;
+		}
+	}
+	TestTrue(FString::Printf(TEXT("the far slices are the model's within 4%% (%d of %d off)%s"), Off, Count, *Worst), Count > 0 && Off == 0);
 	return true;
 }
 
