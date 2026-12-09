@@ -50,7 +50,15 @@ snowy nights, a warm one at dusk, a soft bloom in fog), and its *Conditional Mod
 the same way. A condition (`FDreamSkyCondition`) is any of: an hour window (it may run past midnight, faded at
 each end), weather values at the view within a range with soft edges (cloud cover, darkness, rain, snow,
 precipitation, fog, dust, wind, lightning, temperature), and indoors or outdoors (the view probe); the parts
-multiply. Each entry's weight follows its condition over its *Blend Seconds*, with the clock stopped too, and
-cuts on a jump of the clock (and every frame in cinematic updates). `GetPostProcessWeight(Index)` reads one; a
-conditional modifier is not kept in snapshots (its condition gives it again). `DreamSky.Conditions.Demo [Off]`
+multiply. Each entry's weight follows its condition over its *Blend Seconds*. `GetPostProcessWeight(Index)` reads
+one; a conditional modifier is not kept in snapshots (its condition gives it again). `DreamSky.Conditions.Demo [Off]`
 gives the level's sky a rain grade and a blue night to try them.
+
+### With the clock stopped
+
+A conditional entry keeps fading in and out over its *Blend Seconds* while the clock is stopped (paused, or held
+by a pause source such as a menu): with the clock paused, a player walking through a door still sees the indoor
+grade fade in rather than cut. A jump of the
+clock is different: setting the time, scrubbing it, loading a snapshot (and every frame in cinematic updates) puts
+each entry's weight where its condition now holds at once, with no fade. The sky's own lighting works the other
+way round and snaps while the clock stands still, so the two can differ for the length of a fade.
