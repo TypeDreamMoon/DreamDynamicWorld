@@ -316,7 +316,7 @@ void UNiagaraDataInterfaceDreamWind::GetFunctionsInternal(TArray<FNiagaraFunctio
 		Sig.bRequiresContext = false;
 		Sig.bSupportsCPU = true;
 		Sig.bSupportsGPU = true;
-		Sig.SetDescription(LOCTEXT("SampleWindDeviationDesc", "The wind fluid's deviation from the background wind at a position (cm/s; the dynamic volume alone, 0 on CPU sims or without it), and the top surface under it from the terrain maps (cm; -1e30 where none knows)."));
+		Sig.SetDescription(LOCTEXT("SampleWindDeviationDesc", "The wind fluid's deviation from the background wind at a position (cm/s; the dynamic volume alone, 0 on CPU sims or without it), and the top surface under it (cm): the runtime terrain map's height, the baked map's where the runtime map has not swept the cell yet, -1e30 where the runtime map found nothing there or neither reaches; the same rule on CPU and GPU."));
 		Sig.AddInput(FNiagaraVariable(FNiagaraTypeDefinition(GetClass()), TEXT("Wind")));
 		Sig.AddInput(FNiagaraVariable(FNiagaraTypeDefinition::GetPositionDef(), TEXT("Position")));
 		Sig.AddOutput(FNiagaraVariable(FNiagaraTypeDefinition::GetVec3Def(), TEXT("Deviation")));
@@ -410,8 +410,9 @@ void UNiagaraDataInterfaceDreamWind::VMGetGlobalWind(FVectorVMExternalFunctionCo
 
 void UNiagaraDataInterfaceDreamWind::VMSampleWindDeviation(FVectorVMExternalFunctionContext& Context)
 {
-	// The CPU has no fluid (it does not read the GPU back): no deviation; the top surface from the runtime map's CPU
-	// grid where it reaches, the baked map beyond.
+	// The CPU has no fluid (it does not read the GPU back): no deviation. The top surface by the GPU's rule (DW_TopHeight),
+	// from the runtime map's CPU grid (one level, swept on the CPU: its heights are near the GPU's, not the same) and the
+	// baked map's CPU copy. (Both are immutable snapshots shared between threads: safe on the VM's worker threads.)
 	VectorVM::FUserPtrHandler<FNDIDreamWindInstanceData_GT> InstData(Context);
 	FNDIInputParam<FNiagaraPosition> InPosition(Context);
 	FNDIOutputParam<FVector3f> OutDeviation(Context);
@@ -421,19 +422,17 @@ void UNiagaraDataInterfaceDreamWind::VMSampleWindDeviation(FVectorVMExternalFunc
 	for (int32 i = 0; i < Context.GetNumInstances(); ++i)
 	{
 		const FVector WorldPos = InstData->LWCConverter.ConvertSimulationPositionToWorld(InPosition.GetAndAdvance());
-		float Top = -1.0e30f;
-		const float GridTop = Grid ? Grid->HeightAt(WorldPos.X, WorldPos.Y) : FDreamWindTerrainGridData::NotSwept;
-		if (DreamWind::Hlsl::DW_HeightKnown(GridTop))
-		{
-			Top = GridTop;
-		}
-		else if (Terrain && Terrain->IsInside(WorldPos.X, WorldPos.Y))
-		{
-			Top = Terrain->HeightAt(WorldPos.X, WorldPos.Y, 0) + Terrain->HeightBase;
-		}
 		OutDeviation.SetAndAdvance(FVector3f::ZeroVector);
-		OutTop.SetAndAdvance(Top);
+		OutTop.SetAndAdvance(CpuTopHeight(Grid, Terrain, WorldPos.X, WorldPos.Y));
 	}
+}
+
+float UNiagaraDataInterfaceDreamWind::CpuTopHeight(const FDreamWindTerrainGridData* Grid, const FDreamWindTerrainCpuData* Terrain, double WorldX, double WorldY)
+{
+	const float Runtime = Grid ? Grid->RuntimeTopAt(WorldX, WorldY) : FDreamWindTerrainGridData::NotSwept;
+	const bool bBakedInside = !DreamWind::Hlsl::DW_HeightCaptured(Runtime) && Terrain && Terrain->IsInside(WorldX, WorldY);
+	const float Baked = bBakedInside ? Terrain->HeightAt(WorldX, WorldY, 0) + Terrain->HeightBase : DW_TOP_NONE;
+	return DreamWind::Hlsl::DW_TopHeight(Runtime, bBakedInside, Baked);
 }
 
 // -------------------------------------------------------------------------------------------------

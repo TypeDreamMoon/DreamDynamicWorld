@@ -98,6 +98,9 @@ struct DREAMWIND_API FDreamWindTerrainGridData
 	/** The top surface's height (cm) of the cell over a point, Unknown outside or unswept. */
 	float HeightAt(double WorldX, double WorldY) const;
 
+	/** As a height map holds it, for DW_TopHeight: the cell's value, NotSwept where the window does not reach (or none is). */
+	float RuntimeTopAt(double WorldX, double WorldY) const;
+
 	/** What the terrain does to an analytic sample here (weighted by the window's coverage; unchanged outside). */
 	DreamWind::Hlsl::FDreamWindSample Apply(DreamWind::Hlsl::FDreamWindSample S, const DreamWind::Hlsl::float3& Pos) const;
 };

@@ -81,6 +81,17 @@ float FDreamWindTerrainGridData::HeightAt(double WorldX, double WorldY) const
 	return X >= 0 && Y >= 0 && X < Size && Y < Size ? Heights[Y * Size + X] : Unknown;
 }
 
+float FDreamWindTerrainGridData::RuntimeTopAt(double WorldX, double WorldY) const
+{
+	if (!IsValid())
+	{
+		return NotSwept;
+	}
+	const int32 X = DreamWindTerrainGridImpl::FloorDiv(WorldX, CellSize) - WindowMin.X;
+	const int32 Y = DreamWindTerrainGridImpl::FloorDiv(WorldY, CellSize) - WindowMin.Y;
+	return X >= 0 && Y >= 0 && X < Size && Y < Size ? Heights[Y * Size + X] : NotSwept;
+}
+
 DreamWind::Hlsl::FDreamWindSample FDreamWindTerrainGridData::Apply(DreamWind::Hlsl::FDreamWindSample S, const DreamWind::Hlsl::float3& Pos) const
 {
 	using namespace DreamWind::Hlsl;

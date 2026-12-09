@@ -98,6 +98,9 @@ public:
 	void VMGetGlobalWind(FVectorVMExternalFunctionContext& Context);
 	void VMSampleWindDeviation(FVectorVMExternalFunctionContext& Context);
 
+	/** SampleWindDeviation's TopHeight on the CPU (DW_TopHeight): the runtime map's CPU grid, the baked map's CPU copy (either may be null). */
+	static float CpuTopHeight(const struct FDreamWindTerrainGridData* Grid, const struct FDreamWindTerrainCpuData* Terrain, double WorldX, double WorldY);
+
 protected:
 #if WITH_EDITORONLY_DATA
 	virtual void GetFunctionsInternal(TArray<FNiagaraFunctionSignature>& OutFunctions) const override;
