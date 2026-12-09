@@ -363,7 +363,7 @@ void UDreamWeatherFXSubsystem::HandleWeatherFrame(UDreamWorldSubsystem& Clock, U
 		float WindDelta = DeltaTime;
 		if (const UDreamWindSubsystem* WindSubsystem = World ? World->GetSubsystem<UDreamWindSubsystem>() : nullptr)
 		{
-			Air = WindSubsystem->SampleWindVelocity(Clock.HasViewLocation() ? Clock.GetViewLocation() : FVector::ZeroVector);
+			Air = WindSubsystem->SampleWindVelocity(Clock.HasFocusLocation() ? Clock.GetFocusLocation() : FVector::ZeroVector);
 			WindDelta *= WindSubsystem->GetTimeScale();
 		}
 		const double Wrap = 1.0e7;
@@ -395,7 +395,7 @@ void UDreamWeatherFXSubsystem::HandleWeatherFrame(UDreamWorldSubsystem& Clock, U
 		Effects.SetNum(NumLayers);
 	}
 
-	const FVector ViewLocation = Clock.HasViewLocation() ? Clock.GetViewLocation() : FVector::ZeroVector;
+	const FVector ViewLocation = Clock.HasFocusLocation() ? Clock.GetFocusLocation() : FVector::ZeroVector;
 	const FVector Forward = Clock.HasViewRotation() ? Clock.GetViewRotation().Vector() : FVector::ForwardVector;
 	FVector Wind = FVector::ZeroVector;
 	if (const UDreamWindSubsystem* WindSubsystem = World->GetSubsystem<UDreamWindSubsystem>())

@@ -428,7 +428,7 @@ void FDreamSurfaceMaps::Update(UDreamSurfaceSubsystem& Surface, UDreamWorldSubsy
 	Clock.SetVectorParameter(MPC_SurfaceViewHail, FLinearColor(RegionHail));
 
 	// The near map moves in eighths of its size (each move integrates it afresh), the far one with the weather map.
-	const FVector View2D = Clock.HasViewLocation() ? Clock.GetViewLocation() : FVector::ZeroVector;
+	const FVector View2D = Clock.HasFocusLocation() ? Clock.GetFocusLocation() : FVector::ZeroVector;
 	const float NearExtent = FMath::Max(1000.0f, S->NearMapExtent);
 	const double Snap = NearExtent / 8.0;
 	const FVector2D NearCenter(FMath::GridSnap(View2D.X, Snap), FMath::GridSnap(View2D.Y, Snap));
@@ -802,7 +802,7 @@ void FDreamSurfaceMaps::DrawTrails(UDreamSurfaceSubsystem& Surface, UDreamWorldS
 	// The map moves in eighths of its size; what it held moves with it.
 	const float Extent = FMath::Max(500.0f, S->TrailExtent);
 	const double Snap = Extent / 8.0;
-	const FVector At = Clock.HasViewLocation() ? Clock.GetViewLocation() : FVector::ZeroVector;
+	const FVector At = Clock.HasFocusLocation() ? Clock.GetFocusLocation() : FVector::ZeroVector;
 	const FVector2D Center(FMath::GridSnap(At.X, Snap), FMath::GridSnap(At.Y, Snap));
 	const double WorldSeconds = Clock.GetWorldSeconds();
 	const bool bFirst = TrailCenter.X > 1.0e29;

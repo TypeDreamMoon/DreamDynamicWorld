@@ -404,7 +404,7 @@ namespace DreamWorld::Tuning::CatalogImpl
 		// Sound.
 		Add(ECategory::Sound, "SoundMaster", LOCTEXT("SoundMasterCard", "Weather Sound"), NAME_None,
 			{ Project(AudioSettings, { "bEnabled", "bInEditor", "MasterVolume", "AmbienceVolume" },
-				{ "SoundSet", "DefaultAmbience", "WeatherSoundClass", "OutdoorSoundClass", "VoiceGraph", "Sounds" }) });
+				{ "bListenAtViewFocus", "SoundSet", "DefaultAmbience", "WeatherSoundClass", "OutdoorSoundClass", "VoiceGraph", "Sounds" }) });
 		Add(ECategory::Sound, "Loudness", LOCTEXT("LoudnessCard", "Wind and Rain Loudness"), NAME_None,
 			{ Project(AudioSettings, { "WindLoudSpeed" }, { "FullGust", "RainHeavyFrom", "RainHeavyFull", "FadeOutSeconds", "SurfaceRadius" }) });
 		Add(ECategory::Sound, "SoundIndoors", LOCTEXT("SoundIndoorsCard", "Indoors"), NAME_None,
@@ -416,7 +416,7 @@ namespace DreamWorld::Tuning::CatalogImpl
 		// Quality and performance.
 		Add(ECategory::Quality, "WorldUpdate", LOCTEXT("WorldUpdateCard", "Updates and the View Probe"), NAME_None,
 			{ Project(WorldSettings, { "SchedulerBudgetMs" },
-				{ "bTickInEditor", "DefaultClock", "bProbeViewOcclusion", "ProbeChannel", "ProbeDistance", "ProbeRoundSeconds", "ProbeResponseSeconds", "ProbeInteriorRange", "ProbeTeleportDistance" }) });
+				{ "bTickInEditor", "DefaultClock", "bProbeViewOcclusion", "ProbeChannel", "ProbeDistance", "ProbeRoundSeconds", "ProbeResponseSeconds", "ProbeInteriorRange", "ProbeTeleportDistance", "ViewFocusWarnDistance" }) });
 		Add(ECategory::Quality, "SkyTables", LOCTEXT("SkyTablesCard", "Sky Tables and Capture"), NAME_None,
 			{
 				Sky(TEXT(""), { "bRealTimeSkyCapture" }),

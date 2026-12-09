@@ -495,7 +495,7 @@ void UDreamWindSubsystem::Tick(float DeltaTime)
 		}
 		if (!bTerrainGridPinned)
 		{
-			TerrainGrid->Update(*World, FindCameraLocation(), GetGlobalWindDirection());
+			TerrainGrid->Update(*World, FindFocusLocation(), GetGlobalWindDirection());
 		}
 		FrameData.TerrainGrid = TerrainGrid->GetSnapshot();
 	}
@@ -843,7 +843,7 @@ FVector UDreamWindSubsystem::ChooseVolumeCenter() const
 	}
 	else
 	{
-		Center = FindCameraLocation();
+		Center = FindFocusLocation();
 	}
 
 	return Center;
@@ -1119,7 +1119,7 @@ void UDreamWindSubsystem::UpdateRuntimeTerrain()
 	{
 		TerrainField = MakeShared<FDreamWindTerrainField>();
 	}
-	TerrainField->Update(*World, FindCameraLocation(), GetGlobalWindDirection(), bRedrawAll);
+	TerrainField->Update(*World, FindFocusLocation(), GetGlobalWindDirection(), bRedrawAll);
 	FrameData.L1Near = TerrainField->GetNearLevel();
 	FrameData.L1Far = TerrainField->GetFarLevel();
 	FrameData.L1Params = TerrainField->GetParams();
@@ -1934,6 +1934,12 @@ FVector UDreamWindSubsystem::FindCameraLocation() const
 		}
 	}
 	return bHasViewOrigin ? LatestViewOrigin : VolumeCenter;
+}
+
+FVector UDreamWindSubsystem::FindFocusLocation() const
+{
+	const UDreamWorldSubsystem* Clock = GetWorld() ? GetWorld()->GetSubsystem<UDreamWorldSubsystem>() : nullptr;
+	return Clock && Clock->GetViewFocusId() != 0 ? Clock->GetFocusLocation() : FindCameraLocation();
 }
 
 // -------------------------------------------------------------------------------------------------

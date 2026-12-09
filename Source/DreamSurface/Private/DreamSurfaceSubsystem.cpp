@@ -469,7 +469,7 @@ void UDreamSurfaceSubsystem::OnWeatherFrame(UDreamWorldSubsystem& Clock, UDreamW
 
 	// The view's state in the open: the whole steps are integrated once per step (or again after a move), each frame
 	// only adds its part of the current step.
-	const FVector At = Clock.HasViewLocation() ? Clock.GetViewLocation() : FVector::ZeroVector;
+	const FVector At = Clock.HasFocusLocation() ? Clock.GetFocusLocation() : FVector::ZeroVector;
 	const bool bMoved = FVector::DistSquared(At, ViewAnchor) > FMath::Square(DreamSurface::Private::ViewAnchorReach);
 	if (bMoved || StepIndex != ViewStep)
 	{

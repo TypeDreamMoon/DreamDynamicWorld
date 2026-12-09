@@ -4,7 +4,8 @@ description: Weather voices, thunder, walls and roofs, and ambiences.
 ---
 
 Module `DreamWeatherAudio` (needs the engine's MetaSound plugin). `UDreamWeatherAudioSubsystem` plays the weather at
-the listener — the view the world is looked at from — every frame the weather runs:
+the listener — the view the world is looked at from, or with `bListenAtViewFocus` the view focus a project pushed
+([The view focus](world/clock.md#the-view-focus)) — every frame the weather runs:
 
 * **Voices.** Wind (the wind field's speed at the listener), whistling gusts (a strong, gusty wind), light and heavy
   rain (crossfading with the amount), rain on a roof, rain on leaves, falling snow, blowing dust. What the rain

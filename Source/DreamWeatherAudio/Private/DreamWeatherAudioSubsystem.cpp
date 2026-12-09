@@ -209,7 +209,7 @@ void UDreamWeatherAudioSubsystem::HandleWeatherStopped()
 void UDreamWeatherAudioSubsystem::GatherInputs(UDreamWorldSubsystem& Clock, const FDreamWeatherSample& View)
 {
 	FDreamWeatherAudioInputs In;
-	ListenerLocation = Clock.GetViewLocation();
+	ListenerLocation = UDreamWeatherAudioSettings::Get()->bListenAtViewFocus ? Clock.GetFocusLocation() : Clock.GetViewLocation();
 	if (Clock.HasViewRotation())
 	{
 		In.ListenerRight = FRotationMatrix(FRotator(0.0, Clock.GetViewRotation().Yaw, 0.0)).GetUnitAxis(EAxis::Y);

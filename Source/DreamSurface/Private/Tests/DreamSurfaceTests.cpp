@@ -17,6 +17,7 @@
 #include "DreamWeatherModule.h"
 #include "DreamWeatherPreset.h"
 #include "DreamWeatherSelector.h"
+#include "DreamWeatherSettings.h"
 #include "DreamWeatherShelter.h"
 #include "DreamWeatherSubsystem.h"
 #include "DreamWeatherZone.h"
@@ -2198,6 +2199,68 @@ bool FDreamSurfaceRegionStateTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("the region has none"), Region.Snow < 0.02f);
 	TestTrue(TEXT("the region is wet from the rain"), Region.Wetness > 0.5f);
 	TestTrue(TEXT("the region is what a place far from the zone has"), Region.Equals(Away, 0.02f));
+	return true;
+}
+
+// The maps centre on a view focus the project pushed (UDreamWorldSubsystem::PushViewFocus), not the camera, and come back
+// to the camera when it is popped: the near and far surface maps, the footprints' map and the weather map.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSurfaceGpuViewFocusTest, "DreamSurface.Gpu.ViewFocus", DreamSurface::Tests::Flags)
+bool FDreamSurfaceGpuViewFocusTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSurface::Tests;
+	if (!FApp::CanEverRender() || GUsingNullRHI)
+	{
+		AddInfo(TEXT("No RHI: skipped (run it in an editor that renders)."));
+		return true;
+	}
+	UDreamWeatherSelector_Fixed* Fixed = NewObject<UDreamWeatherSelector_Fixed>();
+	Fixed->Preset = Rain();
+	FSurfaceWorld W(Fixed);
+	if (!TestNotNull(TEXT("surface"), W.Surface))
+	{
+		return false;
+	}
+	// Every frame draws the maps here (the frames run faster than real time).
+	UDreamSurfaceSettings* Settings = GetMutableDefault<UDreamSurfaceSettings>();
+	const float Interval = Settings->MapInterval;
+	Settings->MapInterval = 0.0f;
+	ON_SCOPE_EXIT { Settings->MapInterval = Interval; };
+
+	const FVector Camera(0.0, 0.0, 100.0);
+	// 5 km off: past the weather map's texel and the far map's step, so each of them moves too. (Logged as far once.)
+	const FVector Focus(500000.0 - 1234.0, -300000.0 + 567.0, 100.0);
+	AddExpectedMessagePlain(TEXT("The view focus 'Test'"), ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Contains, 1);
+	W.Clock->ReportView(Camera, FRotator::ZeroRotator, true);
+	W.GoTo(At(12.0));
+	const FDreamSurfaceMaps* Maps = W.Surface->GetMaps();
+	if (!TestNotNull(TEXT("maps (run the Setup)"), Maps) || !TestNotNull(TEXT("far map"), Maps->GetFarMap())
+		|| !TestNotNull(TEXT("weather map"), W.Weather->GetWeatherMap()))
+	{
+		return false;
+	}
+	// Where each map stands round a point, as the maps snap it.
+	const double NearStep = Maps->GetNearExtent() / 8.0;
+	const double FarStep = Maps->GetFarExtent() / FMath::Max(1, Maps->GetFarMap()->SizeX) * 8.0;
+	const double TrailStep = FMath::Max(500.0f, UDreamSurfaceSettings::Get()->TrailExtent) / 8.0;
+	const double WeatherStep = FMath::Max(10000.0, double(UDreamWeatherSettings::Get()->WeatherMapExtent)) / FMath::Max(1, W.Weather->GetWeatherMap()->SizeX);
+	auto Snap = [](const FVector& P, double Step) { return FVector2D(FMath::GridSnap(P.X, Step), FMath::GridSnap(P.Y, Step)); };
+	auto Check = [&](const TCHAR* When, const FVector& P)
+	{
+		TestEqual(FString::Printf(TEXT("%s: the near map"), When), Maps->GetNearCenter(), Snap(P, NearStep));
+		TestEqual(FString::Printf(TEXT("%s: the far map"), When), Maps->GetFarCenter(), Snap(P, FarStep));
+		TestEqual(FString::Printf(TEXT("%s: the footprints' map"), When), Maps->GetTrailCenter(), Snap(P, TrailStep));
+		TestEqual(FString::Printf(TEXT("%s: the weather map"), When), W.Weather->GetWeatherMapCenter(), Snap(P, WeatherStep));
+	};
+	Check(TEXT("nothing pushed, round the camera"), Camera);
+
+	const int32 Id = W.Clock->PushViewFocus(Focus, 0, TEXT("Test"));
+	W.GoTo(At(12.25));
+	Check(TEXT("a focus pushed, round it"), Focus);
+	TestEqual(TEXT("the camera itself stays where it was"), W.Clock->GetViewLocation(), Camera);
+
+	W.Clock->PopViewFocus(Id);
+	W.GoTo(At(12.5));
+	Check(TEXT("popped, round the camera again"), Camera);
 	return true;
 }
 

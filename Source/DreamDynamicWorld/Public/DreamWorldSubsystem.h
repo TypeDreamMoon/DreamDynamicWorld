@@ -322,12 +322,60 @@ public:
 	 * Called by the view extension with every view this world is watched from (game thread; DreamWorld::IsWatchingView: no
 	 * captures). A project with no local player and no view, which shows the world only through captures, calls it itself,
 	 * as the place it shows moves. With a local player it does not help, even with the world's rendering off: the player's
-	 * view is still set up every frame and replaces it; move the player's camera (its view target) there instead.
+	 * view is still set up every frame and replaces it. To centre the simulations elsewhere, push a view focus instead
+	 * (PushViewFocus).
 	 */
 	void ReportView(const FVector& Location, const FRotator& Rotation, bool bIsGameView);
 
 	/** The same without a direction (tests, scripted views). */
 	void ReportViewLocation(const FVector& Location, bool bIsGameView);
+
+	// ---- View focus: where the simulations centre -----------------------------------------------
+
+	/**
+	 * Centre the simulations' windows (the weather map, the surface maps, the wind's volume, the weather's particles,
+	 * the water) on a place of the project's choosing instead of the camera: a loading screen or a cut that should
+	 * find the place it goes to ready, a top-down camera high over a character, a split screen that should follow one
+	 * player. What is drawn for the view (the sky dome, the clouds' shadow, the drops on the lens, the indoor probe)
+	 * still follows the camera, and so does the weather's sound unless its settings say otherwise.
+	 *
+	 * Returns an id for UpdateViewFocus and PopViewFocus: whoever pushes pops. Of the focuses pushed, the one of the
+	 * highest priority holds, of equal ones the last pushed. With none, the focus is the camera's location
+	 * (GetViewLocation). A focus far from the camera (UDreamWorldSettings::ViewFocusWarnDistance) is logged once: the
+	 * camera's surroundings then have no surface maps or weather particles of their own.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Dream World|View Focus")
+	int32 PushViewFocus(FVector Location, int32 Priority = 0, FName Reason = NAME_None);
+
+	/**
+	 * The same following a local player's view: 0 the first player, 1 the second in split screen, and so on. While that
+	 * player has no view (not yet joined, no controller), the focus falls to the next one down, or the camera.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Dream World|View Focus")
+	int32 PushViewFocusPlayer(int32 PlayerIndex, int32 Priority = 0, FName Reason = NAME_None);
+
+	/** Move a pushed location. False for an id not pushed (or popped already), or one that follows a player. */
+	UFUNCTION(BlueprintCallable, Category = "Dream World|View Focus")
+	bool UpdateViewFocus(int32 Id, FVector Location);
+
+	/** Take a pushed focus away. False for an id not pushed (or popped already). */
+	UFUNCTION(BlueprintCallable, Category = "Dream World|View Focus")
+	bool PopViewFocus(int32 Id);
+
+	/** Where the simulations centre: the focus that holds, or the camera's location with none. */
+	UFUNCTION(BlueprintPure, Category = "Dream World|View Focus")
+	FVector GetFocusLocation() const { return FocusLocation.IsSet() ? FocusLocation.GetValue() : ViewLocation; }
+
+	/** Whether there is a focus yet: one pushed that holds, or a view reported. */
+	bool HasFocusLocation() const { return FocusLocation.IsSet() || bHasViewLocation; }
+
+	/** The id of the pushed focus that holds, 0 while the focus is the camera's. */
+	UFUNCTION(BlueprintPure, Category = "Dream World|View Focus")
+	int32 GetViewFocusId() const { return FocusId; }
+
+	/** The reason the focus that holds was pushed with (NAME_None while the focus is the camera's). */
+	UFUNCTION(BlueprintPure, Category = "Dream World|View Focus")
+	FName GetViewFocusReason() const;
 
 	// ---- View occlusion -------------------------------------------------------------------------
 
@@ -433,6 +481,27 @@ private:
 	bool bHasViewLocation = false;
 	bool bHasViewRotation = false;
 	bool bHasGameViewLocation = false;
+
+	struct FViewFocus
+	{
+		int32 Id = 0;
+		int32 Priority = 0;
+		FName Reason;
+		FVector Location = FVector::ZeroVector;
+		/** INDEX_NONE for a location, else the local player followed. */
+		int32 PlayerIndex = INDEX_NONE;
+	};
+	/** In the order pushed. */
+	TArray<FViewFocus> ViewFocuses;
+	int32 NextViewFocusId = 1;
+	/** The focus that holds, resolved each tick and at every push, update and pop; unset while it is the camera's. */
+	TOptional<FVector> FocusLocation;
+	int32 FocusId = 0;
+	/** The focuses logged as far from the camera (again once back within the distance and gone off again). */
+	TSet<int32> FarFocusesLogged;
+
+	void ResolveViewFocus();
+	void NoteFarViewFocus();
 
 	FDreamViewProbe ViewProbe;
 	FDreamViewOcclusion ViewOcclusion;

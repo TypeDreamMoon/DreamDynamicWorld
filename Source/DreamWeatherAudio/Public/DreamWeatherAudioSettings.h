@@ -50,6 +50,13 @@ public:
 	UPROPERTY(Config, EditAnywhere, Category = "General")
 	bool bInEditor = false;
 
+	/**
+	 * Listen where the simulations centre (a view focus the project pushed, UDreamWorldSubsystem::PushViewFocus) instead of
+	 * at the camera: the wind, the surfaces and the thunder heard from there. The indoor muffling stays the camera's.
+	 */
+	UPROPERTY(Config, EditAnywhere, Category = "General")
+	bool bListenAtViewFocus = false;
+
 	/** Loudness of everything the weather plays. */
 	UPROPERTY(Config, EditAnywhere, Category = "General", meta = (ClampMin = "0", ClampMax = "2"))
 	float MasterVolume = 1.0f;

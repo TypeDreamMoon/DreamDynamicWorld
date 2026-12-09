@@ -91,6 +91,9 @@ public:
 	/** Gathered inputs of the last frame (tests). */
 	const FDreamWeatherAudioInputs& GetLastInputs() const { return LastInputs; }
 
+	/** Where the weather is heard from: the camera, or the view focus with bListenAtViewFocus. */
+	FVector GetListenerLocation() const { return ListenerLocation; }
+
 	/** Names of the voice graph's inputs. */
 	static const FName WaveParam;
 	static const FName LoopParam;

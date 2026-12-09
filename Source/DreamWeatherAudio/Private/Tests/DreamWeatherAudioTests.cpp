@@ -12,6 +12,7 @@
 #include "DreamWeatherSelector.h"
 #include "DreamWeatherSettings.h"
 #include "DreamWeatherSubsystem.h"
+#include "DreamWindSubsystem.h"
 #include "DreamWorldSubsystem.h"
 
 #include "Algo/Count.h"
@@ -500,6 +501,66 @@ bool FDreamWeatherAudioSeasonOverrideTest::RunTest(const FString& Parameters)
 	W.Clock->ClearSeasonOverride();
 	W.Settle(2);
 	TestNearlyEqual(TEXT("let go: the date's"), W.Audio->GetAmbienceParams().Year, DateYear, 1.0e-6f);
+	return true;
+}
+
+// Where the weather's simulations stand with a view focus pushed (UDreamWorldSubsystem::PushViewFocus): the precipitation's
+// fall paths and the wind's volume round the focus; the sound at the camera unless bListenAtViewFocus. (The maps:
+// DreamSurface.Gpu.ViewFocus.)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamWeatherViewFocusTest, "DreamWeather.ViewFocus", DreamWeatherAudio::Tests::Flags)
+bool FDreamWeatherViewFocusTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamWeatherAudio::Tests;
+	using namespace DreamWeather::Tags;
+	const FVector Camera(0, 0, 170);
+	FWorld W(MakePreset(TEXT("Rain"), { { Channel_CloudCoverage, 1.0f }, { Channel_Precipitation, 0.8f }, { Channel_Wind, 0.4f } }), Camera);
+	UDreamWeatherFXSubsystem* FX = UDreamWeatherFXSubsystem::Get(W.World);
+	UDreamWindSubsystem* Wind = UDreamWindSubsystem::Get(W.World);
+	if (!TestTrue(TEXT("world"), W.IsValid()) || !TestNotNull(TEXT("weather effects"), FX) || !TestNotNull(TEXT("wind"), Wind))
+	{
+		return false;
+	}
+	UDreamWeatherAudioSettings* Audio = GetMutableDefault<UDreamWeatherAudioSettings>();
+	const bool bListened = Audio->bListenAtViewFocus;
+	ON_SCOPE_EXIT { Audio->bListenAtViewFocus = bListened; };
+	Audio->bListenAtViewFocus = false;
+	// (The wind's own view: a test world has no player's camera for it to find.)
+	Wind->ReportViewOrigin(Camera, true);
+	auto Run = [&W, Wind](int32 Frames)
+	{
+		W.Clock->RefreshViewOcclusion();
+		for (int32 i = 0; i < Frames; ++i)
+		{
+			W.Clock->Tick(0.05f);
+			Wind->Tick(0.05f);
+		}
+	};
+	const int32 Rain = UDreamWeatherFXSubsystem::RainLayer;
+	auto Near2D = [](const FVector& A, const FVector& B, double Within) { return FVector::Dist2D(A, B) <= Within; };
+
+	Run(10);
+	TestTrue(FString::Printf(TEXT("nothing pushed: the rain's paths round the camera (%s)"), *FX->GetPathOrigin(Rain).ToString()), Near2D(FX->GetPathOrigin(Rain), Camera, 1.0));
+	TestTrue(FString::Printf(TEXT("the wind's volume round the camera (%s)"), *Wind->GetVolumeCenter().ToString()), Near2D(Wind->GetVolumeCenter(), Camera, 2000.0));
+	TestEqual(TEXT("the sound heard at the camera"), W.Audio->GetListenerLocation(), Camera);
+
+	// 60 m off: within the distance a focus is logged at.
+	const FVector Focus(6000.0, -2000.0, 170.0);
+	const int32 Id = W.Clock->PushViewFocus(Focus, 0, TEXT("Test"));
+	Run(4);
+	TestTrue(FString::Printf(TEXT("a focus pushed: the rain's paths round it (%s)"), *FX->GetPathOrigin(Rain).ToString()), Near2D(FX->GetPathOrigin(Rain), Focus, 1.0));
+	TestTrue(FString::Printf(TEXT("the wind's volume round it (%s)"), *Wind->GetVolumeCenter().ToString()), Near2D(Wind->GetVolumeCenter(), Focus, 2000.0));
+	TestEqual(TEXT("the sound still heard at the camera"), W.Audio->GetListenerLocation(), Camera);
+	TestEqual(TEXT("and the camera stays where it was"), W.Clock->GetViewLocation(), Camera);
+	Audio->bListenAtViewFocus = true;
+	Run(1);
+	TestEqual(TEXT("bListenAtViewFocus: heard at the focus"), W.Audio->GetListenerLocation(), Focus);
+	Audio->bListenAtViewFocus = false;
+
+	W.Clock->PopViewFocus(Id);
+	Run(4);
+	TestTrue(FString::Printf(TEXT("popped: the rain's paths round the camera again (%s)"), *FX->GetPathOrigin(Rain).ToString()), Near2D(FX->GetPathOrigin(Rain), Camera, 1.0));
+	TestTrue(FString::Printf(TEXT("the wind's volume too (%s)"), *Wind->GetVolumeCenter().ToString()), Near2D(Wind->GetVolumeCenter(), Camera, 2000.0));
+	TestEqual(TEXT("the sound at the camera"), W.Audio->GetListenerLocation(), Camera);
 	return true;
 }
 

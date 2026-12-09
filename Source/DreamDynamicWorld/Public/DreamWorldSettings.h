@@ -75,4 +75,13 @@ public:
 	/** A view that moves farther than this in one frame (a teleport, a cut) is probed whole at once, cm. */
 	UPROPERTY(Config, EditAnywhere, Category = "View Probe", meta = (ClampMin = "0"))
 	float ProbeTeleportDistance = 1000.0f;
+
+	// ---- View focus ---------------------------------------------------------------------------------
+
+	/**
+	 * A pushed view focus (UDreamWorldSubsystem::PushViewFocus) farther than this from the camera is logged once, cm:
+	 * the camera's surroundings then have no surface maps or weather particles of their own. 0 never logs.
+	 */
+	UPROPERTY(Config, EditAnywhere, Category = "View Focus", meta = (ClampMin = "0", UIMax = "100000"))
+	float ViewFocusWarnDistance = 10000.0f;
 };
