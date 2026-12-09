@@ -629,7 +629,14 @@ void ADreamSky::UpdateCloudShadow(const FVector& ViewLocation)
 	}
 	if (!CloudShadowTarget)
 	{
-		CloudShadowTarget = NewObject<UTextureRenderTarget2D>(this, TEXT("CloudShadow"), RF_Transient);
+		// (A name of its own when the clouds come back on: the one dropped when they went off lives on, held by the light
+		// function, and a new one under its name would be made in its place, which the light function then reads no more.)
+		FName ShadowName(TEXT("CloudShadow"));
+		if (FindObjectFast<UObject>(this, ShadowName))
+		{
+			ShadowName = MakeUniqueObjectName(this, UTextureRenderTarget2D::StaticClass(), ShadowName);
+		}
+		CloudShadowTarget = NewObject<UTextureRenderTarget2D>(this, ShadowName, RF_Transient);
 		CloudShadowTarget->RenderTargetFormat = RTF_R16f;
 		CloudShadowTarget->bCanCreateUAV = true;
 		CloudShadowTarget->ClearColor = FLinearColor::White;

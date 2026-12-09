@@ -17,11 +17,15 @@
 #include "Components/DirectionalLightComponent.h"
 #include "Components/ExponentialHeightFogComponent.h"
 #include "Components/PostProcessComponent.h"
+#include "Components/SceneCaptureComponent2D.h"
 #include "Components/SkyLightComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/Level.h"
+#include "Engine/SceneCapture2D.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/StaticMeshActor.h"
 #include "Engine/TextureCube.h"
+#include "Engine/TextureRenderTarget2D.h"
 #include "Engine/VolumeTexture.h"
 #include "HAL/IConsoleManager.h"
 #include "MaterialShared.h"
@@ -33,6 +37,8 @@
 #include "Materials/MaterialInterface.h"
 #include "Misc/App.h"
 #include "Misc/AutomationTest.h"
+#include "RenderingThread.h"
+#include "TextureResource.h"
 #include "UObject/CoreRedirects.h"
 #include "UObject/Package.h"
 
@@ -494,6 +500,99 @@ bool FDreamSkyCloudMigrationTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("VolumetricCloudMaterial"), Redirected(TEXT("/Script/DreamSky.DreamSky.VolumetricCloudMaterial")), FString(TEXT("/Script/DreamSky.DreamSky:VolumetricCloudMaterial_DEPRECATED")));
 	TestEqual(TEXT("VolumetricSunScattering"), Redirected(TEXT("/Script/DreamSky.DreamSky.VolumetricSunScattering")), FString(TEXT("/Script/DreamSky.DreamSky:CloudSunScattering")));
 	TestEqual(TEXT("VolumetricShadowTracingDistance"), Redirected(TEXT("/Script/DreamSky.DreamSky.VolumetricShadowTracingDistance")), FString(TEXT("/Script/DreamSky.DreamSky:CloudShadowTracingDistance")));
+	return true;
+}
+
+// The clouds turned off and on again (DreamSky.CloudRender.Enable, as a device profile or a quality level may): the
+// sun lights the ground again as it did, within a few frames. Their shadow's texture is made anew: it was made in the
+// place of the old one, which the sun's light function still held, and the ground lost the sun for good.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyCloudsBackSunTest, "DreamSky.Clouds.SunBackAfterSwitch", DreamSky::Tests::Flags)
+bool FDreamSkyCloudsBackSunTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::Tests;
+	if (!FApp::CanEverRender())
+	{
+		AddInfo(TEXT("No RHI: skipped (run it in an editor that renders)."));
+		return true;
+	}
+	FSkyWorld W;
+	if (!TestNotNull(TEXT("clock"), W.Clock) || !TestNotNull(TEXT("sky actor"), W.Sky) || !TestNotNull(TEXT("sun"), W.Sky->SunLight.Get()))
+	{
+		return false;
+	}
+	FDreamWorldClockConfig Config;
+	Config.StartTime = FDateTime(2026, 6, 21, 12, 0, 0);
+	Config.bAnimate = false;
+	W.Clock->ApplyClockConfig(Config, true);
+
+	// A slab of ground 100 m across, seen straight down from 20 m up.
+	FActorSpawnParameters Spawn;
+	Spawn.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
+	if (!TestNotNull(TEXT("a cube mesh"), Cube))
+	{
+		return false;
+	}
+	AStaticMeshActor* Ground = W.World->SpawnActor<AStaticMeshActor>(FVector(0.0, 0.0, -50.0), FRotator::ZeroRotator, Spawn);
+	Ground->GetStaticMeshComponent()->SetStaticMesh(Cube);
+	Ground->SetActorScale3D(FVector(100.0, 100.0, 1.0));
+	UTextureRenderTarget2D* Target = NewObject<UTextureRenderTarget2D>(GetTransientPackage());
+	Target->RenderTargetFormat = RTF_RGBA16f;
+	Target->InitAutoFormat(64, 64);
+	Target->UpdateResourceImmediate(true);
+	ASceneCapture2D* Capture = W.World->SpawnActor<ASceneCapture2D>(FVector(0.0, 0.0, 2000.0), FRotator(-90.0, 0.0, 0.0), Spawn);
+	USceneCaptureComponent2D* Camera = Capture->GetCaptureComponent2D();
+	Camera->TextureTarget = Target;
+	Camera->CaptureSource = SCS_SceneColorHDR;
+	Camera->FOVAngle = 30.0f;
+	Camera->bCaptureEveryFrame = false;
+	Camera->bCaptureOnMovement = false;
+	W.Clock->ReportViewLocation(Capture->GetActorLocation(), false);
+
+	// The ground's mean brightness after so many frames, each drawn.
+	auto Brightness = [&W, Camera, Target](int32 Frames)
+	{
+		for (int32 i = 0; i < Frames; ++i)
+		{
+			W.Clock->Tick(0.016f);
+			Camera->CaptureScene();
+			FlushRenderingCommands();
+		}
+		TArray<FLinearColor> Pixels;
+		Target->GameThread_GetRenderTargetResource()->ReadLinearColorPixels(Pixels);
+		double Sum = 0.0;
+		for (const FLinearColor& P : Pixels)
+		{
+			Sum += P.R + P.G + P.B;
+		}
+		return Pixels.Num() > 0 ? Sum / Pixels.Num() : 0.0;
+	};
+	const double Lit = Brightness(16);
+	// (What the ground is without the sun: the sky's light alone.)
+	Camera->ShowFlags.SetDirectionalLights(false);
+	const double Unlit = Brightness(4);
+	Camera->ShowFlags.SetDirectionalLights(true);
+	TestTrue(TEXT("control: the clouds drawn, a clear noon"), W.Sky->DrawsClouds());
+	TestTrue(FString::Printf(TEXT("control: the sun lights the ground well above the sky alone (%.4g against %.4g)"), Lit, Unlit), Lit > 2.0 * Unlit);
+
+	DreamWorld::Tests::FScopedVariables Variables;
+	IConsoleVariable* Enable = IConsoleManager::Get().FindConsoleVariable(TEXT("DreamSky.CloudRender.Enable"));
+	if (!TestNotNull(TEXT("DreamSky.CloudRender.Enable"), Enable))
+	{
+		return false;
+	}
+	Variables.Set(Enable, 0, ECVF_SetByScalability);
+	const double Off = Brightness(8);
+	Variables.Restore();
+	const double Back = Brightness(8);
+	const double Later = Brightness(30);
+	AddInfo(FString::Printf(TEXT("the ground: clouds drawn %.4g, without the sun %.4g, clouds off %.4g, on again (8 frames) %.4g, (38 frames) %.4g"),
+		Lit, Unlit, Off, Back, Later));
+	TestTrue(TEXT("on again: the clouds drawn"), W.Sky->DrawsClouds());
+	TestTrue(TEXT("and their shadow's texture made anew"), W.Sky->GetCloudShadowTarget() != nullptr);
+	TestTrue(FString::Printf(TEXT("on again: within 8 frames the sun lights the ground as before (%.4g against %.4g)"), Back, Lit),
+		FMath::Abs(Back - Lit) <= 0.02 * Lit);
+	TestTrue(FString::Printf(TEXT("and it stays so (%.4g)"), Later), FMath::Abs(Later - Lit) <= 0.02 * Lit);
 	return true;
 }
 
