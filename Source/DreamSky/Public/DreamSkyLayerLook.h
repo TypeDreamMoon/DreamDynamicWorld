@@ -29,6 +29,10 @@ enum class EDreamSkyLayer : uint8
 	/** The lens flare: toon and painted the stylized preset, realistic a natural one (a flare the style has none of
 	 *  stays none in any look). */
 	LensFlare,
+	/** The sun's disk and the moon: toon hard-edged in flat tones, painted feathered and soft, realistic as ever. */
+	SunMoon,
+	/** The atmosphere's optics (rainbows, halos, the glory, the pillar): toon in flat bands, painted soft. */
+	Optics,
 	Num UMETA(Hidden),
 };
 
@@ -57,7 +61,8 @@ struct DREAMSKY_API FDreamSkyLayerLooks
 	GENERATED_BODY()
 
 	/** The dome as seen: realistic the physical sky (where the style draws it at all: a grade all gradient has none),
-	 *  toon and painted the style's gradient (a painted dome of its own is to come). */
+	 *  toon the style's gradient, painted the gradient read along a brush's strokes, washed, with the style's painted
+	 *  sky over it where it has one (UDreamSkyStyle::PaintedSky). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Looks")
 	EDreamSkyLayerLook Dome = EDreamSkyLayerLook::AsStyle;
 
@@ -81,6 +86,14 @@ struct DREAMSKY_API FDreamSkyLayerLooks
 	/** The lens flare: toon and painted the stylized preset, realistic the natural one in place of a stylized one. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Looks")
 	EDreamSkyLayerLook LensFlare = EDreamSkyLayerLook::AsStyle;
+
+	/** The sun's disk and the moon: toon a hard edge, flat tones, a hard terminator; painted a feathered edge, softer. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Looks")
+	EDreamSkyLayerLook SunMoon = EDreamSkyLayerLook::AsStyle;
+
+	/** The atmosphere's optics: toon in flat bands, painted soft. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Looks")
+	EDreamSkyLayerLook Optics = EDreamSkyLayerLook::AsStyle;
 
 	EDreamSkyLayerLook Get(EDreamSkyLayer Layer) const;
 	void Set(EDreamSkyLayer Layer, EDreamSkyLayerLook Look);

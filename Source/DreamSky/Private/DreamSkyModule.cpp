@@ -111,6 +111,10 @@ void FDreamSkyModule::StartupModule()
 	FDreamWorldParameters::RegisterVector(Owner, MPC_DomeZenith, FLinearColor::Transparent);
 	FDreamWorldParameters::RegisterVector(Owner, MPC_DomeHorizon, FLinearColor::Transparent);
 	FDreamWorldParameters::RegisterVector(Owner, MPC_DomeGround, FLinearColor::Transparent);
+	FDreamWorldParameters::RegisterVector(Owner, MPC_LayerLooks, FLinearColor::Transparent);
+	FDreamWorldParameters::RegisterVector(Owner, MPC_PaintedSky, FLinearColor::Transparent);
+	FDreamWorldParameters::RegisterVector(Owner, MPC_PaintedFlow, FLinearColor::Transparent);
+	FDreamWorldParameters::RegisterVector(Owner, MPC_PaintedTint, FLinearColor::White);
 	FDreamWorldParameters::RegisterVector(Owner, MPC_StarShape, FLinearColor(70.0f, 0.03f, 0.09f, 6.0f));
 	FDreamWorldParameters::RegisterVector(Owner, MPC_MainLight, FLinearColor(0.0f, 0.0f, 1.0f, 10.0f));
 	FDreamWorldParameters::RegisterVector(Owner, MPC_MainLightColor, FLinearColor(1.0f, 1.0f, 1.0f, 0.0f));

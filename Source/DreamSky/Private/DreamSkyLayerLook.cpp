@@ -12,6 +12,8 @@ EDreamSkyLayerLook FDreamSkyLayerLooks::Get(EDreamSkyLayer Layer) const
 	case EDreamSkyLayer::Stars: return Stars;
 	case EDreamSkyLayer::Aurora: return Aurora;
 	case EDreamSkyLayer::LensFlare: return LensFlare;
+	case EDreamSkyLayer::SunMoon: return SunMoon;
+	case EDreamSkyLayer::Optics: return Optics;
 	default: return EDreamSkyLayerLook::AsStyle;
 	}
 }
@@ -26,6 +28,8 @@ void FDreamSkyLayerLooks::Set(EDreamSkyLayer Layer, EDreamSkyLayerLook Look)
 	case EDreamSkyLayer::Stars: Stars = Look; break;
 	case EDreamSkyLayer::Aurora: Aurora = Look; break;
 	case EDreamSkyLayer::LensFlare: LensFlare = Look; break;
+	case EDreamSkyLayer::SunMoon: SunMoon = Look; break;
+	case EDreamSkyLayer::Optics: Optics = Look; break;
 	default: break;
 	}
 }

@@ -15,6 +15,7 @@
 #include "DreamWorldSubsystem.h"
 
 #include "Components/PostProcessComponent.h"
+#include "Engine/Texture2D.h"
 #include "Engine/World.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
@@ -448,6 +449,10 @@ void UDreamSkySubsystem::Update(UDreamWorldSubsystem& Clock, float DeltaTime)
 	bStylizedClouds = Sky->GetEffectiveCloudLook() != EDreamSkyCloudLook::Realistic;
 	SkyLook = Sky->GetSkyLook();
 	WriteParameters(Clock, *Style, Sky->DrawsClouds(), Sky->DrawsFlatClouds());
+	if (Painting)
+	{
+		DreamSky::AtmosphereBridge::BindPainting(*Sky, Painting);
+	}
 	LogLighting(Clock);
 	Applied = Modified;
 }
@@ -1237,6 +1242,25 @@ void UDreamSkySubsystem::WriteParameters(UDreamWorldSubsystem& Clock, const UDre
 	Clock.SetVectorParameter(MPC_DomeZenith, bDomeOwn ? With(Look.Zenith * DomeRatio[0], 1.0f) : FLinearColor::Transparent);
 	Clock.SetVectorParameter(MPC_DomeHorizon, bDomeOwn ? With(Look.Horizon * DomeRatio[1], DomeShare) : FLinearColor::Transparent);
 	Clock.SetVectorParameter(MPC_DomeGround, bDomeOwn ? With(Look.Ground * DomeRatio[2], 0.0f) : FLinearColor::Transparent);
+	// The layers' own looks the dome draws (0 as ever, 1 toon, 2 painted), and a painted dome's painting.
+	{
+		auto Code = [this](EDreamSkyLayer Layer)
+		{
+			const TOptional<EDreamSkyCloudLook> Own = ResolveLayerLook(Layer);
+			return !Own || *Own == EDreamSkyCloudLook::Realistic ? 0.0f : *Own == EDreamSkyCloudLook::Toon ? 1.0f : 2.0f;
+		};
+		const bool bPainted = Code(EDreamSkyLayer::Dome) > 1.5f;
+		Clock.SetVectorParameter(MPC_LayerLooks, FLinearColor(Code(EDreamSkyLayer::SunMoon), bPainted ? 2.0f : 0.0f, Code(EDreamSkyLayer::Optics),
+			Code(EDreamSkyLayer::Stars)));
+		const FDreamSkyPaintedSky& P = Style.PaintedSky;
+		Painting = bPainted && P.IsSet() ? P.Panorama.LoadSynchronous() : nullptr;
+		FVector4f Flow;
+		FVector4f Painted = P.DomeParameters(Flow);
+		Painted.X = Painting ? Painted.X : 0.0f;
+		Clock.SetVectorParameter(MPC_PaintedSky, FLinearColor(Painted.X, Painted.Y, Painted.Z, Painted.W));
+		Clock.SetVectorParameter(MPC_PaintedFlow, FLinearColor(Flow.X, Flow.Y, Flow.Z, Flow.W));
+		Clock.SetVectorParameter(MPC_PaintedTint, P.Tint);
+	}
 	// (The disks as large as the look draws them -- larger near the horizon -- and their glows with them: a glow's
 	// exponent, its tightness, over the scale squared.)
 	const float SunScale = FMath::Max(Look.SunDiskScale, 0.05f);
