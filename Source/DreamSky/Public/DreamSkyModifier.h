@@ -7,6 +7,7 @@
 #include "Engine/Scene.h"
 #include "Kismet/KismetMathLibrary.h"
 #include "DreamSkyTypes.h"
+#include "DreamSkyDirecting.h"
 #include "DreamSkyModifier.generated.h"
 
 /**
@@ -234,6 +235,11 @@ struct DREAMSKY_API FDreamSkyModifierSettings
 	/** Multiplies the clouds' shade colour. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Clouds", meta = (EditCondition = "bOverride_CloudShadowTint", HideAlphaChannel))
 	FLinearColor CloudShadowTint = FLinearColor::White;
+
+	/** Effects to direct otherwise than the style does (a tier each, or a Custom tier's fields): the style's directing goes
+	 *  Alpha of the way to each (UDreamSkySubsystem::GetDirected). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Directing")
+	TArray<FDreamSkyDirectingOverride> Directing;
 
 	/**
 	 * Goes Alpha (0..1) of the way from the sky as it stands to the sky with these settings. The sun's and the moon's

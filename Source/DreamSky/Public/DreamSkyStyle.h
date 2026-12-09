@@ -9,6 +9,7 @@
 #include "DreamSkyTypes.h"
 #include "DreamAtmosphereTypes.h"
 #include "DreamSkyGrade.h"
+#include "DreamSkyDirecting.h"
 #include "DreamSkyStyle.generated.h"
 
 class UTexture2D;
@@ -874,20 +875,13 @@ struct DREAMSKY_API FDreamSkyRainbow
 	float GoneAboveElevation = 42.067f;
 
 	/**
-	 * How much of the bow stands whatever the weather, 0 .. 1: 0 = only where there is rain in the air (or fog) to show it,
-	 * 1 = as if a shower stood all round, on a clear day too -- the bow as the picture asks for it rather than as the
-	 * weather allows. The light still has to be up and out of the clouds.
+	 * How far the bow keeps to the world. The gate is the rain (or fog) in the air and the clouds before the light; kept
+	 * seeable, it still needs the light up. Placed (FromLight, or Compass read so), its centre -- the point opposite the
+	 * light -- is turned Azimuth from there and held no lower than Elevation (-10: a noon sun's bow some 32 degrees tall,
+	 * as a low sun's would be); FadesAboveElevation and GoneAboveElevation go by the centre drawn. Size widens its colours.
 	 */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rainbow", meta = (ClampMin = "0", ClampMax = "1"))
-	float ShowWithoutRain = 0.0f;
-
-	/**
-	 * The lowest the bow's centre (the point opposite the light) is drawn, degrees of elevation: -90 = where it is (a high
-	 * sun's bow under the horizon) .. -10 = a noon sun's bow standing some 32 degrees tall, as a low sun's would. Its
-	 * bearing stays the one away from the light; FadesAboveElevation and GoneAboveElevation go by the centre drawn.
-	 */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rainbow", meta = (ClampMin = "-90", ClampMax = "0"))
-	float LowestCentre = -90.0f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rainbow")
+	FDreamSkyDirecting Directing;
 
 	/** The cloud cover at which clouds start to hide the light the bow needs, and the one at which they hide it fully. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rainbow", meta = (ClampMin = "0", ClampMax = "1"))
@@ -955,9 +949,8 @@ struct DREAMSKY_API FDreamSkyRainbow
 	 */
 	float Fineness(float FogAir, float RainAir, float Rain) const;
 
-	/** The bow's centre as drawn, from the direction away from the light: held no lower than LowestCentre, its bearing
-	 *  kept. */
-	FVector Centre(const FVector& Away) const;
+	/** The bow's centre as drawn, from the direction away from the light, as a directing (resolved) places it. */
+	static FVector Centre(const FVector& Away, const FDreamSkyDirecting& Directed);
 };
 
 /**
@@ -1626,6 +1619,14 @@ public:
 	/** How present the aurora is where the world lies (FDreamSkyLook::Aurora), 0..1. */
 	float EvaluateAuroraPresence(const FDreamCelestialSettings& Settings) const;
 
+	/** The directing in effect for one effect (its tier's: FDreamSkyDirecting::Resolve). */
+	FDreamSkyDirecting Directed(EDreamSkyDirected Effect) const;
+
+#if WITH_EDITOR
+	/** (Each directing shows its tier's fields.) */
+	virtual void PostEditChangeProperty(FPropertyChangedEvent& Event) override;
+#endif
+
 	/** How much of the aurora the sky's darkness shows at a sun elevation (degrees), 0..1. */
 	static float AuroraNight(float SunElevation);
 
@@ -1807,6 +1808,14 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Moon", meta = (ClampMin = "1", UIMax = "128"))
 	float MoonHaloExponent = 24.0f;
+
+	/**
+	 * How far the moon keeps to the world. Placed, it stands Elevation up at Azimuth from the sun's bearing (FromLight:
+	 * 180 = opposite) or from north (Compass), its phase and its light with it as that place gives them (and no eclipse of
+	 * the date's then); Size times its disk (its glow with it), Strength times the disk's and the glow's brightness.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Moon")
+	FDreamSkyDirecting MoonDirecting;
 
 	/** How large the moon's disk is drawn, times MoonDiskSize, over its elevation: larger near the horizon. Only the disk
 	 *  as seen -- its glow, its corona and a lunar eclipse's shadow on it with it; the light's source angle stays. */

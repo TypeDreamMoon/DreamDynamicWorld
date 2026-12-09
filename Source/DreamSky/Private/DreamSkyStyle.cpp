@@ -463,10 +463,19 @@ float FDreamSkyRainbow::Fineness(float FogAir, float RainAir, float Rain) const
 	return Sum > 1.0e-4f ? FMath::Clamp((FogAir + RainAir * RainFine) / Sum, 0.0f, 1.0f) : 0.0f;
 }
 
-FVector FDreamSkyRainbow::Centre(const FVector& Away) const
+FVector FDreamSkyRainbow::Centre(const FVector& Away, const FDreamSkyDirecting& Directed)
 {
-	const FVector A = Away.GetSafeNormal();
-	const double Lowest = FMath::Sin(FMath::DegreesToRadians(double(FMath::Clamp(LowestCentre, -90.0f, 0.0f))));
+	FVector A = Away.GetSafeNormal();
+	if (Directed.Frame == EDreamSkyPlaceFrame::Physical)
+	{
+		return A;
+	}
+	// (Turned about the vertical as a bearing turns -- north to east --, then held up.)
+	if (Directed.Azimuth != 0.0f)
+	{
+		A = A.RotateAngleAxis(double(Directed.Azimuth), FVector::UpVector);
+	}
+	const double Lowest = FMath::Sin(FMath::DegreesToRadians(double(FMath::Clamp(Directed.Elevation, -90.0f, 90.0f))));
 	if (A.Z >= Lowest || Lowest <= -1.0 + 1.0e-6)
 	{
 		return A;
@@ -475,6 +484,25 @@ FVector FDreamSkyRainbow::Centre(const FVector& Away) const
 	const FVector Flat = FVector(A.X, A.Y, 0.0).GetSafeNormal(1.0e-8, FVector::ForwardVector);
 	return Flat * FMath::Sqrt(FMath::Max(1.0 - Lowest * Lowest, 0.0)) + FVector(0.0, 0.0, Lowest);
 }
+
+FDreamSkyDirecting UDreamSkyStyle::Directed(EDreamSkyDirected Effect) const
+{
+	switch (Effect)
+	{
+	case EDreamSkyDirected::Rainbow: return Rainbow.Directing.Resolve(Effect);
+	case EDreamSkyDirected::Moon: return MoonDirecting.Resolve(Effect);
+	default: return FDreamSkyDirecting();
+	}
+}
+
+#if WITH_EDITOR
+void UDreamSkyStyle::PostEditChangeProperty(FPropertyChangedEvent& Event)
+{
+	Super::PostEditChangeProperty(Event);
+	Rainbow.Directing.ShowPreset(EDreamSkyDirected::Rainbow);
+	MoonDirecting.ShowPreset(EDreamSkyDirected::Moon);
+}
+#endif
 
 float UDreamSkyStyle::AuroraNight(float SunElevation)
 {
