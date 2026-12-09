@@ -5,6 +5,8 @@
 #include "DreamWeatherChannels.h"
 #include "DreamWeatherPreset.h"
 #include "DreamWeatherSubsystem.h"
+#include "DreamSkyModifier.h"
+#include "DreamSkySubsystem.h"
 #include "DreamWorldCelestial.h"
 #include "DreamWorldSubsystem.h"
 
@@ -382,6 +384,61 @@ UMovieSceneSection* UDreamWeatherTrack::CreateNewSection()
 FText UDreamWeatherTrack::GetDefaultDisplayName() const
 {
 	return LOCTEXT("WeatherTrack", "Weather");
+}
+#endif
+
+// ---- The sky track -----------------------------------------------------------------------------
+
+UDreamSkyModifierSection::UDreamSkyModifierSection(const FObjectInitializer& ObjectInitializer)
+	: Super(ObjectInitializer)
+{
+	bRequiresRangedHook = true;
+	bSupportsInfiniteRange = true;
+}
+
+float UDreamSkyModifierSection::WeightAt(FFrameTime Time) const
+{
+	return FMath::Clamp(Weight, 0.0f, 1.0f) * EvaluateEasing(Time);
+}
+
+void UDreamSkyModifierSection::Update(TSharedRef<UE::MovieScene::FSharedPlaybackState> SharedPlaybackState, const UE::MovieScene::FEvaluationHookParams& Params) const
+{
+	if (UDreamSkySubsystem* Sky = UDreamSkySubsystem::Get(DreamWorldSequencer::WorldOf(SharedPlaybackState)))
+	{
+		Sky->HoldModifier(this, DreamWorldSequencer::InstanceOf(SharedPlaybackState, Params), Modifier, WeightAt(Params.Context.GetTime()),
+			EDreamSkyModifierSource::Sequence, BasePriority + GetRowIndex());
+	}
+}
+
+void UDreamSkyModifierSection::End(TSharedRef<UE::MovieScene::FSharedPlaybackState> SharedPlaybackState, const UE::MovieScene::FEvaluationHookParams& Params) const
+{
+	if (UDreamSkySubsystem* Sky = UDreamSkySubsystem::Get(DreamWorldSequencer::WorldOf(SharedPlaybackState)))
+	{
+		Sky->ReleaseModifier(this, DreamWorldSequencer::InstanceOf(SharedPlaybackState, Params));
+	}
+}
+
+UDreamSkyModifierTrack::UDreamSkyModifierTrack()
+{
+#if WITH_EDITORONLY_DATA
+	TrackTint = FColor(150, 110, 200, 150);
+#endif
+}
+
+bool UDreamSkyModifierTrack::SupportsType(TSubclassOf<UMovieSceneSection> SectionClass) const
+{
+	return SectionClass == UDreamSkyModifierSection::StaticClass();
+}
+
+UMovieSceneSection* UDreamSkyModifierTrack::CreateNewSection()
+{
+	return NewObject<UDreamSkyModifierSection>(this, NAME_None, RF_Transactional);
+}
+
+#if WITH_EDITORONLY_DATA
+FText UDreamSkyModifierTrack::GetDefaultDisplayName() const
+{
+	return LOCTEXT("SkyTrack", "Sky");
 }
 #endif
 

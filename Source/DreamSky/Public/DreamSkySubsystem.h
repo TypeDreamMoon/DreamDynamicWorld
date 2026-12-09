@@ -16,6 +16,7 @@ class UTexture;
 class UTexture2D;
 class UTextureRenderTarget2D;
 class UDreamSkyModifier;
+class ADreamSkyMomentVolume;
 class UDreamSkyStyle;
 class UDreamWorldSubsystem;
 class FDreamSkyCloudViewExtension;
@@ -120,6 +121,8 @@ struct DREAMSKY_API FDreamSkyActiveModifier
 	uint32 DrivenSerial = 0;
 	/** Order it was added in (among modifiers of one priority, the later goes on later). */
 	uint32 Order = 0;
+	/** Added to the modifier's priority for this entry (a sequence's over the game's own). */
+	int32 PriorityBoost = 0;
 	/** Seconds it stays in full before it fades out by itself (0: until removed), and those it has stayed so far. */
 	float HoldFor = 0.0f;
 	float Held = 0.0f;
@@ -133,6 +136,8 @@ struct DREAMSKY_API FDreamSkyActiveModifier
 
 	/** How much it takes effect now, 0..1. */
 	float GetAlpha() const;
+	/** Its place in the order the stack goes on in: the modifier's priority, plus the entry's boost. */
+	int32 GetPriority() const;
 };
 
 /** A sky modifier in the stack as a snapshot keeps it. */
@@ -347,6 +352,25 @@ public:
 		return FDreamSkyLayerLooks::Resolve(GetLayerLook(Layer), SkyLook);
 	}
 
+	/** The look a layer is dissolving from (a sky modifier's LookDissolveSeconds): drawn where the dissolve has not
+	 *  reached yet (GetLayerLookMix). The layer's look itself (GetLayerLook) while it is not dissolving. */
+	UFUNCTION(BlueprintPure, Category = "Dream Sky")
+	EDreamSkyLayerLook GetLayerLookFrom(EDreamSkyLayer Layer) const
+	{
+		return Layer < EDreamSkyLayer::Num ? LayerLooksFrom[int32(Layer)] : EDreamSkyLayerLook::AsStyle;
+	}
+
+	/** How far the layers' looks have dissolved from their old looks into the new (0..1): the share of the pixels drawn
+	 *  in the new. 1 while none is dissolving. */
+	UFUNCTION(BlueprintPure, Category = "Dream Sky")
+	float GetLayerLookMix() const { return LookMix; }
+
+	/** GetLayerLookFrom against the sky's look; unset as the style has it. */
+	TOptional<EDreamSkyCloudLook> ResolveLayerLookFrom(EDreamSkyLayer Layer) const
+	{
+		return FDreamSkyLayerLooks::Resolve(GetLayerLookFrom(Layer), SkyLook);
+	}
+
 	/**
 	 * Why a directed effect shows as much as it does now: the shares this update let it through by, as it reckoned them
 	 * (not known before the sky's first update, nor for an effect no update has reached).
@@ -459,7 +483,22 @@ public:
 	 * Holds a modifier at Alpha for this update on behalf of Source (the weather, the sky actor's conditions): one not
 	 * held again in the next update leaves the stack. Kept apart from the same modifier added by script.
 	 */
-	void SetDrivenModifier(UDreamSkyModifier* Modifier, float Alpha, EDreamSkyModifierSource Source);
+	void SetDrivenModifier(UDreamSkyModifier* Modifier, float Alpha, EDreamSkyModifierSource Source, int32 PriorityBoost = 0);
+
+	/**
+	 * Holds a modifier at Alpha on behalf of Holder until released (a sequence's section in one of its instances, say):
+	 * driven anew each update, its priority raised by PriorityBoost. One modifier held twice by one source goes on once,
+	 * at the larger alpha.
+	 */
+	void HoldModifier(const void* Holder, const void* Instance, UDreamSkyModifier* Modifier, float Alpha, EDreamSkyModifierSource Source, int32 PriorityBoost = 0);
+	/** Lets go what Holder held in Instance (HoldModifier). */
+	void ReleaseModifier(const void* Holder, const void* Instance);
+	/** Modifiers held by holders now (HoldModifier). */
+	int32 GetNumHeldModifiers() const { return HeldModifiers.Num(); }
+
+	/** A sky moment volume came into the world, or went (ADreamSkyMomentVolume does it). */
+	void RegisterMomentVolume(ADreamSkyMomentVolume* Volume);
+	void UnregisterMomentVolume(ADreamSkyMomentVolume* Volume);
 
 private:
 	friend class FDreamSkyCloudViewExtension;
@@ -472,9 +511,14 @@ private:
 	 */
 	void UpdateScreen(const UDreamWorldSubsystem& Clock, const UDreamSkyStyle& Style, float DeltaTime, bool bAtOnce);
 	/** Each effect's directing (GetDirected), from the style and the modifiers at their present shares. */
-	void UpdateDirected(const UDreamSkyStyle& Style);
+	void UpdateDirected(const UDreamSkyStyle& Style, float DeltaTime, bool bAtOnce);
+	/** The layers' looks dissolving into the ones UpdateDirected gave them (Was: the looks before, WasSeconds: their
+	 *  dissolve times). */
+	void UpdateLookDissolve(const EDreamSkyLayerLook* Was, const float* WasSeconds, float DeltaTime, bool bAtOnce);
 	/** Where the modifiers hold the sun, and the clock stood still while one asks for it (bPauseClock). */
 	void UpdateSunPin(UDreamWorldSubsystem& Clock);
+	/** The moment volumes' and the holders' modifiers into the stack, by where the view is. */
+	void TakeHeldModifiers(const UDreamWorldSubsystem& Clock);
 	/** LensSunReach: the traces from the view toward the sun, while the lens leak or dirt is drawn. */
 	void UpdateLensSunReach(const UDreamWorldSubsystem& Clock, const UDreamSkyStyle& Style, float DeltaTime, bool bAtOnce);
 	/** LensTemperature and LensFog: the lens following the air round it, the mist over the difference. */
@@ -516,10 +560,20 @@ private:
 	float RainbowFineness = 0.0f;
 	FDreamSkyDirecting Directed[int32(EDreamSkyDirected::Num)];
 	EDreamSkyLayerLook LayerLooks[int32(EDreamSkyLayer::Num)] = {};
+	/** The looks dissolving from (GetLayerLookFrom), how far (GetLayerLookMix), over how long; each layer's dissolve time
+	 *  as the modifier that set its look asks (0 the style's). */
+	EDreamSkyLayerLook LayerLooksFrom[int32(EDreamSkyLayer::Num)] = {};
+	float LayerLookSeconds[int32(EDreamSkyLayer::Num)] = {};
+	float LookMix = 1.0f;
+	float LookDissolveSeconds = 0.0f;
+	bool bLooksSet = false;
 	/** The modifier each layer's look is from (GetLayerLookMoment). */
 	FName LayerLookMoments[int32(EDreamSkyLayer::Num)];
 	/** The dome in a look of its own (the bridge's FDomeOwn): its share of the gradient, its colours over the style's. */
 	bool bDomeOwn = false;
+	/** Where the dome draws its own colours (DDW_DomeZenith's a): up to 1 under that share of a dissolve's pixels (1
+	 *  all), from 2 over the share less 2 (dissolving out of them). */
+	float DomeOwnShare = 0.0f;
 	float DomeShare = 0.0f;
 	FLinearColor DomeRatio[3] = { FLinearColor::White, FLinearColor::White, FLinearColor::White };
 	/** Why each directed effect shows as much as it does (GetWhy). */
@@ -555,6 +609,15 @@ private:
 
 	UPROPERTY(Transient)
 	TArray<FDreamSkyActiveModifier> Modifiers;
+	struct FHeldModifier
+	{
+		TWeakObjectPtr<UDreamSkyModifier> Modifier;
+		float Alpha = 0.0f;
+		EDreamSkyModifierSource Source = EDreamSkyModifierSource::Sequence;
+		int32 PriorityBoost = 0;
+	};
+	TMap<TPair<const void*, const void*>, FHeldModifier> HeldModifiers;
+	TArray<TWeakObjectPtr<ADreamSkyMomentVolume>> MomentVolumes;
 	uint32 NextModifierOrder = 0;
 	/** Counts the updates (for the driven modifiers). */
 	uint32 UpdateSerial = 0;

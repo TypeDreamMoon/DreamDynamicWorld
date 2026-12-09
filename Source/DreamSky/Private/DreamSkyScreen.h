@@ -50,6 +50,8 @@ namespace DreamSky::Screen
 		FVector4f RainHeight = FVector4f(0.0f, 1.0e9f, 10000.0f, 0.0f);
 		/** x how much colour the bows and the glory keep (the style's OpticsSaturation), y how much darker the sky between the bows. */
 		FVector4f OpticsTone = FVector4f(1.0f, 0.15f, 0.0f, 0.0f);
+		/** Their look dissolving: x the look it dissolves from, y how far (the share of the pixels in OpticsTone's z). */
+		FVector4f OpticsDissolve = FVector4f(0.0f, 1.0f, 0.0f, 0.0f);
 		/** The fogbow: x how fine the drops are (0 rain .. 1 fog), y where it is brightest (degrees), z how much wider than the rainbow, w how white. */
 		FVector4f Fogbow = FVector4f(0.0f, 39.0f, 4.0f, 0.85f);
 		/** The glory: x its strength on fog, y on the clouds below, z the first red ring's radius (degrees), w how far out its rings reach (radii). */

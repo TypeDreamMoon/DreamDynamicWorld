@@ -16,6 +16,7 @@
 #include "/Plugin/DreamDynamicWorld/Private/DreamSkyCloudShape.ush"
 #include "/Plugin/DreamDynamicWorld/Private/DreamSkyFlatClouds.ush"
 #include "/Plugin/DreamDynamicWorld/Private/DreamSkyOpticsLook.ush"
+#include "/Plugin/DreamDynamicWorld/Private/DreamSkyLookDissolve.ush"
 #include "/Plugin/DreamDynamicWorld/Shared/DreamAtmosphereShared.h"
 #include "/Plugin/DreamDynamicWorld/Shared/DreamSkyGradeShared.h"
 
@@ -2251,15 +2252,28 @@ float3 DSky_Shade(float3 V, float4 SunDir, float4 MoonDir, float4 Time, float4 Z
 	float4 SkyGrade0, float4 SkyGrade1, float4 SkyGrade2, float4 SkyGrade3, float4 AtmosphereSun, float4 AtmosphereMoon,
 	Texture3D SkyTable, SamplerState SkyTableSampler, float4 FlashColor, float4 BloodMoon, float4 AfterglowLow, float4 AfterglowHigh,
 	float4 SkyDetail, float4 StarShape, float4 DomeZenith, float4 DomeHorizon, float4 DomeGround, float4 LayerLooks,
-	float4 PaintedSky, float4 PaintedFlow, float4 PaintedTint, Texture2D PaintedMap, SamplerState PaintedSampler)
+	float4 LayerLooksFrom, float4 LayerDissolve, float4 PaintedSky, float4 PaintedFlow, float4 PaintedTint, Texture2D PaintedMap, SamplerState PaintedSampler)
 {
 	V = normalize(V);
 	float3 Sun = normalize(SunDir.xyz);
 	float3 Moon = normalize(MoonDir.xyz);
 	float3 LightDir = normalize(MainLight.xyz);
+	// The layers' looks dissolving (LayerDissolve.x the share of the pixels in the new; 1 none dissolving): the new looks
+	// here, or the old ones (LayerLooksFrom, and LayerDissolve's the flat clouds', the aurora's and the stars' as they
+	// were).
+	float LookDither = DSky_LookDither(ScreenUV * DSKY_VIEW_SIZE);
+	bool bNewLook = LookDither < LayerDissolve.x;
+	if (!bNewLook)
+	{
+		FlatClouds.y = LayerDissolve.y;
+		Aurora.x = abs(Aurora.x) * LayerDissolve.z;
+		StarPole.w = LayerDissolve.w;
+	}
 	// The dome as seen in a look of its own (DomeZenith.a 1): its own colours and share of the gradient. The sky light's
-	// capture keeps the style's, so the light on the ground is the style's whatever the dome as seen.
-	if (DomeZenith.a > 0.5 && Capture < 0.5)
+	// capture keeps the style's, so the light on the ground is the style's whatever the dome as seen. (Dissolving into
+	// them, a of 0..1: on that share of the pixels; out of them, a of 2..3: on all but a - 2 of them.)
+	bool bDomeOwn = DomeZenith.a >= 2.0 ? LookDither >= DomeZenith.a - 2.0 : LookDither < DomeZenith.a;
+	if (bDomeOwn && Capture < 0.5)
 	{
 		Zenith.rgb = DomeZenith.rgb;
 		Horizon.rgb = DomeHorizon.rgb;
@@ -2270,7 +2284,7 @@ float3 DSky_Shade(float3 V, float4 SunDir, float4 MoonDir, float4 Time, float4 Z
 	// The sky's own colour (DSky_SkyBackdrop: the physical sky through the grade, or the style's gradient as far as it says).
 	// The layers' own looks as seen (DDW_LayerLooks: x the sun and the moon, y a painted dome; 0 as ever, 1 toon, 2
 	// painted): the sky light's capture keeps the style's.
-	float4 Own = Capture < 0.5 ? LayerLooks : float4(0, 0, 0, 0);
+	float4 Own = Capture < 0.5 ? (bNewLook ? LayerLooks : LayerLooksFrom) : float4(0, 0, 0, 0);
 	float3 Halo;
 	float GradientShare;
 	// (A painted dome reads its sky along the brush's strokes.)

@@ -322,6 +322,10 @@ public:
 	 *  AddModifier, PlayMoment.) */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Fade", meta = (ClampMin = "0", Units = "s"))
 	float HoldSeconds = 0.0f;
+	/** Seconds the layers whose look it changes (Settings.Looks) take to dissolve into the new look, pixel by pixel,
+	 *  both looks drawn meanwhile; going out, back the same. 0 = at once, half way through its fade, as ever. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Fade", meta = (ClampMin = "0", Units = "s"))
+	float LookDissolveSeconds = 0.0f;
 	/** While it holds the sun in place (SunPlace) and is in the stack, the world's clock stands still, and runs on once
 	 *  it has faded out. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sun and Moon")

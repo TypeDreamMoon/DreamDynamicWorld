@@ -2,14 +2,19 @@
 
 #include "DreamSky.h"
 #include "DreamSkyModifier.h"
+#include "DreamSkyModule.h"
+#include "DreamSkyMomentVolume.h"
 #include "DreamSkyMomentTestListener.h"
 #include "DreamSkyPlayMoment.h"
 #include "DreamSkyStyle.h"
 #include "DreamSkySubsystem.h"
+#include "DreamWorldSettings.h"
 #include "DreamWorldSubsystem.h"
 
 #include "Components/DirectionalLightComponent.h"
 #include "Engine/World.h"
+#include "Materials/MaterialParameterCollection.h"
+#include "Materials/MaterialParameterCollectionInstance.h"
 #include "Misc/AutomationTest.h"
 #include "UObject/Package.h"
 
@@ -370,6 +375,170 @@ bool FDreamSkyMomentStackViewTest::RunTest(const FString& Parameters)
 	Stack = W.SkySubsystem->GetModifierStack();
 	View = Stack.FindByPredicate([Played](const FDreamSkyModifierView& V) { return V.Modifier == Played; });
 	TestTrue(TEXT("removed: fading out"), View && View->Fade == EDreamSkyModifierFade::FadingOut);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyMomentVolumeTest, "DreamSky.Moments.Volume", DreamSky::MomentTests::Flags)
+bool FDreamSkyMomentVolumeTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::MomentTests;
+	FMomentWorld W;
+	if (!TestTrue(TEXT("test world"), W.IsValid()))
+	{
+		return false;
+	}
+	auto Find = [&W](const UDreamSkyModifier* M) -> TOptional<FDreamSkyModifierView>
+	{
+		for (const FDreamSkyModifierView& View : W.SkySubsystem->GetModifierStack())
+		{
+			if (View.Modifier == M)
+			{
+				return View;
+			}
+		}
+		return {};
+	};
+	auto ViewAt = [&W](double X)
+	{
+		W.Clock->ReportView(FVector(X, 0.0, 0.0), FRotator::ZeroRotator, true);
+		W.Clock->Tick(0.016f);
+	};
+	FActorSpawnParameters Spawn;
+	Spawn.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+
+	// Following: in full inside, half way out 250 cm into its 500 cm blend, gone beyond.
+	UDreamSkyModifier* Here = MakeModifier(TEXT("Here"), 0.0f);
+	ADreamSkyMomentVolume* Box = W.World->SpawnActor<ADreamSkyMomentVolume>(FVector::ZeroVector, FRotator::ZeroRotator, Spawn);
+	Box->Modifier = Here;
+	Box->Extent = FVector(1000.0);
+	Box->BlendDistance = 500.0f;
+	ViewAt(0.0);
+	TOptional<FDreamSkyModifierView> View = Find(Here);
+	TestTrue(TEXT("inside: in full, held by the region"), View.IsSet() && View->Source == EDreamSkyModifierSource::Region && FMath::IsNearlyEqual(View->Alpha, 1.0f, 1e-4f));
+	ViewAt(1250.0);
+	View = Find(Here);
+	TestTrue(FString::Printf(TEXT("250 cm out: half way (%.3f)"), View.IsSet() ? View->Alpha : -1.0f), View.IsSet() && FMath::IsNearlyEqual(View->Alpha, 0.5f, 1e-3f));
+	ViewAt(2000.0);
+	TestFalse(TEXT("beyond the blend: gone"), Find(Here).IsSet());
+	ADreamSkyMomentVolume* Ball = W.World->SpawnActor<ADreamSkyMomentVolume>(FVector(0, 5000, 0), FRotator::ZeroRotator, Spawn);
+	Ball->Shape = EDreamSkyMomentShape::Sphere;
+	TestNearlyEqual(TEXT("a sphere: its radius"), Ball->DistanceOutside(FVector(0, 5000, 1500)), 500.0f, 1e-2f);
+
+	// Once: not again after the view first leaves.
+	Box->bOnce = true;
+	ViewAt(0.0);
+	ViewAt(3000.0);
+	ViewAt(0.0);
+	TestFalse(TEXT("once: not again"), Find(Here).IsSet());
+	Box->Modifier = nullptr;
+	W.Clock->Tick(0.016f);
+
+	// Played on entering: it runs on as the view leaves; played again on coming back (not once).
+	UDreamSkyModifier* Enter = MakeModifier(TEXT("Enter"), 0.5f);
+	Enter->HoldSeconds = 0.2f;
+	ADreamSkyMomentVolume* Door = W.World->SpawnActor<ADreamSkyMomentVolume>(FVector(10000, 0, 0), FRotator::ZeroRotator, Spawn);
+	Door->Modifier = Enter;
+	Door->Trigger = EDreamSkyMomentTrigger::PlayOnEnter;
+	Door->Shape = EDreamSkyMomentShape::Sphere;
+	Door->Radius = 300.0f;
+	ViewAt(9000.0);
+	TestFalse(TEXT("outside: not played"), Find(Enter).IsSet());
+	ViewAt(10000.0);
+	View = Find(Enter);
+	TestTrue(TEXT("entered: played, a script's"), View.IsSet() && View->Source == EDreamSkyModifierSource::Script && View->Fade == EDreamSkyModifierFade::FadingIn);
+	ViewAt(9000.0);
+	TestTrue(TEXT("left: it runs on"), Find(Enter).IsSet());
+	for (int32 Index = 0; Index < 100 && Find(Enter).IsSet(); ++Index)
+	{
+		W.Clock->Tick(0.05f);
+	}
+	TestFalse(TEXT("its run over"), Find(Enter).IsSet());
+	ViewAt(10000.0);
+	TestTrue(TEXT("back in: played again"), Find(Enter).IsSet());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyMomentLookDissolveTest, "DreamSky.Moments.LookDissolve", DreamSky::MomentTests::Flags)
+bool FDreamSkyMomentLookDissolveTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::MomentTests;
+	using namespace DreamSky::Names;
+	FMomentWorld W;
+	if (!TestTrue(TEXT("test world"), W.IsValid()))
+	{
+		return false;
+	}
+	auto Parameter = [&W](FName Name)
+	{
+		FLinearColor Value = FLinearColor(-1.0f, -1.0f, -1.0f, -1.0f);
+		const UMaterialParameterCollection* Collection = Cast<UMaterialParameterCollection>(UDreamWorldSettings::Get()->ParameterCollection.TryLoad());
+		if (const UMaterialParameterCollectionInstance* Instance = Collection ? W.World->GetParameterCollectionInstance(Collection) : nullptr)
+		{
+			Instance->GetVectorParameterValue(Name, Value);
+		}
+		return Value;
+	};
+	auto Tick = [&W](float Seconds) { W.Clock->Tick(Seconds); };
+	// (Short frames until the clouds' look changes: the frame it changes in, the dissolve starts from none of the way.)
+	auto UntilClouds = [&](EDreamSkyLayerLook Look)
+	{
+		for (int32 Index = 0; Index < 4 && W.SkySubsystem->GetLayerLook(EDreamSkyLayer::Clouds) != Look; ++Index)
+		{
+			Tick(0.016f);
+		}
+		return W.SkySubsystem->GetLayerLook(EDreamSkyLayer::Clouds) == Look;
+	};
+	W.Sky->CloudLook = EDreamSkyCloudLook::Toon;
+	Tick(0.016f);
+	TestEqual(TEXT("nothing dissolving: all the pixels in the looks"), W.SkySubsystem->GetLayerLookMix(), 1.0f);
+	TestTrue(TEXT("nothing dissolving: the same looks to draw from"), Parameter(MPC_LayerLooksFrom) == Parameter(MPC_LayerLooks));
+	TestEqual(TEXT("nothing dissolving: the dome's dissolve share 1"), Parameter(MPC_LayerLooksDissolve).R, 1.0f);
+
+	// Painted clouds and toon optics, dissolving over two seconds.
+	UDreamSkyModifier* Painted = MakeModifier(TEXT("Painted"), 0.0f);
+	Painted->LookDissolveSeconds = 2.0f;
+	FDreamSkyLayerLookOverride& Clouds = Painted->Settings.Looks.AddDefaulted_GetRef();
+	Clouds.Layer = EDreamSkyLayer::Clouds;
+	Clouds.Look = EDreamSkyLayerLook::Painted;
+	FDreamSkyLayerLookOverride& Optics = Painted->Settings.Looks.AddDefaulted_GetRef();
+	Optics.Layer = EDreamSkyLayer::Optics;
+	Optics.Look = EDreamSkyLayerLook::Toon;
+	W.SkySubsystem->AddModifier(Painted);
+	TestTrue(TEXT("in: the clouds' new look"), UntilClouds(EDreamSkyLayerLook::Painted));
+	TestEqual(TEXT("in: none of the way yet"), W.SkySubsystem->GetLayerLookMix(), 0.0f);
+	Tick(0.5f);
+	TestEqual(TEXT("dissolving from the style's"), W.SkySubsystem->GetLayerLookFrom(EDreamSkyLayer::Clouds), EDreamSkyLayerLook::AsStyle);
+	TestNearlyEqual(TEXT("a quarter of the way after half a second of two"), W.SkySubsystem->GetLayerLookMix(), 0.25f, 1.0e-4f);
+	float Mix = 0.0f;
+	TestEqual(TEXT("the clouds dissolve from the sky's look"), W.Sky->GetCloudLookFrom(Mix), EDreamSkyCloudLook::Toon);
+	TestNearlyEqual(TEXT("and as far"), Mix, 0.25f, 1.0e-4f);
+	TestEqual(TEXT("drawn in their new"), W.Sky->GetEffectiveCloudLook(), EDreamSkyCloudLook::Painted);
+	TestNearlyEqual(TEXT("the dome's share"), Parameter(MPC_LayerLooksDissolve).R, 0.25f, 1.0e-4f);
+	TestEqual(TEXT("the optics' new look to the dome"), Parameter(MPC_LayerLooks).B, 1.0f);
+	TestEqual(TEXT("their old one too"), Parameter(MPC_LayerLooksFrom).B, 0.0f);
+	Tick(1.0f);
+	TestNearlyEqual(TEXT("three quarters"), W.SkySubsystem->GetLayerLookMix(), 0.75f, 1.0e-4f);
+	Tick(1.0f);
+	TestEqual(TEXT("done"), W.SkySubsystem->GetLayerLookMix(), 1.0f);
+	TestEqual(TEXT("done: nothing to draw from"), W.SkySubsystem->GetLayerLookFrom(EDreamSkyLayer::Clouds), EDreamSkyLayerLook::Painted);
+	TestEqual(TEXT("done: the clouds' too"), W.Sky->GetCloudLookFrom(Mix), EDreamSkyCloudLook::Painted);
+	TestEqual(TEXT("done: their share 1"), Mix, 1.0f);
+
+	// Out again: back the same.
+	W.SkySubsystem->RemoveModifier(Painted);
+	TestTrue(TEXT("out: the style's look"), UntilClouds(EDreamSkyLayerLook::AsStyle));
+	Tick(0.5f);
+	TestEqual(TEXT("out: dissolving from the modifier's"), W.SkySubsystem->GetLayerLookFrom(EDreamSkyLayer::Clouds), EDreamSkyLayerLook::Painted);
+	TestNearlyEqual(TEXT("out: back the same"), W.SkySubsystem->GetLayerLookMix(), 0.25f, 1.0e-4f);
+	Tick(2.0f);
+	TestEqual(TEXT("out: done"), W.SkySubsystem->GetLayerLookMix(), 1.0f);
+
+	// No dissolve time: at once, as ever.
+	Painted->LookDissolveSeconds = 0.0f;
+	W.SkySubsystem->AddModifier(Painted);
+	TestTrue(TEXT("at once: the new look"), UntilClouds(EDreamSkyLayerLook::Painted));
+	TestEqual(TEXT("at once: nothing dissolving"), W.SkySubsystem->GetLayerLookMix(), 1.0f);
+	TestEqual(TEXT("at once: nothing to draw from"), W.SkySubsystem->GetLayerLookFrom(EDreamSkyLayer::Clouds), EDreamSkyLayerLook::Painted);
 	return true;
 }
 

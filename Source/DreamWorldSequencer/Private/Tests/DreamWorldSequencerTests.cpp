@@ -1,6 +1,9 @@
 // Copyright DreamMoon. All Rights Reserved.
 
 #include "DreamWorldSequencerSubsystem.h"
+#include "DreamSky.h"
+#include "DreamSkyModifier.h"
+#include "DreamSkySubsystem.h"
 #include "DreamWorldTracks.h"
 #include "DreamWeather.h"
 #include "DreamWeatherModule.h"
@@ -253,6 +256,106 @@ bool FDreamWorldSequencerPlaybackTest::RunTest(const FString& Parameters)
 	Player->Stop();
 	W.Clock->Tick(0.016f);
 	TestFalse(TEXT("stopped: the clock is its own again"), W.Clock->IsDrivenExternally());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamWorldSequencerSkyTest, "DreamWorld.Sequencer.SkyModifier", DreamWorldSequencer::Tests::Flags)
+bool FDreamWorldSequencerSkyTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamWorldSequencer::Tests;
+	FWorld W;
+	UDreamSkySubsystem* Sky = UDreamSkySubsystem::Get(W.World);
+	if (!TestTrue(TEXT("world"), W.IsValid() && Sky))
+	{
+		return false;
+	}
+	FActorSpawnParameters Spawn;
+	Spawn.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	W.World->SpawnActor<ADreamSky>(Spawn);
+	W.Clock->Tick(0.016f);
+
+	ULevelSequence* Sequence = NewObject<ULevelSequence>(GetTransientPackage(), NAME_None, RF_Transient);
+	Sequence->Initialize();
+	UMovieScene* Scene = Sequence->GetMovieScene();
+	const FFrameRate Tick = Scene->GetTickResolution();
+	const FFrameNumber TenSeconds = (10.0 * Tick).FloorToFrame();
+	Scene->SetPlaybackRange(TRange<FFrameNumber>(FFrameNumber(0), TenSeconds));
+
+	// A sky modifier from 2 s to 8 s, easing in over its first two seconds.
+	UDreamSkyModifier* Cut = NewObject<UDreamSkyModifier>(GetTransientPackage(), MakeUniqueObjectName(GetTransientPackage(), UDreamSkyModifier::StaticClass(), TEXT("Cut")));
+	Cut->Settings.bOverride_CloudCoverage = true;
+	Cut->Settings.CloudCoverage = 1.0f;
+	UDreamSkyModifierTrack* Track = Scene->AddTrack<UDreamSkyModifierTrack>();
+	UDreamSkyModifierSection* Section = Cast<UDreamSkyModifierSection>(Track->CreateNewSection());
+	Section->Modifier = Cut;
+	Section->SetRange(TRange<FFrameNumber>((2.0 * Tick).FloorToFrame(), (8.0 * Tick).FloorToFrame()));
+	Section->Easing.bManualEaseIn = true;
+	Section->Easing.ManualEaseInDuration = (2.0 * Tick).FloorToFrame().Value;
+	Track->AddSection(*Section);
+
+	// The game's own, at a higher priority of its own: the sequence's goes on over it all the same.
+	UDreamSkyModifier* Game = NewObject<UDreamSkyModifier>(GetTransientPackage(), MakeUniqueObjectName(GetTransientPackage(), UDreamSkyModifier::StaticClass(), TEXT("Game")));
+	Game->FadeInSeconds = 0.0f;
+	Game->Priority = 5;
+	Game->Settings.bOverride_CloudCoverage = true;
+	Game->Settings.CloudCoverage = 0.0f;
+	Sky->AddModifier(Game);
+
+	FMovieSceneSequencePlaybackSettings Settings;
+	ALevelSequenceActor* Actor = nullptr;
+	ULevelSequencePlayer* Player = ULevelSequencePlayer::CreateLevelSequencePlayer(W.World, Sequence, Settings, Actor);
+	if (!TestNotNull(TEXT("player"), Player))
+	{
+		return false;
+	}
+	auto JumpTo = [&](float Seconds)
+	{
+		for (int32 i = 0; i < 2; ++i)
+		{
+			Player->SetPlaybackPosition(FMovieSceneSequencePlaybackParams(Seconds, EUpdatePositionMethod::Jump));
+			W.Clock->Tick(0.016f);
+		}
+	};
+	auto Find = [&]() -> TOptional<FDreamSkyModifierView>
+	{
+		for (const FDreamSkyModifierView& View : Sky->GetModifierStack())
+		{
+			if (View.Modifier == Cut)
+			{
+				return View;
+			}
+		}
+		return {};
+	};
+
+	JumpTo(3.0f);
+	const float Easing = Section->WeightAt((3.0 * Tick).FloorToFrame());
+	TOptional<FDreamSkyModifierView> View = Find();
+	if (TestTrue(TEXT("in its section: in the sky's stack"), View.IsSet()))
+	{
+		TestEqual(TEXT("held by the sequence"), View->Source, EDreamSkyModifierSource::Sequence);
+		TestTrue(FString::Printf(TEXT("easing in: at the easing's weight (%.3f of %.3f)"), View->Alpha, Easing), Easing > 0.05f && Easing < 0.95f
+			&& FMath::IsNearlyEqual(View->Alpha, Easing, 1e-3f));
+	}
+	JumpTo(6.0f);
+	View = Find();
+	if (TestTrue(TEXT("in full"), View.IsSet() && FMath::IsNearlyEqual(View->Alpha, 1.0f, 1e-4f)))
+	{
+		TestEqual(TEXT("its priority raised over the game's"), View->Priority, 1000);
+		TestTrue(TEXT("on last"), Sky->GetModifierStack().Last().Modifier == Cut);
+		TestNearlyEqual(TEXT("the cover the sequence's (over the game's 0)"), Sky->GetLook().CloudCoverage, 1.0f, 1e-3f);
+	}
+	JumpTo(3.0f);
+	TestTrue(TEXT("scrubbed back: at the easing's weight at once, no fade of its own"), Find().IsSet() && FMath::IsNearlyEqual(Find()->Alpha, Easing, 1e-3f));
+	JumpTo(9.0f);
+	TestEqual(TEXT("past its section: let go"), Sky->GetNumHeldModifiers(), 0);
+	TestFalse(TEXT("past its section: out of the stack"), Find().IsSet());
+	TestNearlyEqual(TEXT("the game's cover again"), Sky->GetLook().CloudCoverage, 0.0f, 1e-3f);
+	JumpTo(4.0f);
+	Player->Stop();
+	W.Clock->Tick(0.016f);
+	W.Clock->Tick(0.016f);
+	TestFalse(TEXT("stopped: out of the stack"), Find().IsSet());
 	return true;
 }
 

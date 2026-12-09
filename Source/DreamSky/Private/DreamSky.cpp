@@ -449,6 +449,16 @@ EDreamSkyCloudLook ADreamSky::GetEffectiveCloudLook() const
 	return Subsystem ? FDreamSkyLayerLooks::Resolve(Subsystem->GetLayerLook(EDreamSkyLayer::Clouds), Sky).Get(Sky) : Sky;
 }
 
+EDreamSkyCloudLook ADreamSky::GetCloudLookFrom(float& OutMix) const
+{
+	const EDreamSkyCloudLook Sky = GetSkyLook();
+	const UWorld* World = GetWorld();
+	const UDreamSkySubsystem* Subsystem = World ? World->GetSubsystem<UDreamSkySubsystem>() : nullptr;
+	const EDreamSkyCloudLook From = Subsystem ? FDreamSkyLayerLooks::Resolve(Subsystem->GetLayerLookFrom(EDreamSkyLayer::Clouds), Sky).Get(Sky) : Sky;
+	OutMix = Subsystem && From != GetEffectiveCloudLook() ? Subsystem->GetLayerLookMix() : 1.0f;
+	return OutMix < 1.0f ? From : GetEffectiveCloudLook();
+}
+
 void ADreamSky::GetCloudLookParameters(FDreamSkyCloudLookParameters& Out) const
 {
 	Out = FDreamSkyCloudLookParameters();
@@ -564,7 +574,8 @@ void ADreamSky::GetCloudLookParameters(FDreamSkyCloudLookParameters& Out) const
 	const FDreamSkyCloudOverrides& O = CloudOverrides;
 	if (O.bOverride_Extinction)
 	{
-		for (const EDreamSkyCloudLook Look : { GetEffectiveCloudLook(), GetLightingCloudLook() })
+		float Mix = 1.0f;
+		for (const EDreamSkyCloudLook Look : { GetEffectiveCloudLook(), GetCloudLookFrom(Mix), GetLightingCloudLook() })
 		{
 			(Look == EDreamSkyCloudLook::Painted ? Out.PaintExtinction : Out.Extinction) = O.Extinction;
 		}
