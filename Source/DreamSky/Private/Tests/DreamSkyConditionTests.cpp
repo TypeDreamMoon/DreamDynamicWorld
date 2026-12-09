@@ -163,4 +163,60 @@ bool FDreamSkyConditionalPostProcessTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+// With the clock stopped a conditional entry still follows its condition over its Blend Seconds (a door walked through
+// with the clock paused still fades), while a jump of the clock (a set time, scrubbing) puts it where it is heading at once.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyConditionsStoppedClockTest, "DreamSky.Conditions.StoppedClock", DreamSky::ConditionTests::Flags)
+bool FDreamSkyConditionsStoppedClockTest::RunTest(const FString& Parameters)
+{
+	UWorld* World = UWorld::CreateWorld(EWorldType::Game, false);
+	if (!TestNotNull(TEXT("world"), World))
+	{
+		return false;
+	}
+	ON_SCOPE_EXIT { World->DestroyWorld(false); };
+	UDreamWorldSubsystem* Clock = World->GetSubsystem<UDreamWorldSubsystem>();
+	UDreamSkySubsystem* Subsystem = World->GetSubsystem<UDreamSkySubsystem>();
+	FActorSpawnParameters Params;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	ADreamSky* Sky = World->SpawnActor<ADreamSky>(Params);
+	if (!TestNotNull(TEXT("clock"), Clock) || !TestNotNull(TEXT("sky subsystem"), Subsystem) || !TestNotNull(TEXT("sky"), Sky))
+	{
+		return false;
+	}
+
+	// A night grade, in full from 20:00 to 04:00, following over 2 s; the clock stopped at noon.
+	FDreamSkyConditionalPostProcess& Night = Sky->PostProcesses.AddDefaulted_GetRef();
+	Night.Condition.bHours = true;
+	Night.Condition.StartHour = 20.0f;
+	Night.Condition.EndHour = 4.0f;
+	Night.Condition.FadeHours = 0.0f;
+	Night.BlendSeconds = 2.0f;
+	Night.Settings.bOverride_ColorSaturation = true;
+	Night.Settings.ColorSaturation = FVector4(0.6f, 0.6f, 0.6f, 1.0f);
+	Clock->SetPaused(true);
+	Clock->SetTimeOfDay(12.0f);
+	Clock->Tick(0.016f);
+	TestFalse(TEXT("the clock stands still"), Clock->IsClockRunning());
+	TestEqual(TEXT("noon: no night grade"), Sky->GetPostProcessWeight(0), 0.0f);
+
+	// A set time is a jump: the grade is in full on the next frame, not faded in.
+	Clock->SetTimeOfDay(22.0f);
+	Clock->Tick(0.5f);
+	TestEqual(TEXT("set to 22:00 with the clock stopped: in full at once"), Sky->GetPostProcessWeight(0), 1.0f);
+
+	// The condition let go of with the clock still stopped: it fades out over its Blend Seconds, it does not cut.
+	Sky->PostProcesses[0].bEnabled = false;
+	Clock->Tick(0.5f);
+	const float Expected = FMath::Exp(-0.5f / 2.0f);
+	TestNearlyEqual(TEXT("let go of, the clock stopped: half a second of a 2 s fade"), Sky->GetPostProcessWeight(0), Expected, 1e-4f);
+	Clock->Tick(0.5f);
+	TestNearlyEqual(TEXT("and on"), Sky->GetPostProcessWeight(0), Expected * Expected, 1e-4f);
+
+	// A jump while it fades: where it is heading at once.
+	Clock->SetTimeOfDay(23.0f);
+	Clock->Tick(0.016f);
+	TestEqual(TEXT("a jump while fading: out at once"), Sky->GetPostProcessWeight(0), 0.0f);
+	return true;
+}
+
 #endif
