@@ -330,6 +330,8 @@ namespace DreamWorld::Tuning::CatalogImpl
 				Project(WeatherEffectsSettings, { "bPrecipitation", "Rain", "Snow" }, { "bPrecipitationInEditor", "Hail", "Sleet" }),
 				Project(WeatherSettings, {}, { "PrecipitationCloudCover", "PrecipitationStart", "PrecipitationStop", "RainFallSpeed", "RoofClearance" }),
 			});
+		Add(ECategory::Weather, "PrecipitationLook", LOCTEXT("PrecipitationLookCard", "How Rain and Snow Look"), NAME_None,
+			{ Project(WeatherEffectsSettings, { "RainLook", "SnowLook" }, { "HailLook", "SleetLook", "DustLook" }) });
 		Add(ECategory::Weather, "Lightning", LOCTEXT("LightningCard", "Lightning and Thunder"), NAME_None,
 			{
 				StyleOwn({ "LightningColor", "LightningLightIlluminance" }, { "LightningAmbient", "bLightningCastsShadows", "LightningExposureCompensation", "LightningReferenceEV" }),
