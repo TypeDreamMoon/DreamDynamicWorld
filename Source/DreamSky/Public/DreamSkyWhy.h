@@ -45,6 +45,16 @@ enum class EDreamSkyWhy : uint8
 	MoonByDay,
 	/** The moon's phase: little of it lit. */
 	Phase,
+	/** No fog to show it on (the glory). */
+	Fog,
+	/** No clouds below, or the view not over their base (the glory). */
+	CloudsBelow,
+	/** The air not clean enough (the green flash). */
+	CleanAir,
+	/** No sea horizon on the sky (the green flash: ADreamSky::bSeaHorizon). */
+	SeaHorizon,
+	/** Not the moment the sun's last or first sliver shows (the green flash; none while the clock stands still). */
+	SunsetWindow,
 	Num
 };
 
@@ -64,6 +74,8 @@ struct FDreamSkyWhy
 	bool bPreview = false;
 	/** Whether, for the rainbow, the rain is asked along the weather map as well (the shader's), not only at the view. */
 	bool bRainOnMap = false;
+	/** Whether, for the iridescence, the thin cloud near the sun it needs is still to be found (the shader's). */
+	bool bThinCloudInShader = false;
 	float Shares[int32(EDreamSkyWhy::Num)];
 
 	FDreamSkyWhy() { Begin(); bKnown = false; }
@@ -73,6 +85,7 @@ struct FDreamSkyWhy
 	{
 		bKnown = true;
 		bRainOnMap = false;
+		bThinCloudInShader = false;
 		Shown = 0.0f;
 		for (float& Share : Shares)
 		{
