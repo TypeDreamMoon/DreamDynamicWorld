@@ -6,6 +6,7 @@
 #include "DreamWorldCelestial.h"
 #include "DreamWorldParameters.h"
 #include "DreamWorldQuality.h"
+#include "DreamWorldTestVariables.h"
 
 #include "Components/ExponentialHeightFogComponent.h"
 #include "Engine/World.h"
@@ -128,6 +129,9 @@ bool FDreamSkyFogQualityTest::RunTest(const FString& Parameters)
 	{
 		return false;
 	}
+	// (The override is put back by code: its variable then back to the priority it was found at, after.)
+	DreamWorld::Tests::FScopedVariables Variables;
+	Variables.Hold(TEXT("r.DreamWorld.Quality"));
 	const int32 Saved = UDreamWorldQuality::GetQualityOverride();
 	ON_SCOPE_EXIT
 	{

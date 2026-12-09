@@ -7,6 +7,7 @@
 #include "DreamSkySubsystem.h"
 #include "DreamWorldSettings.h"
 #include "DreamWorldSubsystem.h"
+#include "DreamWorldTestVariables.h"
 
 #include "Engine/World.h"
 #include "Materials/MaterialParameterCollection.h"
@@ -30,17 +31,11 @@ namespace DreamSky::OpticsTests
 		UDreamWorldSubsystem* Clock = nullptr;
 		UDreamSkySubsystem* SkySubsystem = nullptr;
 		ADreamSky* Sky = nullptr;
-		IConsoleVariable* Days = nullptr;
-		FString DaysWas;
+		DreamWorld::Tests::FScopedVariables Variables;
 
 		FOpticsWorld(const FDateTime& Date, double Latitude, double Longitude, float UtcOffset, float RunningDayMinutes = 0.0f)
 		{
-			Days = IConsoleManager::Get().FindConsoleVariable(TEXT("DreamSky.OpticsDays"));
-			if (Days)
-			{
-				DaysWas = Days->GetString();
-				Days->Set(0, ECVF_SetByCode);
-			}
+			Variables.Set(TEXT("DreamSky.OpticsDays"), 0);
 			World = UWorld::CreateWorld(EWorldType::Game, false);
 			if (!World)
 			{
@@ -67,10 +62,6 @@ namespace DreamSky::OpticsTests
 			if (World)
 			{
 				World->DestroyWorld(false);
-			}
-			if (Days)
-			{
-				Days->Set(*DaysWas, ECVF_SetByCode);
 			}
 		}
 		bool IsValid() const { return World && Clock && SkySubsystem && Sky; }

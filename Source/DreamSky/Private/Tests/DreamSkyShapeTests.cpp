@@ -7,6 +7,7 @@
 #include "DreamWorldParameters.h"
 #include "DreamWorldSettings.h"
 #include "DreamWorldSubsystem.h"
+#include "DreamWorldTestVariables.h"
 
 #include "Async/ParallelFor.h"
 #include "DataDrivenShaderPlatformInfo.h"
@@ -965,15 +966,16 @@ bool FDreamSkyShapeValuesTest::RunTest(const FString& Parameters)
 		}
 		if (IConsoleVariable* Forced = IConsoleManager::Get().FindConsoleVariable(TEXT("DreamSky.ShowerTowers")); TestNotNull(TEXT("the switch"), Forced))
 		{
+			DreamWorld::Tests::FScopedVariables Variables;
 			UDreamSkyStyle* Style = NewObject<UDreamSkyStyle>();
 			Style->CloudShowerTowers = 1.0f;
 			Sky->Style = Style;
 			FLinearColor Value;
-			Forced->Set(0.25f, ECVF_SetByCode);
+			Variables.Set(Forced, 0.25f);
 			TestTrue(TEXT("forced by the switch"), Written(MPC_CloudShape, Value) && Value.G == 0.25f);
-			Forced->Set(0.0f, ECVF_SetByCode);
+			Variables.Set(Forced, 0.0f);
 			TestTrue(TEXT("off by the switch"), Written(MPC_CloudShape, Value) && Value.G == 0.0f);
-			Forced->Set(-1.0f, ECVF_SetByCode);
+			Variables.Restore();
 			TestTrue(TEXT("the style's again"), Written(MPC_CloudShape, Value) && Value.G == 1.0f);
 		}
 		// A storm tower's turrets (z).
@@ -989,15 +991,16 @@ bool FDreamSkyShapeValuesTest::RunTest(const FString& Parameters)
 		}
 		if (IConsoleVariable* Forced = IConsoleManager::Get().FindConsoleVariable(TEXT("DreamSky.TowerBillow")); TestNotNull(TEXT("the turrets' switch"), Forced))
 		{
+			DreamWorld::Tests::FScopedVariables Variables;
 			UDreamSkyStyle* Style = NewObject<UDreamSkyStyle>();
 			Style->CloudTowerBillow = 1.0f;
 			Sky->Style = Style;
 			FLinearColor Value;
-			Forced->Set(0.25f, ECVF_SetByCode);
+			Variables.Set(Forced, 0.25f);
 			TestTrue(TEXT("turrets forced by the switch"), Written(MPC_CloudShape, Value) && Value.B == 0.25f);
-			Forced->Set(0.0f, ECVF_SetByCode);
+			Variables.Set(Forced, 0.0f);
 			TestTrue(TEXT("turrets off by the switch"), Written(MPC_CloudShape, Value) && Value.B == 0.0f);
-			Forced->Set(-1.0f, ECVF_SetByCode);
+			Variables.Restore();
 			TestTrue(TEXT("the style's turrets again"), Written(MPC_CloudShape, Value) && Value.B == 1.0f);
 		}
 		// A deck's swells (w).
@@ -1013,15 +1016,16 @@ bool FDreamSkyShapeValuesTest::RunTest(const FString& Parameters)
 		}
 		if (IConsoleVariable* Forced = IConsoleManager::Get().FindConsoleVariable(TEXT("DreamSky.DeckRelief")); TestNotNull(TEXT("the swells' switch"), Forced))
 		{
+			DreamWorld::Tests::FScopedVariables Variables;
 			UDreamSkyStyle* Style = NewObject<UDreamSkyStyle>();
 			Style->CloudDeckRelief = 1.0f;
 			Sky->Style = Style;
 			FLinearColor Value;
-			Forced->Set(0.25f, ECVF_SetByCode);
+			Variables.Set(Forced, 0.25f);
 			TestTrue(TEXT("swells forced by the switch"), Written(MPC_CloudShape, Value) && Value.A == 0.25f);
-			Forced->Set(0.0f, ECVF_SetByCode);
+			Variables.Set(Forced, 0.0f);
 			TestTrue(TEXT("swells off by the switch"), Written(MPC_CloudShape, Value) && Value.A == 0.0f);
-			Forced->Set(-1.0f, ECVF_SetByCode);
+			Variables.Restore();
 			TestTrue(TEXT("the style's swells again"), Written(MPC_CloudShape, Value) && Value.A == 1.0f);
 		}
 		// The evening's cumulus whole (x): the style's strength by how far into its evening the hour is -- nothing in the
@@ -1043,11 +1047,12 @@ bool FDreamSkyShapeValuesTest::RunTest(const FString& Parameters)
 		TestNearlyEqual(TEXT("clamped to 1"), Evening(4.0f, 22.0f), Full, 1e-6f);
 		if (IConsoleVariable* Forced = IConsoleManager::Get().FindConsoleVariable(TEXT("DreamSky.EveningCoherence")); TestNotNull(TEXT("the evening's switch"), Forced))
 		{
-			Forced->Set(1.0f, ECVF_SetByCode);
+			DreamWorld::Tests::FScopedVariables Variables;
+			Variables.Set(Forced, 1.0f);
 			TestNearlyEqual(TEXT("forced on by the switch"), Evening(0.0f, 22.0f), Full, 1e-6f);
-			Forced->Set(0.0f, ECVF_SetByCode);
+			Variables.Set(Forced, 0.0f);
 			TestEqual(TEXT("forced off by the switch"), Evening(1.0f, 22.0f), 0.0f);
-			Forced->Set(-1.0f, ECVF_SetByCode);
+			Variables.Restore();
 			TestNearlyEqual(TEXT("the style's again"), Evening(1.0f, 22.0f), Full, 1e-6f);
 		}
 	}

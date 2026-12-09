@@ -1,4 +1,3 @@
-// Copyright DreamMoon. All Rights Reserved.
 
 #include "DreamSky.h"
 #include "DreamSkyCloudRenderer.h"
@@ -11,6 +10,7 @@
 #include "DreamWorldSettings.h"
 #include "DreamWorldSubsystem.h"
 #include "DreamWorldQuality.h"
+#include "DreamWorldTestVariables.h"
 #include "HAL/IConsoleManager.h"
 
 #include "Components/DirectionalLightComponent.h"
@@ -1049,6 +1049,9 @@ bool FDreamWorldQualityTest::RunTest(const FString& Parameters)
 	IConsoleManager& Console = IConsoleManager::Get();
 	auto Int = [&Console](const TCHAR* Name) { const IConsoleVariable* V = Console.FindConsoleVariable(Name); return V ? V->GetInt() : -999; };
 	auto Float = [&Console](const TCHAR* Name) { const IConsoleVariable* V = Console.FindConsoleVariable(Name); return V ? V->GetFloat() : -999.0f; };
+	// (The override is put back by code at the end: its variable then back to the priority it was found at.)
+	DreamWorld::Tests::FScopedVariables Held;
+	Held.Hold(TEXT("r.DreamWorld.Quality"));
 	const int32 Saved = UDreamWorldQuality::GetQualityOverride();
 
 	// Every entry of the mapping table names a console variable that is there, with five levels.
@@ -1087,12 +1090,14 @@ bool FDreamWorldQualityTest::RunTest(const FString& Parameters)
 	// A value set by hand outlives the levels.
 	if (IConsoleVariable* Samples = Console.FindConsoleVariable(TEXT("DreamSky.CloudRender.Samples")))
 	{
-		Samples->Set(200, ECVF_SetByConsole);
+		DreamWorld::Tests::FScopedVariables Variables;
+		Variables.Set(Samples, 200, ECVF_SetByConsole);
 		UDreamWorldQuality::SetQualityOverride(1);
 		UDreamWorldQuality::Apply();
 		TestEqual(TEXT("set by hand: kept over the level's"), Int(TEXT("DreamSky.CloudRender.Samples")), 200);
 		TestEqual(TEXT("the rest at medium"), Int(TEXT("DreamSky.CloudRender.Downsample")), 3);
-		Samples->Set(160, ECVF_SetByConsole);
+		Variables.Restore();
+		TestEqual(TEXT("set by hand: back to the level's after"), Variables.NotRestored(), FString());
 	}
 	// Cinematic, then back to the engine's levels (epic by default: the tuned values).
 	UDreamWorldQuality::SetQualityOverride(4);

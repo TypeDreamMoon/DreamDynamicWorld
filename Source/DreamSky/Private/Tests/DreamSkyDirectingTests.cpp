@@ -13,6 +13,7 @@
 #include "DreamWorldCelestial.h"
 #include "DreamWorldSettings.h"
 #include "DreamWorldSubsystem.h"
+#include "DreamWorldTestVariables.h"
 
 #include "Engine/World.h"
 #include "HAL/IConsoleManager.h"
@@ -38,17 +39,11 @@ namespace DreamSky::DirectingTests
 		UDreamSkySubsystem* SkySubsystem = nullptr;
 		ADreamSky* Sky = nullptr;
 		UDreamSkyStyle* Style = nullptr;
-		IConsoleVariable* Days = nullptr;
-		FString DaysWas;
+		DreamWorld::Tests::FScopedVariables Variables;
 
 		explicit FDirectingWorld(const FDateTime& Date)
 		{
-			Days = IConsoleManager::Get().FindConsoleVariable(TEXT("DreamSky.OpticsDays"));
-			if (Days)
-			{
-				DaysWas = Days->GetString();
-				Days->Set(0, ECVF_SetByCode);
-			}
+			Variables.Set(TEXT("DreamSky.OpticsDays"), 0);
 			World = UWorld::CreateWorld(EWorldType::Game, false);
 			if (!World)
 			{
@@ -82,10 +77,6 @@ namespace DreamSky::DirectingTests
 			if (World)
 			{
 				World->DestroyWorld(false);
-			}
-			if (Days)
-			{
-				Days->Set(*DaysWas, ECVF_SetByCode);
 			}
 		}
 		bool IsValid() const { return World && Clock && SkySubsystem && Sky && Style && Sky->GetEffectiveStyle() == Style; }
@@ -800,11 +791,10 @@ bool FDreamSkyDirectingLightPillarsTest::RunTest(const FString& Parameters)
 	{
 		return false;
 	}
-	const FString IceWas = Ice->GetString();
+	DreamWorld::Tests::FScopedVariables Variables;
 	FDirectingWorld W(FDateTime(2026, 1, 20, 23, 0, 0));
 	if (!TestTrue(TEXT("winter night world"), W.IsValid()))
 	{
-		Ice->Set(*IceWas, ECVF_SetByCode);
 		return false;
 	}
 	auto Pillars = [&W](EDreamSkyEffectMode Mode)
@@ -813,12 +803,12 @@ bool FDreamSkyDirectingLightPillarsTest::RunTest(const FString& Parameters)
 		return DreamSky::LensGlare::PillarStrength(*W.Style, *W.Clock, &D);
 	};
 	const float Intensity = W.Style->LightPillars.Intensity;
-	Ice->Set(0.4f, ECVF_SetByCode);
+	Variables.Set(Ice, 0.4f);
 	TestNearlyEqual(TEXT("realistic: as the ice has them"), Pillars(EDreamSkyEffectMode::Real), Intensity * 0.4f, 1e-4f);
 	TestEqual(TEXT("realistic: as with no directing"), Pillars(EDreamSkyEffectMode::Real), DreamSky::LensGlare::PillarStrength(*W.Style, *W.Clock));
 	const FDreamSkyDirecting Enhanced = FDreamSkyDirecting::Preset(EDreamSkyDirected::LightPillars, EDreamSkyEffectMode::Enhanced);
 	TestNearlyEqual(TEXT("enhanced: in thinner ice, brighter"), Pillars(EDreamSkyEffectMode::Enhanced), Intensity * Enhanced.Strength * 0.8f, 1e-4f);
-	Ice->Set(0.0f, ECVF_SetByCode);
+	Variables.Set(Ice, 0.0f);
 	TestEqual(TEXT("realistic: none with no ice"), Pillars(EDreamSkyEffectMode::Real), 0.0f);
 	TestEqual(TEXT("enhanced: none with no ice"), Pillars(EDreamSkyEffectMode::Enhanced), 0.0f);
 	const FDreamSkyDirecting Art = FDreamSkyDirecting::Preset(EDreamSkyDirected::LightPillars, EDreamSkyEffectMode::Art);
@@ -829,7 +819,6 @@ bool FDreamSkyDirectingLightPillarsTest::RunTest(const FString& Parameters)
 	W.Style->LightPillars.Directing.Mode = EDreamSkyEffectMode::Art;
 	W.Clock->Tick(0.016f);
 	TestEqual(TEXT("the style's tier in effect"), W.SkySubsystem->GetDirected(EDreamSkyDirected::LightPillars).Size, Art.Size);
-	Ice->Set(*IceWas, ECVF_SetByCode);
 	return true;
 }
 
@@ -859,12 +848,8 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyLooksCloudsTest, "DreamSky.Looks.Cloud
 bool FDreamSkyLooksCloudsTest::RunTest(const FString& Parameters)
 {
 	using namespace DreamSky::DirectingTests;
-	IConsoleVariable* Console = IConsoleManager::Get().FindConsoleVariable(TEXT("DreamSky.CloudRender.Look"));
-	const FString ConsoleWas = Console ? Console->GetString() : FString();
-	if (Console)
-	{
-		Console->Set(-1, ECVF_SetByCode);
-	}
+	DreamWorld::Tests::FScopedVariables Variables;
+	Variables.Set(TEXT("DreamSky.CloudRender.Look"), -1);
 	FDirectingWorld W(FDateTime(2026, 7, 13, 12, 0, 0));
 	if (!TestTrue(TEXT("summer noon world"), W.IsValid()))
 	{
@@ -903,10 +888,6 @@ bool FDreamSkyLooksCloudsTest::RunTest(const FString& Parameters)
 	W.Clock->Tick(0.016f);
 	W.Clock->Tick(0.016f);
 	TestEqual(TEXT("gone: the style's again"), W.Sky->GetEffectiveCloudLook(), EDreamSkyCloudLook::Toon);
-	if (Console)
-	{
-		Console->Set(*ConsoleWas, ECVF_SetByCode);
-	}
 	return true;
 }
 
