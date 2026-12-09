@@ -1997,7 +1997,7 @@ void CompositePS(float4 SvPosition : SV_POSITION, out float4 Out : SV_Target0)
 		}
 	}
 	// (Their thin edges near the sun iridescent.)
-	Out.rgb += DSky_Iridescence(DSkyR_ViewDir(Pixel), normalize(P_SunDir.xyz), Out.rgb, 1.0 - Out.a, P_Iridescence);
+	Out.rgb += DSky_Iridescence(DSkyR_ViewDir(Pixel), normalize(P_SunDir.xyz), Out.rgb, 1.0 - Out.a, P_Iridescence, 0.0);
 	// Lightning lights the clouds toward the strike, their solid middles more than their edges, as the dome lights its
 	// own (its flash on the sky behind sees no clouds: theirs is added here), held back against a dark sky by the sky's
 	// own brightness so a night storm keeps its shapes. Here, after the frames are blended: a flash lasts a frame or two,

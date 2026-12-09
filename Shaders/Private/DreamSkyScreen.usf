@@ -12,6 +12,7 @@
 //             down on fog or onto the clouds below it.
 
 #include "/Engine/Private/Common.ush"
+#include "/Plugin/DreamDynamicWorld/Private/DreamSkyOpticsLook.ush"
 
 float4 Screen;          // x wetness 0..1, y intensity, z drop size, w how far the drops bend the picture
 float4 Frost;           // x how frosted 0..1, y intensity, z crystal size, w how far the frost blurs the picture
@@ -25,7 +26,7 @@ float4 RainbowLight;    // rgb the light's colour, w the faint ring inside a fin
 float4 RainbowRange;    // x/y the distance (cm) the rain that shows it starts / shows fully, z/w the fog's
 float4 RainbowRain;     // the rain it stands in: x in the air at the view (or fog), y 1 to ask the weather map too, z the rain off the map, w how much more the map's rain counts (1 as it is)
 float4 RainMap;         // the weather map's placing: xy offset (cm), z 1 / its size (cm), w 1 in use
-float4 OpticsTone;      // x how much colour the bows and the glory keep, y how much darker the sky between the bows
+float4 OpticsTone;      // x how much colour the bows and the glory keep, y how much darker between the bows, z their look
 float4 RainHeight;      // the rain's height: x the view's (world cm), y the cloud base's, z how far under the base the rain thins out (cm), w how much a cloud the view looks down through hides the rain beyond
 float2 ViewPlace;       // the view's place (world cm, x y) -- RainAroundCS
 Texture2D WeatherMap;   // x cover, y darkness, z rain -- RainAroundCS
@@ -247,6 +248,12 @@ float3 DSkyS_Spectrum(float T)
 	return C;
 }
 
+// The bows' colours in their look: toon in five flat bands (DSky_SpectrumBands), else as ever.
+float3 DSkyS_SpectrumLook(float T)
+{
+	return OpticsTone.z > 0.5 && OpticsTone.z < 1.5 ? DSky_SpectrumBands(T) : DSkyS_Spectrum(T);
+}
+
 // Colour toward its own grey by the style's saturation (the light kept).
 float3 DSkyS_Tone(float3 C)
 {
@@ -375,11 +382,13 @@ float3 DSkyS_Rainbow(float3 Ray, float Distance, inout float Shade, out float Bo
 	// gone in fog; a glow inside the first, and the darker band between. A fine bow's colours run together to white,
 	// a faint red outside and blue inside left.)
 	float T = (Angle - Centre) / (2.0 * Spread) + 0.5;
-	float3 First = lerp(DSkyS_Spectrum(T), 0.8 * exp(-Square((T - 0.5) / 0.32)), Fogbow.w * Fine);
+	float3 White = OpticsTone.z > 0.5 && OpticsTone.z < 1.5 ? 0.8 * smoothstep(-0.02, 0.02, T) * (1.0 - smoothstep(0.98, 1.02, T))
+		: 0.8 * exp(-Square((T - 0.5) / 0.32));
+	float3 First = lerp(DSkyS_SpectrumLook(T), White, Fogbow.w * Fine);
 	// (Inside a fine bow a faint bluish ring, the supernumerary.)
 	float Ts = (Angle - (Centre - 2.6 * Spread)) / (1.2 * Spread) + 0.5;
-	float3 Ring = RainbowLight.w * saturate(2.0 * Fine) * lerp(DSkyS_Spectrum(Ts), float3(0.5, 0.65, 1.0) * exp(-Square((Ts - 0.5) / 0.3)), 0.6);
-	float3 Bows = First + Ring + Rainbow.y * (1.0 - Fine) * DSkyS_Spectrum(0.5 - (Angle - 51.95) / (3.4 * Rainbow.w));
+	float3 Ring = RainbowLight.w * saturate(2.0 * Fine) * lerp(DSkyS_SpectrumLook(Ts), float3(0.5, 0.65, 1.0) * exp(-Square((Ts - 0.5) / 0.3)), 0.6);
+	float3 Bows = First + Ring + Rainbow.y * (1.0 - Fine) * DSkyS_SpectrumLook(0.5 - (Angle - 51.95) / (3.4 * Rainbow.w));
 	float Inner = Centre - 0.85 * Spread;
 	float Inside = 0.12 * smoothstep(Inner + 0.4, Inner - 1.1, Angle) * exp(-max(Inner - 1.1 - Angle, 0.0) / 12.0);
 	Shade *= 1.0 - OpticsTone.y * saturate(Strength) * (1.0 - Fine) * smoothstep(42.3, 43.5, Angle) * smoothstep(50.4, 49.2, Angle);
@@ -387,7 +396,10 @@ float3 DSkyS_Rainbow(float3 Ray, float Distance, inout float Shade, out float Bo
 	float Light = RainbowAxis.w * View.PreExposure * 0.05;
 	// (How bright the first bow is at its peak this way round: what the band between the bows is measured against.)
 	BowPeakOut = dot(RainbowLight.rgb, float3(0.2126, 0.7152, 0.0722)) * Light * Strength * 0.5;
-	return RainbowLight.rgb * Light * Strength * (DSkyS_Tone(Bows) + Inside);
+	// (Painted: its colours softer, grained; the glow inside as ever.)
+	float3 Shown = OpticsTone.z > 1.5 ? DSky_OpticsLook(DSkyS_Tone(Bows), 0.8, OpticsTone.z, 2.0 * DSkyS_Noise(Round * 40.0 + Angle) - 1.0)
+		: DSkyS_Tone(Bows);
+	return RainbowLight.rgb * Light * Strength * (Shown + Inside);
 }
 
 // The Bessel function J0: its series near the middle, its far form beyond.
@@ -443,7 +455,12 @@ float3 DSkyS_Glory(float2 UV, float3 Ray, float Distance)
 	float Fade = exp(-Angle / (Glory.w * Radius)) * (1.0 - smoothstep(Reach - Radius, Reach, Angle));
 	// (Brighter than the rainbow's light for the same intensity: what the cloud sends straight back is a strong lobe.)
 	float Light = GloryAxis.w * View.PreExposure * 0.15;
-	return GloryLight.rgb * Light * On * DSkyS_Tone(Rings) * Fade;
+	float3 Shown = DSkyS_Tone(Rings) * Fade;
+	if (OpticsTone.z > 0.5)
+	{
+		Shown = DSky_OpticsLook(Shown, 1.0, OpticsTone.z, 2.0 * DSkyS_Noise(UV * 300.0) - 1.0);
+	}
+	return GloryLight.rgb * Light * On * Shown;
 }
 
 float3 DSkyS_Sample(float2 Pixel)

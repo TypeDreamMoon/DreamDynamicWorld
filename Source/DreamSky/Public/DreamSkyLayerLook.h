@@ -21,7 +21,8 @@ enum class EDreamSkyLayer : uint8
 	Clouds,
 	/** The flat clouds the dome draws (UDreamSkyStyle::FlatClouds): toon in tones, realistic and painted smooth. */
 	FlatClouds,
-	/** The stars: realistic the catalogue's, toon and painted the style's scatter (UDreamSkyStyle::StarField). */
+	/** The stars: realistic the catalogue's, toon and painted the style's scatter (UDreamSkyStyle::StarField); the
+	 *  Milky Way toon in flat steps, painted soft. */
 	Stars,
 	/** The aurora: toon and painted in tones, realistic smooth (as the style has it, in tones where its
 	 *  Aurora.bStylizedTones asks them and the clouds are not realistic). */
@@ -31,7 +32,8 @@ enum class EDreamSkyLayer : uint8
 	LensFlare,
 	/** The sun's disk and the moon: toon hard-edged in flat tones, painted feathered and soft, realistic as ever. */
 	SunMoon,
-	/** The atmosphere's optics (rainbows, halos, the glory, the pillar): toon in flat bands, painted soft. */
+	/** The atmosphere's optics (rainbows, halos, the glory, the pillar, iridescent cloud): toon in flat bands, painted
+	 *  soft. */
 	Optics,
 	Num UMETA(Hidden),
 };
@@ -75,7 +77,8 @@ struct DREAMSKY_API FDreamSkyLayerLooks
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Looks")
 	EDreamSkyLayerLook FlatClouds = EDreamSkyLayerLook::AsStyle;
 
-	/** The stars: realistic the catalogue's, toon and painted the style's scatter. */
+	/** The stars: realistic the catalogue's, toon and painted the style's scatter; the Milky Way toon in three flat
+	 *  steps with hard dust lanes, painted softer and grained. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Looks")
 	EDreamSkyLayerLook Stars = EDreamSkyLayerLook::AsStyle;
 
@@ -91,7 +94,8 @@ struct DREAMSKY_API FDreamSkyLayerLooks
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Looks")
 	EDreamSkyLayerLook SunMoon = EDreamSkyLayerLook::AsStyle;
 
-	/** The atmosphere's optics: toon in flat bands, painted soft. */
+	/** The atmosphere's optics (the bows, the glory, the halos, the pillar, iridescent cloud): toon in five flat colours
+	 *  and two flat steps, painted softer and grained. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Looks")
 	EDreamSkyLayerLook Optics = EDreamSkyLayerLook::AsStyle;
 
