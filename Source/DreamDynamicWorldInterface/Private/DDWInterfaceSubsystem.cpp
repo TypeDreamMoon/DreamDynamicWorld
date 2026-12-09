@@ -446,6 +446,12 @@ FVector UDDWInterfaceSubsystem::GetSunDirection() const
 	return Clock ? Clock->GetCelestial().SunDirection : FVector::UpVector;
 }
 
+FVector UDDWInterfaceSubsystem::GetSunDiskDirection() const
+{
+	const UDreamWorldSubsystem* Clock = DDWInterfaceSubsystemPrivate::Find<UDreamWorldSubsystem>(GetWorld());
+	return Clock ? Clock->GetCelestial().SunDiskDirection : FVector::UpVector;
+}
+
 float UDDWInterfaceSubsystem::GetSunElevation() const
 {
 	const UDreamWorldSubsystem* Clock = DDWInterfaceSubsystemPrivate::Find<UDreamWorldSubsystem>(GetWorld());

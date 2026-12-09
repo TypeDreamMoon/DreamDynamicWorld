@@ -194,6 +194,22 @@ bool FDDWInterfaceTimeTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("the date"), Date.Hour, 18);
 	TestTrue(TEXT("the minute"), Date.Minute == 29 || Date.Minute == 30);
 	TestEqual(TEXT("sun direction as the clock has it"), W.Interface->GetSunDirection(), W.Clock->GetCelestial().SunDirection);
+	TestEqual(TEXT("one sun: its disk where it is"), W.Interface->GetSunDiskDirection(), W.Interface->GetSunDirection());
+	{
+		// The sun's disk set apart for the picture: the disk told apart, the light (and its shadows) where they were.
+		const FVector Light = W.Interface->GetSunDirection();
+		FDreamSunSplit Split;
+		FDreamSunSplit::FStep& Step = Split.Of(FDreamSunSplit::EWay::Picture).AddDefaulted_GetRef();
+		Step.bOffset = true;
+		Step.Azimuth = 30.0f;
+		Step.Weight = 1.0f;
+		W.Clock->SetSunSplit(Split);
+		TestEqual(TEXT("split: the disk as the clock has it"), W.Interface->GetSunDiskDirection(), W.Clock->GetCelestial().SunDiskDirection);
+		TestTrue(TEXT("split: the disk apart from the light"), FVector::DotProduct(W.Interface->GetSunDiskDirection(), Light) < 0.99);
+		TestEqual(TEXT("split: the light where it was"), W.Interface->GetSunDirection(), Light);
+		W.Clock->SetSunSplit(FDreamSunSplit());
+		TestEqual(TEXT("one sun again"), W.Interface->GetSunDiskDirection(), W.Interface->GetSunDirection());
+	}
 	const FDDWDayPhase Phase = W.Interface->GetDayPhase();
 	TestNearlyEqual(TEXT("day, twilight and night add up to 1"), Phase.Day + Phase.Twilight + Phase.Night, 1.0f, 1e-3f);
 
