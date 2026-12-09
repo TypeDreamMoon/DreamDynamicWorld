@@ -28,6 +28,8 @@
 #include "Engine/StaticMeshActor.h"
 #include "Engine/TextureRenderTarget2D.h"
 #include "Engine/World.h"
+#include "Materials/MaterialParameterCollection.h"
+#include "Materials/MaterialParameterCollectionInstance.h"
 #include "Misc/App.h"
 #include "Misc/ScopeExit.h"
 #include "RenderingThread.h"
@@ -1473,6 +1475,151 @@ bool FDreamSurfaceGpuSlicedRedrawTest::RunTest(const FString& Parameters)
 		W.Clock->Tick(0.0f);
 	}
 	Check(TEXT("the frames after"));
+	return true;
+}
+
+// A state map's draw that fails leaves the map, and the step start its updates go on from, holding what was drawn before,
+// wherever and whenever that was. The materials must not read it so: not at all from the frame the failure is known (the
+// render thread says so a frame or so later, nothing waiting on it); integrated afresh at once; and once drawn, read again,
+// holding the query's state. The near map while it moves a cell on, the far one while it integrates hours on (over the
+// frames its integration takes it shows the hours before, as it should: those are not held to the query).
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSurfaceGpuStateFailsTest, "DreamSurface.Gpu.StateDrawFails", DreamSurface::Tests::Flags)
+bool FDreamSurfaceGpuStateFailsTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSurface::Tests;
+	if (!FApp::CanEverRender() || GUsingNullRHI)
+	{
+		AddInfo(TEXT("No RHI: skipped (run it in an editor that renders)."));
+		return true;
+	}
+	FSurfaceWorld W(Sequence({ { Clear(), 6.0f }, { Rain(), 6.0f } }));
+	if (!TestNotNull(TEXT("surface"), W.Surface))
+	{
+		return false;
+	}
+	// A dry patch 30 m across east of the view: the near map holds its edges, a cell's move apart.
+	FActorSpawnParameters Params;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	ADreamWeatherZone* Dry = W.World->SpawnActor<ADreamWeatherZone>(FVector(2000.0, 0.0, 0.0), FRotator::ZeroRotator, Params);
+	Dry->Zone->Shape = EDreamWeatherZoneShape::Circle;
+	Dry->Zone->Extent = FVector2D(1500.0, 1500.0);
+	Dry->Zone->BlendDistance = 200.0f;
+	Dry->Zone->Channels.Add(Channel_Precipitation, 0.0f);
+
+	const int32 Settle = 2 * FMath::Max(UDreamSurfaceSettings::Get()->IntegrateSlices, 1) + 4;
+	auto Frames = [&W](int32 Count)
+	{
+		for (int32 i = 0; i < Count; ++i)
+		{
+			W.Clock->Tick(0.0f);
+			FlushRenderingCommands();
+		}
+	};
+	// Where the materials read a map (DDW_SurfaceNear / DDW_SurfaceFar): its centre and extent, none when they read none.
+	auto Place = [&W](bool bNear, FVector2D& Center, double& Extent)
+	{
+		FLinearColor V(0.0f, 0.0f, 0.0f, 0.0f);
+		UMaterialParameterCollection* Collection = W.Clock->GetParameterCollection();
+		const UMaterialParameterCollectionInstance* Instance = Collection ? W.World->GetParameterCollectionInstance(Collection) : nullptr;
+		if (Instance && Instance->GetVectorParameterValue(bNear ? FName(TEXT("DDW_SurfaceNear")) : FName(TEXT("DDW_SurfaceFar")), V) && V.A > 0.5f && V.B > 0.0f)
+		{
+			Center = FVector2D(-V.R, -V.G);
+			Extent = 1.0 / V.B;
+			return true;
+		}
+		return false;
+	};
+	// Whether a map read where the materials read it holds the query's state at the points; how far off it is at worst.
+	auto Holds = [this, &W](bool bNear, const FVector2D& Center, double Extent, const TArray<FVector2D>& Points, float& Worst)
+	{
+		const FDreamSurfaceMaps* Maps = W.Surface->GetMaps();
+		UTextureRenderTarget2D* Map = bNear ? Maps->GetNearMap() : Maps->GetFarMap();
+		UTextureRenderTarget2D* Ice = bNear ? Maps->GetNearIceMap() : Maps->GetFarIceMap();
+		UTextureRenderTarget2D* Hail = bNear ? Maps->GetNearHailMap() : Maps->GetFarHailMap();
+		TArray<FLinearColor> Pixels, IcePixels, HailPixels;
+		Map->GameThread_GetRenderTargetResource()->ReadLinearColorPixels(Pixels);
+		Ice->GameThread_GetRenderTargetResource()->ReadLinearColorPixels(IcePixels);
+		Hail->GameThread_GetRenderTargetResource()->ReadLinearColorPixels(HailPixels);
+		const int32 Size = Map->SizeX;
+		Worst = 0.0f;
+		for (const FVector2D& P : Points)
+		{
+			const FVector2D UV = (P - Center) / Extent + 0.5;
+			const int32 X = FMath::Clamp(FMath::FloorToInt32(UV.X * Size), 0, Size - 1);
+			const int32 Y = FMath::Clamp(FMath::FloorToInt32(UV.Y * Size), 0, Size - 1);
+			const int32 Index = Y * Size + X;
+			if (!Pixels.IsValidIndex(Index) || !IcePixels.IsValidIndex(Index) || !HailPixels.IsValidIndex(Index))
+			{
+				return false;
+			}
+			const FLinearColor S = Pixels[Index], C = IcePixels[Index], H = HailPixels[Index];
+			const FDreamSurfaceState Gpu = FDreamSurfaceState::FromVectors(FVector4f(S.R, S.G, S.B, S.A), FVector4f(C.R, C.G, C.B, C.A), FVector4f(H.R, 0.0f, 0.0f, 0.0f));
+			const FVector2D Texel = Center + (FVector2D(X + 0.5, Y + 0.5) / Size - 0.5) * Extent;
+			const FDreamSurfaceState Cpu = W.Surface->SampleSurface(FVector(Texel, 0.0));
+			const FVector4f D = Gpu.ToVector() - Cpu.ToVector();
+			Worst = FMath::Max(Worst, FMath::Max(FMath::Max(FMath::Abs(D.X), FMath::Abs(D.Y)), FMath::Max(FMath::Abs(D.Z), FMath::Abs(D.W))));
+		}
+		return Worst <= 0.01f;
+	};
+
+	FDreamSurfaceMaps* Maps = W.Surface->GetMaps();
+	const FVector A(700.0, 0.0, 0.0), B(900.0, 0.0, 0.0);
+	W.Clock->ReportView(A, FRotator::ZeroRotator, true);
+	W.GoTo(At(37.3));
+	Frames(Settle);
+	if (!TestNotNull(TEXT("maps (run the Setup)"), Maps) || !TestNotNull(TEXT("near map"), Maps->GetNearMap()))
+	{
+		return false;
+	}
+	TArray<FVector2D> NearPoints, FarPoints;
+	for (double X = -500.0; X <= 4500.0; X += 100.0)
+	{
+		NearPoints.Add(FVector2D(X, 0.0));
+	}
+	FarPoints = { FVector2D(0.0, 0.0), FVector2D(-30000.0, 20000.0), FVector2D(40000.0, -10000.0) };
+
+	// Runs frames with a map's draws failing, then with none failing.
+	auto Failing = [&](const TCHAR* Name, bool bNear, int32 Grace, TFunctionRef<void()> Start, const TArray<FVector2D>& Points)
+	{
+		FVector2D Center;
+		double Extent = 0.0;
+		float Worst = 0.0f;
+		TestTrue(FString::Printf(TEXT("%s: control: at rest the materials read the map, and it holds the query's state"), Name),
+			Place(bNear, Center, Extent) && Holds(bNear, Center, Extent, Points, Worst));
+		const FVector2D Was = bNear ? Maps->GetNearCenter() : Maps->GetFarCenter();
+		Maps->FailStateDrawsForTest(bNear ? 1000 : 0, bNear ? 0 : 1000);
+		Start();
+		int32 Off = 0, Wrong = 0, Known = INDEX_NONE;
+		float WorstWrong = 0.0f;
+		for (int32 i = 0; i < Grace + 12; ++i)
+		{
+			Frames(1);
+			if (!Place(bNear, Center, Extent))
+			{
+				Known = Known == INDEX_NONE ? i : Known;
+				++Off;
+				continue;
+			}
+			if (!Holds(bNear, Center, Extent, Points, Worst) && i >= Grace)
+			{
+				++Wrong;
+				WorstWrong = FMath::Max(WorstWrong, Worst);
+				AddError(FString::Printf(TEXT("%s, frame %d: the materials read the map at (%.0f, %.0f) %.0f, and it does not hold the query's state there (%.3f off)"),
+					Name, i, Center.X, Center.Y, Extent, Worst));
+			}
+		}
+		Maps->FailStateDrawsForTest(0, 0);
+		Frames(3);
+		const bool bOn = Place(bNear, Center, Extent);
+		const bool bHolds = bOn && Holds(bNear, Center, Extent, Points, Worst);
+		const FVector2D Now = bNear ? Maps->GetNearCenter() : Maps->GetFarCenter();
+		AddInfo(FString::Printf(TEXT("%s: the map from (%.0f, %.0f) to (%.0f, %.0f); frames the materials read no map %d (from frame %d), read it holding another state %d (%.3f off at worst); after, %.3f off"),
+			Name, Was.X, Was.Y, Now.X, Now.Y, Off, Known, Wrong, WorstWrong, Worst));
+		TestTrue(FString::Printf(TEXT("%s: while its draws failed the materials stopped reading it"), Name), Off > 0);
+		TestTrue(FString::Printf(TEXT("%s: nothing failing, they read it again where it is, holding the query's state"), Name), bOn && bHolds && Center.Equals(Now, 0.1));
+	};
+	Failing(TEXT("the near map, a cell on"), true, 0, [&W, &B]() { W.Clock->ReportView(B, FRotator::ZeroRotator, true); }, NearPoints);
+	Failing(TEXT("the far map, hours on"), false, Settle, [&W]() { W.Clock->SetWorldSeconds(At(39.3)); }, FarPoints);
 	return true;
 }
 
