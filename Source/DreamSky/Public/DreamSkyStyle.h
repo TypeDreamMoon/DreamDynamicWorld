@@ -1017,6 +1017,14 @@ struct DREAMSKY_API FDreamSkyGlory
 	float CloudCoverFrom = 0.1f;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Glory", meta = (ClampMin = "0", ClampMax = "1"))
 	float CloudCoverFull = 0.4f;
+
+	/**
+	 * How far the glory keeps to the world. The gate is the fog, or the cloud cover below (with the view over the
+	 * clouds' base), the cloud before the light and the day's draw; kept seeable, it needs the light up. It has no place
+	 * of its own (always away from the light). Size widens its rings; Strength brightens it.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Glory")
+	FDreamSkyDirecting Directing;
 };
 
 /**

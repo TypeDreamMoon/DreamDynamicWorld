@@ -494,4 +494,36 @@ bool FDreamSkyDirectingMilkyWayTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyDirectingGloryTest, "DreamSky.Directing.Glory", DreamSky::DirectingTests::Flags)
+bool FDreamSkyDirectingGloryTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::DirectingTests;
+	// (The day's draw: asked in the realistic tier only.)
+	TestEqual(TEXT("realistic: the day's draw"), FDreamSkyDirecting::Preset(EDreamSkyDirected::Glory, EDreamSkyEffectMode::Real).Today(0.0f), 0.0f);
+	TestEqual(TEXT("enhanced: any day"), FDreamSkyDirecting::Preset(EDreamSkyDirected::Glory, EDreamSkyEffectMode::Enhanced).Today(0.0f), 1.0f);
+	TestEqual(TEXT("artistic: any day"), FDreamSkyDirecting::Preset(EDreamSkyDirected::Glory, EDreamSkyEffectMode::Art).Today(0.0f), 1.0f);
+
+	// A summer noon in a thin fog: a little of a glory, twice as much enhanced; none in clear air but in the artistic tier.
+	FDirectingWorld W(FDateTime(2026, 7, 13, 12, 0, 0));
+	if (!TestTrue(TEXT("summer noon world"), W.IsValid()))
+	{
+		return false;
+	}
+	W.Hold(0.0f, 0.4f, 0.0f, 1.0f);
+	const float Real = W.SkySubsystem->GetGloryInFog();
+	TestTrue(FString::Printf(TEXT("realistic: a little in a thin fog (%.3f)"), Real), Real > 0.05f && Real < 0.5f);
+	W.Style->Glory.Directing.Mode = EDreamSkyEffectMode::Enhanced;
+	W.Hold(0.0f, 0.4f, 0.0f, 1.0f);
+	TestTrue(FString::Printf(TEXT("enhanced: at least twice as much (%.3f)"), W.SkySubsystem->GetGloryInFog()), W.SkySubsystem->GetGloryInFog() >= 1.999f * Real);
+	W.Hold(0.0f, 0.0f, 0.0f, 1.0f);
+	TestEqual(TEXT("enhanced: none in clear air"), W.SkySubsystem->GetGloryInFog(), 0.0f);
+	W.Style->Glory.Directing.Mode = EDreamSkyEffectMode::Art;
+	W.Hold(0.0f, 0.0f, 0.0f, 1.0f);
+	TestEqual(TEXT("artistic: in full in clear air"), W.SkySubsystem->GetGloryInFog(), 1.0f);
+	W.Style->Glory.Directing.Mode = EDreamSkyEffectMode::Real;
+	W.Hold(0.0f, 0.4f, 0.0f, 1.0f);
+	TestEqual(TEXT("realistic again: as it was"), W.SkySubsystem->GetGloryInFog(), Real);
+	return true;
+}
+
 #endif // WITH_DEV_AUTOMATION_TESTS

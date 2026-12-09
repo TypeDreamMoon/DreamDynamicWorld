@@ -468,11 +468,25 @@ void UDreamSkySubsystem::UpdateScreen(const UDreamWorldSubsystem& Clock, const U
 	const FDreamSkyGlory& Gl = Style.Glory;
 	const float LightUp = FMath::SmoothStep(-0.02f, 0.03f, LightZ);
 	const float GloryFogAir = Env.bActive ? FMath::SmoothStep(FMath::Min(Gl.FogFrom, Gl.FogFull - 0.01f), Gl.FogFull, Env.Fog) : 0.0f;
-	GloryInFog = GloryFogAir * LightUp * LightOut;
 	const float ViewZ = Clock.HasViewLocation() ? float(Clock.GetViewLocation().Z) : -UE_BIG_NUMBER;
 	const float OverBase = FMath::SmoothStep(Style.CloudLayerHeight - 20000.0f, Style.CloudLayerHeight, ViewZ);
 	const float Cover = Env.bActive ? Env.CloudCoverage : Look.CloudCoverage;
-	GloryOnClouds = FMath::SmoothStep(FMath::Min(Gl.CloudCoverFrom, Gl.CloudCoverFull - 0.01f), Gl.CloudCoverFull, Cover) * OverBase * LightUp;
+	const float CloudsBelow = FMath::SmoothStep(FMath::Min(Gl.CloudCoverFrom, Gl.CloudCoverFull - 0.01f), Gl.CloudCoverFull, Cover);
+	// (Directed: the fog, the clouds below and the cloud before the light as far as asked; the light up while it keeps
+	// seeable. The view still has to be over the clouds' base to see it on them.)
+	const FDreamSkyDirecting& GloryDirected = Directed[int32(EDreamSkyDirected::Glory)];
+	if (GloryDirected.IsPhysical())
+	{
+		GloryInFog = GloryFogAir * LightUp * LightOut;
+		GloryOnClouds = CloudsBelow * OverBase * LightUp;
+	}
+	else
+	{
+		const float Up = GloryDirected.bKeepSeeable ? LightUp : 1.0f;
+		const float Out = FMath::Lerp(FMath::Min(LightOut * FMath::Max(GloryDirected.Gain, 1.0f), 1.0f), 1.0f, FMath::Clamp(GloryDirected.Waive, 0.0f, 1.0f));
+		GloryInFog = GloryDirected.Gate(GloryFogAir) * Up * Out;
+		GloryOnClouds = GloryDirected.Gate(CloudsBelow) * OverBase * Up;
+	}
 
 	// The green flash: the sun's disk as it is last seen (or first) -- its upper edge, as drawn (lifted and squashed by
 	// the air), going under the horizon, or, in a style whose disk fades as it sets, its colour going -- whichever comes

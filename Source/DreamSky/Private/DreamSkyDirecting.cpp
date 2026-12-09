@@ -150,6 +150,22 @@ FDreamSkyDirecting FDreamSkyDirecting::Preset(EDreamSkyDirected Effect, EDreamSk
 			D.Strength = 1.5f;
 		}
 		break;
+	case EDreamSkyDirected::Glory:
+		if (bEnhanced)
+		{
+			// (In thinner fog, through thinner cloud before the light, any day; brighter.)
+			D.Gain = 2.0f;
+			D.Strength = 1.4f;
+		}
+		else if (bArt)
+		{
+			// (Round the point away from the light whatever the fog -- with the light up; wider rings, brighter.)
+			D.Waive = 1.0f;
+			D.Presence = 1.0f;
+			D.Size = 1.5f;
+			D.Strength = 1.3f;
+		}
+		break;
 	default:
 		break;
 	}
