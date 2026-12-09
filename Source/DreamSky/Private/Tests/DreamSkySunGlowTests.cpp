@@ -1187,4 +1187,107 @@ bool FDreamSkyLooksSunMoonPaintedTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyLooksOpticsStarsTest, "DreamSky.Gpu.Looks.OpticsMilkyWay", DreamSky::SunGlowTests::Flags)
+bool FDreamSkyLooksOpticsStarsTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::SunGlowTests;
+	if (!CanRender())
+	{
+		AddInfo(TEXT("No renderer (-nullrhi): the dome is not drawn. Run with a renderer (-RenderOffscreen)."));
+		return true;
+	}
+	FGlowWorld W(FDateTime(2026, 6, 21, 10, 0, 0));
+	if (!TestTrue(TEXT("world"), W.IsValid()))
+	{
+		return false;
+	}
+	TestTrue(TEXT("a clear sky held"), W.SetWeather(0.0f, 0.0f, 0.0f, 0.0f));
+	W.Settle();
+	FDome A = FDome::From(W);
+	// (The ring, the dogs, the 46 degree ring and the pillar, all clearly there, in a white light; the Milky Way on.)
+	A[TEXT("DDW_Halo")] = FVector4f(0.6f, 0.5f, 0.0f, 0.0f);
+	A[TEXT("DDW_Halo2")] = FVector4f(22.0f, 1.5f, 2.0f, 0.27f);
+	A[TEXT("DDW_Halo3")] = FVector4f(0.3f, 0.0f, 8.0f, 60.0f);
+	A[TEXT("DDW_SunPillar")] = FVector4f(0.5f, 8.0f, 3.0f, 1.0f);
+	A[TEXT("DDW_CloudLit")] = FVector4f(1.0f, 1.0f, 1.0f, 1.0f);
+	A[TEXT("DDW_MilkyWay")] = FVector4f(0.2f, 0.2f, 0.2f, 1.0f);
+	A[TEXT("DDW_MilkyWayDust")] = FVector4f(0.5f, 1.0f, 0.0f, 0.0f);
+	const FVector SunDir = FVector(FVector3f(A[TEXT("DDW_SunDir")])).GetSafeNormal();
+	TestTrue(TEXT("the sun up"), SunDir.Z > 0.2);
+
+	// Round the sun at the rings (and just inside them), and over it along the pillar.
+	TArray<FVector4f> Rings, Pillar, Sky;
+	for (const double Off : { 21.0, 21.8, 22.4, 23.5, 25.0, 45.5, 46.5, 48.0 })
+	{
+		for (int32 k = 0; k < 8; ++k)
+		{
+			Rings.Add(View(Beside(SunDir, Off, k * 45.0 + 5.0)));
+		}
+	}
+	const FVector Flat = FVector(SunDir.X, SunDir.Y, 0.0).GetSafeNormal();
+	for (const double Up : { 0.5, 1.0, 2.0, 3.0, 5.0, 8.0 })
+	{
+		const double Elevation = FMath::RadiansToDegrees(FMath::Asin(SunDir.Z)) + Up;
+		Pillar.Add(View(FVector(Flat * FMath::Cos(FMath::DegreesToRadians(Elevation)) + FVector::UpVector * FMath::Sin(FMath::DegreesToRadians(Elevation)))));
+	}
+	for (int32 i = 0; i < 512; ++i)
+	{
+		const double Z = 1.0 - (i + 0.5) / 512.0;
+		Sky.Add(View(Direction(FMath::RadiansToDegrees(i * 2.399963229728653), FMath::RadiansToDegrees(FMath::Asin(Z)))));
+	}
+	auto Differ = [&](FDome& Before, FDome& After, const TArray<FVector4f>& Views)
+	{
+		const TArray<FVector4f> X = Shade(Before, Views, false), Y = Shade(After, Views, false);
+		int32 Count = 0;
+		for (int32 i = 0; i < FMath::Min(X.Num(), Y.Num()); ++i)
+		{
+			Count += FMemory::Memcmp(&X[i], &Y[i], sizeof(FVector4f)) != 0 ? 1 : 0;
+		}
+		return X.Num() == Views.Num() && Y.Num() == Views.Num() ? Count : -1;
+	};
+
+	for (const float Code : { 1.0f, 2.0f })
+	{
+		const FString Name = Code < 1.5f ? TEXT("toon optics") : TEXT("painted optics");
+		FDome B = A;
+		B[TEXT("DDW_LayerLooks")] = FVector4f(0.0f, 0.0f, Code, 0.0f);
+		A.Capture = B.Capture = 0.0f;
+		const int32 OnRings = Differ(A, B, Rings), OnPillar = Differ(A, B, Pillar);
+		TestTrue(FString::Printf(TEXT("%s: the rings their own (%d of %d)"), *Name, OnRings, Rings.Num()), OnRings > Rings.Num() / 2);
+		TestTrue(FString::Printf(TEXT("%s: the pillar its own (%d of %d)"), *Name, OnPillar, Pillar.Num()), OnPillar > Pillar.Num() / 2);
+		A.Capture = B.Capture = 1.0f;
+		TestEqual(Name + TEXT(": in the sky light, as ever"), Differ(A, B, Rings), 0);
+		// (With none of them in the sky, nothing else changes.)
+		FDome C = A, D = B;
+		for (FDome* X : { &C, &D })
+		{
+			(*X)[TEXT("DDW_Halo")] = (*X)[TEXT("DDW_Halo3")] = (*X)[TEXT("DDW_SunPillar")] = FVector4f(0.0f, 0.0f, 0.0f, 0.0f);
+			X->Capture = 0.0f;
+		}
+		TestEqual(Name + TEXT(": without them, the sky as it was"), Differ(C, D, Sky), 0);
+	}
+
+	// The Milky Way in the stars' looks: its own as seen (up above), none of it in the sky light (as ever).
+	TArray<FVector4f> Up;
+	for (const FVector4f& V : Sky)
+	{
+		if (V.Z > 0.3f)
+		{
+			Up.Add(V);
+		}
+	}
+	for (const float Code : { 1.0f, 2.0f })
+	{
+		const FString Name = Code < 1.5f ? TEXT("toon Milky Way") : TEXT("painted Milky Way");
+		FDome B = A;
+		B[TEXT("DDW_LayerLooks")] = FVector4f(0.0f, 0.0f, 0.0f, Code);
+		A.Capture = B.Capture = 0.0f;
+		const int32 Seen = Differ(A, B, Up);
+		TestTrue(FString::Printf(TEXT("%s: its own (%d of %d)"), *Name, Seen, Up.Num()), Seen > Up.Num() * 3 / 4);
+		A.Capture = B.Capture = 1.0f;
+		TestEqual(Name + TEXT(": in the sky light, as ever"), Differ(A, B, Up), 0);
+	}
+	return true;
+}
+
 #endif // WITH_DEV_AUTOMATION_TESTS

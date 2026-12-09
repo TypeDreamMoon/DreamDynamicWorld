@@ -15,6 +15,7 @@
 
 #include "/Plugin/DreamDynamicWorld/Private/DreamSkyCloudShape.ush"
 #include "/Plugin/DreamDynamicWorld/Private/DreamSkyFlatClouds.ush"
+#include "/Plugin/DreamDynamicWorld/Private/DreamSkyOpticsLook.ush"
 #include "/Plugin/DreamDynamicWorld/Shared/DreamAtmosphereShared.h"
 #include "/Plugin/DreamDynamicWorld/Shared/DreamSkyGradeShared.h"
 
@@ -489,7 +490,10 @@ float3 DSky_CatalogueStars(float3 V, float4 Pole, float4 Equinox, Texture2D Star
 // The Milky Way (the map Setup makes, DreamMilkyWay.h, in galactic longitude and latitude) on the celestial sphere set
 // by its pole and the March equinox (as the catalogue's stars); MilkyWay = (tint x how bright it shows, contrast),
 // Dust = (how dark the dust lanes, saturation). The light dimmed by the dust (the map's alpha: its optical depth / 4).
-float3 DSky_MilkyWay(float3 V, float4 Pole, float4 Equinox, Texture2D Galaxy, SamplerState GalaxySampler, float4 MilkyWay, float4 Dust)
+// Look: 0 as ever; 1 toon -- its light in three flat steps, the dust lanes hard-edged, a third of its colour gone;
+// 2 painted -- softer (a coarser level of the map), the paper's grain, a third of its colour gone.
+float3 DSky_MilkyWay(float3 V, float4 Pole, float4 Equinox, Texture2D Galaxy, SamplerState GalaxySampler, float4 MilkyWay, float4 Dust,
+	float Look)
 {
 	if (V.z <= 0.0)
 	{
@@ -503,10 +507,29 @@ float3 DSky_MilkyWay(float3 V, float4 Pole, float4 Equinox, Texture2D Galaxy, Sa
 	float3 G = float3(dot(E, float3(-0.0548755, -0.8734371, -0.4838349)), dot(E, float3(0.4941094, -0.4448295, 0.7469823)),
 		dot(E, float3(-0.8676661, -0.1980764, 0.4559838)));
 	float2 UV = float2(atan2(G.y, G.x) * (0.5 / PI) + 0.5, 0.5 - asin(clamp(G.z, -1.0, 1.0)) / PI);
-	float4 T = Galaxy.SampleLevel(GalaxySampler, UV, 0);
-	float3 Light = pow(max(T.rgb * exp(-4.0 * 0.8 * Dust.x * T.a), 0.0), MilkyWay.a);
+	float4 T = Galaxy.SampleLevel(GalaxySampler, UV, Look > 1.5 ? 1.5 : 0.0);
+	float Dim = exp(-4.0 * 0.8 * Dust.x * T.a);
+	if (Look > 0.5 && Look < 1.5)
+	{
+		float Lane = 4.0 * 0.8 * Dust.x * T.a;
+		float Aa = max(fwidth(Lane), 1.0e-4);
+		Dim = lerp(1.0, 0.22, smoothstep(0.45 - Aa, 0.45 + Aa, Lane));
+	}
+	float3 Light = pow(max(T.rgb * Dim, 0.0), MilkyWay.a);
 	float Grey = dot(Light, float3(0.2126, 0.7152, 0.0722));
-	Light = max(lerp(Grey.xxx, Light, Dust.y), 0.0);
+	Light = max(lerp(Grey.xxx, Light, Dust.y * (Look > 0.5 ? 0.7 : 1.0)), 0.0);
+	if (Look > 0.5 && Look < 1.5 && Grey > 0.0)
+	{
+		float Aa = max(fwidth(Grey), 1.0e-5);
+		float Step = 0.05 * smoothstep(0.08 - Aa, 0.08 + Aa, Grey) + 0.08 * smoothstep(0.2 - Aa, 0.2 + Aa, Grey)
+			+ 0.17 * smoothstep(0.42 - Aa, 0.42 + Aa, Grey);
+		Light *= Step / Grey;
+	}
+	else if (Look > 1.5)
+	{
+		float2 P = V.xy / (abs(V.z) + 0.3) * 18.0;
+		Light *= 1.0 + 0.1 * (2.0 * DSky_ValueNoise(P) - 1.0);
+	}
 	// (Low down it is seen through more air.)
 	return Light * MilkyWay.rgb * saturate(V.z * 4.0);
 }
@@ -1702,9 +1725,9 @@ float DSky_BesselJ1(float X)
 // degree halo's brightness, the circumzenithal arc's (each as far as they show), the 46's outer fade (degrees), how far
 // round (degrees of azimuth) the arc reaches: the 46 a broad faint ring, red inside; the arc a vivid band round the
 // zenith over a light under 32 degrees, red toward the light. Fade: how much of their colour they give up (toward their
-// own grey, the light kept: the style's OpticsSaturation).
+// own grey, the light kept: the style's OpticsSaturation). Look: the optics' own (DSky_OpticsLook).
 float3 DSky_Halos(float3 V, float3 LightDir, float3 Moon, float3 Lit, float4 Halo, float4 Halo2, float4 Halo3, float Veil, float Closing,
-	float Fade)
+	float Fade, float Look)
 {
 	float Shows = (1.0 - Closing) * smoothstep(-0.03, 0.02, LightDir.z);
 	if (Shows <= 0.0 || dot(Halo.xyz, float3(1, 1, 1)) + Halo3.x + Halo3.y <= 0.0)
@@ -1715,12 +1738,15 @@ float3 DSky_Halos(float3 V, float3 LightDir, float3 Moon, float3 Lit, float4 Hal
 	const float3 Index = float3(1.307, 1.311, 1.317);
 	float Angle = degrees(acos(clamp(dot(V, LightDir), -1.0, 1.0)));
 	float3 Light = float3(0, 0, 0);
+	// (Each one apart as well, for a look of their own: in steps each of its own brightness.)
+	float3 Ring46 = 0, Zenith = 0, Ring22 = 0, Dogs = 0, Corona = 0;
 	// The 46 degree ring (the crystals' 90 degree prisms part the colours more).
 	if (Halo3.x > 0.0)
 	{
 		float3 Edge = 46.0 + 1.6 * Dispersion;
 		float3 Ring = smoothstep(Edge - 0.5, Edge + 0.3, Angle) * exp(-max(Angle - Edge, 0.0) / Halo3.z);
-		Light += Halo3.x * Ring * lerp(0.55, 1.0, Veil);
+		Ring46 = Halo3.x * Ring * lerp(0.55, 1.0, Veil);
+		Light += Ring46;
 	}
 	// The circumzenithal arc: round the zenith, each colour sqrt(n^2 - cos^2 h) high, toward the light.
 	if (Halo3.y > 0.0 && dot(V.xy, V.xy) > 1.0e-6 && dot(LightDir.xy, LightDir.xy) > 1.0e-6)
@@ -1731,14 +1757,16 @@ float3 DSky_Halos(float3 V, float3 LightDir, float3 Moon, float3 Lit, float4 Hal
 		float Height = degrees(asin(clamp(V.z, -1.0, 1.0)));
 		float Around = degrees(acos(clamp(dot(normalize(V.xy), normalize(LightDir.xy)), -1.0, 1.0)));
 		float3 Band = exp(-Square((Height - ArcHeight) / 0.6)) * step(Steep, 1.0);
-		Light += Halo3.y * Band * exp(-Square(Around / Halo3.w)) * lerp(0.6, 1.0, Veil);
+		Zenith = Halo3.y * Band * exp(-Square(Around / Halo3.w)) * lerp(0.6, 1.0, Veil);
+		Light += Zenith;
 	}
 	// The 22 degree ring.
 	if (Halo.x > 0.0)
 	{
 		float3 Edge = Halo2.x + Dispersion;
 		float3 Ring = smoothstep(Edge - 0.3, Edge + 0.15, Angle) * exp(-max(Angle - Edge, 0.0) / Halo2.y);
-		Light += Halo.x * Ring * lerp(0.55, 1.0, Veil);
+		Ring22 = Halo.x * Ring * lerp(0.55, 1.0, Veil);
+		Light += Ring22;
 	}
 	// The sun dogs, at the light's height, either side.
 	float H = asin(clamp(LightDir.z, -1.0, 1.0));
@@ -1750,7 +1778,8 @@ float3 DSky_Halos(float3 V, float3 LightDir, float3 Moon, float3 Lit, float4 Hal
 		float3 Offset = degrees(2.0 * asin(saturate(Effective * 0.5))) - 60.0;
 		float3 X = Around - Offset;   // (negative toward the light)
 		float3 Dog = exp(-Up * Up / (2.0 * 0.9 * 0.9)) * lerp(exp(-X * X / (2.0 * 0.35 * 0.35)), exp(-X / 1.2) * 0.85 + 0.15 * exp(-X / 4.0), step(0.0, X));
-		Light += Halo.y * Dog * (1.0 - smoothstep(radians(40.0), radians(58.0), H)) * lerp(0.6, 1.0, Veil);
+		Dogs = Halo.y * Dog * (1.0 - smoothstep(radians(40.0), radians(58.0), H)) * lerp(0.6, 1.0, Veil);
+		Light += Dogs;
 	}
 	// (By the moon's light the eye sees little colour: the night's halo and dogs mostly white; the corona, bright by the
 	// moon, keeps its colours.)
@@ -1771,16 +1800,35 @@ float3 DSky_Halos(float3 V, float3 LightDir, float3 Moon, float3 Lit, float4 Hal
 		float3 Amplitude = abs(2.0 * Airy / max(X, 1.0e-3));
 		// (Drops of many sizes blur the rings and soften the glow's peak: the amplitude to the 0.7, not its square, fading
 		// out by the third ring.)
-		Light += Halo.z * pow(Amplitude, 0.7) * exp(-Angle / (1.5 * FirstRing)) * lerp(0.5, 1.0, Veil);
+		Corona = Halo.z * pow(Amplitude, 0.7) * exp(-Angle / (1.5 * FirstRing)) * lerp(0.5, 1.0, Veil);
+		Light += Corona;
 	}
 	Light = lerp(Light, dot(Light, float3(0.2126, 0.7152, 0.0722)), saturate(Fade));
+	if (Look > 0.5)
+	{
+		// (Each as the moon's light and the style's saturation leave it, in its own steps.)
+		float Grain = 2.0 * DSky_ValueNoise(V.xy / (abs(V.z) + 0.3) * 60.0) - 1.0;
+		float Moonlit = bMoon ? 0.6 : 0.0;
+		float3 Parts[5] = { Ring46, Zenith, Ring22, Dogs, Corona };
+		float Refs[5] = { Halo3.x * lerp(0.55, 1.0, Veil), Halo3.y * lerp(0.6, 1.0, Veil), Halo.x * lerp(0.55, 1.0, Veil),
+			Halo.y * lerp(0.6, 1.0, Veil), Halo.z * lerp(0.5, 1.0, Veil) };
+		Light = 0;
+		UNROLL
+		for (int i = 0; i < 5; ++i)
+		{
+			float3 Part = i < 4 ? lerp(Parts[i], dot(Parts[i], float3(0.2126, 0.7152, 0.0722)), Moonlit) : Parts[i];
+			Part = lerp(Part, dot(Part, float3(0.2126, 0.7152, 0.0722)), saturate(Fade));
+			Light += DSky_OpticsLook(Part, Refs[i], Look, Grain);
+		}
+	}
 	return Light * Lit * Shows;
 }
 
 // The sun pillar (the moon's too: LightDir is the main light): a column of the light's own colour (Lit) straight up from
 // its disk and a shorter one down, as the flat-lying ice plates reflect it. Pillar = brightness (times how far it shows),
 // how far up and down (degrees, to a third), its width (of the disk as drawn, RadiusDeg its radius). A closing overcast hides it.
-float3 DSky_SunPillar(float3 V, float3 LightDir, float3 Lit, float4 Pillar, float RadiusDeg, float Closing)
+// Look: the optics' own (DSky_OpticsLook: toon in two flat steps, painted grained).
+float3 DSky_SunPillar(float3 V, float3 LightDir, float3 Lit, float4 Pillar, float RadiusDeg, float Closing, float Look)
 {
 	float Flat = length(LightDir.xy);
 	if (Flat < 1.0e-4 || Closing >= 1.0)
@@ -1798,15 +1846,25 @@ float3 DSky_SunPillar(float3 V, float3 LightDir, float3 Lit, float4 Pillar, floa
 	float Up = degrees(asin(clamp(V.z, -1.0, 1.0)) - asin(clamp(LightDir.z, -1.0, 1.0)));
 	float Column = exp(-Square(Across / max(Pillar.w * RadiusDeg, 0.05)));
 	float Along = Up >= 0.0 ? exp(-1.1 * Up / Pillar.y) : (Pillar.z > 0.0 ? exp(1.1 * Up / Pillar.z) : 0.0);
+	float Shape = Column * Along;
+	if (Look > 0.5)
+	{
+		// (Toon: a column with hard sides, its length in two flat steps; painted: grained.)
+		float Grain = 2.0 * DSky_ValueNoise(V.xy / (abs(V.z) + 0.3) * 60.0) - 1.0;
+		float Aa = max(fwidth(Column), 1.0e-4);
+		Shape = Look < 1.5 ? smoothstep(0.4 - Aa, 0.4 + Aa, Column) * DSky_OpticsLook(Along.xxx, 1.0, Look, Grain).g
+			: DSky_OpticsLook(Shape.xxx, 1.0, Look, Grain).g;
+	}
 	// (Not on the dome under the horizon, which the ground hides.)
-	return Lit * Pillar.x * Column * Along * (1.0 - Closing) * smoothstep(-0.05, 0.0, V.z);
+	return Lit * Pillar.x * Shape * (1.0 - Closing) * smoothstep(-0.05, 0.0, V.z);
 }
 
 // Iridescent cloud: thin cloud near the sun -- its edges and veils (Cover, how much of the view it hides here, between
 // none and whole) -- shines in soft pastel bands, the droplets' diffraction. Iris = (how strongly, how much of its colour
 // it gives up, how far from the sun, degrees; bands a degree). Light: the cloud's own light here (premultiplied). Returns what to add to it: colour round the cloud's own brightness (it sums to none), so the cloud
 // keeps its tone.
-float3 DSky_Iridescence(float3 V, float3 Sun, float3 Light, float Cover, float4 Iris)
+// Look: the optics' own -- toon the bands in five flat colours, painted their colour a third softer and grained.
+float3 DSky_Iridescence(float3 V, float3 Sun, float3 Light, float Cover, float4 Iris, float Look)
 {
 	if (Iris.x <= 0.0 || Cover <= 0.0)
 	{
@@ -1823,7 +1881,15 @@ float3 DSky_Iridescence(float3 V, float3 Sun, float3 Light, float Cover, float4 
 	float2 P = V.xy / (abs(V.z) + 0.3) * 30.0;
 	float Phase = Angle * Iris.w + 1.5 * DSky_ValueNoise(P) + 0.6 * DSky_ValueNoise(P * 3.1 + 7.0);
 	float3 C = 0.5 + 0.5 * cos(6.2831853 * (Phase + float3(0.0, 0.33, 0.67)));
+	if (Look > 0.5 && Look < 1.5)
+	{
+		C = 0.5 * DSky_OpticsBand(frac(floor(frac(Phase) * 5.0) / 5.0 + 0.02));
+	}
 	float3 Chroma = C - dot(C, float3(1.0, 1.0, 1.0) / 3.0);
+	if (Look > 1.5)
+	{
+		Chroma *= 0.7 * (1.0 + 0.12 * (2.0 * DSky_ValueNoise(P * 2.0) - 1.0));
+	}
 	return dot(Light, float3(0.2126, 0.7152, 0.0722)) * Chroma * Iris.x * Near * Edge * (1.0 - saturate(Iris.y));
 }
 
@@ -2278,8 +2344,8 @@ float3 DSky_Shade(float3 V, float4 SunDir, float4 MoonDir, float4 Time, float4 Z
 	// (Thin cloud near the sun iridescent: the high cloud's veils, the flat clouds' edges. Not in the sky light.)
 	if (Iridescence.x > 0.0 && Capture < 0.5)
 	{
-		High.rgb += DSky_Iridescence(V, Sun, High.rgb, High.a, Iridescence);
-		Flat.rgb += DSky_Iridescence(V, Sun, Flat.rgb, Flat.a, Iridescence);
+		High.rgb += DSky_Iridescence(V, Sun, High.rgb, High.a, Iridescence, Own.z);
+		Flat.rgb += DSky_Iridescence(V, Sun, Flat.rgb, Flat.a, Iridescence, Own.z);
 	}
 	float Clear = (1.0 - VC.a) * (1.0 - 0.6 * High.a) * (1.0 - Flat.a);
 
@@ -2299,7 +2365,7 @@ float3 DSky_Shade(float3 V, float4 SunDir, float4 MoonDir, float4 Time, float4 Z
 	}
 	if (Capture < 0.5 && any(MilkyWay.rgb > 0.0))
 	{
-		Sky += DSky_MilkyWay(V, StarPole, StarEquinox, Galaxy, GalaxySampler, MilkyWay, MilkyWayDust) * (1.0 - MoonCover) * Clear;
+		Sky += DSky_MilkyWay(V, StarPole, StarEquinox, Galaxy, GalaxySampler, MilkyWay, MilkyWayDust, Own.w) * (1.0 - MoonCover) * Clear;
 	}
 	// Meteors and satellites, in front of the stars, behind the clouds (the sky light sees none).
 	if (Capture < 0.5 && (Meteors.x + Meteors.y + Meteors.w) > 0.0)
@@ -2342,14 +2408,14 @@ float3 DSky_Shade(float3 V, float4 SunDir, float4 MoonDir, float4 Time, float4 Z
 		float Closing = smoothstep(0.7, 0.95, Cloud0.x);
 		float Veil = saturate(High.a / 0.2);
 		Sky = lerp(Sky, CloudLit.rgb * 0.85, Halo4.w * (1.0 - Closing) * smoothstep(0.0, 0.12, V.z));
-		Sky += DSky_Halos(V, LightDir, Moon, CloudLit.rgb, Halo4, Halo2, Halo3, Veil, Closing, Iridescence.y);
+		Sky += DSky_Halos(V, LightDir, Moon, CloudLit.rgb, Halo4, Halo2, Halo3, Veil, Closing, Iridescence.y, Own.z);
 	}
 	// The sun pillar over a low light in the cold air's ice, in the same light.
 	if (SunPillar.x > 0.0)
 	{
 		// (As wide as the disk the light has, the sun's or the moon's, as drawn.)
 		float LightRadius = dot(LightDir, Sun) >= dot(LightDir, Moon) ? SunDisk.a : MoonDisk.a;
-		Sky += DSky_SunPillar(V, LightDir, CloudLit.rgb, SunPillar, LightRadius, smoothstep(0.7, 0.95, Cloud0.x));
+		Sky += DSky_SunPillar(V, LightDir, CloudLit.rgb, SunPillar, LightRadius, smoothstep(0.7, 0.95, Cloud0.x), Own.z);
 	}
 
 	Sky = Sky * (1.0 - High.a) + High.rgb;

@@ -1,0 +1,62 @@
+// Copyright DreamMoon. All Rights Reserved.
+#pragma once
+
+// The atmosphere's optics (the bows, the glory, the halos, the pillar, iridescent cloud) in the looks of their own
+// (UDreamSkyStyle::Looks.Optics: Look 0 as ever, 1 toon, 2 painted) -- the dome's and the screen pass's alike.
+
+// The flat colours a toon look draws a spectrum in, from its hue (0..1, red at 0): red, orange, yellow, green, blue
+// (the violet with the blue), each of a luminance of one.
+float3 DSky_OpticsBand(float Hue)
+{
+	float3 C = Hue < 0.045 || Hue > 0.8 ? float3(1.0, 0.22, 0.12)
+		: Hue < 0.11 ? float3(1.0, 0.55, 0.12)
+		: Hue < 0.22 ? float3(1.0, 0.92, 0.3)
+		: Hue < 0.45 ? float3(0.3, 0.95, 0.35)
+		: float3(0.3, 0.5, 1.0);
+	return C / dot(C, float3(0.2126, 0.7152, 0.0722));
+}
+
+// An optical effect's light C in a look of its own, Ref its brightness at its brightest (what its steps are measured
+// against), Grain the paper's grain here (-1..1). Toon: its hue in one of five flat colours (nearly white stays white),
+// half or whole of it as its colour is weak or strong, its brightness in two flat steps with a hard (a pixel wide) edge
+// (about as bright on the whole as the smooth light), none under the lower; painted: as it was, its colours a third
+// softer, the grain through it.
+float3 DSky_OpticsLook(float3 C, float Ref, float Look, float Grain)
+{
+	if (Look < 0.5 || Ref <= 0.0)
+	{
+		return C;
+	}
+	float Y = dot(C, float3(0.2126, 0.7152, 0.0722));
+	if (Look > 1.5)
+	{
+		return max(lerp(Y.xxx, C, 0.7) * (1.0 + 0.2 * Grain), 0.0);
+	}
+	if (Y <= 0.0)
+	{
+		return 0.0;
+	}
+	float Most = max(C.r, max(C.g, C.b));
+	float Least = min(C.r, min(C.g, C.b));
+	float Saturation = (Most - Least) / max(Most, 1.0e-6);
+	float Span = max(Most - Least, 1.0e-6);
+	float Hue = Most == C.r ? (C.g - C.b) / Span : Most == C.g ? 2.0 + (C.b - C.r) / Span : 4.0 + (C.r - C.g) / Span;
+	Hue = frac(Hue / 6.0 + 1.0);
+	float Colour = Saturation < 0.12 ? 0.0 : Saturation < 0.4 ? 0.55 : 1.0;
+	float3 Tone = lerp(float3(1.0, 1.0, 1.0), DSky_OpticsBand(Hue), Colour);
+	float R = Y / Ref;
+	float Aa = max(fwidth(R), 1.0e-4);
+	float Step = 0.3 * smoothstep(0.2 - Aa, 0.2 + Aa, R) + 0.4 * smoothstep(0.55 - Aa, 0.55 + Aa, R);
+	return Tone * Step * Ref;
+}
+
+// A bow's colours across it in a toon look (T 0 its violet edge .. 1 its red one, as DSkyS_Spectrum): five flat bands,
+// blue, green, yellow, orange, red, with hard (a pixel wide) edges, none outside it.
+float3 DSky_SpectrumBands(float T)
+{
+	float Aa = max(fwidth(T), 1.0e-4);
+	float Band = clamp(floor(T * 5.0), 0.0, 4.0);
+	float3 C = Band < 0.5 ? float3(0.35, 0.4, 1.0) : Band < 1.5 ? float3(0.3, 0.9, 0.35) : Band < 2.5 ? float3(1.0, 0.9, 0.3)
+		: Band < 3.5 ? float3(1.0, 0.55, 0.15) : float3(1.0, 0.2, 0.15);
+	return 0.8 * C * smoothstep(-Aa, Aa, T) * (1.0 - smoothstep(1.0 - Aa, 1.0 + Aa, T));
+}
