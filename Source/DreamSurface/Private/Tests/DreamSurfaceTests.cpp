@@ -1419,6 +1419,63 @@ bool FDreamSurfaceGpuSlicedTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+// An integration spread over frames, cut off half way by everything drawn afresh (the maps back from another world, as when
+// play in editor ends; or the maps stopped and started again): what is drawn afresh holds the query's state, and so does
+// every frame after -- the slices left over do not go on from the step start the fresh drawing wrote.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSurfaceGpuSlicedRedrawTest, "DreamSurface.Gpu.SlicedThenRedrawn", DreamSurface::Tests::Flags)
+bool FDreamSurfaceGpuSlicedRedrawTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSurface::Tests;
+	if (!FApp::CanEverRender() || GUsingNullRHI)
+	{
+		AddInfo(TEXT("No RHI: skipped (run it in an editor that renders)."));
+		return true;
+	}
+	const int32 Slices = UDreamSurfaceSettings::Get()->IntegrateSlices;
+	if (!TestTrue(TEXT("integrations are spread over frames by default"), Slices > 2))
+	{
+		return false;
+	}
+	// Light snow all along at -25: what builds up step by step (the dust under the snow among it) shows a step counted twice.
+	FSurfaceWorld W(Sequence({ { MakePreset(TEXT("SurfLightSnow"), { { Channel_CloudCoverage, 1.0f }, { Channel_Precipitation, 0.15f }, { Channel_SnowRatio, 1.0f }, { Channel_Temperature, -25.0f } }), 48.0f } }));
+	if (!TestNotNull(TEXT("surface"), W.Surface))
+	{
+		return false;
+	}
+	W.Clock->ReportView(FVector(0, 0, 0), FRotator::ZeroRotator, true);
+	W.GoTo(At(30.0));
+	W.Clock->Tick(0.0f);
+	FlushRenderingCommands();
+	FDreamSurfaceMaps* Maps = W.Surface->GetMaps();
+	if (!TestNotNull(TEXT("maps (run the Setup)"), Maps) || !TestNotNull(TEXT("near map"), Maps->GetNearMap()))
+	{
+		return false;
+	}
+	const FVector2D Point(-1200, 300);
+	auto Check = [this, &W, Maps, &Point](const TCHAR* When)
+	{
+		FlushRenderingCommands();
+		const FMapTexel Gpu = ReadMaps(*Maps, true, Point);
+		const FDreamSurfaceState Cpu = W.Surface->SampleSurface(FVector(Gpu.Texel, 0.0));
+		AddInfo(FString::Printf(TEXT("%s: GPU %s / CPU %s"), When, *Describe(Gpu.State), *Describe(Cpu)));
+		TestTrue(FString::Printf(TEXT("%s: the map holds the query's state"), When), Gpu.bRead && Cpu.Equals(Gpu.State, 0.01f));
+	};
+	// Hours on: the integration starts, a slice a frame; two slices in, everything is drawn afresh.
+	W.Clock->SetWorldSeconds(At(37.3));
+	W.Clock->Tick(0.0f);
+	W.Clock->Tick(0.0f);
+	FlushRenderingCommands();
+	Maps->ForgetDrawn();
+	W.Clock->Tick(0.0f);
+	Check(TEXT("drawn afresh"));
+	for (int32 i = 0; i < Slices + 1; ++i)
+	{
+		W.Clock->Tick(0.0f);
+	}
+	Check(TEXT("the frames after"));
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSurfaceGpuMovingZoneTest, "DreamSurface.Gpu.MovingZone", DreamSurface::Tests::Flags)
 bool FDreamSurfaceGpuMovingZoneTest::RunTest(const FString& Parameters)
 {

@@ -49,6 +49,9 @@ public:
 	/** Integrate every map afresh on the next update (console: DreamSurface.Remap). */
 	void RequestIntegrate() { bIntegrateRequested = true; }
 
+	/** Nothing in the maps is this world's any more (another world drew them): integrate and draw everything afresh. */
+	void ForgetDrawn();
+
 	/** Maps drawn, and of them those that integrated (tests and stats). */
 	uint32 GetDrawCount() const;
 	uint32 GetIntegrateCount() const;
@@ -78,8 +81,6 @@ private:
 
 	/** bGameWorld: a game's world (the surface maps sized for the quality level, r.DreamSurface.Quality, once, here). */
 	bool Resolve(bool bGameWorld);
-	/** Nothing in the maps is this world's any more (another world drew them): integrate and draw everything afresh. */
-	void ForgetDrawn();
 	/** Draws a state map (bMayIntegrate false: a map whose integration is due waits a frame); true when it integrated. */
 	bool DrawState(int32 Slot, FMap& Map, const FVector2D& Center, float Extent, bool bForce, bool bMayIntegrate, UDreamSurfaceSubsystem& Surface, UDreamWeatherSubsystem& Weather, double Now);
 	/**
