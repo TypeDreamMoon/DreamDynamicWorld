@@ -2,6 +2,7 @@
 
 #include "DreamSurfaceSubsystem.h"
 #include "DreamSurfaceHlslShim.h"
+#include "DreamSurfaceGroundLow.h"
 #include "DreamSurfaceMaps.h"
 #include "DreamSurfaceInteraction.h"
 #include "DreamSurfaceMask.h"
@@ -296,27 +297,20 @@ FDreamSurfaceState UDreamSurfaceSubsystem::SampleOpenSurface(FVector Position) c
 
 namespace DreamSurface::Contact
 {
-	/** How far the ground lies below its surroundings at a point (DSF_GroundLow), cm, from the wind's baked level heights
-	 *  as the cover map has it; 0 when the level has none. */
+	/** How far the ground lies below its surroundings at a point (DSF_GroundLow), cm, from the wind's level heights as the
+	 *  cover map has them (the runtime terrain map's where it swept, the baked map's elsewhere); 0 where neither has any. */
 	static float GroundLowAt(const UWorld* World, const FVector& Location)
 	{
 		const UDreamWindSubsystem* Wind = World && UDreamWeatherSettings::Get()->bUseWindTerrainHeights ? World->GetSubsystem<UDreamWindSubsystem>() : nullptr;
-		const FDreamWindTerrainCpuData* Terrain = Wind ? Wind->GetFrameData().TerrainCpu.Get() : nullptr;
-		if (!Terrain || !Terrain->IsInside(Location.X, Location.Y))
+		if (!Wind)
 		{
 			return 0.0f;
 		}
-		auto HeightAt = [Terrain](double X, double Y)
-		{
-			return Terrain->HeightBilinear(FMath::Clamp(X, Terrain->Bounds.Min.X, Terrain->Bounds.Max.X),
-				FMath::Clamp(Y, Terrain->Bounds.Min.Y, Terrain->Bounds.Max.Y), 0);
-		};
-		const double X = Location.X, Y = Location.Y;
-		const double R = FMath::Max(UDreamSurfaceSettings::Get()->LowRadius, 50.0f), H = R * 0.5;
-		using DreamWind::Hlsl::float4;
-		const float4 A(HeightAt(X + R, Y), HeightAt(X - R, Y), HeightAt(X, Y + R), HeightAt(X, Y - R));
-		const float4 B(HeightAt(X + H, Y + H), HeightAt(X - H, Y - H), HeightAt(X + H, Y - H), HeightAt(X - H, Y + H));
-		return DreamWind::Hlsl::DSF_GroundLow(HeightAt(X, Y), A, B);
+		// (The frame's snapshots, held while they are read: immutable, whatever the wind's next frame swaps in.)
+		const FDreamWindFrameData& Frame = Wind->GetFrameData();
+		const TSharedPtr<const FDreamWindTerrainGridData, ESPMode::ThreadSafe> Grid = Frame.L1Near.W > 0.5f ? Frame.TerrainGrid : nullptr;
+		const TSharedPtr<const FDreamWindTerrainCpuData, ESPMode::ThreadSafe> Baked = Frame.T1.X > 0.5f ? Frame.TerrainCpu : nullptr;
+		return DreamSurface::GroundLow::LowAt(Grid.Get(), Baked.Get(), Location.X, Location.Y, UDreamSurfaceSettings::Get()->LowRadius);
 	}
 }
 
