@@ -257,6 +257,12 @@ public:
 		return Layer < EDreamSkyLayer::Num ? LayerLooks[int32(Layer)] : EDreamSkyLayerLook::AsStyle;
 	}
 
+	/** The look one layer is drawn in now (GetLayerLook against the sky's look); unset as the style has it. */
+	TOptional<EDreamSkyCloudLook> ResolveLayerLook(EDreamSkyLayer Layer) const
+	{
+		return FDreamSkyLayerLooks::Resolve(GetLayerLook(Layer), SkyLook);
+	}
+
 	/**
 	 * Why a directed effect shows as much as it does now: the shares this update let it through by, as it reckoned them
 	 * (not known before the sky's first update, nor for an effect no update has reached).
@@ -434,6 +440,8 @@ private:
 	bool bHasApplied = false;
 	/** The sky's clouds are toon or painted (the aurora then draws in their banded tones). */
 	bool bStylizedClouds = false;
+	/** The sky's look as a whole, as last written. */
+	EDreamSkyCloudLook SkyLook = EDreamSkyCloudLook::Toon;
 	uint32 LastJumpSerial = 0;
 	FDelegateHandle TickHandle;
 	FDelegateHandle CaptureHandle;

@@ -191,7 +191,14 @@ void DreamSky::LensFlare::MakeSettings(FSettings& Out, const UDreamSkyStyle& Sty
 	Out = FSettings();
 	const FDreamSkyLensFlare& F = Style.LensFlare;
 	const int32 Forced = CVarDreamSkyLensFlarePreset.GetValueOnGameThread();
-	const EDreamSkyLensFlarePreset Preset = Forced >= 0 ? EDreamSkyLensFlarePreset(FMath::Min(Forced, 3)) : F.Preset;
+	// The flare's own look picks how it is drawn, never whether: toon and painted stylized, realistic not.
+	EDreamSkyLensFlarePreset Own = F.Preset;
+	if (const TOptional<EDreamSkyCloudLook> Look = Sky.ResolveLayerLook(EDreamSkyLayer::LensFlare); Look && Own != EDreamSkyLensFlarePreset::None)
+	{
+		Own = *Look != EDreamSkyCloudLook::Realistic ? EDreamSkyLensFlarePreset::Stylized
+			: Own == EDreamSkyLensFlarePreset::Stylized ? EDreamSkyLensFlarePreset::Natural : Own;
+	}
+	const EDreamSkyLensFlarePreset Preset = Forced >= 0 ? EDreamSkyLensFlarePreset(FMath::Min(Forced, 3)) : Own;
 	const float Strength = FMath::Max(CVarDreamSkyLensFlare.GetValueOnGameThread(), 0.0f) * FMath::Max(Sky.GetLook().LensFlare, 0.0f);
 	const float Flare = Preset != EDreamSkyLensFlarePreset::None ? Strength : 0.0f;
 	const float Leak = LeakStrength(Style);
