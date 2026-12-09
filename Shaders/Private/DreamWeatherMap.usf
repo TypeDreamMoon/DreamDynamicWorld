@@ -2,7 +2,7 @@
 //
 // Draws the weather map: for every texel of a square around the camera, the global weather (cloud
 // coverage, darkness, precipitation) pulled toward each zone by its weight, in priority order, and in the fourth
-// channel the cover over the region round it (DWX_RegionalOffset). The zones'
+// channel the cover over the region round it (DWX_RegionalCover). The zones'
 // falloff and the cloud gate on precipitation are DreamWeatherShared.h, the same code SampleWeather runs on the CPU.
 
 #include "/Engine/Private/Common.ush"
@@ -58,14 +58,17 @@ void MainCS(uint3 DispatchThreadId : SV_DispatchThreadID)
 	float2 P = MapCenter + (UV - 0.5f) * MapExtent;
 
 	float3 V = DWM_WeatherAt(P);
-	// The region's cover in the fourth channel (DWX_RegionalOffset): the clouds close into a deck by it, so a shower in
+	// The region's cover in the fourth channel (DWX_RegionalCover): the clouds close into a deck by it, so a shower in
 	// a clear sky stands as cumulus.
-	float Regional = V.x;
+	float Sum = V.x;
+	float3 Top = float3(0.0f, 0.0f, 0.0f);
 	for (int r = 0; r < DWX_REGIONAL_POINTS; ++r)
 	{
-		Regional += DWM_WeatherAt(P + DWX_RegionalOffset(r)).x;
+		float Ring = DWM_WeatherAt(P + DWX_RegionalOffset(r)).x;
+		Sum += Ring;
+		Top = DWX_RegionalHighest(Top, Ring);
 	}
-	Regional /= float(DWX_REGIONAL_POINTS + 1);
+	float Regional = DWX_RegionalCover(Sum, Top);
 	// (Where the painting holds its clouds to their own cover -- painted as a sheet or a bank, not convective -- the region
 	// is the texel's own: they close as painted. UDreamCloudPaintComponent::HoldsOwnCover on the CPU.)
 	if (PaintStrength > 0.0f)
