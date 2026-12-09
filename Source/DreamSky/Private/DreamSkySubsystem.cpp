@@ -922,6 +922,27 @@ void UDreamSkySubsystem::AddModifier(UDreamSkyModifier* Modifier, float FadeInSe
 	M.Target = 1.0f;
 	M.Rate = Seconds > 0.0f ? 1.0f / Seconds : 0.0f;
 	M.bRemoving = false;
+	// (A run of its own from here: held anew, told of anew.)
+	M.HoldFor = FMath::Max(Modifier->HoldSeconds, 0.0f);
+	M.Held = 0.0f;
+	M.bToldIn = false;
+	M.bToldOut = false;
+}
+
+void UDreamSkySubsystem::PlayMoment(UDreamSkyModifier* Modifier, float HoldSeconds, float FadeInSeconds)
+{
+	if (!Modifier)
+	{
+		return;
+	}
+	AddModifier(Modifier, FadeInSeconds);
+	if (HoldSeconds >= 0.0f)
+	{
+		if (FDreamSkyActiveModifier* M = FindModifier(Modifier))
+		{
+			M->HoldFor = HoldSeconds;
+		}
+	}
 }
 
 void UDreamSkySubsystem::RemoveModifier(UDreamSkyModifier* Modifier, float FadeOutSeconds)
@@ -1076,6 +1097,8 @@ void UDreamSkySubsystem::SetPreview(EDreamSkyDirected Effect, bool bOn)
 void UDreamSkySubsystem::ApplyModifiers(FDreamSkyLighting& Lighting, FDreamSkyLook& InOutLook, float DeltaTime, bool bAtOnce)
 {
 	const float Dt = FMath::Max(DeltaTime, 0.0f);
+	// (Told once the stack has been gone through: a listener may add or remove modifiers.)
+	TArray<TPair<TObjectPtr<UDreamSkyModifier>, EDreamSkyMomentPhase>> Told;
 	for (int32 Index = Modifiers.Num() - 1; Index >= 0; --Index)
 	{
 		FDreamSkyActiveModifier& M = Modifiers[Index];
@@ -1089,9 +1112,39 @@ void UDreamSkySubsystem::ApplyModifiers(FDreamSkyLighting& Lighting, FDreamSkyLo
 			continue;
 		}
 		M.Progress = M.Rate > 0.0f && !bAtOnce ? FMath::FInterpConstantTo(M.Progress, M.Target, Dt, M.Rate) : M.Target;
+		// A script's modifier: in full, held its while, then out by itself; told of at each step.
+		if (M.Source == EDreamSkyModifierSource::Script && !M.bManual)
+		{
+			if (!M.bRemoving && M.Progress >= 1.0f)
+			{
+				if (!M.bToldIn)
+				{
+					M.bToldIn = true;
+					Told.Emplace(M.Modifier, EDreamSkyMomentPhase::FadedIn);
+				}
+				M.Held += Dt;
+				if (M.HoldFor > 0.0f && M.Held >= M.HoldFor)
+				{
+					const float Seconds = M.Modifier->FadeOutSeconds;
+					M.Target = 0.0f;
+					M.Rate = Seconds > 0.0f ? 1.0f / Seconds : 0.0f;
+					M.bRemoving = true;
+					M.Progress = M.Rate > 0.0f ? M.Progress : 0.0f;
+				}
+			}
+			if (M.bRemoving && !M.bToldOut)
+			{
+				M.bToldOut = true;
+				Told.Emplace(M.Modifier, EDreamSkyMomentPhase::FadingOut);
+			}
+		}
 		const bool bLetGo = M.Source != EDreamSkyModifierSource::Script && M.DrivenSerial != UpdateSerial;
 		if ((M.bRemoving && M.Progress <= 0.0f) || bLetGo)
 		{
+			if (M.Source == EDreamSkyModifierSource::Script && !M.bManual)
+			{
+				Told.Emplace(M.Modifier, EDreamSkyMomentPhase::Ended);
+			}
 			if (M.PostProcess)
 			{
 				M.PostProcess->DestroyComponent();
@@ -1111,6 +1164,10 @@ void UDreamSkySubsystem::ApplyModifiers(FDreamSkyLighting& Lighting, FDreamSkyLo
 	for (const FDreamSkyActiveModifier* M : Sorted)
 	{
 		M->Modifier->Settings.Apply(Lighting, InOutLook, M->GetAlpha());
+	}
+	for (const TPair<TObjectPtr<UDreamSkyModifier>, EDreamSkyMomentPhase>& Step : Told)
+	{
+		OnMoment.Broadcast(Step.Key, Step.Value);
 	}
 }
 
@@ -1174,6 +1231,10 @@ void UDreamSkySubsystem::CaptureSnapshot(FDreamWorldSnapshot& Snapshot) const
 		State.bRemoving = M.bRemoving;
 		State.bManual = M.bManual;
 		State.Order = int32(M.Order);
+		State.HoldFor = M.HoldFor;
+		State.Held = M.Held;
+		State.bToldIn = M.bToldIn;
+		State.bToldOut = M.bToldOut;
 	}
 	FString Json;
 	if (FJsonObjectConverter::UStructToJsonObjectString(Data, Json))
@@ -1217,6 +1278,10 @@ void UDreamSkySubsystem::ApplySnapshot(const FDreamWorldSnapshot& Snapshot)
 		M.bRemoving = State.bRemoving;
 		M.bManual = State.bManual;
 		M.Order = uint32(FMath::Max(State.Order, 0));
+		M.HoldFor = FMath::Max(State.HoldFor, 0.0f);
+		M.Held = FMath::Max(State.Held, 0.0f);
+		M.bToldIn = State.bToldIn;
+		M.bToldOut = State.bToldOut;
 	}
 }
 

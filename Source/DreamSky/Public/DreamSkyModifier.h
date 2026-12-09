@@ -284,6 +284,10 @@ public:
 	/** Real seconds it fades out over when removed without a time of its own. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Fade", meta = (ClampMin = "0", Units = "s"))
 	float FadeOutSeconds = 3.0f;
+	/** Real seconds it stays in full once faded in, before it fades out by itself; 0 = until removed. (Added by script:
+	 *  AddModifier, PlayMoment.) */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Fade", meta = (ClampMin = "0", Units = "s"))
+	float HoldSeconds = 0.0f;
 
 	/** The shape of the fade. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Fade")
