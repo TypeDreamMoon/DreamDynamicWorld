@@ -1031,7 +1031,13 @@ void UDreamSkySubsystem::UpdateDirected(const UDreamSkyStyle& Style)
 	for (int32 Index = 0; Index < int32(EDreamSkyDirected::Num); ++Index)
 	{
 		Directed[Index] = Style.Directed(EDreamSkyDirected(Index));
-		Why[Index].bModified = false;
+		FDreamSkyWhy& Record = Why[Index];
+		Record.bModified = false;
+		Record.Moment = NAME_None;
+		Record.MomentAlpha = 0.0f;
+		Record.bMomentShows = false;
+		Record.bMomentTier = false;
+		Record.MomentTier = Directed[Index].Mode;
 	}
 	for (int32 Index = 0; Index < int32(EDreamSkyLayer::Num); ++Index)
 	{
@@ -1058,8 +1064,19 @@ void UDreamSkySubsystem::UpdateDirected(const UDreamSkyStyle& Style)
 			if (Over.Effect < EDreamSkyDirected::Num)
 			{
 				FDreamSkyDirecting& D = Directed[int32(Over.Effect)];
-				D = FDreamSkyDirecting::Blend(D, Over.Directing.Resolve(Over.Effect), Alpha);
-				Why[int32(Over.Effect)].bModified |= Alpha > 0.0f;
+				const FDreamSkyDirecting Toward = Over.Directing.Resolve(Over.Effect);
+				D = FDreamSkyDirecting::Blend(D, Toward, Alpha);
+				FDreamSkyWhy& Record = Why[int32(Over.Effect)];
+				Record.bModified |= Alpha > 0.0f;
+				// (The one on top says: they go on in order.)
+				if (Alpha > 0.0f)
+				{
+					Record.Moment = M->Modifier->GetFName();
+					Record.MomentAlpha = Alpha;
+					Record.bMomentShows = Toward.Waive > 0.0f && Toward.Presence > 0.0f;
+					Record.bMomentTier = Toward.Mode != Style.Directed(Over.Effect).Mode;
+					Record.MomentTier = Toward.Mode;
+				}
 			}
 		}
 		for (const FDreamSkyLayerLookOverride& Over : M->Modifier->Settings.Looks)
