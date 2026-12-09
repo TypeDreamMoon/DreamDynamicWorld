@@ -86,6 +86,7 @@ class FDreamSkyLensFlarePS : public FGlobalShader
 		SHADER_PARAMETER_STRUCT_REF(FViewUniformShaderParameters, View)
 		SHADER_PARAMETER(FVector4f, SunDirection)
 		SHADER_PARAMETER(FVector4f, Flare)
+		SHADER_PARAMETER(FVector4f, FlareDissolve)
 		SHADER_PARAMETER(FVector4f, FlareTint)
 		SHADER_PARAMETER(FVector4f, FlareLook)
 		SHADER_PARAMETER(FVector4f, SunStar)
@@ -187,19 +188,28 @@ FVector DreamSky::LensFlare::SeenSunDirection(const UDreamWorldSubsystem& Clock,
 	return LiftDirection(Sun, Air.R);
 }
 
+EDreamSkyLensFlarePreset DreamSky::LensFlare::PresetFor(EDreamSkyLensFlarePreset Own, const TOptional<EDreamSkyCloudLook>& Look)
+{
+	// The flare's own look picks how it is drawn, never whether: toon and painted stylized, realistic not.
+	if (!Look || Own == EDreamSkyLensFlarePreset::None)
+	{
+		return Own;
+	}
+	return *Look != EDreamSkyCloudLook::Realistic ? EDreamSkyLensFlarePreset::Stylized
+		: Own == EDreamSkyLensFlarePreset::Stylized ? EDreamSkyLensFlarePreset::Natural : Own;
+}
+
 void DreamSky::LensFlare::MakeSettings(FSettings& Out, const UDreamSkyStyle& Style, const UDreamSkySubsystem& Sky, const UDreamWorldSubsystem& Clock)
 {
 	Out = FSettings();
 	const FDreamSkyLensFlare& F = Style.LensFlare;
 	const int32 Forced = CVarDreamSkyLensFlarePreset.GetValueOnGameThread();
-	// The flare's own look picks how it is drawn, never whether: toon and painted stylized, realistic not.
-	EDreamSkyLensFlarePreset Own = F.Preset;
-	if (const TOptional<EDreamSkyCloudLook> Look = Sky.ResolveLayerLook(EDreamSkyLayer::LensFlare); Look && Own != EDreamSkyLensFlarePreset::None)
-	{
-		Own = *Look != EDreamSkyCloudLook::Realistic ? EDreamSkyLensFlarePreset::Stylized
-			: Own == EDreamSkyLensFlarePreset::Stylized ? EDreamSkyLensFlarePreset::Natural : Own;
-	}
-	const EDreamSkyLensFlarePreset Preset = Forced >= 0 ? EDreamSkyLensFlarePreset(FMath::Min(Forced, 3)) : Own;
+	const EDreamSkyLensFlarePreset Preset = Forced >= 0 ? EDreamSkyLensFlarePreset(FMath::Min(Forced, 3))
+		: PresetFor(F.Preset, Sky.ResolveLayerLook(EDreamSkyLayer::LensFlare));
+	// While the look dissolves (a sky modifier's LookDissolveSeconds), the preset it comes from, faded out as the new one
+	// fades in; the console's preset holds through it.
+	const float Mix = FMath::Clamp(Sky.GetLayerLookMix(), 0.0f, 1.0f);
+	const EDreamSkyLensFlarePreset From = Forced >= 0 || Mix >= 1.0f ? Preset : PresetFor(F.Preset, Sky.ResolveLayerLookFrom(EDreamSkyLayer::LensFlare));
 	const float Strength = FMath::Max(CVarDreamSkyLensFlare.GetValueOnGameThread(), 0.0f) * FMath::Max(Sky.GetLook().LensFlare, 0.0f);
 	const float Flare = Preset != EDreamSkyLensFlarePreset::None ? Strength : 0.0f;
 	const float Leak = LeakStrength(Style);
@@ -221,6 +231,10 @@ void DreamSky::LensFlare::MakeSettings(FSettings& Out, const UDreamSkyStyle& Sty
 	Out.SunDirection =FVector4f(float(Sun.X), float(Sun.Y), float(Sun.Z), FMath::DegreesToRadians(FMath::Max(Style.SunDiskSize * Sky.GetLook().SunDiskScale, 0.05f)));
 	// (The leak's ghosts are the flare's: none without a preset, as bright as the flare would draw them.)
 	Out.Flare = FVector4f(Flare, FMath::Max(F.Threshold, 0.0f), float(uint8(Preset)), float(uint8(Preset)));
+	if (From != Preset)
+	{
+		Out.FlareDissolve = FVector4f(float(uint8(From)), Mix, float(uint8(From)), 0.0f);
+	}
 	Out.Tint = FVector4f(F.Tint.R, F.Tint.G, F.Tint.B, 1.0f);
 	// (Its colour fringes as saturated as the sky's other optics.)
 	Out.Look = FVector4f(FMath::Max(F.Ghosts, 0.0f), FMath::Max(F.Halo, 0.0f), FMath::Max(F.HaloRadius, 0.25f),
@@ -326,6 +340,7 @@ FScreenPassTexture DreamSky::LensFlare::AddPasses(FRDGBuilder& GraphBuilder, con
 	Params->View = View.ViewUniformBuffer;
 	Params->SunDirection = Settings.SunDirection;
 	Params->Flare = Settings.Flare;
+	Params->FlareDissolve = Settings.FlareDissolve;
 	Params->FlareTint = Settings.Tint;
 	Params->FlareLook = Settings.Look;
 	Params->SunStar = Settings.SunStar;
