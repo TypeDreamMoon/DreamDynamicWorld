@@ -4,6 +4,9 @@
 
 #include "CoreMinimal.h"
 #include "DreamSkyTypes.h"
+#include "DreamSkyDirecting.h"
+
+class UDreamSkyStyle;
 
 /**
  * What the Dream World Panel shows, and where: its categories, and the cards in them (an effect each). This is the one
@@ -145,6 +148,12 @@ namespace DreamWorld::Tuning
 
 	/** Whether a setting directs an effect: an FDreamSkyDirecting. */
 	bool IsDirecting(const FProperty& Property);
+
+	/** A directed card's directing in a style; null for a card that is not directed. */
+	FDreamSkyDirecting* DirectingOf(UDreamSkyStyle& Style, const FCard& Card);
+
+	/** The effect a directed card's directing directs (Num for a card that is not directed). */
+	EDreamSkyDirected EffectOf(const FCard& Card);
 
 	/** The struct the first part of a card is in, or null. */
 	const UScriptStruct* StructOf(const FCard& Card, const UStruct* Style);

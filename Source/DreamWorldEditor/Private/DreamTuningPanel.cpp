@@ -8,6 +8,8 @@
 #include "DreamWorldEditorUI.h"
 #include "DreamSky.h"
 #include "DreamSkyDirecting.h"
+#include "DreamSkySubsystem.h"
+#include "DreamSkyWhy.h"
 #include "DreamWeatherPreset.h"
 #include "DreamWeatherSubsystem.h"
 
@@ -599,6 +601,17 @@ namespace DreamWorld::Tuning
 
 	SDreamTuningPanel::~SDreamTuningPanel()
 	{
+		// (Its previews end with it: nothing of them was saved.)
+		if (Model)
+		{
+			if (UWorld* World = Model->GetWorld())
+			{
+				if (UDreamSkySubsystem* Sky = World->GetSubsystem<UDreamSkySubsystem>())
+				{
+					Sky->ClearPreviews();
+				}
+			}
+		}
 		if (FPropertyEditorModule* PropertyEditor = FModuleManager::GetModulePtr<FPropertyEditorModule>("PropertyEditor"))
 		{
 			PropertyEditor->GetGlobalRowExtensionDelegate().Remove(RowButtonsHandle);
@@ -1257,6 +1270,13 @@ namespace DreamWorld::Tuning
 		const FCard* Shown = Card->Card;
 		const FName Member = Shown->Member;
 		TSharedRef<SVerticalBox> Notices = SNew(SVerticalBox);
+		if (Shown->IsDirected())
+		{
+			Notices->AddSlot().AutoHeight().Padding(FMargin(8.0f, 2.0f, 8.0f, 4.0f))
+			[
+				MakeWhy(Member)
+			];
+		}
 		for (const FVariable& Variable : Shown->Variables)
 		{
 			Notices->AddSlot().AutoHeight()
@@ -1500,6 +1520,149 @@ namespace DreamWorld::Tuning
 				+ SVerticalBox::Slot().AutoHeight()
 				[
 					DirectingView.ToSharedRef()
+				]
+			];
+	}
+
+	UDreamSkySubsystem* SDreamTuningPanel::GetSkySubsystem() const
+	{
+		UWorld* World = Model->GetWorld();
+		const ADreamSky* Sky = Model->GetSky();
+		return World && Sky && Sky == Model->GetSkyInCharge() ? World->GetSubsystem<UDreamSkySubsystem>() : nullptr;
+	}
+
+	/** What held a directed effect back, in words: one of the shares the sky's update reckoned (FDreamSkyWhy). */
+	static FText ReasonOf(EDreamSkyWhy Why, EDreamSkyDirected Effect, const FDreamSkyWhy& Record)
+	{
+		const bool bNight = Effect == EDreamSkyDirected::Aurora || Effect == EDreamSkyDirected::Meteors || Effect == EDreamSkyDirected::MilkyWay;
+		switch (Why)
+		{
+		case EDreamSkyWhy::Switch: return LOCTEXT("WhySwitch", "it is turned off, or its strength is 0");
+		case EDreamSkyWhy::Forced: return LOCTEXT("WhyForced", "a console variable turns it off");
+		case EDreamSkyWhy::Quality: return LOCTEXT("WhyQuality", "the sky's detail level (DreamSky.SkyDetail) leaves it out");
+		case EDreamSkyWhy::Today: return LOCTEXT("WhyToday", "the day's draw of the rarer optics (Optics Days) did not bring it today");
+		case EDreamSkyWhy::Hours:
+			return bNight ? LOCTEXT("WhyHoursNight", "the sky is not dark yet (it keeps to its hours)")
+				: LOCTEXT("WhyHoursLight", "the light is under the horizon (it keeps to its hours)");
+		case EDreamSkyWhy::LightHigh: return LOCTEXT("WhyLightHigh", "the light stands too high: the bow's centre, opposite it, is too far under the horizon");
+		case EDreamSkyWhy::LightNotLow: return LOCTEXT("WhyLightNotLow", "the light is not low enough, or has set too far");
+		case EDreamSkyWhy::Rain:
+			return Record.bRainOnMap ? LOCTEXT("WhyRainMap", "no rain or fog in the air at the view (rain further off goes by the weather map)")
+				: LOCTEXT("WhyRain", "no rain or fog in the air");
+		case EDreamSkyWhy::CloudsOnLight: return LOCTEXT("WhyCloudsOnLight", "clouds are in front of the light");
+		case EDreamSkyWhy::HighCloud: return LOCTEXT("WhyHighCloud", "there is no sheet of high cloud");
+		case EDreamSkyWhy::Ice: return LOCTEXT("WhyIce", "there is no ice in the air: no high cloud, cold fog or snow");
+		case EDreamSkyWhy::Overcast: return LOCTEXT("WhyOvercast", "the overcast hides the light");
+		case EDreamSkyWhy::Presence:
+			return Effect == EDreamSkyDirected::Aurora ? LOCTEXT("WhyPresenceAurora", "the place has none: its latitude (or Artistic Presence)")
+				: LOCTEXT("WhyPresence", "the sky's look has none of it now (a sky modifier)");
+		case EDreamSkyWhy::NightThrough: return LOCTEXT("WhyNightThrough", "haze or cloud hides the night sky");
+		case EDreamSkyWhy::Moonlight: return LOCTEXT("WhyMoonlight", "the moonlight washes it out");
+		case EDreamSkyWhy::CityLight: return LOCTEXT("WhyCityLight", "city light washes it out");
+		case EDreamSkyWhy::SkyBright: return LOCTEXT("WhySkyBright", "the sky is too bright for it: the style's star brightness is 0 now");
+		case EDreamSkyWhy::BelowHorizon: return LOCTEXT("WhyBelowHorizon", "it is under the horizon");
+		case EDreamSkyWhy::MoonByDay: return LOCTEXT("WhyMoonByDay", "the sun is up, and Moon by Day hides it");
+		case EDreamSkyWhy::Phase: return LOCTEXT("WhyPhase", "little of it is lit (about new moon)");
+		default: return FText::GetEmpty();
+		}
+	}
+
+	FText SDreamTuningPanel::DescribeWhy(FName Member) const
+	{
+		const FCard* Card = GetCards().FindByPredicate([Member](const FCard& Each) { return Each.Member == Member; });
+		const EDreamSkyDirected Effect = Card ? EffectOf(*Card) : EDreamSkyDirected::Num;
+		UDreamSkyStyle* Style = Model->GetStyle();
+		const FDreamSkyDirecting* Directing = Style && Effect != EDreamSkyDirected::Num ? DirectingOf(*Style, *Card) : nullptr;
+		if (!Directing)
+		{
+			return FText::GetEmpty();
+		}
+		const FText Tier = FText::Format(LOCTEXT("WhyTier", "Tier: {0}"), UEnum::GetDisplayValueAsText(Directing->Mode));
+		const UDreamSkySubsystem* Sky = GetSkySubsystem();
+		const FDreamSkyWhy* Record = Sky ? &Sky->GetWhy(Effect) : nullptr;
+		if (!Record || !Record->bKnown)
+		{
+			return Tier;
+		}
+		TArray<FText> Parts = { Tier };
+		if (Record->bModified)
+		{
+			Parts.Add(LOCTEXT("WhyModified", "a sky modifier directs it now"));
+		}
+		if (Record->bPreview)
+		{
+			Parts.Add(LOCTEXT("WhyPreviewing", "previewing (not saved)"));
+		}
+		const FText Head = FText::Join(LOCTEXT("WhyPartSeparator", " · "), Parts);
+		if (Record->Shown >= 0.02f)
+		{
+			return FText::Format(LOCTEXT("WhyShows", "{0}. Showing now."), Head);
+		}
+		// (Only what held it back on its own: where several each took some of it, no one reason is the reason.)
+		TArray<FText> Reasons;
+		for (int32 Index = 0; Index < int32(EDreamSkyWhy::Num); ++Index)
+		{
+			if (Record->Get(EDreamSkyWhy(Index)) < 0.05f)
+			{
+				Reasons.Add(ReasonOf(EDreamSkyWhy(Index), Effect, *Record));
+			}
+		}
+		return Reasons.IsEmpty() ? FText::Format(LOCTEXT("WhyFaint", "{0}. Hardly showing now."), Head)
+			: FText::Format(LOCTEXT("WhyNot", "{0}. Not showing now: {1}."), Head, FText::Join(LOCTEXT("WhyReasonSeparator", "; "), Reasons));
+	}
+
+	void SDreamTuningPanel::SetPreview(FName Member, bool bOn)
+	{
+		const FCard* Card = GetCards().FindByPredicate([Member](const FCard& Each) { return Each.Member == Member; });
+		UDreamSkySubsystem* Sky = GetSkySubsystem();
+		if (Card && Sky && EffectOf(*Card) != EDreamSkyDirected::Num)
+		{
+			Sky->SetPreview(EffectOf(*Card), bOn);
+			GEditor->RedrawLevelEditingViewports();
+		}
+	}
+
+	bool SDreamTuningPanel::IsPreviewing(FName Member) const
+	{
+		const FCard* Card = GetCards().FindByPredicate([Member](const FCard& Each) { return Each.Member == Member; });
+		const UDreamSkySubsystem* Sky = GetSkySubsystem();
+		return Card && Sky && Sky->IsPreviewing(EffectOf(*Card));
+	}
+
+	TSharedRef<SWidget> SDreamTuningPanel::MakeWhy(FName Member)
+	{
+		static const FSlateRoundedBoxBrush WhyBrush(FStyleColors::Recessed, 4.0f);
+		return SNew(SBorder)
+			.BorderImage(&WhyBrush)
+			.Padding(FMargin(8.0f, 4.0f))
+			.Visibility_Lambda([this, Member] { return DescribeWhy(Member).IsEmpty() ? EVisibility::Collapsed : EVisibility::Visible; })
+			[
+				SNew(SHorizontalBox)
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 6.0f, 0.0f)
+				[
+					SNew(SImage)
+					.ColorAndOpacity(FSlateColor::UseSubduedForeground())
+					.Image(FAppStyle::Get().GetBrush("Icons.Visible"))
+				]
+				+ SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)
+				[
+					SNew(STextBlock)
+					.AutoWrapText(true)
+					.Text_Lambda([this, Member] { return DescribeWhy(Member); })
+				]
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(8.0f, 0.0f, 0.0f, 0.0f)
+				[
+					SNew(SCheckBox)
+					.Style(FAppStyle::Get(), "ToggleButtonCheckbox")
+					.ToolTipText(LOCTEXT("PreviewTip", "Shows it now as if the world allowed it: its conditions and its hours not asked, and, where it would be out of sight, placed as its Artistic tier places it. Only while this is on: nothing is saved, and closing the panel ends it. Its switch, the detail level and the sky's own brightness still hold."))
+					.Visibility_Lambda([this] { return GetSkySubsystem() ? EVisibility::Visible : EVisibility::Collapsed; })
+					.IsChecked_Lambda([this, Member] { return IsPreviewing(Member) ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+					.OnCheckStateChanged_Lambda([this, Member](ECheckBoxState State) { SetPreview(Member, State == ECheckBoxState::Checked); })
+					[
+						SNew(STextBlock)
+						.Margin(FMargin(6.0f, 1.0f))
+						.Text(LOCTEXT("Preview", "Preview"))
+					]
 				]
 			];
 	}

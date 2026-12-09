@@ -14,6 +14,7 @@ class SScrollBox;
 class SSearchBox;
 class STableViewBase;
 class SVerticalBox;
+class UDreamSkySubsystem;
 class FSpawnTabArgs;
 struct FOnGenerateGlobalRowExtensionArgs;
 struct FPropertyRowExtensionButton;
@@ -81,6 +82,17 @@ namespace DreamWorld::Tuning
 		/** The Directing page's view of the tiers; null and empty while the page is not shown. */
 		TSharedPtr<IDetailsView> GetDirectingView() const { return DirectingView; }
 
+		/**
+		 * What a directed card says of its effect over its settings: its tier, and whether it shows now -- if not, why,
+		 * as the sky's last update reckoned it (UDreamSkySubsystem::GetWhy); with no reason where none held it back
+		 * alone. Empty for a card that is not directed.
+		 */
+		FText DescribeWhy(FName Member) const;
+
+		/** Shows a directed card's effect for a preview (UDreamSkySubsystem::SetPreview), or ends it; nothing is saved. */
+		void SetPreview(FName Member, bool bOn);
+		bool IsPreviewing(FName Member) const;
+
 		/** Whether a card shows its settings, not folded down to its title; false while it is not shown. */
 		bool IsCardOpen(FName Member) const;
 		/** Folds a card down to its title or opens it, as its arrow does (kept in the user's settings). */
@@ -128,6 +140,10 @@ namespace DreamWorld::Tuning
 		TSharedRef<SWidget> MakeCategories();
 		TSharedRef<SWidget> MakeCard(TSharedRef<FCardView> Card);
 		TSharedRef<SWidget> MakeDirectingPage();
+		/** A directed card's line of what its effect does now (DescribeWhy), and its preview button. */
+		TSharedRef<SWidget> MakeWhy(FName Member);
+		/** The sky's subsystem whose update shows what the panel edits: none while another sky is in charge. */
+		UDreamSkySubsystem* GetSkySubsystem() const;
 		TSharedPtr<IDetailsView> MakePartView(TSharedRef<FCardView> Card, int32 Part, bool bAdvanced);
 		TSharedRef<SWidget> MakeCardTitle(TSharedRef<FCardView> Card);
 		TSharedRef<SWidget> MakeLookMenu();
