@@ -14,6 +14,8 @@ namespace DreamWorld::Tuning
 	enum class ECategory : uint8
 	{
 		Common,
+		/** The tiers of every directed effect, together (a view of them: each is kept on its own card). */
+		Directing,
 		Time,
 		Sky,
 		Clouds,
@@ -122,6 +124,11 @@ namespace DreamWorld::Tuning
 		TArray<FVariable> Variables;
 		/** Its title has a menu for the Dream Sky's Cloud Look. */
 		bool bLookMenu = false;
+		/** The setting of its first part that directs the effect (an FDreamSkyDirecting of the style), first on the card
+		 *  and on the Directing page; none for an effect that is not directed. Found in the settings, not listed. */
+		FName Directing;
+
+		bool IsDirected() const { return !Directing.IsNone(); }
 
 		/** A setting's path in its first part (the effect's struct). */
 		FString PathOf(FName Property) const { return Parts.IsEmpty() ? Property.ToString() : Parts[0].PathOf(Property); }
@@ -133,8 +140,11 @@ namespace DreamWorld::Tuning
 
 	const TArray<FCard>& GetCards();
 
-	/** Whether any card is in this category (the others are not connected yet). */
+	/** Whether any card is in this category (the others are not connected yet); the Directing page, while a card is directed. */
 	bool IsConnected(ECategory Category);
+
+	/** Whether a setting directs an effect: an FDreamSkyDirecting. */
+	bool IsDirecting(const FProperty& Property);
 
 	/** The struct the first part of a card is in, or null. */
 	const UScriptStruct* StructOf(const FCard& Card, const UStruct* Style);

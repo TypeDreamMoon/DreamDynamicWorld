@@ -7,6 +7,7 @@
 #include "DreamTuningSettings.h"
 #include "DreamWorldEditorUI.h"
 #include "DreamSky.h"
+#include "DreamSkyDirecting.h"
 #include "DreamWeatherPreset.h"
 #include "DreamWeatherSubsystem.h"
 
@@ -19,6 +20,7 @@
 #include "Framework/MultiBox/MultiBoxBuilder.h"
 #include "IContentBrowserSingleton.h"
 #include "IDetailCustomization.h"
+#include "IDetailGroup.h"
 #include "IDetailPropertyRow.h"
 #include "IDetailTreeNode.h"
 #include "IDetailsView.h"
@@ -37,6 +39,7 @@
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Input/SCheckBox.h"
 #include "Widgets/Input/SComboButton.h"
+#include "Widgets/Input/SHyperlink.h"
 #include "Widgets/Input/SSearchBox.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
@@ -190,6 +193,11 @@ namespace DreamWorld::Tuning
 				{
 					continue;
 				}
+				if (IsDirecting(*Handle->GetProperty()))
+				{
+					AddDirecting(Rows, Handle);
+					continue;
+				}
 				// (The level's overrides keep an Advanced of their own: the card's is over the style's, above them.)
 				const bool bOwnAdvanced = Part.bOverrides && !Shown->bFlat && !Part.Common.Contains(Name);
 				IDetailPropertyRow& Row = Rows.AddProperty(Handle, bOwnAdvanced ? EPropertyLocation::Advanced : EPropertyLocation::Default);
@@ -321,6 +329,76 @@ namespace DreamWorld::Tuning
 				];
 		}
 
+		/** The name of a group of a directing's fields, by the last of its category ("Directing|Gate"). */
+		static FText DirectingGroupName(const FString& Group)
+		{
+			if (Group == TEXT("Gate"))
+			{
+				return LOCTEXT("DirectingGate", "When It Shows");
+			}
+			if (Group == TEXT("Place"))
+			{
+				return LOCTEXT("DirectingPlace", "Where It Stands");
+			}
+			if (Group == TEXT("Scale"))
+			{
+				return LOCTEXT("DirectingScale", "Size and Brightness");
+			}
+			return FText::FromString(Group);
+		}
+
+		/**
+		 * An effect's directing: its tier, named and explained as the effect's directing is, then its fields, open in the
+		 * Custom tier to be set; in the others they show the tier's values (FDreamSkyDirecting::ShowPreset), folded and
+		 * locked by their own edit condition. Another tier lays the card out again (SDreamTuningPanel::HandleChanged).
+		 */
+		static void AddDirecting(IDetailCategoryBuilder& Rows, const TSharedRef<IPropertyHandle>& Directing)
+		{
+			const TSharedPtr<IPropertyHandle> Mode = Directing->GetChildHandle(GET_MEMBER_NAME_CHECKED(FDreamSkyDirecting, Mode), false);
+			if (!Mode || !Mode->IsValidHandle())
+			{
+				Rows.AddProperty(Directing);
+				return;
+			}
+			Rows.AddProperty(Mode.ToSharedRef())
+				.DisplayName(Directing->GetPropertyDisplayName())
+				.ToolTip(Directing->GetToolTipText());
+
+			uint8 Tier = 0;
+			const bool bCustom = Mode->GetValue(Tier) == FPropertyAccess::Success && EDreamSkyEffectMode(Tier) == EDreamSkyEffectMode::Custom;
+			// (A group of its own name in each: a view keeps a group open or folded as it was, by its name.)
+			IDetailGroup& Fields = Rows.AddGroup(FName(*(Directing->GetProperty()->GetName() + (bCustom ? TEXT("Fields") : TEXT("TierValues")))),
+				bCustom ? LOCTEXT("DirectingFields", "Its Fields") : LOCTEXT("DirectingPresetFields", "The Tier's Values (read only)"), false, bCustom);
+			TMap<FString, IDetailGroup*> Groups;
+			uint32 Count = 0;
+			Directing->GetNumChildren(Count);
+			for (uint32 Index = 0; Index < Count; ++Index)
+			{
+				const TSharedPtr<IPropertyHandle> Field = Directing->GetChildHandle(Index);
+				if (!Field || !Field->IsValidHandle() || Field->GetProperty() == Mode->GetProperty())
+				{
+					continue;
+				}
+				FString Group;
+				Field->GetMetaData(TEXT("Category")).Split(TEXT("|"), nullptr, &Group, ESearchCase::CaseSensitive, ESearchDir::FromEnd);
+				IDetailGroup* Under = &Fields;
+				if (!Group.IsEmpty())
+				{
+					IDetailGroup*& Found = Groups.FindOrAdd(Group);
+					if (!Found)
+					{
+						Found = &Fields.AddGroup(FName(*Group), DirectingGroupName(Group), true);
+					}
+					Under = Found;
+				}
+				IDetailPropertyRow& Row = Under->AddPropertyRow(Field.ToSharedRef());
+				if (IsNumber(*Field))
+				{
+					Widen(Row, Field.ToSharedRef());
+				}
+			}
+		}
+
 		void AddFlareSwitch(IDetailCategoryBuilder& Rows, const FCard& Card) const
 		{
 			const FCard* Flare = &Card;
@@ -356,6 +434,80 @@ namespace DreamWorld::Tuning
 		int32 PartIndex = 0;
 		/** It lays out the part's advanced settings, not its common ones. */
 		bool bAdvancedHalf = false;
+	};
+
+	/** The Directing page: the tier of every directed effect, named by its card, with the way to that card. */
+	class FDirectingLayout : public IDetailCustomization
+	{
+	public:
+		explicit FDirectingLayout(TWeakPtr<SDreamTuningPanel> InPanel)
+			: Panel(InPanel)
+		{
+		}
+
+		virtual void CustomizeDetails(IDetailLayoutBuilder& Builder) override
+		{
+			TArray<FName> Names;
+			Builder.GetCategoryNames(Names);
+			for (const FName& Name : Names)
+			{
+				Builder.HideCategory(Name);
+			}
+			IDetailCategoryBuilder& Rows = Builder.EditCategory(TEXT("DreamTuningDirecting"), CategoryName(ECategory::Directing));
+			Rows.RestoreExpansionState(false);
+			Rows.InitiallyCollapsed(false);
+			for (const FCard& Card : GetCards())
+			{
+				if (!Card.IsDirected())
+				{
+					continue;
+				}
+				const FPart& Part = Card.Parts[0];
+				const TSharedRef<IPropertyHandle> Directing = Builder.GetProperty(FName(*Part.PathOf(Card.Directing)), const_cast<UClass*>(Part.OwnerClass()));
+				const TSharedPtr<IPropertyHandle> Mode = Directing->IsValidHandle() ? Directing->GetChildHandle(GET_MEMBER_NAME_CHECKED(FDreamSkyDirecting, Mode), false) : nullptr;
+				if (!Mode || !Mode->IsValidHandle())
+				{
+					continue;
+				}
+				IDetailPropertyRow& Row = Rows.AddProperty(Mode.ToSharedRef());
+				TSharedPtr<SWidget> NameWidget;
+				TSharedPtr<SWidget> ValueWidget;
+				Row.GetDefaultWidgets(NameWidget, ValueWidget);
+				const FName Member = Card.Member;
+				const TWeakPtr<SDreamTuningPanel> Weak = Panel;
+				Row.CustomWidget()
+					.PropertyHandleList({ Mode })
+					.NameContent()
+					[
+						SNew(SHorizontalBox)
+						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+						[
+							SNew(STextBlock).Font(IDetailLayoutBuilder::GetDetailFont()).Text(Card.Title).ToolTipText(Directing->GetToolTipText())
+						]
+						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(8.0f, 0.0f, 0.0f, 0.0f)
+						[
+							SNew(SHyperlink)
+							.Text(LOCTEXT("ToCard", "Card"))
+							.ToolTipText(FText::Format(LOCTEXT("ToCardTip", "Opens the effect's card ({0}), with the fields of its tier."), CategoryName(Card.Category)))
+							.OnNavigate_Lambda([Weak, Member]
+							{
+								if (const TSharedPtr<SDreamTuningPanel> Pinned = Weak.Pin())
+								{
+									Pinned->ShowCard(Member);
+								}
+							})
+						]
+					]
+					.ValueContent()
+					.MinDesiredWidth(SDreamTuningPanel::ValueMinWidth)
+					[
+						ValueWidget.ToSharedRef()
+					];
+			}
+		}
+
+	private:
+		TWeakPtr<SDreamTuningPanel> Panel;
 	};
 
 	void SDreamTuningPanel::Construct(const FArguments& Args)
@@ -1276,6 +1428,97 @@ namespace DreamWorld::Tuning
 			];
 	}
 
+	TSharedRef<SWidget> SDreamTuningPanel::MakeDirectingPage()
+	{
+		static const FSlateRoundedBoxBrush PageBrush(FStyleColors::Header, 6.0f, FStyleColors::Hover, 1.0f);
+		FDetailsViewArgs ViewArgs;
+		ViewArgs.NameAreaSettings = FDetailsViewArgs::HideNameArea;
+		ViewArgs.ViewIdentifier = TEXT("DreamWorldPanelDirecting");
+		ViewArgs.bUpdatesFromSelection = false;
+		ViewArgs.bLockable = false;
+		ViewArgs.bAllowSearch = false;
+		ViewArgs.bHideSelectionTip = true;
+		ViewArgs.bShowOptions = false;
+		ViewArgs.bShowHeaders = false;
+		ViewArgs.bShowObjectLabel = false;
+		ViewArgs.bShowPropertyMatrixButton = false;
+		ViewArgs.bShowModifiedPropertiesOption = false;
+		ViewArgs.bAllowFavoriteSystem = false;
+		ViewArgs.bShowScrollBar = false;
+		ViewArgs.RightColumnMinWidth = 52.0f;
+		FPropertyEditorModule& PropertyEditor = FModuleManager::LoadModuleChecked<FPropertyEditorModule>("PropertyEditor");
+		DirectingView = PropertyEditor.CreateDetailView(ViewArgs);
+
+		// The members of the style the directings are under.
+		TSet<FName> Roots;
+		for (const FCard& Card : GetCards())
+		{
+			if (Card.IsDirected())
+			{
+				FString First = Card.Parts[0].Struct;
+				Card.Parts[0].Struct.Split(TEXT("."), &First, nullptr);
+				Roots.Add(First.IsEmpty() ? Card.Directing : FName(*First));
+			}
+		}
+		DirectingView->SetIsPropertyVisibleDelegate(FIsPropertyVisible::CreateLambda([Roots](const FPropertyAndParent& Property)
+		{
+			const FName Root = Property.ParentProperties.IsEmpty() ? Property.Property.GetFName() : Property.ParentProperties.Last()->GetFName();
+			return Roots.Contains(Root);
+		}));
+		const TWeakPtr<SDreamTuningPanel> WeakPanel = SharedThis(this);
+		DirectingView->SetIsPropertyEditingEnabledDelegate(FIsPropertyEditingEnabled::CreateLambda([WeakPanel]
+		{
+			const TSharedPtr<SDreamTuningPanel> Pinned = WeakPanel.Pin();
+			return Pinned && Pinned->IsEditingEnabled();
+		}));
+		DirectingView->RegisterInstancedCustomPropertyLayout(UDreamSkyStyle::StaticClass(), FOnGetDetailCustomizationInstance::CreateLambda([WeakPanel]() -> TSharedRef<IDetailCustomization>
+		{
+			return MakeShared<FDirectingLayout>(WeakPanel);
+		}));
+		DirectingView->OnFinishedChangingProperties().AddLambda([](const FPropertyChangedEvent&)
+		{
+			GEditor->RedrawLevelEditingViewports();
+		});
+
+		return SNew(SBorder)
+			.BorderImage(&PageBrush)
+			.Padding(FMargin(1.0f, 1.0f, 1.0f, 5.0f))
+			[
+				SNew(SVerticalBox)
+				+ SVerticalBox::Slot().AutoHeight().Padding(10.0f, 6.0f, 8.0f, 2.0f)
+				[
+					SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold", 11)).Text(CategoryName(ECategory::Directing))
+				]
+				+ SVerticalBox::Slot().AutoHeight().Padding(10.0f, 0.0f, 8.0f, 6.0f)
+				[
+					SNew(STextBlock)
+					.AutoWrapText(true)
+					.Font(IDetailLayoutBuilder::GetDetailFont())
+					.ColorAndOpacity(FSlateColor::UseSubduedForeground())
+					.Text(LOCTEXT("DirectingNote", "How far each effect of the sky keeps to the world, a tier each: Realistic as the world has it, Enhanced more readily, Artistic as the picture asks for it, Custom as its fields are set. This page only gathers them: each tier is kept with its effect, whose card shows its fields."))
+				]
+				+ SVerticalBox::Slot().AutoHeight()
+				[
+					DirectingView.ToSharedRef()
+				]
+			];
+	}
+
+	void SDreamTuningPanel::ShowCard(FName Member)
+	{
+		const TSharedRef<FCardView>* Found = Cards.FindByPredicate([Member](const TSharedRef<FCardView>& Card) { return Card->Card->Member == Member; });
+		if (!Found)
+		{
+			return;
+		}
+		Model->SetCollapsed(*(*Found)->Card, false);
+		ShowCategory((*Found)->Card->Category);
+		if ((*Found)->Widget)
+		{
+			Contents->ScrollDescendantIntoView((*Found)->Widget, true, EDescendantScrollDestination::TopOrLeft);
+		}
+	}
+
 	void SDreamTuningPanel::ShowCards(bool bNewTarget)
 	{
 		using namespace PanelImpl;
@@ -1380,6 +1623,27 @@ namespace DreamWorld::Tuning
 			];
 		}
 
+		if (Style && !bFlat && Category == ECategory::Directing)
+		{
+			if (!DirectingPage)
+			{
+				DirectingPage = MakeDirectingPage();
+			}
+			const TArray<TWeakObjectPtr<UObject>>& Selected = DirectingView->GetSelectedObjects();
+			if (bNewTarget || Selected.Num() != 1 || Selected[0].Get() != Style)
+			{
+				DirectingView->SetObject(Style, true);
+			}
+			Contents->AddSlot().Padding(0.0f, 0.0f, 10.0f, 8.0f)
+			[
+				DirectingPage.ToSharedRef()
+			];
+		}
+		else if (DirectingView && !DirectingView->GetSelectedObjects().IsEmpty())
+		{
+			DirectingView->SetObject(nullptr);
+		}
+
 		if (!Style)
 		{
 			AddText(LOCTEXT("NoSky", "There is no Dream Sky in this level."), false);
@@ -1398,6 +1662,28 @@ namespace DreamWorld::Tuning
 
 	void SDreamTuningPanel::Refresh()
 	{
+		if (bTierChanged)
+		{
+			// (A directed card's fields open in the Custom tier and fold in the others.)
+			bTierChanged = false;
+			for (const TSharedRef<FCardView>& Card : Cards)
+			{
+				if (!Card->Card->IsDirected())
+				{
+					continue;
+				}
+				for (const FPartView& Part : Card->Parts)
+				{
+					for (const TSharedPtr<IDetailsView>& View : { Part.View, Part.AdvancedView })
+					{
+						if (View && !View->GetSelectedObjects().IsEmpty())
+						{
+							View->ForceRefresh();
+						}
+					}
+				}
+			}
+		}
 		const FTarget Now = Model->GetTarget();
 		if (!(Now == Target))
 		{
@@ -1424,6 +1710,10 @@ namespace DreamWorld::Tuning
 		if (!Object)
 		{
 			return;
+		}
+		if (Event.Property && Event.Property->GetOwnerStruct() == FDreamSkyDirecting::StaticStruct() && Event.Property->GetFName() == GET_MEMBER_NAME_CHECKED(FDreamSkyDirecting, Mode))
+		{
+			bTierChanged = true;
 		}
 		for (const TSharedRef<FCardView>& Card : Cards)
 		{

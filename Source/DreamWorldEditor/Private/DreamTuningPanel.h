@@ -75,6 +75,12 @@ namespace DreamWorld::Tuning
 		bool IsAdvancedOpen(FName Member) const;
 		void SetAdvancedOpen(FName Member, bool bOpen);
 
+		/** Shows a card, open, in its category. */
+		void ShowCard(FName Member);
+
+		/** The Directing page's view of the tiers; null and empty while the page is not shown. */
+		TSharedPtr<IDetailsView> GetDirectingView() const { return DirectingView; }
+
 		/** Whether a card shows its settings, not folded down to its title; false while it is not shown. */
 		bool IsCardOpen(FName Member) const;
 		/** Folds a card down to its title or opens it, as its arrow does (kept in the user's settings). */
@@ -121,6 +127,7 @@ namespace DreamWorld::Tuning
 		TSharedRef<SWidget> MakeNotices();
 		TSharedRef<SWidget> MakeCategories();
 		TSharedRef<SWidget> MakeCard(TSharedRef<FCardView> Card);
+		TSharedRef<SWidget> MakeDirectingPage();
 		TSharedPtr<IDetailsView> MakePartView(TSharedRef<FCardView> Card, int32 Part, bool bAdvanced);
 		TSharedRef<SWidget> MakeCardTitle(TSharedRef<FCardView> Card);
 		TSharedRef<SWidget> MakeLookMenu();
@@ -144,6 +151,11 @@ namespace DreamWorld::Tuning
 		FFilter Filter;
 		ECategory Category = ECategory::Lens;
 		TArray<TSharedRef<FCardView>> Cards;
+		/** The Directing page, once it has been shown, and its view. */
+		TSharedPtr<SWidget> DirectingPage;
+		TSharedPtr<IDetailsView> DirectingView;
+		/** An effect's tier has changed: its card's rows are laid out again (on the next refresh, not in the change). */
+		bool bTierChanged = false;
 		TArray<TSharedPtr<ECategory>> Categories;
 		TSharedPtr<SListView<TSharedPtr<ECategory>>> CategoryList;
 		TSharedPtr<SScrollBox> Contents;
