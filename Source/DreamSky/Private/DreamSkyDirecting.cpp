@@ -213,6 +213,51 @@ FDreamSkyDirecting FDreamSkyDirecting::Preset(EDreamSkyDirected Effect, EDreamSk
 			D.Strength = 1.5f;
 		}
 		break;
+	case EDreamSkyDirected::Eclipse:
+		if (bEnhanced)
+		{
+			// (Darkening from less of the sun covered, the moon copper from less of it in the umbra; a brighter corona.)
+			D.Gain = 2.0f;
+			D.Strength = 1.5f;
+		}
+		else if (bArt)
+		{
+			D.Gain = 4.0f;
+			D.Strength = 2.5f;
+		}
+		break;
+	case EDreamSkyDirected::HeatHaze:
+		if (bEnhanced)
+		{
+			// (On milder days; stronger.)
+			D.Gain = 2.0f;
+			D.Strength = 1.4f;
+		}
+		else if (bArt)
+		{
+			// (On any sunny dry day, however warm; a wider band, stronger.)
+			D.Waive = 1.0f;
+			D.Presence = 0.7f;
+			D.Size = 1.5f;
+			D.Strength = 1.5f;
+		}
+		break;
+	case EDreamSkyDirected::LightPillars:
+		if (bEnhanced)
+		{
+			// (In thinner ice; brighter.)
+			D.Gain = 2.0f;
+			D.Strength = 1.4f;
+		}
+		else if (bArt)
+		{
+			// (Over the lamps on any night, ice or none; taller, brighter.)
+			D.Waive = 1.0f;
+			D.Presence = 0.6f;
+			D.Size = 1.4f;
+			D.Strength = 1.5f;
+		}
+		break;
 	default:
 		break;
 	}

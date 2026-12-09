@@ -59,6 +59,12 @@ enum class EDreamSkyDirected : uint8
 	Noctilucent,
 	/** The green flash on the sun's last (or first) sliver. */
 	GreenFlash,
+	/** Solar and lunar eclipses: how they darken the sky and redden the moon. */
+	Eclipse,
+	/** The hot air's shimmer and the road mirage. */
+	HeatHaze,
+	/** The light pillars over lamps in the icy cold. */
+	LightPillars,
 	Num UMETA(Hidden),
 };
 

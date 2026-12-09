@@ -2,6 +2,7 @@
 
 #include "DreamSky.h"
 #include "DreamSkyDirecting.h"
+#include "DreamSkyLensGlare.h"
 #include "DreamSkyModifier.h"
 #include "DreamSkyModule.h"
 #include "DreamSkyStyle.h"
@@ -663,6 +664,167 @@ bool FDreamSkyDirectingGreenFlashTest::RunTest(const FString& Parameters)
 	TestTrue(FString::Printf(TEXT("artistic: over hills, in dusty air (%.2f)"), Peak), Peak > 0.9f);
 	const FDreamSkyDirecting Art = FDreamSkyDirecting::Preset(EDreamSkyDirected::GreenFlash, EDreamSkyEffectMode::Art);
 	TestNearlyEqual(TEXT("artistic: a deeper band"), Band, FMath::Min(RealBand * Art.Size, 1.0f), 1e-4f);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyDirectingEclipseTest, "DreamSky.Directing.Eclipse", DreamSky::DirectingTests::Flags)
+bool FDreamSkyDirectingEclipseTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::DirectingTests;
+	using namespace DreamSky::Names;
+	const FDreamSkyDirecting Enhanced = FDreamSkyDirecting::Preset(EDreamSkyDirected::Eclipse, EDreamSkyEffectMode::Enhanced);
+	const FDreamSkyDirecting Art = FDreamSkyDirecting::Preset(EDreamSkyDirected::Eclipse, EDreamSkyEffectMode::Art);
+	TestTrue(TEXT("no tier makes an eclipse"), Enhanced.Waive == 0.0f && Art.Waive == 0.0f);
+
+	// A scripted solar eclipse at noon, nine tenths covered: the sky half way to its totality; enhanced all the way.
+	{
+		FDirectingWorld W(FDateTime(2026, 6, 21, 12, 0, 0));
+		if (!TestTrue(TEXT("noon world"), W.IsValid()))
+		{
+			return false;
+		}
+		const FLinearColor Ring(W.Style->Eclipse.TotalityRing.R, W.Style->Eclipse.TotalityRing.G, W.Style->Eclipse.TotalityRing.B, 1.0f);
+		UDreamSkyModifier* Eclipse = NewObject<UDreamSkyModifier>(GetTransientPackage());
+		Eclipse->Settings.bOverride_SolarEclipse = true;
+		Eclipse->Settings.SolarEclipse = 0.9f;
+		W.SkySubsystem->SetModifierAlpha(Eclipse, 1.0f);
+		W.Clock->Tick(0.016f);
+		const FLinearColor RealHorizon = W.SkySubsystem->GetLook().Horizon;
+		TestFalse(TEXT("realistic: not yet the ring"), RealHorizon.Equals(Ring, 1e-3f));
+		TestEqual(TEXT("realistic: no stars yet"), W.Parameter(MPC_Stars).R < 0.99f, true);
+		W.Style->Eclipse.Directing.Mode = EDreamSkyEffectMode::Enhanced;
+		W.Clock->Tick(0.016f);
+		TestTrue(TEXT("enhanced: the ring already"), W.SkySubsystem->GetLook().Horizon.Equals(Ring, 1e-4f));
+		TestNearlyEqual(TEXT("enhanced: more stars out"), W.Parameter(MPC_Stars).A,
+			1.0f - FMath::Min(W.Style->Eclipse.TotalityStars * Enhanced.Strength, 1.0f), 1e-4f);
+		W.Style->Eclipse.Directing.Mode = EDreamSkyEffectMode::Real;
+		Eclipse->Settings.SolarEclipse = 1.0f;
+		W.Clock->Tick(0.016f);
+		const float Corona = W.Parameter(MPC_Eclipse).A;
+		TestTrue(FString::Printf(TEXT("realistic: the corona at totality (%.4f)"), Corona), Corona > 0.0f);
+		W.Style->Eclipse.Directing.Mode = EDreamSkyEffectMode::Art;
+		W.Clock->Tick(0.016f);
+		TestNearlyEqual(TEXT("artistic: a brighter corona"), W.Parameter(MPC_Eclipse).A, Corona * Art.Strength, 1e-5f);
+		TestEqual(TEXT("the moon on the sun as it was"), W.Parameter(MPC_Eclipse).R, 1.0f);
+		W.Style->Eclipse.Directing.Mode = EDreamSkyEffectMode::Real;
+		W.Clock->Tick(0.016f);
+		TestEqual(TEXT("realistic again: as it was"), W.Parameter(MPC_Eclipse).A, Corona);
+		W.SkySubsystem->SetModifierAlpha(Eclipse, 0.0f);
+	}
+
+	// The moon half in the umbra (a modifier's, the date's own eclipses off): its light half gone; enhanced, all of it.
+	{
+		FDirectingWorld W(FDateTime(2026, 3, 3, 20, 33, 0));
+		if (!TestTrue(TEXT("night world"), W.IsValid()))
+		{
+			return false;
+		}
+		W.Style->Eclipse.bFromSunAndMoon = false;
+		W.Clock->Tick(0.016f);
+		const float Moon = W.SkySubsystem->GetLighting().MoonIlluminance;
+		if (!TestTrue(FString::Printf(TEXT("the moon up and lighting (%.4f)"), Moon), Moon > 0.0f))
+		{
+			return false;
+		}
+		UDreamSkyModifier* Lunar = NewObject<UDreamSkyModifier>(GetTransientPackage());
+		Lunar->Settings.bOverride_LunarEclipse = true;
+		Lunar->Settings.LunarEclipse = 0.5f;
+		W.SkySubsystem->SetModifierAlpha(Lunar, 1.0f);
+		W.Clock->Tick(0.016f);
+		const float Blood = FMath::Clamp(W.Style->Eclipse.BloodMoonLight, 0.0f, 1.0f);
+		TestNearlyEqual(TEXT("realistic: half way to the copper"), W.SkySubsystem->GetLighting().MoonIlluminance,
+			Moon * FMath::Lerp(1.0f, Blood, 0.5f), 1e-3f * Moon);
+		const float Umbra = W.Parameter(MPC_LunarEclipse).R;
+		W.Style->Eclipse.Directing.Mode = EDreamSkyEffectMode::Enhanced;
+		W.Clock->Tick(0.016f);
+		TestNearlyEqual(TEXT("enhanced: all the way"), W.SkySubsystem->GetLighting().MoonIlluminance, Moon * Blood, 1e-3f * Moon);
+		TestEqual(TEXT("the umbra on the disk where it was"), W.Parameter(MPC_LunarEclipse).R, Umbra);
+		W.SkySubsystem->SetModifierAlpha(Lunar, 0.0f);
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyDirectingHeatHazeTest, "DreamSky.Directing.HeatHaze", DreamSky::DirectingTests::Flags)
+bool FDreamSkyDirectingHeatHazeTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::DirectingTests;
+	FDirectingWorld W(FDateTime(2026, 7, 20, 13, 0, 0));
+	if (!TestTrue(TEXT("summer noon world"), W.IsValid()))
+	{
+		return false;
+	}
+	auto Air = [&W](float Temperature, float Coverage)
+	{
+		FDreamWorldEnvironment Env;
+		Env.bActive = true;
+		Env.Temperature = Temperature;
+		Env.CloudCoverage = Coverage;
+		W.Clock->SetEnvironment(Env);
+		W.Clock->Tick(0.016f);
+		return W.SkySubsystem->GetHeatHaze();
+	};
+	const float Real = Air(30.0f, 0.0f);
+	if (W.Clock->GetEnvironment().Temperature != 30.0f)
+	{
+		AddWarning(TEXT("the world's weather was set over the test's: the heat haze is not checked"));
+		return true;
+	}
+	TestTrue(FString::Printf(TEXT("realistic: some shimmer on a warm day (%.3f)"), Real), Real > 0.3f && Real < 0.7f);
+	TestEqual(TEXT("realistic: none on a mild day"), Air(15.0f, 0.0f), 0.0f);
+	TestEqual(TEXT("realistic: no mirage on a mild day"), W.SkySubsystem->GetMirage(), 0.0f);
+	W.Style->HeatHaze.Directing.Mode = EDreamSkyEffectMode::Enhanced;
+	const float Enhanced = Air(30.0f, 0.0f);
+	TestTrue(FString::Printf(TEXT("enhanced: in full on the warm day (%.3f)"), Enhanced), Enhanced > 0.999f);
+	TestEqual(TEXT("enhanced: still none on a mild day"), Air(15.0f, 0.0f), 0.0f);
+	W.Style->HeatHaze.Directing.Mode = EDreamSkyEffectMode::Art;
+	const FDreamSkyDirecting Art = FDreamSkyDirecting::Preset(EDreamSkyDirected::HeatHaze, EDreamSkyEffectMode::Art);
+	TestNearlyEqual(TEXT("artistic: on a mild sunny day"), Air(15.0f, 0.0f), Art.Presence, 1e-4f);
+	TestNearlyEqual(TEXT("artistic: the mirage too"), W.SkySubsystem->GetMirage(), Art.Presence, 1e-4f);
+	TestTrue(TEXT("artistic: not under an overcast"), Air(15.0f, 1.0f) < 0.01f);
+	W.Style->HeatHaze.Directing.Mode = EDreamSkyEffectMode::Real;
+	TestEqual(TEXT("realistic again: as it was"), Air(30.0f, 0.0f), Real);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyDirectingLightPillarsTest, "DreamSky.Directing.LightPillars", DreamSky::DirectingTests::Flags)
+bool FDreamSkyDirectingLightPillarsTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::DirectingTests;
+	IConsoleVariable* Ice = IConsoleManager::Get().FindConsoleVariable(TEXT("DreamSky.LightPillars.Ice"));
+	if (!TestNotNull(TEXT("the ice console variable"), Ice))
+	{
+		return false;
+	}
+	const FString IceWas = Ice->GetString();
+	FDirectingWorld W(FDateTime(2026, 1, 20, 23, 0, 0));
+	if (!TestTrue(TEXT("winter night world"), W.IsValid()))
+	{
+		Ice->Set(*IceWas, ECVF_SetByCode);
+		return false;
+	}
+	auto Pillars = [&W](EDreamSkyEffectMode Mode)
+	{
+		const FDreamSkyDirecting D = FDreamSkyDirecting::Preset(EDreamSkyDirected::LightPillars, Mode);
+		return DreamSky::LensGlare::PillarStrength(*W.Style, *W.Clock, &D);
+	};
+	const float Intensity = W.Style->LightPillars.Intensity;
+	Ice->Set(0.4f, ECVF_SetByCode);
+	TestNearlyEqual(TEXT("realistic: as the ice has them"), Pillars(EDreamSkyEffectMode::Real), Intensity * 0.4f, 1e-4f);
+	TestEqual(TEXT("realistic: as with no directing"), Pillars(EDreamSkyEffectMode::Real), DreamSky::LensGlare::PillarStrength(*W.Style, *W.Clock));
+	const FDreamSkyDirecting Enhanced = FDreamSkyDirecting::Preset(EDreamSkyDirected::LightPillars, EDreamSkyEffectMode::Enhanced);
+	TestNearlyEqual(TEXT("enhanced: in thinner ice, brighter"), Pillars(EDreamSkyEffectMode::Enhanced), Intensity * Enhanced.Strength * 0.8f, 1e-4f);
+	Ice->Set(0.0f, ECVF_SetByCode);
+	TestEqual(TEXT("realistic: none with no ice"), Pillars(EDreamSkyEffectMode::Real), 0.0f);
+	TestEqual(TEXT("enhanced: none with no ice"), Pillars(EDreamSkyEffectMode::Enhanced), 0.0f);
+	const FDreamSkyDirecting Art = FDreamSkyDirecting::Preset(EDreamSkyDirected::LightPillars, EDreamSkyEffectMode::Art);
+	TestNearlyEqual(TEXT("artistic: on any night"), Pillars(EDreamSkyEffectMode::Art), Intensity * Art.Strength * Art.Presence, 1e-4f);
+	W.Clock->SetDateTime(FDateTime(2026, 1, 20, 12, 0, 0));
+	W.Clock->Tick(0.016f);
+	TestEqual(TEXT("artistic: not by day"), Pillars(EDreamSkyEffectMode::Art), 0.0f);
+	W.Style->LightPillars.Directing.Mode = EDreamSkyEffectMode::Art;
+	W.Clock->Tick(0.016f);
+	TestEqual(TEXT("the style's tier in effect"), W.SkySubsystem->GetDirected(EDreamSkyDirected::LightPillars).Size, Art.Size);
+	Ice->Set(*IceWas, ECVF_SetByCode);
 	return true;
 }
 

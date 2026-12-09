@@ -207,6 +207,15 @@ struct DREAMSKY_API FDreamSkyEclipse
 	/** The moon's light in the umbra (the dark copper of sunlight bent through the earth's air). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Eclipse", meta = (HideAlphaChannel))
 	FLinearColor BloodMoonColor = FLinearColor(1.0f, 0.42f, 0.25f, 1.0f);
+
+	/**
+	 * How far the eclipses keep to the world. When one comes stays the sun's and the moon's (or a modifier's): no tier
+	 * makes one. The gate is how dark the sky goes for the sun covered (Gain: darker sooner) and how far the moon in the
+	 * umbra turns copper; Strength brightens the corona and brings out more stars at totality. No place or size: the
+	 * disks are the sun's and the moon's.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Eclipse")
+	FDreamSkyDirecting Directing;
 };
 
 /**
@@ -587,6 +596,13 @@ struct DREAMSKY_API FDreamSkyLightPillars
 	float DarkFrom = 0.0f;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Light Pillars", meta = (UIMin = "-18", UIMax = "10"))
 	float DarkBelow = -6.0f;
+
+	/**
+	 * How far the pillars keep to the world. The gate is the ice near the ground; bKeepSeeable keeps them to the dark.
+	 * No place: each stands over its own light. Size lengthens them; Strength brightens them.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Light Pillars")
+	FDreamSkyDirecting Directing;
 };
 
 /**
@@ -831,6 +847,14 @@ struct DREAMSKY_API FDreamSkyHeatHaze
 	float MirageNearDistance = 80.0f;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Heat Haze|Mirage", meta = (ClampMin = "1", UIMax = "10000"))
 	float MirageFullDistance = 300.0f;
+
+	/**
+	 * How far the shimmer and the mirage keep to the world. The gate is the heat (the air's for the shimmer, the
+	 * ground's for the mirage); bKeepSeeable keeps them to the sun up in clear dry air. No place: they lie along the
+	 * horizon. Size widens their bands about it; Strength strengthens them.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Heat Haze")
+	FDreamSkyDirecting Directing;
 };
 
 /**

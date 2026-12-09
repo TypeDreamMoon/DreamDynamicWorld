@@ -153,7 +153,7 @@ float DreamSky::LensGlare::IceNearGround(const UDreamSkyStyle& Style, const UDre
 	return FMath::Clamp(Ice.Evaluate(Ice.LowFull, 0.0f, Env.Temperature, Env.Fog, Env.Precipitation * Env.SnowRatio, 0.0f), 0.0f, 1.0f);
 }
 
-float DreamSky::LensGlare::PillarStrength(const UDreamSkyStyle& Style, const UDreamWorldSubsystem& Clock)
+float DreamSky::LensGlare::PillarStrength(const UDreamSkyStyle& Style, const UDreamWorldSubsystem& Clock, const FDreamSkyDirecting* Directed)
 {
 	const float Forced = CVarDreamSkyLightPillars.GetValueOnAnyThread();
 	const FDreamSkyLightPillars& P = Style.LightPillars;
@@ -166,7 +166,13 @@ float DreamSky::LensGlare::PillarStrength(const UDreamSkyStyle& Style, const UDr
 	// goes, to the night.)
 	const float SunElevation = Clock.GetCelestial().SunElevation;
 	const float Dark = 1.0f - FMath::SmoothStep(FMath::Min(P.DarkBelow, P.DarkFrom - 0.1f), P.DarkFrom, SunElevation);
-	return Intensity * Dark * IceNearGround(Style, Clock);
+	if (!Directed || Directed->IsPhysical())
+	{
+		return Intensity * Dark * IceNearGround(Style, Clock);
+	}
+	// (Directed: the ice gated, kept to the dark or not; the console's intensity as told.)
+	const float Strength = Forced >= 0.0f ? 1.0f : Directed->Strength;
+	return Intensity * Strength * (Directed->bKeepSeeable ? Dark : 1.0f) * Directed->Gate(IceNearGround(Style, Clock));
 }
 
 int32 DreamSky::LensGlare::SpikeCount(int32 Blades)
@@ -182,7 +188,8 @@ void DreamSky::LensGlare::MakeSettings(FSettings& Out, const UDreamSkyStyle& Sty
 	const FDreamSkyLensGlare& G = Style.LensGlare;
 	const float Star = Glare * FMath::Max(G.Star, 0.0f);
 	const float Streak = Glare * FMath::Max(G.Streak, 0.0f);
-	const float Pillar = PillarStrength(Style, Clock);
+	const FDreamSkyDirecting PillarDirected = Sky.GetDirected(EDreamSkyDirected::LightPillars);
+	const float Pillar = PillarStrength(Style, Clock, &PillarDirected);
 	if (Star <= 0.0f && Streak <= 0.0f && Pillar <= 1.0e-3f)
 	{
 		return;
@@ -194,7 +201,7 @@ void DreamSky::LensGlare::MakeSettings(FSettings& Out, const UDreamSkyStyle& Sty
 	Out.Streak = FVector4f(Streak, FMath::Clamp(G.StreakLength, 0.01f, 1.0f), 0.0f, 0.0f);
 	Out.StreakTint = FVector4f(G.StreakTint.R, G.StreakTint.G, G.StreakTint.B, 0.0f);
 	const FDreamSkyLightPillars& P = Style.LightPillars;
-	Out.Pillar = FVector4f(Pillar > 1.0e-3f ? Pillar : 0.0f, FMath::Clamp(P.Length, 0.02f, 1.0f), FMath::Clamp(P.DownShare, 0.0f, 1.0f),
+	Out.Pillar = FVector4f(Pillar > 1.0e-3f ? Pillar : 0.0f, FMath::Clamp(P.Length * PillarDirected.Size, 0.02f, 1.0f), FMath::Clamp(P.DownShare, 0.0f, 1.0f),
 		FMath::Clamp(P.Width, 0.0f, 0.1f));
 	Out.PillarTint = FVector4f(P.Tint.R, P.Tint.G, P.Tint.B, 0.0f);
 	// (The sun draws its own spikes in the flare's pass while they are on, and its own pillar on the dome: its disk stays

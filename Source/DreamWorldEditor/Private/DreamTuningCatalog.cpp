@@ -269,7 +269,7 @@ namespace DreamWorld::Tuning::CatalogImpl
 			{ "Knee", "MaxBrightness", "Blades", "Rotation", "StreakTint", "SunStar", "SunRays", "SunStarLength" },
 			{ MakeStrength(TEXT("DreamSky.LensGlare")) });
 		AddLens("LightPillars", LOCTEXT("LightPillarsCard", "Light Pillars"), "bEnabled",
-			{ "bEnabled", "Intensity", "Length", "Tint" },
+			{ "Directing", "bEnabled", "Intensity", "Length", "Tint" },
 			{ "DownShare", "Width", "DarkFrom", "DarkBelow" },
 			{
 				MakeStrength(TEXT("DreamSky.LightPillars")),
