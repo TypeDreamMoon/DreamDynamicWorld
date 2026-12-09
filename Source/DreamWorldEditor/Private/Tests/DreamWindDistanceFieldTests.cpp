@@ -8,6 +8,7 @@
 #include "DreamWindDistanceField.h"
 #include "DreamWindSubsystem.h"
 #include "DreamWindTestMap.h"
+#include "DreamWorldTestVariables.h"
 
 #include "Editor.h"
 #include "Editor/EditorPerformanceSettings.h"
@@ -46,7 +47,7 @@ namespace DreamWindDistanceFieldTests
 		uint32 Awaited = 0;
 		int32 Frames = 0;
 		TMap<FString, FSlice> Slices;
-		TMap<FString, int32> SavedCVars;
+		DreamWorld::Tests::FScopedVariables Variables;
 	};
 
 	UWorld* EditorWorld()
@@ -74,14 +75,7 @@ namespace DreamWindDistanceFieldTests
 
 	void SetCVar(FState& State, const TCHAR* Name, int32 Value)
 	{
-		if (IConsoleVariable* V = IConsoleManager::Get().FindConsoleVariable(Name))
-		{
-			if (!State.SavedCVars.Contains(Name))
-			{
-				State.SavedCVars.Add(Name, V->GetInt());
-			}
-			V->Set(Value, ECVF_SetByCode);
-		}
+		State.Variables.Set(Name, Value);
 	}
 
 	/** A slice through the house at 1.5 m, 30 m wide, read back under Name. */
@@ -185,13 +179,7 @@ bool FDreamWindDistanceFieldProbeTest::RunTest(const FString& Parameters)
 	Then([this, State]()
 	{
 		DreamWind::DistanceField::Request(false);
-		for (const TPair<FString, int32>& Saved : State->SavedCVars)
-		{
-			if (IConsoleVariable* V = IConsoleManager::Get().FindConsoleVariable(*Saved.Key))
-			{
-				V->Set(Saved.Value, ECVF_SetByCode);
-			}
-		}
+		State->Variables.Restore();
 		for (const TPair<FString, FSlice>& S : State->Slices)
 		{
 			AddInfo(FString::Printf(TEXT("%s: written %s (shader %s), %d clipmaps, %.2f m at the house's middle, %.2f m at the slice's corner"),

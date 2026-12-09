@@ -12,6 +12,7 @@
 #include "DreamWorldParameters.h"
 #include "DreamWorldSettings.h"
 #include "DreamWorldSubsystem.h"
+#include "DreamWorldTestVariables.h"
 
 #include "Components/DirectionalLightComponent.h"
 #include "Components/ExponentialHeightFogComponent.h"
@@ -381,11 +382,12 @@ bool FDreamSkyCloudBackendTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("the renderer draws the clouds where there is one"), W.Sky->DrawsClouds() == FApp::CanEverRender());
 	TestTrue(TEXT("and the dome knows it"), DomeLeavesCloudsOut() == W.Sky->DrawsClouds());
 	// No clouds where the console (a device profile) says so: none drawn, no panorama in the sky light, no cloud shadow.
+	DreamWorld::Tests::FScopedVariables Variables;
 	IConsoleVariable* Enable = IConsoleManager::Get().FindConsoleVariable(TEXT("DreamSky.CloudRender.Enable"));
 	if (TestNotNull(TEXT("DreamSky.CloudRender.Enable"), Enable))
 	{
-		const int32 Saved = Enable->GetInt();
-		Enable->Set(0, ECVF_SetByScalability);
+		// (Each put back as it was found, its priority too, whichever way the test goes.)
+		Variables.Set(Enable, 0, ECVF_SetByScalability);
 		W.Clock->Tick(0.016f);
 		TestFalse(TEXT("DreamSky.CloudRender.Enable 0: the renderer draws no clouds"), W.Sky->DrawsClouds());
 		TestFalse(TEXT("the dome's sky light capture takes no panorama"), DomeLeavesCloudsOut());
@@ -397,13 +399,12 @@ bool FDreamSkyCloudBackendTest::RunTest(const FString& Parameters)
 		IConsoleVariable* Flat = IConsoleManager::Get().FindConsoleVariable(TEXT("DreamSky.Clouds.Flat"));
 		if (TestNotNull(TEXT("DreamSky.Clouds.Flat"), Flat))
 		{
-			Flat->Set(0, ECVF_SetByScalability);
+			Variables.Set(Flat, 0, ECVF_SetByScalability);
 			W.Clock->Tick(0.016f);
 			TestFalse(TEXT("flat clouds off: none"), W.Sky->DrawsFlatClouds());
 			TestTrue(TEXT("the sun takes no cloud shadow"), W.Sky->SunLight->LightFunctionMaterial == nullptr);
-			Flat->Set(-1, ECVF_SetByScalability);
 		}
-		Enable->Set(Saved, ECVF_SetByScalability);
+		Variables.Restore();
 		W.Clock->Tick(0.016f);
 		TestTrue(TEXT("on again: the clouds as before"), W.Sky->DrawsClouds() == FApp::CanEverRender());
 		TestTrue(TEXT("and the flat clouds only where the renderer does not draw"), W.Sky->DrawsFlatClouds() == !W.Sky->DrawsClouds());
@@ -411,7 +412,7 @@ bool FDreamSkyCloudBackendTest::RunTest(const FString& Parameters)
 	// DreamSky.Clouds.Flat 1: the flat clouds instead of the renderer (a low quality), what the dome is told.
 	if (IConsoleVariable* Flat = IConsoleManager::Get().FindConsoleVariable(TEXT("DreamSky.Clouds.Flat")))
 	{
-		Flat->Set(1, ECVF_SetByScalability);
+		Variables.Set(Flat, 1, ECVF_SetByScalability);
 		W.Clock->Tick(0.016f);
 		TestFalse(TEXT("Flat 1: the renderer does not draw"), W.Sky->DrawsClouds());
 		TestTrue(TEXT("the flat clouds do"), W.Sky->DrawsFlatClouds());
@@ -432,7 +433,7 @@ bool FDreamSkyCloudBackendTest::RunTest(const FString& Parameters)
 				TestEqual(TEXT("the dome draws none"), Value.R, 0.0f);
 			}
 		}
-		Flat->Set(-1, ECVF_SetByScalability);
+		Variables.Restore();
 		W.Clock->Tick(0.016f);
 	}
 	// (It is in the depth buffer: a terrain reaching further than the dome stood out behind it as a black band under the
@@ -630,14 +631,15 @@ bool FDreamSkyLightSourceTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("the fixed cubemap's brightness was the style's sky light intensity"), Fixed > 0.0f);
 
 	// The console overrides it; back to the capture.
+	DreamWorld::Tests::FScopedVariables Variables;
 	IConsoleVariable* Forced = IConsoleManager::Get().FindConsoleVariable(TEXT("DreamSky.SkyLightSource"));
 	if (TestNotNull(TEXT("DreamSky.SkyLightSource"), Forced))
 	{
-		Forced->Set(0, ECVF_SetByCode);
+		Variables.Set(Forced, 0);
 		At(12);
 		TestTrue(TEXT("forced back to the real time capture"), Light->SourceType == SLS_CapturedScene && Light->bRealTimeCapture);
 		TestTrue(TEXT("its colour white again"), Light->GetLightColor().Equals(FLinearColor::White, 1e-5f));
-		Forced->Set(-1, ECVF_SetByCode);
+		Variables.Restore();
 	}
 	Sky.SkyLightSource = EDreamSkyLightSource::RealTimeCapture;
 	At(12);

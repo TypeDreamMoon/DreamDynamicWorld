@@ -68,12 +68,22 @@ namespace DreamWindFluidTests
 		ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Step]() { Step(); return true; }));
 	}
 
+	/** What the tests here set, held across their steps (a test stopped half way is put back by the next one's end). */
+	DreamWorld::Tests::FScopedVariables& HeldVariables()
+	{
+		static DreamWorld::Tests::FScopedVariables Held;
+		return Held;
+	}
+
 	void SetCVar(const TCHAR* Name, int32 Value)
 	{
-		if (IConsoleVariable* Var = IConsoleManager::Get().FindConsoleVariable(Name))
-		{
-			Var->Set(Value, ECVF_SetByCode);
-		}
+		HeldVariables().Set(Name, Value);
+	}
+
+	/** Each set here back as it was found, its priority too. */
+	void RestoreCVars()
+	{
+		HeldVariables().Restore();
 	}
 
 	/**
@@ -524,11 +534,7 @@ bool FDreamWindFluidFlowTest::RunTest(const FString& Parameters)
 
 	Then([]()
 	{
-		SetCVar(TEXT("DreamWind.Fluid.DistanceField"), -1);
-		SetCVar(TEXT("DreamWind.Fluid"), -1);
-		SetCVar(TEXT("r.DreamWind.Quality"), -1);
-		SetCVar(TEXT("DreamWind.RuntimeTerrain"), -1);
-		SetCVar(TEXT("DreamWind.Occlusion"), -1);
+		RestoreCVars();
 		if (UDreamWindSubsystem* W = Wind())
 		{
 			W->OverrideVolumeCenter(FVector::ZeroVector, false);
@@ -749,9 +755,7 @@ bool FDreamWindFluidDisturbanceTest::RunTest(const FString& Parameters)
 
 	Then([]()
 	{
-		SetCVar(TEXT("DreamWind.Fluid.DistanceField"), -1);
-		SetCVar(TEXT("DreamWind.Fluid"), -1);
-		SetCVar(TEXT("r.DreamWind.Quality"), -1);
+		RestoreCVars();
 		if (UDreamWindSubsystem* W = Wind())
 		{
 			W->OverrideVolumeCenter(FVector::ZeroVector, false);
@@ -997,7 +1001,7 @@ bool FDreamWindFluidQualityTest::RunTest(const FString& Parameters)
 	CheckAveraged(this, TEXT("cinematic"));
 
 	// Medium: one coarse grid and the runtime terrain map; low: neither.
-	Then([]() { SetCVar(TEXT("DreamWind.RuntimeTerrain"), -1); });
+	Then([]() { HeldVariables().Restore(TEXT("DreamWind.RuntimeTerrain")); });
 	SwitchLevel(this, 1);
 	WaitFrames(200);
 	TSharedRef<uint32> Captures = MakeShared<uint32>(0);
@@ -1041,11 +1045,7 @@ bool FDreamWindFluidQualityTest::RunTest(const FString& Parameters)
 
 	Then([]()
 	{
-		SetCVar(TEXT("DreamWind.Fluid.DistanceField"), -1);
-		SetCVar(TEXT("DreamWind.Fluid"), -1);
-		SetCVar(TEXT("DreamWind.RuntimeTerrain"), -1);
-		SetCVar(TEXT("DreamWind.Occlusion"), -1);
-		SetCVar(TEXT("r.DreamWind.Quality"), -1);
+		RestoreCVars();
 		if (UDreamWindSubsystem* W = Wind())
 		{
 			W->OverrideVolumeCenter(FVector::ZeroVector, false);
@@ -1188,8 +1188,7 @@ bool FDreamWindFluidPIETest::RunTest(const FString& Parameters)
 	});
 	Then([]()
 	{
-		SetCVar(TEXT("DreamWind.Fluid"), -1);
-		SetCVar(TEXT("r.DreamWind.Quality"), -1);
+		RestoreCVars();
 		if (UDreamWindSubsystem* W = Wind())
 		{
 			W->OverrideVolumeCenter(FVector::ZeroVector, false);
@@ -1406,11 +1405,7 @@ bool FDreamWindFluidPortalTest::RunTest(const FString& Parameters)
 		{
 			H->Pane->Destroy();
 		}
-		SetCVar(TEXT("DreamWind.Fluid.DistanceField"), -1);
-		SetCVar(TEXT("DreamWind.Fluid"), -1);
-		SetCVar(TEXT("DreamWind.RuntimeTerrain"), -1);
-		SetCVar(TEXT("DreamWind.Occlusion"), -1);
-		SetCVar(TEXT("r.DreamWind.Quality"), -1);
+		RestoreCVars();
 		if (UDreamWindSubsystem* W = Wind())
 		{
 			W->OverrideVolumeCenter(FVector::ZeroVector, false);
@@ -1529,10 +1524,7 @@ bool FDreamWindFluidTwisterTest::RunTest(const FString& Parameters)
 		{
 			Devil->Get()->Destroy();
 		}
-		SetCVar(TEXT("DreamWind.Fluid"), -1);
-		SetCVar(TEXT("DreamWind.RuntimeTerrain"), -1);
-		SetCVar(TEXT("DreamWind.Occlusion"), -1);
-		SetCVar(TEXT("r.DreamWind.Quality"), -1);
+		RestoreCVars();
 		if (UDreamWindSubsystem* W = Wind())
 		{
 			W->OverrideVolumeCenter(FVector::ZeroVector, false);

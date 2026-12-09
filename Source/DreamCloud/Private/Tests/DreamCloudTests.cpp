@@ -6,6 +6,7 @@
 #include "DreamCloudSubsystem.h"
 #include "DreamCloudVolume.h"
 #include "DreamCloudVolumeComponent.h"
+#include "DreamWorldTestVariables.h"
 
 #include "Engine/Level.h"
 #include "Engine/StaticMesh.h"
@@ -521,13 +522,13 @@ bool FDreamCloudLightFollowsTest::RunTest(const FString& Parameters)
 	IConsoleVariable* Quality = IConsoleManager::Get().FindConsoleVariable(TEXT("DreamCloud.Quality"));
 	if (TestNotNull(TEXT("quality variable"), Quality) && Cloud->GetCloudMaterial())
 	{
-		const int32 Was = Quality->GetInt();
-		Quality->Set(0, ECVF_SetByCode);
+		DreamWorld::Tests::FScopedVariables Variables;
+		Variables.Set(Quality, 0);
 		Cloud->TickCloud(0.1f, FVector::UpVector, nullptr);
 		float Step = 0.0f;
 		Cloud->GetCloudMaterial()->GetScalarParameterValue(FHashedMaterialParameterInfo(TEXT("StepScale")), Step);
 		TestNearlyEqual(TEXT("low quality: twice the step"), Step, 2.0f * Cloud->StepScale, 1.0e-4f);
-		Quality->Set(Was, ECVF_SetByCode);
+		Variables.Restore();
 		Cloud->TickCloud(0.1f, FVector::UpVector, nullptr);
 		Cloud->GetCloudMaterial()->GetScalarParameterValue(FHashedMaterialParameterInfo(TEXT("StepScale")), Step);
 		TestNearlyEqual(TEXT("back"), Step, DreamCloud::GetQuality().StepScale * Cloud->StepScale, 1.0e-4f);

@@ -11,6 +11,7 @@
 #include "DreamSkyStyle.h"
 #include "DreamSkySubsystem.h"
 #include "DreamWorldSubsystem.h"
+#include "DreamWorldTestVariables.h"
 
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
@@ -72,26 +73,13 @@ namespace DreamSky::LensTests
 		bool IsValid() const { return World && Clock && SkySubsystem && Sky; }
 	};
 
-	/** Sets a console variable for the test's length. */
+	/** Sets a console variable for the test's length (back as it was found after, its priority too). */
 	struct FScopedConsole
 	{
-		IConsoleVariable* Variable = nullptr;
-		FString Was;
+		DreamWorld::Tests::FScopedVariables Variables;
 		FScopedConsole(const TCHAR* Name, float Value)
 		{
-			Variable = IConsoleManager::Get().FindConsoleVariable(Name);
-			if (Variable)
-			{
-				Was = Variable->GetString();
-				Variable->Set(Value, ECVF_SetByCode);
-			}
-		}
-		~FScopedConsole()
-		{
-			if (Variable)
-			{
-				Variable->Set(*Was, ECVF_SetByCode);
-			}
+			Variables.Set(Name, Value);
 		}
 	};
 
@@ -696,44 +684,14 @@ namespace DreamSky::LensSameSettings
 	class FHeldVariables
 	{
 	public:
-		~FHeldVariables()
-		{
-			for (const FHeld& H : Held)
-			{
-				if (H.SetBy != ECVF_SetByConsole)
-				{
-					H.Variable->Unset(ECVF_SetByConsole);
-				}
-				if (H.Variable->GetString() != H.Value)
-				{
-					H.Variable->Set(*H.Value, ECVF_SetByConsole);
-				}
-			}
-		}
-
 		bool Set(const TCHAR* Name, int32 Value)
 		{
-			IConsoleVariable* V = IConsoleManager::Get().FindConsoleVariable(Name);
-			if (!V)
-			{
-				return false;
-			}
-			if (!Held.ContainsByPredicate([V](const FHeld& H) { return H.Variable == V; }))
-			{
-				Held.Add({ V, V->GetString(), EConsoleVariableFlags(V->GetFlags() & ECVF_SetByMask) });
-			}
-			V->Set(Value, ECVF_SetByConsole);
-			return V->GetInt() == Value;
+			const IConsoleVariable* V = Variables.Set(Name, Value, ECVF_SetByConsole);
+			return V && V->GetInt() == Value;
 		}
 
 	private:
-		struct FHeld
-		{
-			IConsoleVariable* Variable = nullptr;
-			FString Value;
-			EConsoleVariableFlags SetBy = ECVF_SetByConstructor;
-		};
-		TArray<FHeld> Held;
+		DreamWorld::Tests::FScopedVariables Variables;
 	};
 
 	/** The bits of a float. */

@@ -18,6 +18,7 @@
 #include "DreamWindSubsystem.h"
 #include "DreamWorldCelestial.h"
 #include "DreamWorldSubsystem.h"
+#include "DreamWorldTestVariables.h"
 
 #include "Components/BoxComponent.h"
 #include "Components/SplineComponent.h"
@@ -1376,12 +1377,13 @@ bool FDreamWeatherCloudPaintTest::RunTest(const FString& Parameters)
 	const FDreamWeatherSample Under = W.Weather->SampleWeather(FVector(10000.0, 0.0, 0.0));
 	TestNearlyEqual(TEXT("over the zones: clear sky painted over a storm zone"), Under.CloudCoverage, 0.0f, 1e-3f);
 	TestNearlyEqual(TEXT("and no rain under the clear sky"), Under.Precipitation, 0.0f, 1e-4f);
+	DreamWorld::Tests::FScopedVariables Variables;
 	IConsoleVariable* Switch = IConsoleManager::Get().FindConsoleVariable(TEXT("DreamWeather.CloudPaint"));
 	if (TestNotNull(TEXT("the painting's switch"), Switch))
 	{
-		Switch->Set(0, ECVF_SetByCode);
+		Variables.Set(Switch, 0);
 		TestNull(TEXT("switched off: none in use"), W.Weather->GetActiveCloudPaint());
-		Switch->Set(1, ECVF_SetByCode);
+		Variables.Restore();
 	}
 	Actor->CloudPaint->bEnabled = false;
 	TestNull(TEXT("turned off: none in use"), W.Weather->GetActiveCloudPaint());
@@ -1407,15 +1409,12 @@ bool FDreamWorldConfigTest::RunTest(const FString& Parameters)
 
 	UDreamWeatherSettings* Settings = GetMutableDefault<UDreamWeatherSettings>();
 	const float Saved = Settings->MeanTemperature;
-	IConsoleVariable* Meteors = IConsoleManager::Get().FindConsoleVariable(TEXT("DreamSky.Meteors"));
-	const FString SavedMeteors = Meteors ? Meteors->GetString() : FString();
+	// (Set by hand below, as a player would: put back after as it was found, its priority too.)
+	DreamWorld::Tests::FScopedVariables Variables;
+	IConsoleVariable* Meteors = Variables.Hold(TEXT("DreamSky.Meteors"));
 	ON_SCOPE_EXIT
 	{
 		Settings->MeanTemperature = Saved;
-		if (Meteors)
-		{
-			Meteors->Set(*SavedMeteors, ECVF_SetByConsole);
-		}
 	};
 
 	UDreamWeatherSelector_Fixed* Fixed = NewObject<UDreamWeatherSelector_Fixed>();
