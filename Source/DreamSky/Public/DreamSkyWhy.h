@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "DreamSkyDirecting.h"
 
 /** What the sky asks before it shows a directed effect: each a share 0..1 it lets through (FDreamSkyWhy). */
 enum class EDreamSkyWhy : uint8
@@ -88,6 +89,15 @@ struct FDreamSkyWhy
 	bool bModified = false;
 	/** Whether the sky shows it for a preview (UDreamSkySubsystem::SetPreview). */
 	bool bPreview = false;
+	/** The moment (a sky modifier) that directs it now, the one on top where several do; none while none does. */
+	FName Moment;
+	/** How far that moment has faded in, 0..1. */
+	float MomentAlpha = 0.0f;
+	/** Whether that moment waives the world's conditions for it: it shows whatever they are, as far as it has faded in. */
+	bool bMomentShows = false;
+	/** Whether that moment puts it in another tier (MomentTier) than the style's. */
+	bool bMomentTier = false;
+	EDreamSkyEffectMode MomentTier = EDreamSkyEffectMode::Real;
 	/** Whether, for the rainbow, the rain is asked along the weather map as well (the shader's), not only at the view. */
 	bool bRainOnMap = false;
 	/** Whether, for the iridescence, the thin cloud near the sun it needs is still to be found (the shader's). */

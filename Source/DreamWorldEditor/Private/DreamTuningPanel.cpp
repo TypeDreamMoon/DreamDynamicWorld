@@ -8,8 +8,10 @@
 #include "DreamWorldEditorUI.h"
 #include "DreamSky.h"
 #include "DreamSkyDirecting.h"
+#include "DreamSkyModifier.h"
 #include "DreamSkySubsystem.h"
 #include "DreamSkyWhy.h"
+#include "DreamWorldSubsystem.h"
 #include "DreamWeatherPreset.h"
 #include "DreamWeatherSubsystem.h"
 
@@ -44,6 +46,7 @@
 #include "Widgets/Input/SHyperlink.h"
 #include "Widgets/Input/SSearchBox.h"
 #include "Widgets/Input/SSegmentedControl.h"
+#include "Widgets/Notifications/SProgressBar.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/Layout/SScrollBox.h"
@@ -443,8 +446,11 @@ namespace DreamWorld::Tuning
 		}
 
 		/** A layer's look: its choices in a row, the row still the setting's (its reset, copy and paste). */
-		static void AddLayerLook(IDetailCategoryBuilder& Rows, const TSharedRef<IPropertyHandle>& Handle)
+		void AddLayerLook(IDetailCategoryBuilder& Rows, const TSharedRef<IPropertyHandle>& Handle) const
 		{
+			const TWeakPtr<SDreamTuningPanel> Weak = Panel;
+			const int64 LayerValue = StaticEnum<EDreamSkyLayer>()->GetValueByName(Handle->GetProperty()->GetFName());
+			const EDreamSkyLayer Layer = LayerValue == INDEX_NONE ? EDreamSkyLayer::Num : EDreamSkyLayer(LayerValue);
 			IDetailPropertyRow& Row = Rows.AddProperty(Handle);
 			TSharedPtr<SWidget> NameWidget;
 			TSharedPtr<SWidget> ValueWidget;
@@ -458,19 +464,41 @@ namespace DreamWorld::Tuning
 				.ValueContent()
 				.MinDesiredWidth(SDreamTuningPanel::ValueMinWidth)
 				[
-					MakeChoices(*StaticEnum<EDreamSkyLayerLook>(),
-						TAttribute<int32>::CreateLambda([Handle]
-						{
-							uint8 Look = 0;
-							return Handle->IsValidHandle() && Handle->GetValue(Look) == FPropertyAccess::Success ? int32(Look) : INDEX_NONE;
-						}),
-						SSegmentedControl<int32>::FOnValueChanged::CreateLambda([Handle](int32 Look)
-						{
-							if (Handle->IsValidHandle())
+					SNew(SVerticalBox)
+					+ SVerticalBox::Slot().AutoHeight()
+					[
+						MakeChoices(*StaticEnum<EDreamSkyLayerLook>(),
+							TAttribute<int32>::CreateLambda([Handle]
 							{
-								Handle->SetValue(uint8(Look));
-							}
-						}))
+								uint8 Look = 0;
+								return Handle->IsValidHandle() && Handle->GetValue(Look) == FPropertyAccess::Success ? int32(Look) : INDEX_NONE;
+							}),
+							SSegmentedControl<int32>::FOnValueChanged::CreateLambda([Handle](int32 Look)
+							{
+								if (Handle->IsValidHandle())
+								{
+									Handle->SetValue(uint8(Look));
+								}
+							}))
+					]
+					// (What a moment makes of it now, over the style's.)
+					+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f, 0.0f, 0.0f)
+					[
+						SNew(STextBlock)
+						.Font(IDetailLayoutBuilder::GetDetailFont())
+						.ColorAndOpacity(FStyleColors::AccentYellow)
+						.AutoWrapText(true)
+						.Visibility_Lambda([Weak, Layer]
+						{
+							const TSharedPtr<SDreamTuningPanel> Pinned = Weak.Pin();
+							return Pinned && !Pinned->DescribeLayerLook(Layer).IsEmpty() ? EVisibility::Visible : EVisibility::Collapsed;
+						})
+						.Text_Lambda([Weak, Layer]
+						{
+							const TSharedPtr<SDreamTuningPanel> Pinned = Weak.Pin();
+							return Pinned ? Pinned->DescribeLayerLook(Layer) : FText::GetEmpty();
+						})
+					]
 				];
 		}
 
@@ -1641,6 +1669,331 @@ namespace DreamWorld::Tuning
 			];
 	}
 
+	TSharedRef<SWidget> SDreamTuningPanel::MakeMomentsPage()
+	{
+		static const FSlateRoundedBoxBrush PageBrush(FStyleColors::Header, 6.0f, FStyleColors::Hover, 1.0f);
+		auto Line = [](TAttribute<FText> Text, bool bSubdued)
+		{
+			return SNew(STextBlock)
+				.AutoWrapText(true)
+				.Font(IDetailLayoutBuilder::GetDetailFont())
+				.ColorAndOpacity(bSubdued ? FSlateColor::UseSubduedForeground() : FSlateColor::UseForeground())
+				.Text(MoveTemp(Text));
+		};
+		return SNew(SBorder)
+			.BorderImage(&PageBrush)
+			.Padding(FMargin(10.0f, 6.0f, 8.0f, 8.0f))
+			[
+				SNew(SVerticalBox)
+				+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 2.0f)
+				[
+					SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold", 11)).Text(CategoryName(ECategory::Moments))
+				]
+				+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 8.0f)
+				[
+					Line(LOCTEXT("MomentsNote", "What the sky's moments do now: the sky modifiers in effect, as the sky's last update has them, and where they hold the sun. A modifier's own settings are on its asset; play it there with Preview in the Editor."), true)
+				]
+				+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 4.0f)
+				[
+					Line(TAttribute<FText>::CreateSP(this, &SDreamTuningPanel::DescribeSun), false)
+				]
+				+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 4.0f)
+				[
+					Line(TAttribute<FText>::CreateSP(this, &SDreamTuningPanel::DescribeMoments), false)
+				]
+				+ SVerticalBox::Slot().AutoHeight()
+				[
+					SAssignNew(MomentRows, SVerticalBox)
+				]
+			];
+	}
+
+	FText SDreamTuningPanel::DescribeSun() const
+	{
+		UWorld* World = Model->GetWorld();
+		const UDreamWorldSubsystem* Clock = World ? World->GetSubsystem<UDreamWorldSubsystem>() : nullptr;
+		if (!Clock || !GetSkySubsystem())
+		{
+			return LOCTEXT("MomentsNoSky", "The sky is not in charge in this level, or has not been updated yet.");
+		}
+		const FDreamCelestialState& Celestial = Clock->GetCelestial();
+		const FText Azimuth = FText::AsNumber(FMath::RoundToInt(Celestial.SunAzimuth));
+		const FText Elevation = FText::AsNumber(FMath::RoundToInt(Celestial.SunElevation));
+		if (!Clock->GetSunPin().IsSet())
+		{
+			return FText::Format(LOCTEXT("MomentsSunClock", "The sun: where the clock has it ({0}° from north, {1}° up)."), Azimuth, Elevation);
+		}
+		static const FName SunPlacePause(TEXT("DreamSky.SunPlace"));
+		return Clock->IsPausedBy(SunPlacePause)
+			? FText::Format(LOCTEXT("MomentsSunHeldStill", "The sun: held in place by a moment ({0}° from north, {1}° up); the clock stands still while it is."), Azimuth, Elevation)
+			: FText::Format(LOCTEXT("MomentsSunHeld", "The sun: held in place by a moment ({0}° from north, {1}° up); the clock runs on."), Azimuth, Elevation);
+	}
+
+	/** Who holds an entry of the sky's modifier stack, in words. */
+	static FText MomentSourceName(EDreamSkyModifierSource Source)
+	{
+		switch (Source)
+		{
+		case EDreamSkyModifierSource::Script: return LOCTEXT("MomentSourceScript", "Script");
+		case EDreamSkyModifierSource::Weather: return LOCTEXT("MomentSourceWeather", "Weather");
+		case EDreamSkyModifierSource::Condition: return LOCTEXT("MomentSourceCondition", "Sky Condition");
+		case EDreamSkyModifierSource::Region: return LOCTEXT("MomentSourceRegion", "Region");
+		case EDreamSkyModifierSource::Sequence: return LOCTEXT("MomentSourceSequence", "Sequence");
+		default: return FText::GetEmpty();
+		}
+	}
+
+	/** Where an entry is in its fade, and how long it still holds. */
+	static FText MomentFadeText(const FDreamSkyModifierView& View)
+	{
+		switch (View.Fade)
+		{
+		case EDreamSkyModifierFade::FadingIn: return LOCTEXT("MomentFadingIn", "fading in");
+		case EDreamSkyModifierFade::FadingOut: return LOCTEXT("MomentFadingOut", "fading out");
+		case EDreamSkyModifierFade::Driven: return LOCTEXT("MomentDriven", "set by its source");
+		default:
+			if (View.HoldFor > 0.0f)
+			{
+				FNumberFormattingOptions OneDecimal;
+				OneDecimal.SetMinimumFractionalDigits(1).SetMaximumFractionalDigits(1);
+				return FText::Format(LOCTEXT("MomentHolds", "holds {0} s more"), FText::AsNumber(FMath::Max(0.0f, View.HoldFor - View.Held), &OneDecimal));
+			}
+			return View.Source == EDreamSkyModifierSource::Script ? LOCTEXT("MomentHoldsUntil", "holds until removed") : LOCTEXT("MomentIn", "in");
+		}
+	}
+
+	/** The entry of the stack for a modifier held by a source, as it stands now. */
+	static TOptional<FDreamSkyModifierView> FindMomentEntry(const UDreamSkySubsystem* Sky, const UDreamSkyModifier* Modifier, uint8 Source)
+	{
+		if (Sky && Modifier)
+		{
+			for (const FDreamSkyModifierView& View : Sky->GetModifierStack())
+			{
+				if (View.Modifier == Modifier && uint8(View.Source) == Source)
+				{
+					return View;
+				}
+			}
+		}
+		return {};
+	}
+
+	FText SDreamTuningPanel::DescribeChanges(const UDreamSkyModifier& Modifier)
+	{
+		const FDreamSkyModifierSettings& Settings = Modifier.Settings;
+		const FText Separator = LOCTEXT("MomentChangesSeparator", " · ");
+		TArray<FText> Parts;
+		TArray<FText> Values;
+		for (TFieldIterator<FProperty> It(FDreamSkyModifierSettings::StaticStruct()); It; ++It)
+		{
+			const FBoolProperty* Switch = FindOverrideSwitch(**It);
+			if (Switch && It->GetFName() != GET_MEMBER_NAME_CHECKED(FDreamSkyModifierSettings, SunPlace) && Switch->GetPropertyValue_InContainer(&Settings))
+			{
+				Values.Add(It->GetDisplayNameText());
+			}
+		}
+		if (!Values.IsEmpty())
+		{
+			const int32 Named = FMath::Min(Values.Num(), 4);
+			const TArray<FText> First(Values.GetData(), Named);
+			const FText List = FText::Join(LOCTEXT("MomentValuesSeparator", ", "), First);
+			Parts.Add(Values.Num() > Named ? FText::Format(LOCTEXT("MomentValuesMore", "{0} and {1} more"), List, Values.Num() - Named) : List);
+		}
+		for (const FDreamSkyDirectingOverride& Over : Settings.Directing)
+		{
+			Parts.Add(FText::Format(LOCTEXT("MomentChangesTier", "{0}: {1} tier"), UEnum::GetDisplayValueAsText(Over.Effect), UEnum::GetDisplayValueAsText(Over.Directing.Mode)));
+		}
+		for (const FDreamSkyLayerLookOverride& Over : Settings.Looks)
+		{
+			Parts.Add(FText::Format(LOCTEXT("MomentChangesLook", "{0} look: {1}"), UEnum::GetDisplayValueAsText(Over.Layer), UEnum::GetDisplayValueAsText(Over.Look)));
+		}
+		if (Settings.bOverride_SunPlace)
+		{
+			const FText Azimuth = FText::AsNumber(FMath::RoundToInt(Settings.SunPlace.Azimuth));
+			const FText Elevation = FText::AsNumber(FMath::RoundToInt(Settings.SunPlace.Elevation));
+			Parts.Add(Settings.SunPlace.Frame == EDreamSkySunFrame::FromView
+				? FText::Format(LOCTEXT("MomentChangesSunView", "holds the sun {0}° from the view, {1}° up"), Azimuth, Elevation)
+				: FText::Format(LOCTEXT("MomentChangesSun", "holds the sun {0}° from north, {1}° up"), Azimuth, Elevation));
+			if (Modifier.bPauseClock)
+			{
+				Parts.Add(LOCTEXT("MomentChangesClock", "stops the clock"));
+			}
+		}
+		if (Modifier.bUsePostProcess)
+		{
+			Parts.Add(LOCTEXT("MomentChangesPost", "post process"));
+		}
+		return Parts.IsEmpty() ? LOCTEXT("MomentChangesNothing", "changes nothing") : FText::Join(Separator, Parts);
+	}
+
+	bool SDreamTuningPanel::Locate(const UDreamSkyModifier* Modifier)
+	{
+		if (!Modifier || !Modifier->IsAsset() || !GEditor)
+		{
+			return false;
+		}
+		TArray<UObject*> Objects = { const_cast<UDreamSkyModifier*>(Modifier) };
+		GEditor->SyncBrowserToObjects(Objects);
+		return true;
+	}
+
+	FText SDreamTuningPanel::DescribeMoments() const
+	{
+		const UDreamSkySubsystem* Sky = GetSkySubsystem();
+		const int32 Count = Sky ? Sky->GetModifierStack().Num() : 0;
+		return Count == 0 ? LOCTEXT("MomentsNone", "No moment is in effect now.")
+			: FText::Format(LOCTEXT("MomentsCount", "{0} in effect now, in the order they go on (the last on top):"), Count);
+	}
+
+	TArray<FText> SDreamTuningPanel::DescribeStackRows() const
+	{
+		TArray<FText> Rows;
+		const UDreamSkySubsystem* Sky = GetSkySubsystem();
+		for (const FDreamSkyModifierView& View : Sky ? Sky->GetModifierStack() : TArray<FDreamSkyModifierView>())
+		{
+			if (View.Modifier)
+			{
+				Rows.Add(FText::Format(LOCTEXT("MomentRow", "{0} · {1} · priority {2} · {3} · {4} · {5}"), FText::FromName(View.Modifier->GetFName()), MomentSourceName(View.Source),
+					View.Priority, FText::AsPercent(View.Alpha), MomentFadeText(View), DescribeChanges(*View.Modifier)));
+			}
+		}
+		return Rows;
+	}
+
+	FText SDreamTuningPanel::DescribeLayerLook(EDreamSkyLayer Layer) const
+	{
+		const UDreamSkySubsystem* Sky = GetSkySubsystem();
+		const FName Moment = Sky && Layer < EDreamSkyLayer::Num ? Sky->GetLayerLookMoment(Layer) : NAME_None;
+		if (Moment.IsNone())
+		{
+			return FText::GetEmpty();
+		}
+		// In the words of the card's own choices (EDreamSkyLayerLook), which are translated with the settings.
+		return FText::Format(LOCTEXT("LookFromMoment", "Now {0}, from the moment {1}"), UEnum::GetDisplayValueAsText(Sky->GetLayerLook(Layer)), FText::FromName(Moment));
+	}
+
+	void SDreamTuningPanel::RefreshMomentRows()
+	{
+		if (!MomentRows)
+		{
+			return;
+		}
+		const UDreamSkySubsystem* Sky = GetSkySubsystem();
+		TArray<TPair<TWeakObjectPtr<UDreamSkyModifier>, uint8>> Now;
+		for (const FDreamSkyModifierView& View : Sky ? Sky->GetModifierStack() : TArray<FDreamSkyModifierView>())
+		{
+			Now.Emplace(View.Modifier.Get(), uint8(View.Source));
+		}
+		if (Now == ShownStack && MomentRows->NumSlots() == Now.Num())
+		{
+			return;
+		}
+		ShownStack = MoveTemp(Now);
+		MomentRows->ClearChildren();
+		for (const TPair<TWeakObjectPtr<UDreamSkyModifier>, uint8>& Entry : ShownStack)
+		{
+			MomentRows->AddSlot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 4.0f)
+			[
+				MakeMomentRow(Entry.Key, Entry.Value)
+			];
+		}
+	}
+
+	TSharedRef<SWidget> SDreamTuningPanel::MakeMomentRow(TWeakObjectPtr<UDreamSkyModifier> Modifier, uint8 Source)
+	{
+		static const FSlateRoundedBoxBrush RowBrush(FStyleColors::Recessed, 4.0f);
+		const TWeakPtr<SDreamTuningPanel> Weak = SharedThis(this);
+		auto Entry = [Weak, Modifier, Source]() -> TOptional<FDreamSkyModifierView>
+		{
+			const TSharedPtr<SDreamTuningPanel> Pinned = Weak.Pin();
+			return Pinned ? FindMomentEntry(Pinned->GetSkySubsystem(), Modifier.Get(), Source) : TOptional<FDreamSkyModifierView>();
+		};
+		const FText Name = Modifier.IsValid() ? FText::FromName(Modifier->GetFName()) : FText::GetEmpty();
+		auto Cell = [](TAttribute<FText> Text)
+		{
+			return SNew(STextBlock).Font(IDetailLayoutBuilder::GetDetailFont()).Text(MoveTemp(Text));
+		};
+		return SNew(SBorder)
+			.BorderImage(&RowBrush)
+			.Padding(FMargin(8.0f, 4.0f))
+			[
+				SNew(SVerticalBox)
+				+ SVerticalBox::Slot().AutoHeight()
+				[
+					SNew(SHorizontalBox)
+					+ SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)
+					[
+						SNew(STextBlock).Font(IDetailLayoutBuilder::GetDetailFontBold()).Text(Name)
+					]
+					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(8.0f, 0.0f)
+					[
+						Cell(MomentSourceName(EDreamSkyModifierSource(Source)))
+					]
+					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(8.0f, 0.0f)
+					[
+						Cell(TAttribute<FText>::CreateLambda([Entry]
+						{
+							const TOptional<FDreamSkyModifierView> View = Entry();
+							return View ? FText::Format(LOCTEXT("MomentPriority", "Priority {0}"), View->Priority) : FText::GetEmpty();
+						}))
+					]
+					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(8.0f, 0.0f, 4.0f, 0.0f)
+					[
+						SNew(SBox).WidthOverride(90.0f)
+						[
+							SNew(SProgressBar).Percent_Lambda([Entry]
+							{
+								const TOptional<FDreamSkyModifierView> View = Entry();
+								return TOptional<float>(View ? View->Alpha : 0.0f);
+							})
+						]
+					]
+					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+					[
+						SNew(SBox).WidthOverride(42.0f)
+						[
+							Cell(TAttribute<FText>::CreateLambda([Entry]
+							{
+								const TOptional<FDreamSkyModifierView> View = Entry();
+								return View ? FText::AsPercent(View->Alpha) : FText::GetEmpty();
+							}))
+						]
+					]
+					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(8.0f, 0.0f)
+					[
+						SNew(SBox).MinDesiredWidth(110.0f)
+						[
+							Cell(TAttribute<FText>::CreateLambda([Entry]
+							{
+								const TOptional<FDreamSkyModifierView> View = Entry();
+								return View ? MomentFadeText(*View) : FText::GetEmpty();
+							}))
+						]
+					]
+					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+					[
+						SNew(SButton)
+						.Text(LOCTEXT("MomentLocate", "Locate"))
+						.ToolTipText(LOCTEXT("MomentLocateTip", "Shows its asset in the Content Browser (one made while the game runs has none)."))
+						.IsEnabled_Lambda([Modifier] { return Modifier.IsValid() && Modifier->IsAsset(); })
+						.OnClicked_Lambda([Modifier]
+						{
+							Locate(Modifier.Get());
+							return FReply::Handled();
+						})
+					]
+				]
+				+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f, 0.0f, 0.0f)
+				[
+					SNew(STextBlock)
+					.AutoWrapText(true)
+					.Font(IDetailLayoutBuilder::GetDetailFont())
+					.ColorAndOpacity(FSlateColor::UseSubduedForeground())
+					.Text_Lambda([Modifier] { return Modifier.IsValid() ? DescribeChanges(*Modifier) : FText::GetEmpty(); })
+				]
+			];
+	}
+
 	UDreamSkySubsystem* SDreamTuningPanel::GetSkySubsystem() const
 	{
 		UWorld* World = Model->GetWorld();
@@ -1702,6 +2055,30 @@ namespace DreamWorld::Tuning
 		}
 	}
 
+	TArray<FText> SDreamTuningPanel::DescribeMoment(const FDreamSkyWhy& Record)
+	{
+		if (Record.Moment.IsNone())
+		{
+			return { LOCTEXT("WhyModified", "a sky modifier directs it now") };
+		}
+		const FText Name = FText::FromName(Record.Moment);
+		const FText Share = FText::AsPercent(Record.MomentAlpha);
+		TArray<FText> Parts;
+		if (Record.bMomentTier)
+		{
+			Parts.Add(FText::Format(LOCTEXT("WhyMomentTier", "the moment {0} puts it in the {1} tier ({2} in)"), Name, UEnum::GetDisplayValueAsText(Record.MomentTier), Share));
+		}
+		if (Record.bMomentShows)
+		{
+			Parts.Add(FText::Format(LOCTEXT("WhyMomentShows", "the moment {0} makes it show whatever the world's conditions ({1} in)"), Name, Share));
+		}
+		if (Parts.IsEmpty())
+		{
+			Parts.Add(FText::Format(LOCTEXT("WhyMomentDirects", "the moment {0} directs it now ({1} in)"), Name, Share));
+		}
+		return Parts;
+	}
+
 	FText SDreamTuningPanel::DescribeWhy(FName Member) const
 	{
 		const FCard* Card = GetCards().FindByPredicate([Member](const FCard& Each) { return Each.Member == Member; });
@@ -1722,7 +2099,7 @@ namespace DreamWorld::Tuning
 		TArray<FText> Parts = { Tier };
 		if (Record->bModified)
 		{
-			Parts.Add(LOCTEXT("WhyModified", "a sky modifier directs it now"));
+			Parts.Append(DescribeMoment(*Record));
 		}
 		if (Record->bPreview)
 		{
@@ -1949,6 +2326,20 @@ namespace DreamWorld::Tuning
 			DirectingView->SetObject(nullptr);
 		}
 
+		bMomentsShown = Style && !bFlat && Category == ECategory::Moments;
+		if (bMomentsShown)
+		{
+			if (!MomentsPage)
+			{
+				MomentsPage = MakeMomentsPage();
+			}
+			RefreshMomentRows();
+			Contents->AddSlot().Padding(0.0f, 0.0f, 10.0f, 8.0f)
+			[
+				MomentsPage.ToSharedRef()
+			];
+		}
+
 		if (!Style)
 		{
 			AddText(LOCTEXT("NoSky", "There is no Dream Sky in this level."), false);
@@ -1967,6 +2358,10 @@ namespace DreamWorld::Tuning
 
 	void SDreamTuningPanel::Refresh()
 	{
+		if (bMomentsShown)
+		{
+			RefreshMomentRows();
+		}
 		if (bTierChanged)
 		{
 			// (A directed card's fields open in the Custom tier and fold in the others.)

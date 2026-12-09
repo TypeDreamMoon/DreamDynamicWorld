@@ -506,6 +506,7 @@ FText DreamWorld::Tuning::CategoryName(ECategory Category)
 	{
 	case ECategory::Common: return LOCTEXT("CategoryCommon", "Common");
 	case ECategory::Directing: return LOCTEXT("CategoryDirecting", "Directing");
+	case ECategory::Moments: return LOCTEXT("CategoryMoments", "Moments");
 	case ECategory::Time: return LOCTEXT("CategoryTime", "Time, Sun and Moon");
 	case ECategory::Sky: return LOCTEXT("CategorySky", "Sky and Lighting");
 	case ECategory::Clouds: return LOCTEXT("CategoryClouds", "Clouds");
@@ -630,7 +631,7 @@ const TArray<DreamWorld::Tuning::FCard>& DreamWorld::Tuning::GetCards()
 
 bool DreamWorld::Tuning::IsConnected(ECategory Category)
 {
-	return GetCards().ContainsByPredicate([Category](const FCard& Card)
+	return Category == ECategory::Moments || GetCards().ContainsByPredicate([Category](const FCard& Card)
 	{
 		return Card.Category == Category || (Category == ECategory::Directing && Card.IsDirected());
 	});
@@ -1121,10 +1122,13 @@ TArray<DreamWorld::Tuning::FFieldText> DreamWorld::Tuning::GatherFieldTexts(TCon
 			}
 		}
 	}
-	// (And a sky modifier's directing, which is on no card: what it holds is the cards' directing again, in its own words.)
-	if (const FProperty* Directing = FDreamSkyModifierSettings::StaticStruct()->FindPropertyByName(GET_MEMBER_NAME_CHECKED(FDreamSkyModifierSettings, Directing)))
+	// (And a sky modifier's settings, which are on no card: its details show them, FDreamSkyModifierDetails.)
+	for (TFieldIterator<FProperty> It(UDreamSkyModifier::StaticClass()); It; ++It)
 	{
-		AddProperty(*Directing);
+		if (IsEditable(**It) && IsOurs(It->GetOwnerStruct()))
+		{
+			AddProperty(**It);
+		}
 	}
 
 	TArray<FFieldText> Out;

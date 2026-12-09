@@ -14,8 +14,10 @@ class SScrollBox;
 class SSearchBox;
 class STableViewBase;
 class SVerticalBox;
+class UDreamSkyModifier;
 class UDreamSkySubsystem;
 class FSpawnTabArgs;
+struct FDreamSkyWhy;
 struct FOnGenerateGlobalRowExtensionArgs;
 struct FPropertyRowExtensionButton;
 template <typename ItemType> class SListView;
@@ -88,6 +90,25 @@ namespace DreamWorld::Tuning
 		 * alone. Empty for a card that is not directed.
 		 */
 		FText DescribeWhy(FName Member) const;
+		/** What a moment (a sky modifier) does to a directed effect now, as its record says: puts it in another tier, makes
+		 *  it show whatever the conditions, or else directs it. */
+		static TArray<FText> DescribeMoment(const FDreamSkyWhy& Record);
+
+		/** Whether the Moments page is shown. */
+		bool IsShowingMoments() const { return bMomentsShown; }
+		/** What the Moments page says of the sun: held by a moment (and the clock stopped for it), or where the clock has it. */
+		FText DescribeSun() const;
+		/** What it says over the moments in effect now: how many; or that there are none. */
+		FText DescribeMoments() const;
+		/** Its list: a line for each entry of the sky's modifier stack, in the order they go on -- its name, who holds it,
+		 *  its priority, how far in it is, where it is in its fade (and how long it still holds), and what it changes. */
+		TArray<FText> DescribeStackRows() const;
+		/** What a sky modifier changes: its values, the tiers and looks it sets, where it holds the sun, its post process. */
+		static FText DescribeChanges(const UDreamSkyModifier& Modifier);
+		/** Shows an entry's modifier in the content browser; false where it is not an asset (one made while the game runs). */
+		static bool Locate(const UDreamSkyModifier* Modifier);
+		/** What a moment makes of a layer's look now, over the style's: the look and the moment; empty while none does. */
+		FText DescribeLayerLook(EDreamSkyLayer Layer) const;
 
 		/** Shows a directed card's effect for a preview (UDreamSkySubsystem::SetPreview), or ends it; nothing is saved. */
 		void SetPreview(FName Member, bool bOn);
@@ -140,6 +161,8 @@ namespace DreamWorld::Tuning
 		TSharedRef<SWidget> MakeCategories();
 		TSharedRef<SWidget> MakeCard(TSharedRef<FCardView> Card);
 		TSharedRef<SWidget> MakeDirectingPage();
+		/** The Moments page: where the sun is held and which moments are in effect, as the sky's last update has them. */
+		TSharedRef<SWidget> MakeMomentsPage();
 		/** A directed card's line of what its effect does now (DescribeWhy), and its preview button. */
 		TSharedRef<SWidget> MakeWhy(FName Member);
 		/** The sky's subsystem whose update shows what the panel edits: none while another sky is in charge. */
@@ -170,6 +193,14 @@ namespace DreamWorld::Tuning
 		/** The Directing page, once it has been shown, and its view. */
 		TSharedPtr<SWidget> DirectingPage;
 		TSharedPtr<IDetailsView> DirectingView;
+		/** The Moments page, once it has been shown, and whether it is now. */
+		TSharedPtr<SWidget> MomentsPage;
+		bool bMomentsShown = false;
+		/** The Moments page's list, and the entries it was laid out for (rows are laid out again when they change). */
+		TSharedPtr<SVerticalBox> MomentRows;
+		TArray<TPair<TWeakObjectPtr<UDreamSkyModifier>, uint8>> ShownStack;
+		void RefreshMomentRows();
+		TSharedRef<SWidget> MakeMomentRow(TWeakObjectPtr<UDreamSkyModifier> Modifier, uint8 Source);
 		/** An effect's tier has changed: its card's rows are laid out again (on the next refresh, not in the change). */
 		bool bTierChanged = false;
 		TArray<TSharedPtr<ECategory>> Categories;

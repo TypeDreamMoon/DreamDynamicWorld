@@ -340,6 +340,12 @@ public:
 		return Layer < EDreamSkyLayer::Num ? LayerLooks[int32(Layer)] : EDreamSkyLayerLook::AsStyle;
 	}
 
+	/** The sky modifier whose look a layer is drawn in now (GetLayerLook); none while it is the style's. */
+	FName GetLayerLookMoment(EDreamSkyLayer Layer) const
+	{
+		return Layer < EDreamSkyLayer::Num ? LayerLookMoments[int32(Layer)] : NAME_None;
+	}
+
 	/** The look one layer is drawn in now (GetLayerLook against the sky's look); unset as the style has it. */
 	TOptional<EDreamSkyCloudLook> ResolveLayerLook(EDreamSkyLayer Layer) const
 	{
@@ -561,6 +567,8 @@ private:
 	float LookMix = 1.0f;
 	float LookDissolveSeconds = 0.0f;
 	bool bLooksSet = false;
+	/** The modifier each layer's look is from (GetLayerLookMoment). */
+	FName LayerLookMoments[int32(EDreamSkyLayer::Num)];
 	/** The dome in a look of its own (the bridge's FDomeOwn): its share of the gradient, its colours over the style's. */
 	bool bDomeOwn = false;
 	/** Where the dome draws its own colours (DDW_DomeZenith's a): up to 1 under that share of a dissolve's pixels (1
