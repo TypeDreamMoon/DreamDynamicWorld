@@ -182,6 +182,21 @@ FDreamSkyDirecting FDreamSkyDirecting::Preset(EDreamSkyDirected Effect, EDreamSk
 			D.Strength = 1.8f;
 		}
 		break;
+	case EDreamSkyDirected::Noctilucent:
+		if (bEnhanced)
+		{
+			// (Where they would show a little, as where they show well; brighter.)
+			D.Gain = 3.0f;
+			D.Strength = 1.4f;
+		}
+		else if (bArt)
+		{
+			// (Whatever the latitude, the season and the air -- in the deep twilight only; brighter.)
+			D.Waive = 1.0f;
+			D.Presence = 1.0f;
+			D.Strength = 1.5f;
+		}
+		break;
 	default:
 		break;
 	}

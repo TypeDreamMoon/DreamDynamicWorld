@@ -313,7 +313,7 @@ void UDreamSkySubsystem::Update(UDreamWorldSubsystem& Clock, float DeltaTime)
 	FDreamSkyLighting Target = Style->EvaluateLighting(Celestial);
 	Look = Style->EvaluateLook(Celestial);
 	Look.Aurora = Directed[int32(EDreamSkyDirected::Aurora)].Gate(Style->EvaluateAuroraPresence(Clock.GetCelestialSettings()));
-	Look.Noctilucent = Style->EvaluateNoctilucentPresence(Clock.GetCelestialSettings(), Clock.GetDateTime());
+	Look.Noctilucent = Directed[int32(EDreamSkyDirected::Noctilucent)].Gate(Style->EvaluateNoctilucentPresence(Clock.GetCelestialSettings(), Clock.GetDateTime()));
 	// (Not with the moon held elsewhere: the date's eclipses go with the date's moon.)
 	if (Style->Eclipse.bFromSunAndMoon && Clock.GetCelestialSettings().Mode == EDreamCelestialMode::Realistic && !Clock.GetMoonPin().IsSet())
 	{
@@ -1296,10 +1296,15 @@ void UDreamSkySubsystem::WriteParameters(UDreamWorldSubsystem& Clock, const UDre
 	// Noctilucent clouds, as present as the world (or a modifier) says, in the deep twilight.
 	{
 		const FDreamSkyNoctilucent& N = Style.Noctilucent;
+		// (Directed: the haze and the cloud as far as asked; the deep twilight while they keep seeable.)
+		const FDreamSkyDirecting& Nd = Directed[int32(EDreamSkyDirected::Noctilucent)];
+		const float Twilight = Nd.bKeepSeeable ? UDreamSkyStyle::NoctilucentTwilight(Applied.SunElevation) : 1.0f;
+		const float Through = FMath::Lerp(FMath::Min(NightThrough * FMath::Max(Nd.Gain, 1.0f), 1.0f), 1.0f, FMath::Clamp(Nd.Waive, 0.0f, 1.0f));
 		const float Strength = N.bEnabled && CVarDreamSkySkyDetail.GetValueOnGameThread() >= 2
-			? FMath::Max(Look.Noctilucent, 0.0f) * UDreamSkyStyle::NoctilucentTwilight(Applied.SunElevation) * FMath::Max(N.Brightness, 0.0f) * NightThrough : 0.0f;
-		Clock.SetVectorParameter(MPC_Noctilucent, FLinearColor(Strength, FMath::Clamp(N.Altitude, 40.0f, 150.0f), FMath::Max(N.BandSpacing, 1.0f), FMath::Max(N.Drift, 0.0f)));
-		Clock.SetVectorParameter(MPC_NoctilucentColor, With(N.Color, FMath::Max(N.BillowSpacing, 0.5f)));
+			? FMath::Max(Look.Noctilucent, 0.0f) * Twilight * FMath::Max(N.Brightness * Nd.Strength, 0.0f) * Through : 0.0f;
+		const float Wide = FMath::Max(Nd.Size, 0.1f);
+		Clock.SetVectorParameter(MPC_Noctilucent, FLinearColor(Strength, FMath::Clamp(N.Altitude, 40.0f, 150.0f), FMath::Max(N.BandSpacing * Wide, 1.0f), FMath::Max(N.Drift, 0.0f)));
+		Clock.SetVectorParameter(MPC_NoctilucentColor, With(N.Color, FMath::Max(N.BillowSpacing * Wide, 0.5f)));
 	}
 	// The earth's shadow and the Belt of Venus over the style's gradient (the physical sky has its own).
 	{

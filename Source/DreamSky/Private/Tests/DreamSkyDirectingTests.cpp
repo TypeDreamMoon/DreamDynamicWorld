@@ -554,4 +554,39 @@ bool FDreamSkyDirectingIridescenceTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyDirectingNoctilucentTest, "DreamSky.Directing.Noctilucent", DreamSky::DirectingTests::Flags)
+bool FDreamSkyDirectingNoctilucentTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::DirectingTests;
+	using namespace DreamSky::Names;
+	// (A summer evening's deep twilight, too far south for them.)
+	FDirectingWorld W(FDateTime(2026, 7, 13, 20, 0, 0));
+	if (!TestTrue(TEXT("summer twilight world"), W.IsValid()))
+	{
+		return false;
+	}
+	const float Sun = W.Clock->GetCelestial().SunElevation;
+	TestTrue(FString::Printf(TEXT("in the deep twilight (sun %.1f)"), Sun), Sun < -7.0f && Sun > -13.0f);
+	W.Hold(0.0f, 0.0f, 0.0f, 1.0f);
+	TestEqual(TEXT("realistic: none this far south"), W.Parameter(MPC_Noctilucent).R, 0.0f);
+	W.Style->Noctilucent.Directing.Mode = EDreamSkyEffectMode::Enhanced;
+	W.Hold(0.0f, 0.0f, 0.0f, 1.0f);
+	TestEqual(TEXT("enhanced: still none where none would be"), W.Parameter(MPC_Noctilucent).R, 0.0f);
+	W.Style->Noctilucent.Directing.Mode = EDreamSkyEffectMode::Art;
+	W.Hold(0.0f, 0.0f, 0.0f, 1.0f);
+	TestEqual(TEXT("artistic: present"), W.SkySubsystem->GetLook().Noctilucent, 1.0f);
+	const FDreamSkyDirecting Art = FDreamSkyDirecting::Preset(EDreamSkyDirected::Noctilucent, EDreamSkyEffectMode::Art);
+	TestNearlyEqual(TEXT("artistic: drawn, brighter"), W.Parameter(MPC_Noctilucent).R,
+		W.Style->Noctilucent.Brightness * Art.Strength * UDreamSkyStyle::NoctilucentTwilight(Sun), 1e-5f);
+
+	FDirectingWorld Night(FDateTime(2026, 7, 13, 23, 30, 0));
+	if (TestTrue(TEXT("summer midnight world"), Night.IsValid()))
+	{
+		Night.Style->Noctilucent.Directing.Mode = EDreamSkyEffectMode::Art;
+		Night.Hold(0.0f, 0.0f, 0.0f, 1.0f);
+		TestEqual(TEXT("artistic: not out of the twilight"), Night.Parameter(MPC_Noctilucent).R, 0.0f);
+	}
+	return true;
+}
+
 #endif // WITH_DEV_AUTOMATION_TESTS

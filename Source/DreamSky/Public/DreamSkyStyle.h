@@ -1516,6 +1516,14 @@ struct DREAMSKY_API FDreamSkyNoctilucent
 	/** Artistic mode: how present they are (none unless told). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Noctilucent Clouds", meta = (ClampMin = "0", ClampMax = "1"))
 	float ArtisticPresence = 0.0f;
+
+	/**
+	 * How far noctilucent clouds keep to the world. The gate is how present the latitude and the season (or
+	 * ArtisticPresence) make them and how much of the night sky the haze and the cloud let through; kept seeable, they
+	 * show only in the deep twilight. No place of their own. Size widens their bands and billows; Strength brightens them.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Noctilucent Clouds")
+	FDreamSkyDirecting Directing;
 };
 
 /** A yearly meteor shower: when it peaks, where its radiant stands among the stars, how strong it is. */

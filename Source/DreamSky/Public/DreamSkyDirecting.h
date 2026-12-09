@@ -55,6 +55,8 @@ enum class EDreamSkyDirected : uint8
 	Glory,
 	/** The iridescent colours of thin cloud near the sun. */
 	Iridescence,
+	/** Noctilucent clouds in the deep twilight. */
+	Noctilucent,
 	Num UMETA(Hidden),
 };
 
