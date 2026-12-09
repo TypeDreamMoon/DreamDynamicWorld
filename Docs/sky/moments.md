@@ -84,7 +84,8 @@ when the modifier goes. Both looks are drawn meanwhile, the clouds marching only
 needs, so it costs about what the two looks cost together for that share. Measured at 1920×1080 on the test
 machine, every layer at once from toon to painted, held half way: the cumulus 2.33 ms against 2.04 ms in the old
 look and 2.29 ms in the new; the dome 0.22 ms against 0.19 and 0.20; the screen pass 0.11 ms against 0.10. Once the
-dissolve is over nothing of it is drawn.
+dissolve is over the clouds draw nothing of it; the dome still carries it, with the sun's ways, at about 0.01 ms
+(measured at noon: 0.172 ms against 0.161–0.163 ms before either), dissolving or not.
 
 ## The sample moments
 
