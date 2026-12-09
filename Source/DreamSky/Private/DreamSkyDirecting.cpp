@@ -242,6 +242,22 @@ FDreamSkyDirecting FDreamSkyDirecting::Preset(EDreamSkyDirected Effect, EDreamSk
 			D.Strength = 1.5f;
 		}
 		break;
+	case EDreamSkyDirected::LightPillars:
+		if (bEnhanced)
+		{
+			// (In thinner ice; brighter.)
+			D.Gain = 2.0f;
+			D.Strength = 1.4f;
+		}
+		else if (bArt)
+		{
+			// (Over the lamps on any night, ice or none; taller, brighter.)
+			D.Waive = 1.0f;
+			D.Presence = 0.6f;
+			D.Size = 1.4f;
+			D.Strength = 1.5f;
+		}
+		break;
 	default:
 		break;
 	}

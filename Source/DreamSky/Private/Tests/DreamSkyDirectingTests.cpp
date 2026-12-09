@@ -2,6 +2,7 @@
 
 #include "DreamSky.h"
 #include "DreamSkyDirecting.h"
+#include "DreamSkyLensGlare.h"
 #include "DreamSkyModifier.h"
 #include "DreamSkyModule.h"
 #include "DreamSkyStyle.h"
@@ -782,6 +783,48 @@ bool FDreamSkyDirectingHeatHazeTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("artistic: not under an overcast"), Air(15.0f, 1.0f) < 0.01f);
 	W.Style->HeatHaze.Directing.Mode = EDreamSkyEffectMode::Real;
 	TestEqual(TEXT("realistic again: as it was"), Air(30.0f, 0.0f), Real);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyDirectingLightPillarsTest, "DreamSky.Directing.LightPillars", DreamSky::DirectingTests::Flags)
+bool FDreamSkyDirectingLightPillarsTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSky::DirectingTests;
+	IConsoleVariable* Ice = IConsoleManager::Get().FindConsoleVariable(TEXT("DreamSky.LightPillars.Ice"));
+	if (!TestNotNull(TEXT("the ice console variable"), Ice))
+	{
+		return false;
+	}
+	const FString IceWas = Ice->GetString();
+	FDirectingWorld W(FDateTime(2026, 1, 20, 23, 0, 0));
+	if (!TestTrue(TEXT("winter night world"), W.IsValid()))
+	{
+		Ice->Set(*IceWas, ECVF_SetByCode);
+		return false;
+	}
+	auto Pillars = [&W](EDreamSkyEffectMode Mode)
+	{
+		const FDreamSkyDirecting D = FDreamSkyDirecting::Preset(EDreamSkyDirected::LightPillars, Mode);
+		return DreamSky::LensGlare::PillarStrength(*W.Style, *W.Clock, &D);
+	};
+	const float Intensity = W.Style->LightPillars.Intensity;
+	Ice->Set(0.4f, ECVF_SetByCode);
+	TestNearlyEqual(TEXT("realistic: as the ice has them"), Pillars(EDreamSkyEffectMode::Real), Intensity * 0.4f, 1e-4f);
+	TestEqual(TEXT("realistic: as with no directing"), Pillars(EDreamSkyEffectMode::Real), DreamSky::LensGlare::PillarStrength(*W.Style, *W.Clock));
+	const FDreamSkyDirecting Enhanced = FDreamSkyDirecting::Preset(EDreamSkyDirected::LightPillars, EDreamSkyEffectMode::Enhanced);
+	TestNearlyEqual(TEXT("enhanced: in thinner ice, brighter"), Pillars(EDreamSkyEffectMode::Enhanced), Intensity * Enhanced.Strength * 0.8f, 1e-4f);
+	Ice->Set(0.0f, ECVF_SetByCode);
+	TestEqual(TEXT("realistic: none with no ice"), Pillars(EDreamSkyEffectMode::Real), 0.0f);
+	TestEqual(TEXT("enhanced: none with no ice"), Pillars(EDreamSkyEffectMode::Enhanced), 0.0f);
+	const FDreamSkyDirecting Art = FDreamSkyDirecting::Preset(EDreamSkyDirected::LightPillars, EDreamSkyEffectMode::Art);
+	TestNearlyEqual(TEXT("artistic: on any night"), Pillars(EDreamSkyEffectMode::Art), Intensity * Art.Strength * Art.Presence, 1e-4f);
+	W.Clock->SetDateTime(FDateTime(2026, 1, 20, 12, 0, 0));
+	W.Clock->Tick(0.016f);
+	TestEqual(TEXT("artistic: not by day"), Pillars(EDreamSkyEffectMode::Art), 0.0f);
+	W.Style->LightPillars.Directing.Mode = EDreamSkyEffectMode::Art;
+	W.Clock->Tick(0.016f);
+	TestEqual(TEXT("the style's tier in effect"), W.SkySubsystem->GetDirected(EDreamSkyDirected::LightPillars).Size, Art.Size);
+	Ice->Set(*IceWas, ECVF_SetByCode);
 	return true;
 }
 

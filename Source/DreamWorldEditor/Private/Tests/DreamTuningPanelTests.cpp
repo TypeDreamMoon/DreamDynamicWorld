@@ -2279,9 +2279,12 @@ namespace DreamWorld::Tuning::PanelTests
 			TArray<FName> All = Common;
 			All.Append(Card.Parts[0].Advanced);
 			TestTrue(FString::Printf(TEXT("%s: the card has all its settings"), *Card.Member.ToString()), Panel->GetShown(Card.Member) == All);
+			// (A directed effect's tier is a row of its own, over the card's settings.)
+			TArray<FName> Settings = Common;
+			Settings.Remove(Card.Directing);
 			TArray<FName> Rows = Displayed(*View, Card.Member);
-			Rows.SetNum(FMath::Min(Rows.Num(), Common.Num()));
-			TestTrue(FString::Printf(TEXT("%s: its rows begin with the common settings (%s)"), *Card.Member.ToString(), *Join(Displayed(*View, Card.Member))), Rows == Common);
+			Rows.SetNum(FMath::Min(Rows.Num(), Settings.Num()));
+			TestTrue(FString::Printf(TEXT("%s: its rows begin with the common settings (%s)"), *Card.Member.ToString(), *Join(Displayed(*View, Card.Member))), Rows == Settings);
 			const bool bOwn = !View->GetPropertiesInOrderDisplayed().ContainsByPredicate([&Card](const FPropertyPath& Path)
 			{
 				return Path.IsValid() && Path.GetRootProperty().Property.IsValid() && Path.GetRootProperty().Property->GetFName() != Card.Member;

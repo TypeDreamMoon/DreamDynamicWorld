@@ -596,6 +596,13 @@ struct DREAMSKY_API FDreamSkyLightPillars
 	float DarkFrom = 0.0f;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Light Pillars", meta = (UIMin = "-18", UIMax = "10"))
 	float DarkBelow = -6.0f;
+
+	/**
+	 * How far the pillars keep to the world. The gate is the ice near the ground; bKeepSeeable keeps them to the dark.
+	 * No place: each stands over its own light. Size lengthens them; Strength brightens them.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Light Pillars")
+	FDreamSkyDirecting Directing;
 };
 
 /**

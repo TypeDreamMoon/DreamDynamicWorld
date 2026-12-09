@@ -63,6 +63,8 @@ enum class EDreamSkyDirected : uint8
 	Eclipse,
 	/** The hot air's shimmer and the road mirage. */
 	HeatHaze,
+	/** The light pillars over lamps in the icy cold. */
+	LightPillars,
 	Num UMETA(Hidden),
 };
 
