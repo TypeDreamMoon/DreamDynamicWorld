@@ -938,8 +938,8 @@ bool FDreamSkyCloudClearingTest::RunTest(const FString& Parameters)
 	{
 		FDreamCelestialState Celestial;
 		Celestial.SunElevation = SunElevation;
-		// (The disk goes by the sun as the picture has it: one sun here.)
-		Celestial.SunDiskElevation = SunElevation;
+		// (The disk goes by the sun as the picture has it, the sky's colours by the air's: one sun here.)
+		Celestial.SunDiskElevation = Celestial.AirSunElevation = SunElevation;
 		Celestial.MoonElevation = MoonElevation;
 		return Style->EvaluateLook(Celestial);
 	};
@@ -986,8 +986,8 @@ bool FDreamSkyDiskScaleTest::RunTest(const FString& Parameters)
 	{
 		FDreamCelestialState Celestial;
 		Celestial.SunElevation = SunElevation;
-		// (The disk goes by the sun as the picture has it: one sun here.)
-		Celestial.SunDiskElevation = SunElevation;
+		// (The disk goes by the sun as the picture has it, the sky's colours by the air's: one sun here.)
+		Celestial.SunDiskElevation = Celestial.AirSunElevation = SunElevation;
 		Celestial.MoonElevation = MoonElevation;
 		return Style->EvaluateLook(Celestial);
 	};
@@ -1031,7 +1031,8 @@ bool FDreamSkyTwilightCloudColoursTest::RunTest(const FString& Parameters)
 	for (float Elevation : { -12.0f, -10.0f, -8.0f, -6.0f })
 	{
 		FDreamCelestialState Celestial;
-		Celestial.SunElevation = Elevation;
+		// (The clouds' colours by the air's sun: one sun here.)
+		Celestial.SunElevation = Celestial.AirSunElevation = Elevation;
 		const FDreamSkyLook Look = Style->EvaluateLook(Celestial);
 		const FLinearColor S = Look.CloudShadow, L = Look.CloudLit;
 		TestTrue(FString::Printf(TEXT("sun %.0f: the shade low in saturation (%s)"), Elevation, *S.ToString()), S.B < 1.6f * FMath::Min(S.R, S.G));
