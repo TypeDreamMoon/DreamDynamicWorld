@@ -3102,6 +3102,12 @@ bool FDreamQAEdgesPathsTest::RunTest(const FString& Parameters)
 		{
 			UWorld* W = PlayWorld();
 			SetWorld(*Restore, W);
+			// A wind-blown leaf can cross a different pixel in two otherwise identical play sessions.
+			// Keep it out of this world's pictures, including the controls without clouds and glare.
+			if (UDreamWeatherSubsystem* Weather = W->GetSubsystem<UDreamWeatherSubsystem>())
+			{
+				Weather->SuppressWindDebris(TEXT("DreamQA.Edges.Paths"), true);
+			}
 			if (Index == Plain)
 			{
 				State->Run.Start(W);
@@ -3193,6 +3199,11 @@ bool FDreamQAEdgesPathsTest::RunTest(const FString& Parameters)
 			if (UWorld* W = PlayWorld())
 			{
 				Views = W->GetGameInstance() ? W->GetGameInstance()->GetNumLocalPlayers() : 0;
+				if (UDreamWeatherSubsystem* Weather = W->GetSubsystem<UDreamWeatherSubsystem>())
+				{
+					TestFalse(FString::Printf(TEXT("%s: no wind-blown leaves in the picture"), Session.Name), Weather->IsDrawingWindDebris());
+					Weather->SuppressWindDebris(TEXT("DreamQA.Edges.Paths"), false);
+				}
 			}
 			TestEqual(FString::Printf(TEXT("%s: players in the window"), Session.Name), Views, 2);
 			State->Pictures.Add(MoveTemp(P));
