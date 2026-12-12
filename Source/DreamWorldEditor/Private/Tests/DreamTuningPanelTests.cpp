@@ -3115,7 +3115,7 @@ namespace DreamWorld::Tuning::PanelTests
 		return true;
 	}
 
-	IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamTuningMomentsTest, "DreamWorld.Tuning.Moments", Flags)
+	IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamTuningMomentsTest, "DreamWorld.Tuning.Moments.Basics", Flags)
 	bool FDreamTuningMomentsTest::RunTest(const FString& Parameters)
 	{
 		FTestLevel Scene(*this);
