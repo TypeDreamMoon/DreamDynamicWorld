@@ -206,6 +206,16 @@ it through a 12 degree one (`LOOK_SummerNoon_Mirage`). `DreamSky.Mirage <strengt
 whatever the style and the weather say (-1 = the style's, as hot as it is). Forced on it adds 0.04 ms to the pass it
 shares with the shimmer (measured at 1080p).
 
+## Atmospheric optics and sky looks
+
+Halos, sun pillars, rainbows, fogbows, glories and cloud iridescence keep their realistic appearance in every
+[sky look](moments.md), including during a dissolve. High, flat and volumetric clouds all use the same continuous
+bands for iridescence. The clouds themselves can still change look.
+
+Use *Directing* to control when an effect appears, and the effect's own settings to adjust its intensity or size.
+The weather, lighting, quality settings and `OpticsSaturation` still apply. Older assets keep their `Looks.Optics`
+value for compatibility. The renderer ignores it and the Looks card omits it.
+
 ## Rainbow
 
 In the same pass, the rain beyond shows a rainbow round the point straight away from the main light: the
@@ -265,7 +275,8 @@ fully at `FogFullDistance` (50 m) of it in front of what the view meets, so it s
 fog bank, not on the ground at one's feet -- or the clouds the sky cloud renderer draws below the view, once the view
 is over their base (their cover there from `CloudCoverFrom` 0.1 to `CloudCoverFull` 0.4; an overcast below does not
 hide the sun from their tops). Each pixel takes it as far as it is cloud, so it lies on the clouds and not in their
-gaps. With the toon look the clouds are the dome's, and the glory shows in fog only. Its first red ring stands at
+gaps. The cloud path needs both colour and depth from the cloud renderer. With only flat clouds the glory can still
+show in fog. Its first red ring stands at
 `Radius` (2 degrees; smaller drops, wider rings), its rings fade out over `Fade` (2) radii, `Intensity` sets how bright;
 it shows at any height of the light, the moon's too. How strongly it can show is `UDreamSkySubsystem::GetGlory`
 (`GetGloryInFog` and `GetGloryOnClouds` for each); `DreamSky.Glory <intensity>` draws it whatever the style says

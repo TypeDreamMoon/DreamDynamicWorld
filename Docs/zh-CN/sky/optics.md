@@ -33,6 +33,14 @@ description: 光束、镜头光晕、镜头上的雨滴与冰霜、热浪、彩�
 
 在炎热的日子里，地平线附近远处的景物会摇曳、升腾——不是发生在镜头上，而是在空气中，因此风格的 `HeatHaze` 默认开启。它在同一通道中依据场景深度绘制：在地平线 `BandDegrees`（2.5）度以内，从 `NearDistance`（50 m）开始，到 `FullDistance`（400 m）时达到最强，并锁定于世界方向，因此视角转动时它固定在其所在之处。强度 `UDreamSkySubsystem::GetHeatHaze` 随气温从 `StartsAbove`（24 C）到 `FullAbove`（36 C）达到最强，还取决于太阳高度、晴空与干燥空气；风会将其吹散。`Intensity` 设定其偏移画面的幅度（1 = 在 1080p 下约 2.5 像素），`Speed` 设定其闪烁的速度；`DreamSky.HeatHaze <intensity>` 无论风格如何设定都会绘制它（-1 = 采用风格的值）。
 
+<a id="atmospheric-optics-and-sky-looks"></a>
+
+## 大气光学与天空外观
+
+无论选择哪种[天空外观](moments.md)，晕、日柱、彩虹、雾虹、宝光和云的虹彩都保持写实外观，溶解期间也一样。高云、平面云和体积云的虹彩都使用连续的色带。云本身仍可切换外观。
+
+用 *Directing* 控制效果何时出现，在各项效果的设置中调整强度和大小。天气、光照、画质设置和 `OpticsSaturation` 仍然生效。为兼容旧资产，`Looks.Optics` 的值会保留。渲染时会忽略它，*Looks* 卡片也不再显示此项。
+
 <a id="rainbow"></a>
 
 ## 彩虹

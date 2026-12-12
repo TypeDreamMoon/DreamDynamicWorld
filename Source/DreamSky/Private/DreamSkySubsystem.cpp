@@ -1231,7 +1231,8 @@ void UDreamSkySubsystem::UpdateDirected(const UDreamSkyStyle& Style, float Delta
 	}
 	for (int32 Index = 0; Index < int32(EDreamSkyLayer::Num); ++Index)
 	{
-		LayerLooks[Index] = Style.Looks.Get(EDreamSkyLayer(Index));
+		const EDreamSkyLayer Layer = EDreamSkyLayer(Index);
+		LayerLooks[Index] = FDreamSkyLayerLooks::SupportsLook(Layer) ? Style.Looks.Get(Layer) : EDreamSkyLayerLook::AsStyle;
 		LayerLookSeconds[Index] = 0.0f;
 		LayerLookMoments[Index] = NAME_None;
 	}
@@ -1273,7 +1274,7 @@ void UDreamSkySubsystem::UpdateDirected(const UDreamSkyStyle& Style, float Delta
 		}
 		for (const FDreamSkyLayerLookOverride& Over : M->Modifier->Settings.Looks)
 		{
-			if (Over.Layer < EDreamSkyLayer::Num && Alpha >= 0.5f)
+			if (FDreamSkyLayerLooks::SupportsLook(Over.Layer) && Alpha >= 0.5f)
 			{
 				LayerLooks[int32(Over.Layer)] = Over.Look;
 				LayerLookSeconds[int32(Over.Layer)] = FMath::Max(M->Modifier->LookDissolveSeconds, 0.0f);
@@ -1583,11 +1584,11 @@ void UDreamSkySubsystem::WriteParameters(UDreamWorldSubsystem& Clock, const UDre
 		auto CodeFrom = [this, &CodeOf](EDreamSkyLayer Layer) { return CodeOf(ResolveLayerLookFrom(Layer)); };
 		const bool bPainted = Code(EDreamSkyLayer::Dome) > 1.5f;
 		const bool bPaintedFrom = CodeFrom(EDreamSkyLayer::Dome) > 1.5f;
-		Clock.SetVectorParameter(MPC_LayerLooks, FLinearColor(Code(EDreamSkyLayer::SunMoon), bPainted ? 2.0f : 0.0f, Code(EDreamSkyLayer::Optics),
-			Code(EDreamSkyLayer::Stars)));
+		// The former optics channel stays zero on both sides of a dissolve, including for older materials.
+		Clock.SetVectorParameter(MPC_LayerLooks, FLinearColor(Code(EDreamSkyLayer::SunMoon), bPainted ? 2.0f : 0.0f, 0.0f, Code(EDreamSkyLayer::Stars)));
 		// (The looks the layers dissolve from, drawn over the share of the pixels the dissolve has not reached.)
 		Clock.SetVectorParameter(MPC_LayerLooksFrom, FLinearColor(CodeFrom(EDreamSkyLayer::SunMoon), bPaintedFrom ? 2.0f : 0.0f,
-			CodeFrom(EDreamSkyLayer::Optics), CodeFrom(EDreamSkyLayer::Stars)));
+			0.0f, CodeFrom(EDreamSkyLayer::Stars)));
 		const FDreamSkyPaintedSky& P = Style.PaintedSky;
 		Painting = (bPainted || bPaintedFrom) && P.IsSet() ? P.Panorama.LoadSynchronous() : nullptr;
 		FVector4f Flow;

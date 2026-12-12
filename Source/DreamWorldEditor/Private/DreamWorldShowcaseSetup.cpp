@@ -1650,6 +1650,10 @@ void DreamWorld::Setup::FillMomentSample(UDreamSkyModifier& Modifier, EMomentSam
 	case EMomentSample::Memory:
 		for (int32 Layer = 0; Layer < int32(EDreamSkyLayer::Num); ++Layer)
 		{
+			if (!FDreamSkyLayerLooks::SupportsLook(EDreamSkyLayer(Layer)))
+			{
+				continue;
+			}
 			FDreamSkyLayerLookOverride& Look = S.Looks.AddDefaulted_GetRef();
 			Look.Layer = EDreamSkyLayer(Layer);
 			Look.Look = EDreamSkyLayerLook::Toon;

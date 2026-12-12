@@ -494,7 +494,24 @@ bool FDreamSkyMomentLookDissolveTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("nothing dissolving: the same looks to draw from"), Parameter(MPC_LayerLooksFrom) == Parameter(MPC_LayerLooks));
 	TestEqual(TEXT("nothing dissolving: the dome's dissolve share 1"), Parameter(MPC_LayerLooksDissolve).R, 1.0f);
 
-	// Painted clouds and toon optics, dissolving over two seconds.
+	// Loading an older modifier that only set the optics must not start a dissolve, on the way in or out.
+	UDreamSkyModifier* Legacy = MakeModifier(TEXT("OldOptics"), 0.0f);
+	Legacy->LookDissolveSeconds = 2.0f;
+	FDreamSkyLayerLookOverride& OldLook = Legacy->Settings.Looks.AddDefaulted_GetRef();
+	OldLook.Layer = EDreamSkyLayer::Optics;
+	OldLook.Look = EDreamSkyLayerLook::FollowSky;
+	W.SkySubsystem->AddModifier(Legacy);
+	Tick(0.016f);
+	Tick(0.016f);
+	TestEqual(TEXT("the old optics override starts no dissolve"), W.SkySubsystem->GetLayerLookMix(), 1.0f);
+	TestTrue(TEXT("no moment owns the optics"), W.SkySubsystem->GetLayerLookMoment(EDreamSkyLayer::Optics).IsNone());
+	TestEqual(TEXT("the asset keeps its value"), OldLook.Look, EDreamSkyLayerLook::FollowSky);
+	W.SkySubsystem->RemoveModifier(Legacy);
+	Tick(0.016f);
+	Tick(0.016f);
+	TestEqual(TEXT("removing the override starts no dissolve"), W.SkySubsystem->GetLayerLookMix(), 1.0f);
+
+	// Paint the clouds over two seconds. The same modifier's old optics override is ignored.
 	UDreamSkyModifier* Painted = MakeModifier(TEXT("Painted"), 0.0f);
 	Painted->LookDissolveSeconds = 2.0f;
 	FDreamSkyLayerLookOverride& Clouds = Painted->Settings.Looks.AddDefaulted_GetRef();
@@ -514,8 +531,10 @@ bool FDreamSkyMomentLookDissolveTest::RunTest(const FString& Parameters)
 	TestNearlyEqual(TEXT("and as far"), Mix, 0.25f, 1.0e-4f);
 	TestEqual(TEXT("drawn in their new"), W.Sky->GetEffectiveCloudLook(), EDreamSkyCloudLook::Painted);
 	TestNearlyEqual(TEXT("the dome's share"), Parameter(MPC_LayerLooksDissolve).R, 0.25f, 1.0e-4f);
-	TestEqual(TEXT("the optics' new look to the dome"), Parameter(MPC_LayerLooks).B, 1.0f);
-	TestEqual(TEXT("their old one too"), Parameter(MPC_LayerLooksFrom).B, 0.0f);
+	TestEqual(TEXT("the optics stay realistic in the new look"), Parameter(MPC_LayerLooks).B, 0.0f);
+	TestEqual(TEXT("and in the previous look"), Parameter(MPC_LayerLooksFrom).B, 0.0f);
+	TestTrue(TEXT("the moment only sets the clouds"), W.SkySubsystem->GetLayerLookMoment(EDreamSkyLayer::Optics).IsNone()
+		&& W.SkySubsystem->GetLayerLookMoment(EDreamSkyLayer::Clouds) == Painted->GetFName());
 	Tick(1.0f);
 	TestNearlyEqual(TEXT("three quarters"), W.SkySubsystem->GetLayerLookMix(), 0.75f, 1.0e-4f);
 	Tick(1.0f);

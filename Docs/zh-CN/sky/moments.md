@@ -3,7 +3,7 @@ title: 天空时刻
 description: 播放一段时间的天空修饰器——任务完成、一段回忆、Boss 登场——以及启动它的各种方式。
 ---
 
-天空时刻就是播放一段时间的[天空修饰器](modifiers.md)：淡入、保持，然后自己淡出。任务完成时出现八秒彩虹，回忆时整片天空变成卡通外观，Boss 在日食下登场、太阳被定在视角正前方。这里的一切在修饰器要求之前都不生效：不播放任何时刻的项目，天空画面与之前完全一致。
+天空时刻就是播放一段时间的[天空修饰器](modifiers.md)：淡入、保持，然后自己淡出。任务完成时出现八秒彩虹，回忆时天空的可调层变成卡通外观，Boss 在日食下登场、太阳被定在视角正前方。这里的一切在修饰器要求之前都不生效：不播放任何时刻的项目，天空画面与之前完全一致。
 
 <a id="what-a-moment-can-change"></a>
 
@@ -12,7 +12,7 @@ description: 播放一段时间的天空修饰器——任务完成、一段回�
 除了任何天空修饰器都能改的内容（光照、曝光、雾、穹顶、云；见[修饰器](modifiers.md)），它的 *Settings* 里还有三项专为时刻准备：
 
 * **Directing** — 以不同于风格的方式导演某些效果，每项一个档位：*Realistic*（按世界允许的：天气、地点和日子）、*Enhanced*（更容易出现、稍强一些，但只在可能出现的地方）、*Artistic*（不问天气、纬度和当天的抽签，按画面需要摆放和调整大小）或 *Custom*（按所设字段）。天空把每个效果按修饰器的比例推向它的档位（`GetDirected`）。艺术档的彩虹不论天气都会立在太阳对面。
-* **Looks** — 让天空的某些层（穹顶、云、平面云、星星、极光、镜头光晕、日月、光学效果）换一种外观绘制：*Toon*、*Realistic*、*Painted*、天空自己的外观（*FollowSky*）或风格的（*AsStyle*）。外观不做混合：它在修饰器淡入到一半时切换，或者在 *Look Dissolve Seconds* 内逐像素溶解过去（见下）。多个修饰器设置同一层时，取最后一个生效且已过一半的（`GetLayerLook`）。
+* **Looks** — 穹顶、云、平面云、星星、极光、镜头光晕和日月可以分别选择 *Toon*、*Realistic*、*Painted*、天空自身的外观（*FollowSky*）或风格的外观（*AsStyle*）。外观在修饰器淡入到一半时切换，或者在 *Look Dissolve Seconds* 内逐像素溶解过去（见下）。多个修饰器设置同一层时，取最后一个生效且已过一半的（`GetLayerLook`）。[大气光学](optics.md)始终保持写实外观。旧资产中的 `Optics` 覆盖值会被忽略，也不会触发或重启溶解。
 * **Sun Place** — 把太阳定在哪里：方位（从正北顺时针，*Compass*；或从视角朝向顺时针，*FromView*，随视角转动）和地平线以上的高度。光照、阴影以及一切读取太阳的东西都随之移动，移动比例为修饰器的比例。勾选 *Pause Clock* 时，修饰器在栈里期间世界时钟停住，淡出后继续走。
 
 资产本身还有：*Priority*（越高越晚生效）、*Max Alpha*、*Fade In Seconds*、*Hold Seconds*（完全生效后保持多久再自己淡出；0 为直到移除）、*Fade Out Seconds*、淡入淡出曲线形状，以及 *Look Dissolve Seconds*。
@@ -75,7 +75,7 @@ void AMyBell::OnTimeEvent(FName Name, float Hour)
 | 资产 | 作用 | 优先级 | 淡入 / 保持 / 淡出 |
 |---|---|---|---|
 | `DSM_MomentQuestRainbow` | 艺术档彩虹，不论天气。 | 10 | 2 s / 8 s / 4 s |
-| `DSM_MomentMemory` | 所有层卡通外观，颜色收淡（饱和度 0.6），淡入淡出时溶解 2 s。 | 20 | 2 s / 直到移除 / 2 s |
+| `DSM_MomentMemory` | 所有可调层使用卡通外观，颜色收淡（饱和度 0.6），淡入淡出时溶解 2 s。 | 20 | 2 s / 直到移除 / 2 s |
 | `DSM_MomentBossEclipse` | 日全食，完全导演；太阳定在视角正前方 15° 高；时钟停住。 | 30 | 4 s / 直到移除 / 4 s |
 
 在运行中的游戏里试一个：`DreamSky.Modifier.Add /DreamDynamicWorld/Showcase/Moments/DSM_MomentQuestRainbow`。

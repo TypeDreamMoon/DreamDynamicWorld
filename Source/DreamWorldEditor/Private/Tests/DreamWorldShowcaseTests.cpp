@@ -578,7 +578,8 @@ bool FDreamWorldShowcaseMomentSamplesTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("memory: the dissolve through"), W.Sky->GetLayerLookMix(), 1.0f);
 		for (int32 Layer = 0; Layer < int32(EDreamSkyLayer::Num); ++Layer)
 		{
-			TestTrue(FString::Printf(TEXT("memory: layer %d toon"), Layer), W.Sky->GetLayerLook(EDreamSkyLayer(Layer)) == EDreamSkyLayerLook::Toon);
+			const EDreamSkyLayerLook Expected = EDreamSkyLayer(Layer) == EDreamSkyLayer::Optics ? EDreamSkyLayerLook::AsStyle : EDreamSkyLayerLook::Toon;
+			TestEqual(FString::Printf(TEXT("memory look for layer %d"), Layer), W.Sky->GetLayerLook(EDreamSkyLayer(Layer)), Expected);
 		}
 		W.Sky->RemoveModifier(Memory);
 		W.Run(6.0f);

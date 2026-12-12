@@ -1006,15 +1006,7 @@ void FDreamSkyCloudViewExtension::SetupViewFamily(FSceneViewFamily& InViewFamily
 		const bool bFollowRain = Rb.bFollowRain && Settings.Map;
 		const float Bow = (bFollowRain ? Sky->GetRainbowLight() : Sky->GetRainbow()) * BowStrength;
 		const float Saturation = FMath::Clamp(Style->OpticsSaturation, 0.0f, 1.0f);
-		// (The bows' and the glory's look: 0 as ever, 1 toon, 2 painted -- the optics' own.)
-		const TOptional<EDreamSkyCloudLook> OpticsLook = Sky->ResolveLayerLook(EDreamSkyLayer::Optics);
-		const float OpticsCode = !OpticsLook || *OpticsLook == EDreamSkyCloudLook::Realistic ? 0.0f
-			: (*OpticsLook == EDreamSkyCloudLook::Toon ? 1.0f : 2.0f);
-		Settings.Screen.OpticsTone = FVector4f(Saturation, FMath::Clamp(Rb.AlexanderBand, 0.0f, 1.0f), OpticsCode, 0.0f);
-		// (Dissolving from another look: that look on the share of the pixels the dissolve has not reached.)
-		const TOptional<EDreamSkyCloudLook> OpticsFrom = Sky->ResolveLayerLookFrom(EDreamSkyLayer::Optics);
-		Settings.Screen.OpticsDissolve = FVector4f(!OpticsFrom || *OpticsFrom == EDreamSkyCloudLook::Realistic ? 0.0f
-			: (*OpticsFrom == EDreamSkyCloudLook::Toon ? 1.0f : 2.0f), Sky->GetLayerLookMix(), 0.0f, 0.0f);
+		Settings.Screen.OpticsTone = FVector4f(Saturation, FMath::Clamp(Rb.AlexanderBand, 0.0f, 1.0f), 0.0f, 0.0f);
 		if (Bow > 1.0e-3f)
 		{
 			const FDreamSkyLighting& L = Sky->GetLighting();

@@ -1249,15 +1249,21 @@ bool FDreamSkyLooksOpticsStarsTest::RunTest(const FString& Parameters)
 		return X.Num() == Views.Num() && Y.Num() == Views.Num() ? Count : -1;
 	};
 
+	// A missing effect would also give identical pixels. Check both against the sky without it first.
+	FDome NoRings = A, NoPillar = A;
+	NoRings[TEXT("DDW_Halo")] = NoRings[TEXT("DDW_Halo3")] = FVector4f(0.0f, 0.0f, 0.0f, 0.0f);
+	NoPillar[TEXT("DDW_SunPillar")].X = 0.0f;
+	TestTrue(TEXT("the halos show"), Differ(A, NoRings, Rings) > Rings.Num() / 2);
+	TestTrue(TEXT("the pillar shows"), Differ(A, NoPillar, Pillar) > Pillar.Num() / 2);
+
 	for (const float Code : { 1.0f, 2.0f })
 	{
-		const FString Name = Code < 1.5f ? TEXT("toon optics") : TEXT("painted optics");
+		const FString Name = Code < 1.5f ? TEXT("legacy toon optics") : TEXT("legacy painted optics");
 		FDome B = A;
-		B[TEXT("DDW_LayerLooks")] = FVector4f(0.0f, 0.0f, Code, 0.0f);
+		B[TEXT("DDW_LayerLooks")].Z = Code;
 		A.Capture = B.Capture = 0.0f;
-		const int32 OnRings = Differ(A, B, Rings), OnPillar = Differ(A, B, Pillar);
-		TestTrue(FString::Printf(TEXT("%s: the rings their own (%d of %d)"), *Name, OnRings, Rings.Num()), OnRings > Rings.Num() / 2);
-		TestTrue(FString::Printf(TEXT("%s: the pillar its own (%d of %d)"), *Name, OnPillar, Pillar.Num()), OnPillar > Pillar.Num() / 2);
+		TestEqual(Name + TEXT(" leaves the halos unchanged"), Differ(A, B, Rings), 0);
+		TestEqual(Name + TEXT(" leaves the pillar unchanged"), Differ(A, B, Pillar), 0);
 		A.Capture = B.Capture = 1.0f;
 		TestEqual(Name + TEXT(": in the sky light, as ever"), Differ(A, B, Rings), 0);
 		// (With none of them in the sky, nothing else changes.)
@@ -1268,6 +1274,42 @@ bool FDreamSkyLooksOpticsStarsTest::RunTest(const FString& Parameters)
 			X->Capture = 0.0f;
 		}
 		TestEqual(Name + TEXT(": without them, the sky as it was"), Differ(C, D, Sky), 0);
+	}
+
+	// Isolate high and flat clouds. Both the old and the new material channels can contain a saved optics look.
+	UVolumeTexture* Noise = LoadObject<UVolumeTexture>(nullptr, TEXT("/DreamDynamicWorld/Sky/T_DreamCloudNoise.T_DreamCloudNoise"));
+	if (!TestNotNull(TEXT("the cloud noise"), Noise))
+	{
+		return false;
+	}
+	TArray<FVector4f> NearSun;
+	for (int32 i = 0; i < 256; ++i)
+	{
+		NearSun.Add(View(Beside(SunDir, 1.0 + (i % 13), FMath::RadiansToDegrees(i * 2.399963229728653))));
+	}
+	for (bool bFlat : { false, true })
+	{
+		const FString Name = bFlat ? TEXT("flat cloud") : TEXT("high cloud");
+		FDome Cloud = A;
+		Cloud.Capture = 0.0f;
+		Cloud.Noise = Noise->GetResource();
+		Cloud[TEXT("DDW_WeatherMap")] = Cloud[TEXT("DDW_CloudClearing")] = FVector4f(0.0f, 0.0f, 0.0f, 0.0f);
+		Cloud[TEXT("DDW_CloudLayer")].W = 0.0f;
+		Cloud[TEXT("DDW_Cloud0")].X = bFlat ? 0.9f : 0.0f;
+		Cloud[TEXT("DDW_Cloud3")].Z = bFlat ? 0.0f : 1.0f;
+		Cloud[TEXT("DDW_FlatClouds")] = FVector4f(bFlat ? 0.6f : 0.0f, 0.0f, 1.0f, 1.0f);
+		Cloud[TEXT("DDW_Iridescence")] = FVector4f(1.5f, 0.35f, 18.0f, 0.35f);
+		FDome Off = Cloud;
+		Off[TEXT("DDW_Iridescence")].X = 0.0f;
+		TestTrue(Name + TEXT(" shows iridescence"), Differ(Cloud, Off, NearSun) > 0);
+		for (float Mix : { 0.0f, 0.5f, 1.0f })
+		{
+			Cloud[TEXT("DDW_LayerDissolve")].X = Mix;
+			FDome Legacy = Cloud;
+			Legacy[TEXT("DDW_LayerLooksFrom")].Z = 1.0f;
+			Legacy[TEXT("DDW_LayerLooks")].Z = 2.0f;
+			TestEqual(FString::Printf(TEXT("%s keeps its iridescence at %.1f"), *Name, Mix), Differ(Cloud, Legacy, NearSun), 0);
+		}
 	}
 
 	// The Milky Way in the stars' looks: its own as seen (up above), none of it in the sky light (as ever).

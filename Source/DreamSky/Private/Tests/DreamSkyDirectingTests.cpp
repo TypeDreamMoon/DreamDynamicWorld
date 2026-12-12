@@ -1066,7 +1066,7 @@ bool FDreamSkyLooksLayersTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("following a realistic sky: the catalogue"), W.Parameter(MPC_StarPole).A, 1.0f);
 
 	// What the dome is told of the layers it draws in looks of their own: the sun and the moon, a painted dome (only a
-	// painted one), the optics, the Milky Way (the stars' look).
+	// painted one), the reserved optics channel and the Milky Way (the stars' look).
 	TestTrue(TEXT("as the style: nothing told"), W.Parameter(MPC_LayerLooks) == FLinearColor(0.0f, 0.0f, 0.0f, 1.0f)
 		|| W.Parameter(MPC_LayerLooks) == FLinearColor::Transparent);
 	W.Style->Looks.SunMoon = EDreamSkyLayerLook::Toon;
@@ -1074,8 +1074,10 @@ bool FDreamSkyLooksLayersTest::RunTest(const FString& Parameters)
 	W.Style->Looks.Optics = EDreamSkyLayerLook::Painted;
 	W.Style->Looks.Stars = EDreamSkyLayerLook::Painted;
 	W.Hold(0.0f, 0.0f, 0.0f, 1.0f);
-	TestTrue(TEXT("told: toon sun and moon, no painted dome, painted optics and Milky Way"),
-		W.Parameter(MPC_LayerLooks) == FLinearColor(1.0f, 0.0f, 2.0f, 2.0f));
+	TestTrue(TEXT("toon sun and moon, realistic optics and a painted Milky Way"),
+		W.Parameter(MPC_LayerLooks) == FLinearColor(1.0f, 0.0f, 0.0f, 2.0f));
+	TestEqual(TEXT("the legacy optics value is preserved"), W.Style->Looks.Optics, EDreamSkyLayerLook::Painted);
+	TestFalse(TEXT("the legacy optics value has no effect"), W.SkySubsystem->ResolveLayerLook(EDreamSkyLayer::Optics).IsSet());
 	W.Style->Looks.Dome = EDreamSkyLayerLook::Painted;
 	W.Style->Looks.SunMoon = EDreamSkyLayerLook::Realistic;
 	W.Hold(0.0f, 0.0f, 0.0f, 1.0f);

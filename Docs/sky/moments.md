@@ -4,7 +4,7 @@ description: A sky modifier played for a while — a quest done, a memory, a bos
 ---
 
 A sky moment is a [sky modifier](modifiers.md) played for a while: it fades in, stays, and fades out by itself. A
-quest done brings a rainbow for eight seconds, a memory turns the whole sky toon, a boss comes in under an eclipse
+quest done brings a rainbow for eight seconds, a memory gives the sky a toon look, a boss comes in under an eclipse
 with the sun held in front of the view. Everything here is off until a modifier asks for it: a project that plays no
 moment draws the sky exactly as before.
 
@@ -18,11 +18,12 @@ Beyond what any sky modifier changes (the lights, the exposure, the fog, the dom
   be), *Artistic* (the weather, the latitude and the day's draw not asked, placed and sized for the picture) or
   *Custom* (the fields as set). The sky takes each effect the modifier's share of the way to its tier
   (`GetDirected`). A rainbow in the artistic tier stands opposite the sun whatever the weather.
-* **Looks** — layers of the sky (the dome, the clouds, the flat clouds, the stars, the aurora, the lens flare, the
-  sun and moon, the optics) to draw in another look: *Toon*, *Realistic*, *Painted*, the sky's own look
-  (*FollowSky*) or the style's (*AsStyle*). A look does not blend: it changes half way through the modifier's fade,
-  or dissolves pixel by pixel over its *Look Dissolve Seconds* (below). When several modifiers set one layer, the last
-  one in effect that is at least half way in wins (`GetLayerLook`).
+* **Looks** — choose *Toon*, *Realistic*, *Painted*, *FollowSky* or *AsStyle* for the dome, volumetric clouds,
+  flat clouds, stars, aurora, lens flare, and sun and moon. *FollowSky* follows the sky's overall look. *AsStyle*
+  uses the layer's own settings. A look changes halfway through the modifier's fade or dissolves pixel by pixel over
+  its *Look Dissolve Seconds* (below). When several modifiers set one layer, the last
+  one in effect that is at least half way in wins (`GetLayerLook`). [Atmospheric optics](optics.md) stay realistic
+  throughout. A saved `Optics` override has no effect and cannot start or restart a dissolve.
 * **Sun Place** — where to hold the sun: its bearing (clockwise from north, *Compass*, or from where the view looks,
   *FromView*, turning as it turns) and its height above the horizon. The light, the shadows and everything that reads
   the sun go with it, the modifier's share of the way. With *Pause Clock* the world's clock stands still while the
@@ -101,7 +102,7 @@ flare pass took 0.095 ms against 0.085 ms natural and 0.062 ms stylized. A prese
 | Asset | What it does | Priority | Fade in / hold / out |
 |---|---|---|---|
 | `DSM_MomentQuestRainbow` | A rainbow in the artistic tier, whatever the weather. | 10 | 2 s / 8 s / 4 s |
-| `DSM_MomentMemory` | Every layer toon, the colours drawn back (saturation 0.6), dissolving in and out over 2 s. | 20 | 2 s / until removed / 2 s |
+| `DSM_MomentMemory` | All adjustable layers toon, the colours drawn back (saturation 0.6), dissolving in and out over 2 s. | 20 | 2 s / until removed / 2 s |
 | `DSM_MomentBossEclipse` | A total eclipse, directed in full; the sun held 15° up straight ahead of the view; the clock stopped. | 30 | 4 s / until removed / 4 s |
 
 Try one in a running game: `DreamSky.Modifier.Add /DreamDynamicWorld/Showcase/Moments/DSM_MomentQuestRainbow`.

@@ -32,9 +32,8 @@ enum class EDreamSkyLayer : uint8
 	LensFlare,
 	/** The sun's disk and the moon: toon hard-edged in flat tones, painted feathered and soft, realistic as ever. */
 	SunMoon,
-	/** The atmosphere's optics (rainbows, halos, the glory, the pillar, iridescent cloud): toon in flat bands, painted
-	 *  soft. */
-	Optics,
+	/** Retained for older sky modifiers. Atmospheric optics always use the realistic rendering. */
+	Optics UMETA(Hidden),
 	Num UMETA(Hidden),
 };
 
@@ -94,10 +93,15 @@ struct DREAMSKY_API FDreamSkyLayerLooks
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Looks")
 	EDreamSkyLayerLook SunMoon = EDreamSkyLayerLook::AsStyle;
 
-	/** The atmosphere's optics (the bows, the glory, the halos, the pillar, iridescent cloud): toon in five flat colours
-	 *  and two flat steps, painted softer and grained. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Looks")
+	/** Kept for assets and Blueprints that stored an optics look. The renderer ignores this value. */
+	UPROPERTY(BlueprintReadWrite, Category = "Looks")
 	EDreamSkyLayerLook Optics = EDreamSkyLayerLook::AsStyle;
+
+	/** Whether a style or a modifier can change the way this layer is drawn. */
+	static constexpr bool SupportsLook(EDreamSkyLayer Layer)
+	{
+		return Layer < EDreamSkyLayer::Num && Layer != EDreamSkyLayer::Optics;
+	}
 
 	EDreamSkyLayerLook Get(EDreamSkyLayer Layer) const;
 	void Set(EDreamSkyLayer Layer, EDreamSkyLayerLook Look);

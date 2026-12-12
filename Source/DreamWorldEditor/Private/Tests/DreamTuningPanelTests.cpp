@@ -2667,16 +2667,21 @@ namespace DreamWorld::Tuning::PanelTests
 		TArray<FName> Layers;
 		for (TFieldIterator<FProperty> It(FDreamSkyLayerLooks::StaticStruct()); It; ++It)
 		{
-			Layers.Add(It->GetFName());
+			if (IsEditable(**It))
+			{
+				Layers.Add(It->GetFName());
+			}
 		}
 		TestEqual(TEXT("a card for each of the style's layer looks"), LooksCards.Num(), Members.Num());
 		TestTrue(TEXT("the style has its layer looks"), Members.Contains(GET_MEMBER_NAME_CHECKED(UDreamSkyStyle, Looks)));
-		TestEqual(TEXT("as many layers as the sky has"), Layers.Num(), int32(EDreamSkyLayer::Num));
+		TestEqual(TEXT("one row per adjustable layer"), Layers.Num(), int32(EDreamSkyLayer::Num) - 1);
+		TestFalse(TEXT("no optics row on the Looks card"), Layers.Contains(GET_MEMBER_NAME_CHECKED(FDreamSkyLayerLooks, Optics)));
+		TestTrue(TEXT("no optics choice for new modifiers"), StaticEnum<EDreamSkyLayer>()->HasMetaData(TEXT("Hidden"), int32(EDreamSkyLayer::Optics)));
 		for (const FCard* Card : LooksCards)
 		{
 			const FString What = Card->Member.ToString();
 			TestTrue(What + TEXT(": on the Directing page"), Card->Category == ECategory::Directing && Members.Contains(Card->Member));
-			TestEqual(What + TEXT(": a row for every layer, in order"), Card->Parts[0].All(), Layers);
+			TestEqual(What + TEXT(": a row for every adjustable layer, in order"), Card->Parts[0].All(), Layers);
 			TestTrue(What + TEXT(": the rows are looks"), Algo::AllOf(Card->Parts[0].All(), [](FName Name)
 			{
 				const FProperty* Property = FDreamSkyLayerLooks::StaticStruct()->FindPropertyByName(Name);
@@ -3252,8 +3257,14 @@ namespace DreamWorld::Tuning::PanelTests
 		FDreamSkyLayerLookOverride& LookOver = Toon->Settings.Looks.AddDefaulted_GetRef();
 		LookOver.Layer = EDreamSkyLayer::Clouds;
 		LookOver.Look = EDreamSkyLayerLook::Painted;
+		const FString CloudChanges = SDreamTuningPanel::DescribeChanges(*Toon).ToString();
+		FDreamSkyLayerLookOverride& OldOptics = Toon->Settings.Looks.AddDefaulted_GetRef();
+		OldOptics.Layer = EDreamSkyLayer::Optics;
+		OldOptics.Look = EDreamSkyLayerLook::Toon;
+		TestEqual(TEXT("the moment summary omits the obsolete optics override"), SDreamTuningPanel::DescribeChanges(*Toon).ToString(), CloudChanges);
 		Skies->AddModifier(Toon, 0.0f);
 		Update();
+		TestTrue(TEXT("no moment label for optics"), Panel->DescribeLayerLook(EDreamSkyLayer::Optics).IsEmpty());
 		const FString LookSays = Panel->DescribeLayerLook(EDreamSkyLayer::Clouds).ToString();
 		TestTrue(FString::Printf(TEXT("the clouds' look from the moment (%s)"), *LookSays), LookSays == FString::Printf(TEXT("Now Painted, from the moment %s"), *Toon->GetName()));
 		TestTrue(TEXT("another layer says nothing"), Panel->DescribeLayerLook(EDreamSkyLayer::Stars).IsEmpty());

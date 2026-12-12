@@ -1827,7 +1827,10 @@ namespace DreamWorld::Tuning
 		}
 		for (const FDreamSkyLayerLookOverride& Over : Settings.Looks)
 		{
-			Parts.Add(FText::Format(LOCTEXT("MomentChangesLook", "{0} look: {1}"), UEnum::GetDisplayValueAsText(Over.Layer), UEnum::GetDisplayValueAsText(Over.Look)));
+			if (FDreamSkyLayerLooks::SupportsLook(Over.Layer))
+			{
+				Parts.Add(FText::Format(LOCTEXT("MomentChangesLook", "{0} look: {1}"), UEnum::GetDisplayValueAsText(Over.Layer), UEnum::GetDisplayValueAsText(Over.Look)));
+			}
 		}
 		if (Settings.bOverride_SunPlace)
 		{

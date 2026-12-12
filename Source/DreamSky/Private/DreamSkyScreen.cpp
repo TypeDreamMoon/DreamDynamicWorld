@@ -32,7 +32,6 @@ class FDreamSkyScreenPS : public FGlobalShader
 		SHADER_PARAMETER(FVector4f, RainbowRain)
 		SHADER_PARAMETER(FVector4f, RainHeight)
 		SHADER_PARAMETER(FVector4f, OpticsTone)
-		SHADER_PARAMETER(FVector4f, OpticsDissolve)
 		SHADER_PARAMETER_RDG_TEXTURE(Texture2D<float2>, RainAround)
 		SHADER_PARAMETER_SAMPLER(SamplerState, RainAroundSampler)
 		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, FrostLayer)
@@ -186,7 +185,6 @@ FScreenPassTexture DreamSky::Screen::AddPasses(FRDGBuilder& GraphBuilder, const 
 	Params->RainAround = RainAround ? RainAround : GSystemTextures.GetBlackDummy(GraphBuilder);
 	Params->RainAroundSampler = TStaticSamplerState<SF_Bilinear, AM_Wrap, AM_Clamp, AM_Clamp>::GetRHI();
 	Params->OpticsTone = Settings.OpticsTone;
-	Params->OpticsDissolve = Settings.OpticsDissolve;
 	Params->Fogbow = Settings.Fogbow;
 	Params->Glory = Settings.Glory;
 	Params->GloryAxis = Settings.GloryAxis;
