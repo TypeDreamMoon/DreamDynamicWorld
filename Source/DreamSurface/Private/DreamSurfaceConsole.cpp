@@ -1,13 +1,16 @@
 // Copyright DreamMoon. All Rights Reserved.
 
+#include "DreamPlantPatch.h"
 #include "DreamSurfaceDripLine.h"
 #include "DreamSurfaceMaps.h"
 #include "DreamSurfaceModule.h"
+#include "DreamSurfaceSettings.h"
 #include "DreamSurfaceSubsystem.h"
 
 #include "DreamWorldSubsystem.h"
 #include "Engine/TextureRenderTarget2D.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
 #include "HAL/IConsoleManager.h"
 #include "ImageCore.h"
 #include "ImageUtils.h"
@@ -111,6 +114,63 @@ namespace DreamSurface::Console
 			}
 		}));
 
+	/** Runtime preview only. A level's authored patch is never touched by this command. */
+	static FAutoConsoleCommandWithWorldAndArgs PlantCommand(
+		TEXT("DreamSurface.PlantPatch"),
+		TEXT("DreamSurface.PlantPatch x y z [toon=0] [shadows=1] [density=1] | off : show a temporary plant bed in the running game."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+		{
+			const bool bOff = Args.Num() == 1 && Args[0].Equals(TEXT("off"), ESearchCase::IgnoreCase);
+			if (!World || !World->IsGameWorld() || (!bOff && Args.Num() < 3))
+			{
+				return;
+			}
+			const FName Marker(TEXT("DreamPlantConsolePreview"));
+			for (TActorIterator<ADreamPlantPatch> It(World); It; ++It)
+			{
+				if (It->HasAnyFlags(RF_Transient) && It->ActorHasTag(Marker))
+				{
+					It->Destroy();
+				}
+			}
+			if (bOff)
+			{
+				return;
+			}
+			FActorSpawnParameters Spawn;
+			Spawn.ObjectFlags = RF_Transient;
+			Spawn.bDeferConstruction = true;
+			Spawn.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+			const FVector At(FCString::Atod(*Args[0]), FCString::Atod(*Args[1]), FCString::Atod(*Args[2]));
+			if (ADreamPlantPatch* Patch = World->SpawnActor<ADreamPlantPatch>(At, FRotator::ZeroRotator, Spawn))
+			{
+				Patch->Tags.Add(Marker);
+				Patch->bToon = Args.Num() > 3 && FCString::Atoi(*Args[3]) != 0;
+				Patch->bCastPlantShadows = Args.Num() <= 4 || FCString::Atoi(*Args[4]) != 0;
+				Patch->GrassDensity = Args.Num() > 5 ? FMath::Clamp(FCString::Atof(*Args[5]), 0.f, 1.f) : 1.f;
+				Patch->FinishSpawning(FTransform(At));
+				UE_LOG(LogDreamSurface, Display, TEXT("Temporary plant bed %s, toon %d, shadows %d, density %.2f"),
+					*At.ToString(), Patch->bToon, Patch->bCastPlantShadows, Patch->GrassDensity);
+			}
+		}));
+
+	static FAutoConsoleCommandWithWorldAndArgs PrintsCommand(
+		TEXT("DreamSurface.Prints"),
+		TEXT("DreamSurface.Prints [clear]: show remembered snow prints, budget and retention, or clear prints without replaying water or plant contacts."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+		{
+			if (UDreamSurfaceSubsystem* Surface = Find(World))
+			{
+				if (Args.Num() == 1 && Args[0].Equals(TEXT("clear"), ESearchCase::IgnoreCase))
+				{
+					Surface->ClearSurfacePrints();
+				}
+				const UDreamSurfaceSettings* Settings = UDreamSurfaceSettings::Get();
+				UE_LOG(LogDreamSurface, Display, TEXT("Remembered snow prints: %d (budget=%d, keepUntilThaw=%d)"),
+					Surface->GetSnowPrintCount(), FMath::Clamp(Settings->SnowPrintBudget, 0, 1048576), int32(Settings->bKeepSnowPrintsUntilThaw));
+			}
+		}));
+
 	static FAutoConsoleCommandWithWorldAndArgs StampCommand(
 		TEXT("DreamSurface.Stamp"),
 		TEXT("DreamSurface.Stamp <x> <y> [radius] [strength]: press a print into the snow and the dust and stir the puddles there (cm)."),
@@ -143,7 +203,7 @@ namespace DreamSurface::Console
 			for (int32 i = 0; i <= Steps; ++i)
 			{
 				const FVector2D P = From + Along * (Stride * i) + Side * ((i % 2) ? 14.0 : -14.0);
-				Surface->Stamp(FVector(P, 0.0), 11.0f, 0.9f);
+				Surface->ReportStep(FVector(P, 0.0), FVector(Along * 175., 0.), 11.0f, 0.9f, true, true);
 			}
 		}));
 

@@ -169,6 +169,69 @@ public:
 	UPROPERTY(Config, EditAnywhere, Category = "Trails", meta = (AllowedClasses = "/Script/Engine.TextureRenderTarget2D"))
 	FSoftObjectPath TrailMapTexture = FSoftObjectPath(TEXT("/DreamDynamicWorld/Surface/RT_DreamSurfaceTrails.RT_DreamSurfaceTrails"));
 
+	/** Update the local low and tall spring fields. Enable when using MF_DreamPlantMotion on your own meshes.
+	 * A Dream Plant Patch requests them for its lifetime. Low surface quality always uses wind alone. */
+	UPROPERTY(Config, EditAnywhere, Category = "Plants")
+	bool bPlantInteraction = false;
+
+	/** After this many seconds a pressed patch retains about 37 percent of its lay. */
+	UPROPERTY(Config, EditAnywhere, Category = "Plants", meta = (ClampMin = "0.1", ClampMax = "600", Units = "s"))
+	float PlantRecovery = 3.5f;
+
+	/** Extra reach around a foot or body for low vegetation, in cm. */
+	UPROPERTY(Config, EditAnywhere, Category = "Plants", meta = (ClampMin = "0", ClampMax = "150", Units = "cm"))
+	float PlantPressReach = 15.0f;
+
+	/** Extra space held open by a stationary body in tall vegetation. */
+	UPROPERTY(Config, EditAnywhere, Category = "Plants", meta = (ClampMin = "0", ClampMax = "200", Units = "cm"))
+	float PlantPartReach = 36.0f;
+
+	/** Part thin ground mist at footfalls, then let it drift back. Zero leaves the fog untouched. */
+	UPROPERTY(Config, EditAnywhere, Category = "Plants", meta = (ClampMin = "0", ClampMax = "1"))
+	float PlantMistResponse = 1.0f;
+
+	/** How strongly a wave tilts unfrozen waterside plants. Zero keeps the surface ripple alone. */
+	UPROPERTY(Config, EditAnywhere, Category = "Plants", meta = (ClampMin = "0", ClampMax = "2"))
+	float PlantWaveResponse = 1.0f;
+
+	/** Extra lay from strong outward wind impulses, in addition to the air velocity. */
+	UPROPERTY(Config, EditAnywhere, Category = "Plants", meta = (ClampMin = "0", ClampMax = "2"))
+	float PlantBlastResponse = 1.0f;
+
+	/** Follow ground under the viewing focus. Turn off and set the layer explicitly for a deck or an indoor garden. */
+	UPROPERTY(Config, EditAnywhere, Category = "Plants")
+	bool bFollowPlantGround = true;
+
+	/** World Z of the active root layer in centimetres when the ground is set by hand. */
+	UPROPERTY(Config, EditAnywhere, Category = "Plants", meta = (EditCondition = "!bFollowPlantGround", Units = "cm"))
+	float PlantGroundZ = 0.0f;
+
+	/** Maximum height difference between a root or foot and the active layer. One level at a time. */
+	UPROPERTY(Config, EditAnywhere, Category = "Plants", meta = (ClampMin = "1", ClampMax = "500", Units = "cm"))
+	float PlantHeightRange = 75.0f;
+
+	/** Angular frequency of the low spring in radians per second. A higher value bends and returns the grass faster. */
+	UPROPERTY(Config, EditAnywhere, Category = "Plants", meta = (ClampMin = "1", ClampMax = "60"))
+	float PlantLowFrequency = 21.0f;
+
+	/** Angular frequency of the tall spring in radians per second. A higher value parts and returns the stems faster. */
+	UPROPERTY(Config, EditAnywhere, Category = "Plants", meta = (ClampMin = "1", ClampMax = "60"))
+	float PlantTallFrequency = 8.6f;
+
+	/** Damping ratio for low vegetation. A higher value reduces the bounce as the grass springs back. */
+	UPROPERTY(Config, EditAnywhere, Category = "Plants", meta = (ClampMin = "0.05", ClampMax = "0.99"))
+	float PlantLowDamping = 0.345f;
+
+	/** Damping ratio for tall vegetation. A higher value settles swaying stems sooner. */
+	UPROPERTY(Config, EditAnywhere, Category = "Plants", meta = (ClampMin = "0.05", ClampMax = "0.99"))
+	float PlantTallDamping = 0.224f;
+
+	UPROPERTY(Config, EditAnywhere, Category = "Plants", meta = (AllowedClasses = "/Script/Engine.TextureRenderTarget2D"))
+	FSoftObjectPath PlantLowTexture = FSoftObjectPath(TEXT("/DreamDynamicWorld/Surface/RT_DreamPlantLow.RT_DreamPlantLow"));
+
+	UPROPERTY(Config, EditAnywhere, Category = "Plants", meta = (AllowedClasses = "/Script/Engine.TextureRenderTarget2D"))
+	FSoftObjectPath PlantTallTexture = FSoftObjectPath(TEXT("/DreamDynamicWorld/Surface/RT_DreamPlantTall.RT_DreamPlantTall"));
+
 	/** Glass and ice in the sun throw caustics in colour (a Dream Caustic Caster on the piece's actor). */
 	UPROPERTY(Config, EditAnywhere, Category = "Glass Caustics")
 	bool bGlassCaustics = true;

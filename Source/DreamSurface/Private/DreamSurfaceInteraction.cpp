@@ -75,4 +75,13 @@ void UDreamSurfaceInteractionComponent::TickComponent(float DeltaTime, ELevelTic
 	{
 		PrintNow();
 	}
+	else if (UDreamSurfaceSubsystem* Surface = UDreamSurfaceSubsystem::Get(this); Surface && Surface->WantsPlantMotion())
+	{
+		// Keep standing plants apart, but a resting foot must not emit another print, splash or contact event.
+		FVector Location, Normal;
+		if (FindGround(Location, Normal))
+		{
+			Surface->PushPlantCapsule(Location, Location + FVector(0., 0., 40.), GetComponentVelocity(), Radius, Strength, true);
+		}
+	}
 }

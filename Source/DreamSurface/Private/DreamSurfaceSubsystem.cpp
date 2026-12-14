@@ -1,6 +1,7 @@
 // Copyright DreamMoon. All Rights Reserved.
 
 #include "DreamSurfaceSubsystem.h"
+#include "DreamPlantField.h"
 #include "DreamSurfaceHlslShim.h"
 #include "DreamSurfaceGroundLow.h"
 #include "DreamSurfaceMaps.h"
@@ -132,6 +133,11 @@ void UDreamSurfaceSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	}
 	Maps = MakeShared<FDreamSurfaceMaps>();
 	OriginHandle = FCoreDelegates::PostWorldOriginOffset.AddUObject(this, &UDreamSurfaceSubsystem::OnOriginShift);
+	Plants = MakeShared<FDreamPlantField>();
+	if (UDreamWorldSubsystem* Clock = ClockSubsystem.Get())
+	{
+		PlantFrameHandle = Clock->OnWorldTick.AddUObject(this, &UDreamSurfaceSubsystem::OnPlantFrame);
+	}
 }
 
 void UDreamSurfaceSubsystem::OnOriginShift(UWorld* World, FIntVector From, FIntVector To)
@@ -168,6 +174,11 @@ void UDreamSurfaceSubsystem::Deinitialize()
 		Weather->OnWeatherFrame.Remove(FrameHandle);
 		Weather->OnWeatherStopped.Remove(StoppedHandle);
 	}
+	if (UDreamWorldSubsystem* Clock = ClockSubsystem.Get())
+	{
+		Clock->OnWorldTick.Remove(PlantFrameHandle);
+	}
+	Plants.Reset();
 	History.Reset();
 	Maps.Reset();
 	Super::Deinitialize();
@@ -467,6 +478,53 @@ void UDreamSurfaceSubsystem::Stamp(FVector Location, float Radius, float Strengt
 	ReportStep(Location, FVector::ZeroVector, Radius, Strength, bSnowAndDust, bPuddles);
 }
 
+bool UDreamSurfaceSubsystem::WantsPlantMotion() const
+{
+	return Plants && Plants->IsRequested();
+}
+
+void UDreamSurfaceSubsystem::RequestPlantMotion(UObject* User, bool bEnable)
+{
+	if (Plants && User && (!bEnable || User->GetWorld() == GetWorld()))
+	{
+		Plants->Request(User, bEnable);
+	}
+}
+
+int32 UDreamSurfaceSubsystem::GetPendingPlantCount() const
+{
+	return Plants ? Plants->Pending() : 0;
+}
+
+uint32 UDreamSurfaceSubsystem::GetPlantDrawCount() const
+{
+	return Plants ? Plants->GetDrawCount() : 0;
+}
+
+double UDreamSurfaceSubsystem::PlantGround(const FVector& Focus) const
+{
+	const UDreamSurfaceSettings* S = UDreamSurfaceSettings::Get();
+	return S->bFollowPlantGround ? GroundHeightUnder(Focus) : double(S->PlantGroundZ);
+}
+
+void UDreamSurfaceSubsystem::OnPlantFrame(UDreamWorldSubsystem& Clock, float RealDeltaSeconds)
+{
+	if (Plants)
+	{
+		const double Ground = WantsPlantMotion() ? PlantGround(Clock.GetFocusLocation()) : 0.;
+		Plants->Update(*this, Clock, RealDeltaSeconds, Ground);
+	}
+}
+
+void UDreamSurfaceSubsystem::PushPlantCapsule(FVector Start, FVector End, FVector Velocity, float Radius, float Strength, bool bGrounded)
+{
+	if (WantsPlantMotion() && ClockSubsystem.IsValid())
+	{
+		const FVector Focus = ClockSubsystem->GetFocusLocation();
+		Plants->Add({ Start, End, Velocity, Radius, Strength, false, bGrounded }, Focus, PlantGround(Focus));
+	}
+}
+
 void UDreamSurfaceSubsystem::ReportStep(FVector Location, FVector Velocity, float Radius, float Strength, bool bSnowAndDust, bool bPuddles, bool bWheel)
 {
 	QueueStep(Location, Velocity, Radius, Strength, bSnowAndDust, bPuddles, bWheel, bWheel ? FVector::ZeroVector : Velocity, nullptr);
@@ -500,6 +558,17 @@ void UDreamSurfaceSubsystem::QueueStep(FVector Location, FVector Velocity, float
 	{
 		return;
 	}
+	if (Strength > 0.0f && WantsPlantMotion() && ClockSubsystem.IsValid())
+	{
+		// The ground can be full, or its weather map stopped. Neither should starve the plant field.
+		const FVector Focus = ClockSubsystem->GetFocusLocation();
+		const FVector Travel = Velocity.ContainsNaN() ? FVector::ZeroVector : Velocity;
+		const FVector Axle = bWheel ? Travel.GetSafeNormal2D() * FMath::Clamp(double(Radius), 1., 100.) : FVector::ZeroVector;
+		if (Plants->Add({ Location - Axle, Location + FVector(0., 0., 40.), Travel, Radius, Strength, false, true, true }, Focus, PlantGround(Focus)))
+		{
+			OnPlantStep.Broadcast(Location, Travel, Radius, FMath::Min(Strength, 1.0f));
+		}
+	}
 	const UDreamWorldSubsystem* Clock = ClockSubsystem.Get();
 	if (Clock)
 	{
@@ -517,6 +586,10 @@ void UDreamSurfaceSubsystem::QueueStep(FVector Location, FVector Velocity, float
 	const float Pressure = FMath::Clamp(Strength, 0.0f, 1.0f);
 	if (!bFull)
 	{
+		if (bPuddles && Clock && WantsPlantMotion() && IsActive() && S->bSurfaceMaps)
+		{
+			Plants->Ripple(Location, Radius, PlantGround(Clock->GetFocusLocation()));
+		}
 		PendingStampData.Add(FPendingStamp{ FVector2D(Location) });
 		PendingStamps.Add(FVector4f(float(Location.X), float(Location.Y), Size, Pressure));
 		PendingStamps.Add(FVector4f(bSnowAndDust ? 1.0f : 0.0f, bPuddles ? 1.0f : 0.0f, Sole.X, Sole.Y));
@@ -797,5 +870,9 @@ void UDreamSurfaceSubsystem::AddReferencedObjects(UObject* InThis, FReferenceCol
 	if (This->Maps)
 	{
 		This->Maps->AddReferencedObjects(Collector);
+	}
+	if (This->Plants)
+	{
+		This->Plants->AddReferencedObjects(Collector);
 	}
 }

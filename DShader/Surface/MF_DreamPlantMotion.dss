@@ -1,0 +1,129 @@
+// Rooted motion for a single instance or an authored blade in a cluster. All distances are in cm.
+// The upper half holds the current pose, the lower the corresponding previous pose at the same address.
+
+/// @default /DreamDynamicWorld/Surface/RT_DreamPlantLow
+static const Texture2D LowField;
+/// @default /DreamDynamicWorld/Surface/RT_DreamPlantTall
+static const Texture2D TallField;
+
+/// @custom
+/// @name Plant tilt at the root and the leaf
+float4 PlantPose(float3 Root, float3 Pos, float4 Shape, float4 Style, float4 Window, float4 Motion,
+	float4 P0, float4 P1, float4 P2, float Previous, Texture2D LowMap, Texture2D TallMap)
+{
+	#include "/Plugin/DreamDynamicWorld/Shared/DreamWindShared.h"
+	float H = max(Shape.x, 1.0);
+	float Tall = step(0.5, Shape.y);
+	float2 UV = (Root.xy + Window.xy) * Window.z + 0.5;
+	float Edge = max(abs(UV.x - 0.5), abs(UV.y - 0.5));
+	float Blend = (Window.z > 0.0 && abs(Root.z - Motion.x) <= Window.w) ? 1.0 - smoothstep(0.445, 0.499, Edge) : 0.0;
+	float4 State = 0.0;
+	float2 Leaf = 0.0;
+	float Time = lerp(Motion.y, Motion.z, Previous);
+	if (Blend > 0.0)
+	{
+		float2 LeafUV = (Pos.xy + Window.xy) * Window.z + 0.5;
+		float2 At = float2(UV.x, (clamp(UV.y, 0.001, 0.999) + Previous) * 0.5);
+		float2 Tip = float2(LeafUV.x, (clamp(LeafUV.y, 0.001, 0.999) + Previous) * 0.5);
+		if (Tall > 0.5)
+		{
+			State = TallMap.SampleLevel(TallMapSampler, At, 0);
+			Leaf = TallMap.SampleLevel(TallMapSampler, Tip, 0).xy;
+		}
+		else
+		{
+			State = LowMap.SampleLevel(LowMapSampler, At, 0);
+			Leaf = LowMap.SampleLevel(LowMapSampler, Tip, 0).xy;
+		}
+	}
+	if (Blend < 1.0)
+	{
+		// Outside the spring window, use a travelling gust and crosswind from DDW's
+		// global parameters. Avoid evaluating several octaves of curl noise per vertex.
+		bool WindOnly = Window.z == 0.0 && Window.w != 0.0;
+		float Elapsed = Motion.y - Motion.z;
+		Elapsed += Elapsed < 0.0 ? 1024.0 : 0.0;
+		float WindTime = WindOnly ? lerp(Window.x, Window.y, Previous) : P2.z - Previous * Elapsed;
+		float Speed = Window.w < 0.0 ? 0.0 : P0.w;
+		float2 DirXY = DW_HorizontalDir(P0.xyz);
+		float2 Side = float2(-DirXY.y, DirXY.x);
+		float Travel = Speed * P1.z * WindTime;
+		float Wave = (dot(DirXY, Root.xy) - Travel) * 6.2831853 / max(P1.y, 1.0);
+		float Gust = max(0.0, 1.0 + P1.x * (0.64 * sin(Wave + P2.w) + 0.28 * sin(WindTime * P1.w * 6.2831853)));
+		float CrossPhase = (dot(Side, Root.xy) - Travel * 0.5) * 6.2831853 / max(P2.y, 1.0);
+		float2 BaseWind = (P0.xy * Gust + Side * (0.32 * P2.x * sin(CrossPhase))) * (Speed * 0.00058);
+		State = lerp(float4(BaseWind, 0.0, 0.0), State, Blend);
+		float2 LeafWind = BaseWind + Side * (Speed * 0.00012 * P2.x * sin(CrossPhase + dot(Pos.xy - Root.xy, Side) * 0.05));
+		Leaf = lerp(LeafWind, Leaf, Blend);
+		Time = lerp(WindTime, Time, Blend);
+	}
+
+	float3 Arm = Pos - Root;
+	float U = saturate(length(Arm) / H);
+	float Scale = clamp(sqrt(H / lerp(40.0, 110.0, Tall)), 0.48, 2.0);
+	float Shelter = 1.0 - smoothstep(0.48, 1.22, length(State.xy));
+	// With angular velocity available the tip trails the base even on a single printed step.
+	float Delay = clamp((0.008 + 0.024 * U) * Scale + (Scale - 1.0) * 0.025, -0.007, 0.063);
+	float2 Lean = State.xy - State.zw * Delay;
+	// An impulse can point in opposite directions on either side of one leaf.
+	// Sample that difference for flutter, but never let it tear a stalk across the hinge.
+	float2 Detail = Leaf - State.xy;
+	float InvRange = lerp(16.0, 56.0, Tall);
+	Detail *= rsqrt(1.0 + dot(Detail, Detail) * InvRange * InvRange);
+	Lean += Detail * (U * U * Shelter * Style.y);
+	float Phase = dot(Root.xy, float2(0.051, 0.013)) + Time * 6.2831853 * round(1024.0 * 1.24 / Scale) / 1024.0 - U * 1.75;
+	float2 Across = float2(-State.y, State.x);
+	Lean += Across * sin(Phase) * (0.12 * Shelter * Style.y * U);
+	// A fern lowers its fronds along their own radius as it is pressed.
+	float2 Outward = Arm.xy / max(length(Arm.xy), 0.001);
+	Lean = lerp(Lean, Outward * length(Lean), saturate(Shape.z) * (1.0 - Shelter));
+	float2 Dir = Lean / max(length(Lean), 0.00001);
+	float Limit = radians(clamp(Style.x, 0.0, 89.0));
+	float Angle = min(Limit, length(Lean) * max(Shape.w, 0.0) * (0.80 + U * 0.20));
+	if (Style.z >= 1.0)
+	{
+		float Steps = max(1.0, round(Style.z));
+		Angle = round(Angle * Steps / max(Limit, 0.001)) * Limit / Steps;
+	}
+	// A spread frond must not be turned through the soil.
+	Angle = min(Angle, atan2(max(0.0, Arm.z), max(0.0001, dot(Arm.xy, Dir))));
+	return float4(Dir, sin(Angle), cos(Angle));
+}
+
+/// @custom
+/// @name Rotate about the horizontal hinge
+float3 PlantRotate(float3 V, float4 Tilt)
+{
+	float2 Direction = Tilt.xy;
+	float Along = dot(V.xy, Direction);
+	float Turned = Tilt.w * Along + Tilt.z * V.z;
+	return float3(V.xy + Direction * (Turned - Along), V.z * Tilt.w - Along * Tilt.z);
+}
+
+/// @library Dream Dynamic World|Plants
+/// @param RootWS The unbent root in absolute world space. Use the instance transform for instanced meshes.
+/// @param VertexWS Absolute vertex position before deformation.
+/// @param NormalWS Vertex normal in world space.
+/// @param Height Height in cm at this instance scale.
+/// @param Tall 0 for grass or ferns, 1 for reeds or shrubs.
+/// @param Press Outward flattening of spreading fronds, 0 to 1.
+/// @param Response Amount of bend, 1 for the reference spring.
+/// @param MaxDegrees Maximum tilt in degrees.
+/// @param Flutter Leaf response to local wind, 0 to 2.
+/// @param Bands Optional steps over the tilt range. Zero gives continuous motion.
+export void MF_DreamPlantMotion(float3 RootWS, float3 VertexWS, float3 NormalWS, float Height = 40.0, float Tall = 0.0,
+	float Press = 0.0, float Response = 1.0, float MaxDegrees = 86.0, float Flutter = 1.0, float Bands = 0.0,
+	out float3 Offset, out float3 BentNormalWS)
+{
+	float4 Map = UE.CollectionParameter(Collection = "/DreamDynamicWorld/MPC_DreamDynamicWorld.MPC_DreamDynamicWorld", Parameter = "DDW_PlantMap");
+	float4 Motion = UE.CollectionParameter(Collection = "/DreamDynamicWorld/MPC_DreamDynamicWorld.MPC_DreamDynamicWorld", Parameter = "DDW_PlantMotion");
+	float4 P0 = UE.CollectionParameter(Collection = "/DreamDynamicWorld/MPC_DreamDynamicWorld.MPC_DreamDynamicWorld", Parameter = "DreamWind_P0");
+	float4 P1 = UE.CollectionParameter(Collection = "/DreamDynamicWorld/MPC_DreamDynamicWorld.MPC_DreamDynamicWorld", Parameter = "DreamWind_P1");
+	float4 P2 = UE.CollectionParameter(Collection = "/DreamDynamicWorld/MPC_DreamDynamicWorld.MPC_DreamDynamicWorld", Parameter = "DreamWind_P2");
+	float Prev = UE.PreviousFrameSwitch(CurrentFrame = 0.0, PreviousFrame = 1.0);
+	float4 Tilt = PlantPose(RootWS, VertexWS, float4(Height, Tall, Press, Response), float4(MaxDegrees, Flutter, Bands, 0.0),
+		Map, Motion, P0, P1, P2, Prev, LowField, TallField);
+	float3 Arm = VertexWS - RootWS;
+	Offset = PlantRotate(Arm, Tilt) - Arm;
+	BentNormalWS = PlantRotate(NormalWS, Tilt);
+}

@@ -1,0 +1,143 @@
+// Copyright DreamMoon. All Rights Reserved.
+
+#include "/Engine/Private/Common.ush"
+#include "/Plugin/DreamDynamicWorld/Private/DreamWindBackground.ush"
+#include "/Plugin/DreamDynamicWorld/Shared/DreamPlantShared.h"
+
+float4 Window;       // centre xyz, cell width (cm)
+float4 Response;     // extra reach low / tall, keep factor for the lay, wind to radians
+float4 LowSpring;
+float4 TallSpring;
+float4 WaterMap;     // minus centre xy, 1 / extent, texel width (zero off)
+float4 WetMap;       // minus near map centre xy, 1 / extent, wave response
+float4 V0;
+float4 V1;
+float4 V2;
+float4 V3;
+int2 RingOffset;
+int2 ShiftBy;
+Texture3D<float4> NearAir;
+Texture3D<float4> FarAir;
+Texture2D<float4> Water;
+Texture2D<float4> Wetness;
+Texture2D<float4> Ice;
+SamplerState AirSampler;
+StructuredBuffer<float4> Records;
+StructuredBuffer<uint> Lookup;
+
+// 24 bytes per world cell. Half precision for fast motion, full for grass that may
+// take minutes to rise. Each frame accesses the same slot for the same world cell.
+struct FPlantCell
+{
+	float2 Lay;
+	uint2 Low;
+	uint2 Tall;
+};
+RWStructuredBuffer<FPlantCell> Cells;
+RWTexture2D<float4> OutLow;
+RWTexture2D<float4> OutTall;
+
+uint2 PlantPack(float4 Value)
+{
+	return f32tof16(Value.xy) | (f32tof16(Value.zw) << 16);
+}
+
+float4 PlantUnpack(uint2 Value)
+{
+	return float4(f16tof32(Value & 65535u), f16tof32(Value >> 16));
+}
+
+// Wind varies on the scale of the air cells. Each 2 m tile shares a 3x3 lattice
+// of 1 m wind samples. The contacts and both springs keep their 12.5 cm detail.
+float2 PlantAir(float2 XY)
+{
+	float3 At = float3(XY, Window.z + 58.0f);
+	float2 Wind = DW_Background(At).Velocity.xy;
+	FDreamWindVolumeParams VN = DW_UnpackVolume(V0, V1);
+	FDreamWindVolumeParams VF = DW_UnpackVolume(V2, V3);
+	float NearWeight = DW_VolumeMask(At, VN);
+	float FarWeight = DW_VolumeMask(At, VF);
+	float2 Extra = 0.0f;
+	if (FarWeight > 0.0f && NearWeight < 1.0f)
+	{
+		Extra = FarAir.SampleLevel(AirSampler, DW_VolumeUVW(At, VF), 0).xy * FarWeight;
+	}
+	if (NearWeight > 0.0f)
+	{
+		Extra = lerp(Extra, NearAir.SampleLevel(AirSampler, DW_VolumeUVW(At, VN), 0).xy, NearWeight);
+	}
+	return (Wind + Extra) * Response.w;
+}
+
+groupshared float2 Air[9];
+
+[numthreads(PLANT_TILE, PLANT_TILE, 1)]
+void PlantFieldCS(uint3 Thread : SV_DispatchThreadID, uint3 Local : SV_GroupThreadID, uint Lane : SV_GroupIndex)
+{
+	int2 Cell = int2(Thread.xy);
+	float2 Point = (float2(Cell) + 0.5f - PLANT_SIZE * 0.5f) * Window.w;
+	if (Lane < 9)
+	{
+		float2 Corner = float2(Lane % 3u, Lane / 3u) * (PLANT_TILE / 2);
+		Air[Lane] = PlantAir(Window.xy + (float2(Cell - int2(Local.xy)) + Corner - PLANT_SIZE * 0.5f) * Window.w);
+	}
+	GroupMemoryBarrierWithGroupSync();
+	uint2 Quadrant = Local.xy / (PLANT_TILE / 2);
+	uint I = Quadrant.x + 3u * Quadrant.y;
+	float2 T = (float2(Local.xy % (PLANT_TILE / 2)) + 0.5f) / (PLANT_TILE / 2);
+	float2 Drive = lerp(lerp(Air[I], Air[I+1u], T.x), lerp(Air[I+3u], Air[I+4u], T.x), T.y);
+	uint Tile = (Thread.y / PLANT_TILE) * (PLANT_SIZE / PLANT_TILE) + Thread.x / PLANT_TILE;
+	uint First = Lookup[Tile];
+	if ((First & 0x80000000u) != 0u && WaterMap.w > 0.0f)
+	{
+		float2 UV = (Point + Window.xy + WaterMap.xy) * WaterMap.z + 0.5f;
+		float2 NearUV = (Point + Window.xy + WetMap.xy) * WetMap.z + 0.5f;
+		if (all(abs(UV - 0.5f) < 0.5f - WaterMap.w) && all(abs(NearUV - 0.5f) < 0.5f))
+		{
+			// Adjacent water heights give the slope of the passing wave, with no displacement in still water.
+			float2 D = float2(WaterMap.w, 0.0f);
+			float WaterHere = Wetness.SampleLevel(AirSampler, NearUV, 0).g;
+			float Frozen = Ice.SampleLevel(AirSampler, NearUV, 0).a;
+			float Fluid = smoothstep(0.02f, 0.35f, WaterHere * (1.0f - saturate(Frozen)));
+			float2 Pull = float2(Water.SampleLevel(AirSampler, UV - D.xy, 0).b - Water.SampleLevel(AirSampler, UV + D.xy, 0).b,
+				Water.SampleLevel(AirSampler, UV - D.yx, 0).b - Water.SampleLevel(AirSampler, UV + D.yx, 0).b);
+			Drive += DPL_Limit(Pull * 1.8f, 0.30f) * (Fluid * WetMap.w);
+		}
+	}
+
+	float3 LowHit = 0.0f;
+	float3 TallHit = 0.0f;
+	uint Last = Lookup[Tile + 1u] & 0x7fffffffu;
+	for (uint i = First & 0x7fffffffu; i < Last; ++i)
+	{
+		uint Start = Lookup[i];
+		float4 A = Records[Start];
+		float4 B = Records[Start + 1u];
+		float4 Motion = Records[Start + 2u];
+		float3 Press = DPL_Hit(float3(Point, 10.0f), A, B, Motion.xy, Motion.z > 0.5f ? 0.0f : Response.x, 1.0f);
+		float3 Part = DPL_Hit(float3(Point, 32.0f), A, B, Motion.xy, Motion.z > 0.5f ? 0.0f : Response.y, 0.0f);
+		if (Press.z > LowHit.z) LowHit = Press;
+		if (Part.z > TallHit.z) TallHit = Part;
+	}
+
+	int2 Wrapped = (Cell + RingOffset) & (PLANT_SIZE - 1);
+	uint Index = Wrapped.y * PLANT_SIZE + Wrapped.x;
+	int2 Before = Cell + ShiftBy;
+	bool Retained = all(Before >= 0) && all(Before < PLANT_SIZE);
+	FPlantCell State = (FPlantCell)0;
+	if (Retained) State = Cells[Index];
+	float4 PriorLow = PlantUnpack(State.Low);
+	float4 PriorTall = PlantUnpack(State.Tall);
+	State.Lay = DPL_Press(State.Lay, LowHit, Response.z);
+	float4 Low = DPL_Step(PriorLow, DPL_Target(Drive, State.Lay, 1.0f), LowSpring);
+	float4 Tall = DPL_Step(PriorTall, DPL_Target(Drive, TallHit.xy * TallHit.z, 0.0f), TallSpring);
+	State.Low = PlantPack(Low);
+	State.Tall = PlantPack(Tall);
+	Cells[Index] = State;
+	OutLow[Cell] = Low;
+	OutTall[Cell] = Tall;
+	// Previous pose, at the current address. A newly exposed texel has no velocity history.
+	int2 History = Cell + int2(0, PLANT_SIZE);
+	OutLow[History] = Retained ? PriorLow : Low;
+	OutTall[History] = Retained ? PriorTall : Tall;
+}

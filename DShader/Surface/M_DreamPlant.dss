@@ -1,0 +1,56 @@
+// Template for single plants or clumps with independent root coordinates in UV1.
+#pragma material(Backend = Graph, Domain = Surface, ShadingModel = TwoSidedFoliage, TwoSided = true, bTangentSpaceNormal = false, bUsedWithInstancedStaticMeshes = true, bUsedWithNanite = true, MaxWorldPositionOffsetDisplacement = 260.0)
+
+/// @asset /DreamDynamicWorld/Surface/MF_DreamPlantMotion
+extern void MF_DreamPlantMotion(float3 RootWS, float3 VertexWS, float3 NormalWS, float Height, float Tall, float Press,
+	float Response, float MaxDegrees, float Flutter, float Bands, out float3 Offset, out float3 BentNormalWS);
+
+/// @group Motion   @sort 10   @slider 1 180   @desc Unscaled plant height in centimetres.
+uniform float PlantHeight = 40.0;
+/// @group Motion   @sort 20   @slider 0 1   @desc Select tall vegetation at 0.5 and above.
+uniform float TallPlant = 0.0;
+/// @group Motion   @sort 30   @slider 0 1   @desc Lower fronds outwards when pressed.
+uniform float FrondPress = 0.0;
+/// @group Motion   @sort 40   @slider 0 2   @desc Spring bend multiplier.
+uniform float BendResponse = 1.0;
+/// @group Motion   @sort 50   @slider 0 89   @desc Maximum tilt in degrees.
+uniform float MaxBendDegrees = 86.0;
+/// @group Motion   @sort 60   @slider 0 2   @desc Additional motion at the leaf tip.
+uniform float LeafFlutter = 1.0;
+/// @group Motion   @sort 70   @slider 0 12   @desc Discrete bend steps, zero for continuous motion in either look.
+uniform float BendBands = 0.0;
+/// @group Mesh   @sort 80   @slider 0 1   @desc Use UV1 as the per-blade root XY in local centimetres. Zero uses the instance pivot.
+uniform float ClusterRoots = 0.0;
+/// @group Colour   @sort 90   @desc Colour multiplier over the authored leaf colour.
+uniform float3 Tint = float3(1.0, 1.0, 1.0);
+/// @group Colour   @sort 100   @slider 0 1   @desc Mix towards a stepped palette without changing motion.
+uniform float Toon = 0.0;
+
+export void M_DreamPlant(inout material m)
+{
+	float2 XY = UE.TexCoord(Index = 1) * ClusterRoots;
+	float3 Root = UE.TransformPosition(float3(XY, 0.0), Source = "Instance", Destination = "World");
+	float3 Top = UE.TransformPosition(float3(XY, PlantHeight), Source = "Instance", Destination = "World");
+	float3 Offset;
+	float3 N;
+	MF_DreamPlantMotion(Root, UE.WorldPosition().XYZ, UE.VertexNormalWS(), length(Top - Root), TallPlant, FrondPress,
+		BendResponse, MaxBendDegrees, LeafFlutter, BendBands, Offset, N);
+	float3 Bent = UE.VertexInterpolator(Input = N);
+	float4 V = UE.VertexColor();
+	float4 Sun = UE.CollectionParameter(Collection = "/DreamDynamicWorld/MPC_DreamDynamicWorld.MPC_DreamDynamicWorld", Parameter = "DDW_SunDir");
+	float Hue = UE.PerInstanceRandom();
+	float3 Natural = V.rgb * Tint * lerp(float3(0.67, 0.87, 1.14), float3(1.11, 1.08, 0.82), Hue);
+	float Green = saturate((Natural.g - Natural.r) * 12.0 + 0.56);
+	float3 Painted = floor(Natural * float3(8.0, 7.0, 12.0) + 0.5) / float3(8.0, 7.0, 12.0);
+	float3 Cool = Painted * float3(0.74, 1.44, 1.32) + float3(0.005, 0.049, 0.034);
+	float3 Warm = Painted * float3(1.48, 1.18, 0.87) + float3(0.045, 0.012, 0.003);
+	float3 Color = lerp(Natural, lerp(Warm, Cool, Green), Toon);
+	// Use the authored canopy normals on the reverse too. The foliage model supplies transmitted light.
+	m.WorldPositionOffset = Offset;
+	m.Normal = normalize(Bent);
+	m.BaseColor = Color * lerp(1.0, 0.39, Toon);
+	m.SubsurfaceColor = Color * lerp(0.63, 0.16, Toon);
+	m.Roughness = lerp(0.79, 1.0, Toon);
+	m.Specular = lerp(0.15, 0.024, Toon);
+	m.EmissiveColor = Color * (lerp(0.14, 0.69, Toon) * saturate(Sun.z * 2.45));
+}

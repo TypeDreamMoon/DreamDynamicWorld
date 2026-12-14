@@ -9,8 +9,12 @@
 #include "DreamSurfaceSubsystem.generated.h"
 
 class FDreamSurfaceMaps;
+class FDreamPlantField;
 class UDreamWeatherSubsystem;
 class UDreamWorldSubsystem;
+
+/** Accepted foot or wheel contact. World-space location and velocity, radius in cm, strength in 0..1. */
+DECLARE_MULTICAST_DELEGATE_FourParams(FDreamPlantStep, FVector, FVector, float, float);
 
 /** The steps the surface maps integrate (DreamSurfaceMap.usf), rebuilt when a step goes by or the view moves away. */
 struct FDreamSurfaceMapSteps
@@ -171,6 +175,26 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Dream Surface|Trails")
 	void ClearSurfacePrints();
 
+	/** Hold vegetation apart for one frame with a capsule, without printing another footstep.
+	 * Pass the two end centres in world cm. Use several capsules for a body on the ground.
+	 * bGrounded treats Start as a foot on the selected floor, even on locally uneven ground. */
+	UFUNCTION(BlueprintCallable, Category = "Dream Surface|Plants")
+	void PushPlantCapsule(FVector Start, FVector End, FVector Velocity, float Radius = 15.0f, float Strength = 1.0f, bool bGrounded = false);
+
+	/** Request the fields while this user is alive. Release with the same user when no longer needed. */
+	UFUNCTION(BlueprintCallable, Category = "Dream Surface|Plants")
+	void RequestPlantMotion(UObject* User, bool bEnable = true);
+
+	/** True when the quality level and the opt-in allow plant contacts. */
+	UFUNCTION(BlueprintPure, Category = "Dream Surface|Plants")
+	bool WantsPlantMotion() const;
+
+	/** One event per accepted step. A held capsule never kicks up more leaves. */
+	FDreamPlantStep OnPlantStep;
+
+	int32 GetPendingPlantCount() const;
+	uint32 GetPlantDrawCount() const;
+
 	/** The prints waiting for the next trail map update (two float4 each: x, y, radius, strength; off/dust/snow (0/1/2), ripple, sole forward xy). */
 	const TArray<FVector4f>& GetPendingStamps() const { return PendingStamps; }
 	/** Subtract the map centre in double precision. On a full replay skip only the archived snow channel. */
@@ -203,6 +227,8 @@ private:
 	void SyncStampTimeline(double WorldSeconds);
 	void QueueStep(FVector Location, FVector Velocity, float Radius, float Strength, bool bSnowAndDust, bool bPuddles, bool bWheel,
 		FVector SoleForward, const FDreamSurfaceContact* Sampled);
+	void OnPlantFrame(UDreamWorldSubsystem& Clock, float RealDeltaSeconds);
+	double PlantGround(const FVector& Focus) const;
 	void OnWeatherFrame(UDreamWorldSubsystem& Clock, UDreamWeatherSubsystem& Weather, const FDreamWeatherSample& View, float RealDeltaSeconds);
 	void MapStepRecord(int64 StepIndex, FVector4f& OutWeather, FVector4f& OutChannels, FVector4f& OutAir, FVector4f& OutKinds) const;
 	void BuildMapSteps(int64 StepIndex);
@@ -237,6 +263,8 @@ private:
 
 	FDreamSurfaceMapSteps MapSteps;
 	TSharedPtr<FDreamSurfaceMaps> Maps;
+	TSharedPtr<FDreamPlantField> Plants;
+	FDelegateHandle PlantFrameHandle;
 	TArray<TWeakObjectPtr<class UDreamSurfaceMaskComponent>> MaskBrushes;
 	TArray<FVector4f> PendingStamps;
 	struct FPendingStamp
