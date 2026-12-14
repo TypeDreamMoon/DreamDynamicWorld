@@ -1,0 +1,159 @@
+// Copyright DreamMoon. All Rights Reserved.
+
+#include "/Engine/Private/Common.ush"
+
+float4 Film;       // seconds on a four second clock, amount, sideways gravity, seed
+float4 WaterPlane; // dz/dx, dz/dy, centimetres above the eye, valid
+Texture2D InputTexture;
+SamplerState InputSampler;
+float2 InputInvExtent;
+float2 InputRectMin;
+float2 InputRectSize;
+float2 OutputRectMin;
+float2 OutputRectSize;
+
+float4 DWW_LensSample(float2 Pixel)
+{
+	// Keep even the outer tap of the bilinear footprint on this player's image.
+	float2 P = clamp(Pixel, InputRectMin + .5, InputRectMin + InputRectSize - .5);
+	return InputTexture.SampleLevel(InputSampler, P * InputInvExtent, 0);
+}
+
+float3 DWW_LensRandom(float2 Cell)
+{
+	float3 P = frac(Cell.xyx * float3(.1031, .1030, .0973));
+	P += dot(P, P.yzx + 33.33);
+	return frac((P.xxy + P.yzz) * P.zyx);
+}
+
+// A convex bead, with a finite gradient at its boundary. Distances throughout are
+// fractions of the image height so a drop stays round in vertical and horizontal splits.
+float DWW_Bead(float2 P)
+{
+	float Profile = saturate(1 - dot(P, P));
+	return Profile * (1.5 - .5 * Profile);
+}
+
+float DWW_Run(float2 Pos, float Aspect, float T, float Pitch, float Seed, float Speed)
+{
+	float Lane = floor(Pos.x / Pitch);
+	float3 R = DWW_LensRandom(float2(Lane, Seed));
+	float3 Q = DWW_LensRandom(float2(Lane + 89, Seed + 4.13));
+	float X = (Lane + .5 + (R.x - .5) * .33) * Pitch;
+	float Edge = smoothstep(.12, .49, abs(X) / Aspect);
+	float Duration = .82 + .63 * Q.x + Edge * (1.2 + 1.19 * R.z);
+	float Time = max(0, T * Speed - .22 * Q.z);
+	float Age = Time / Duration;
+	float Release = smoothstep(.014, .29 + .12 * Q.z, T);
+	float Retained = 1 - smoothstep(.61, 1.12, Age);
+	// Volume is initially held by surface tension. A head accelerates, stretching a
+	// thinner tail along the same sinuous channel instead of scrolling a decal.
+	float Front = .015 + .31 * Q.y + (.84 + .27 * R.y) * Age * (.62 + .38 * Age);
+	float Behind = Front - Pos.y;
+	float Stretch = (.16 + .49 * smoothstep(.0, .8, Time)) * (.43 + .57 * R.z) * Retained;
+	float Phase = Q.x * 6.283185 + Pos.y * (8.3 + 11 * R.z);
+	float Bend = sin(Phase) * .060 + sin(Phase * 2.7 + R.x * 17) * .018;
+	float D = Pos.x - X - Pitch * Bend;
+	float Radius = Pitch * (.074 + .109 * R.y) * (.55 + .45 * Retained);
+	float Neck = 1 - smoothstep(0, max(.001, Stretch), Behind);
+	float Ripple = .73 + .16 * sin(Phase * 2.4 - Time * 3) + .11 * sin(Phase * 5.3 + Time * 2);
+	float Breakup = smoothstep(.19, .78, Age);
+	float Width = Radius * (.38 + .47 * Neck) * Ripple;
+	float Cord = saturate(1 - D * D / max(1.e-8, Width * Width));
+	Cord *= Neck * smoothstep(-.003, Radius, Behind);
+	Cord *= lerp(1, smoothstep(.5, .82, Ripple), Breakup);
+	float Head = DWW_Bead(float2(D, Behind * .76) / Radius);
+	float H = max(Head, Cord * .73);
+
+#if !DWW_LENS_LITE
+	// A tributary bends toward the travelling head and is absorbed by it.
+	float Fork = smoothstep(.012, .155, Behind);
+	float Split = D + (Q.x < .5 ? -1 : 1) * Fork * Pitch * .135;
+	float Thread = saturate(1 - Split * Split / max(1.e-8, Width * Width * .42));
+	H = max(H, .55 * Thread * Neck * smoothstep(0, .043, Behind) * (1 - Breakup));
+	// Pinch off two independently descending beads at the trailing end.
+	float Trail = Behind - min(Stretch, .07 + .08 * Q.x + .058 * Time);
+	float Drops = DWW_Bead(float2(D, Trail) / (.46 * Radius));
+	Drops += .72 * DWW_Bead(float2(D, Trail - .064 * Retained) / (.25 * Radius));
+	H = max(H, Drops * smoothstep(.18, .48, Age));
+#endif
+	return H * Radius * Release * Retained;
+}
+
+float DWW_Pearls(float2 Pos, float Aspect, float T)
+{
+	// Some water pins to the glass at the sides. It slowly gathers momentum and
+	// slips down just before evaporating. Each pearl remains inside its own cell.
+	float2 Pitch = float2(.086, .145);
+	float2 Cell = floor(Pos / Pitch);
+	float3 R = DWW_LensRandom(Cell + Film.w);
+	float Edge = smoothstep(.16, .47, abs((Cell.x + .5) * Pitch.x) / Aspect);
+	float Age = T / (1.03 + .59 * R.y + Edge * (1.32 + R.z));
+	float Drain = 1 - smoothstep(.5, 1, Age);
+	float Radius = .0024 + .0076 * R.z;
+	float2 Delta = Pos - Pitch * (Cell + float2(.22 + .56 * R.x, .13 + .3 * R.y + .43 * saturate(Age * Age)));
+	Delta.y *= .76;
+	return Radius * DWW_Bead(Delta / Radius) * Drain * smoothstep(.045, .36, T);
+}
+
+void ExitLensPS(float4 SvPosition : SV_POSITION, out float4 Out : SV_Target0)
+{
+	float2 UV = (SvPosition.xy - OutputRectMin) / OutputRectSize;
+	float2 Pixel = InputRectMin + UV * InputRectSize;
+	float Aspect = OutputRectSize.x / OutputRectSize.y;
+	float2 Pos = float2((UV.x - .5) * Aspect, UV.y);
+	Pos.x -= Film.z * .18 * (UV.y - .35);
+	float T = Film.x;
+
+	// Initially a continuous transparent sheet. Its lower rim recedes unevenly.
+	// The meniscus breaks first around the edges, then the centre drains soonest.
+	float2 Sheet = Pos * float2(13, 9) - float2(Film.w, T * 6.5);
+	float Corrugation = sin(Sheet.x + sin(Sheet.y)) + .45 * cos(Sheet.x * 2.2 - Sheet.y * 1.3);
+	float Fray = smoothstep(.38, .51, abs(UV.x - .5)) * .075;
+	float ClearAt = .09 + Pos.y * .24 + Corrugation * .042 - Fray;
+	float Cover = 1 - smoothstep(ClearAt, ClearAt + .17, T);
+	float H = Cover * (.008 + .0028 * Corrugation + .0023 * sin(2.8 * Sheet.y + .72 * Sheet.x));
+
+#if DWW_LENS_LITE
+	H += DWW_Run(Pos, Aspect, T, .192, Film.w, 1);
+#else
+	H += DWW_Run(Pos, Aspect, T, .162, Film.w, 1);
+	H += DWW_Run(Pos + float2(.042, 0), Aspect, T, .098, Film.w + 7.9, 1.27) * .76;
+	H += DWW_Pearls(Pos, Aspect, T);
+#endif
+	// Refract with the gradient of the combined thickness. Taking derivatives before
+	// masking the waterline avoids a bright seam where air meets the submerged lens.
+	float2 Slope = float2(ddx(H), ddy(H)) * OutputRectSize.y;
+	float2 Bend = Slope * rsqrt(1 + dot(Slope, Slope));
+	float Air = 1;
+	if (WaterPlane.w > 0)
+	{
+		float2 FullPixel = View.ViewRectMin.xy + UV * View.ViewSizeAndInvSize.xy;
+		float3 V = normalize(SvPositionToTranslatedWorld(float4(FullPixel, .5, 1)) - View.TranslatedWorldCameraOrigin);
+		float NearT = max(View.NearPlane, .1) / max(.1, dot(View.ViewForward, V));
+		Air = smoothstep(.02, .35, (V.z - dot(WaterPlane.xy, V.xy)) * NearT - WaterPlane.z);
+	}
+	float Amount = Film.y * Air * (1 - smoothstep(3.54, 4, T));
+	float Mask = smoothstep(.000035, .00072, H) * Amount;
+	// The strong central curvature of a pendant droplet inverts a small patch
+	// of the scene. The shallow sheet only bends verticals near the meniscus.
+	float2 Offset = Bend * (.031 * Mask * InputRectSize.y);
+	float4 Base = DWW_LensSample(Pixel);
+	Out = Base;
+	[branch] if (Mask > .0001)
+	{
+		float3 Through = DWW_LensSample(Pixel + Offset).rgb;
+		float Rim = saturate(dot(Bend, Bend) * 2.7);
+		float Glint = pow(saturate(dot(Bend, float2(.38, .92)) * 1.185), 5.);
+		float3 Lit = Through;
+#if !DWW_LENS_LITE
+		Lit = DWW_LensSample(Pixel + float2(-.011, -.026) * InputRectSize.y).rgb;
+		float2 Cross = float2(-Bend.y, Bend.x) * (Mask * InputRectSize.y * .0038);
+		Through = .54 * Through + .23 * (DWW_LensSample(Pixel + Offset + Cross).rgb
+			+ DWW_LensSample(Pixel + Offset - Cross).rgb);
+#endif
+		// Light from the local scene only. Keep the input's alpha, including in HDR.
+		float3 Highlight = min(Lit, .28 + Base.rgb * 2) * (.52 * Glint + .045 * Rim);
+		Out.rgb = lerp(Base.rgb, Through * (1 - .218 * Rim) + Highlight, saturate(Mask));
+	}
+}

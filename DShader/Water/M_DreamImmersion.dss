@@ -1,0 +1,131 @@
+// Copyright DreamMoon. All Rights Reserved.
+// Each view gets its own local river tangent, depth and split line from the owning water volume.
+#pragma material(Domain = PostProcess, BlendableLocation = BL_SceneColorBeforeDOF)
+
+/// @group Water   @sort 10   @desc Reference point xyz (cm) and depth (cm).
+uniform float4 WaterOrigin = float4(0.0, 0.0, 0.0, 600.0);
+/// @group Water   @sort 20   @desc Height (cm), spatial scale, seconds, wind.
+uniform float4 Wave = float4(3.0, 1.0, 0.0, 0.0);
+/// @group Water   @sort 30   @desc World wave direction xy.
+uniform float4 Axis = float4(1.0, 0.0, 0.0, 0.0);
+/// @group Water   @sort 40   @desc Detail, foam, caustic gain, turbidity.
+uniform float4 WaterLook = float4(1.0, 1.0, 1.0, 0.0);
+/// @group Optics   @sort 10   @desc RGB absorption coefficients per metre.
+uniform float4 Absorption = float4(0.33, 0.092, 0.052, 1.0);
+/// @group Optics   @sort 20   @desc RGB scattering coefficients per metre.
+uniform float4 Scattering = float4(0.022, 0.070, 0.089, 1.0);
+/// @group Optics   @sort 30   @desc Refraction, scene reflection, depth tracing, rain.
+uniform float4 Optics = float4(0.85, 1.0, 1.0, 0.0);
+/// @group Optics   @sort 50   @desc World centre of the local sun projection and reciprocal width in cm. Zero disables.
+uniform float4 SunCenter = float4(0.0, 0.0, 0.0, 0.0);
+/// @group Optics   @sort 51   @desc Right axis of the light view.
+uniform float4 SunRight = float4(1.0, 0.0, 0.0, 0.0);
+/// @group Optics   @sort 52   @desc Up axis of the light view.
+uniform float4 SunUp = float4(0.0, 1.0, 0.0, 0.0);
+/// @group Optics   @sort 53   @desc Direction toward the sun at capture and distance to the projection centre in cm.
+uniform float4 SunAim = float4(0.0, 0.0, 1.0, 4096.0);
+/// @group Optics   @sort 54   @desc Distance along the sunlight path to the first opaque object, in cm.
+/// @default /Engine/EngineResources/WhiteSquareTexture
+uniform Texture2D SunDepth;
+/// @group Interaction   @sort 10   @desc Simulation centre xy, reciprocal span and valid flag.
+uniform float4 Wake = float4(0.0, 0.0, 0.0, 0.0);
+/// @group Interaction   @sort 11   @desc Additional simultaneous impact centres in the same texture.
+uniform float4 WakeB = float4(0.0, 0.0, 0.0, 0.0);
+/// @group Interaction   @sort 12
+uniform float4 WakeC = float4(0.0, 0.0, 0.0, 0.0);
+/// @group Interaction   @sort 13
+uniform float4 WakeD = float4(0.0, 0.0, 0.0, 0.0);
+/// @group Interaction   @sort 20   @desc Height (cm), gradient xy, energy.
+/// @default /Engine/EngineResources/WhiteSquareTexture
+uniform Texture2D WaveField;
+/// @group Water   @sort 60   @desc Water height at eye XY (cm), slope xy, nearest bank (cm).
+uniform float4 EyePlane = float4(0.0, 0.0, 0.0, 1000.0);
+/// @group Water   @sort 61   @desc Outward bank normals xy, eye distance z and clearance above the bed w (cm).
+uniform float4 ClipLeft = float4(0.0, -1.0, 100000.0, 600.0);
+/// @group Water   @sort 62
+uniform float4 ClipRight = float4(0.0, 1.0, 100000.0, 600.0);
+/// @group Water   @sort 63
+uniform float4 ClipStart = float4(-1.0, 0.0, 100000.0, 600.0);
+/// @group Water   @sort 64
+uniform float4 ClipEnd = float4(1.0, 0.0, 100000.0, 600.0);
+/// @group Interface   @sort 10   @desc Wave offsets at the three lower samples around the lens.
+uniform float4 LensLow = float4(0.0, 0.0, 0.0, 0.0);
+/// @group Interface   @sort 20   @desc Wave offsets at midline and inverse sample spacing.
+uniform float4 LensMiddle = float4(0.0, 0.0, 0.0, 0.0);
+/// @group Interface   @sort 30   @desc Wave offsets at the three upper samples around the lens.
+uniform float4 LensHigh = float4(0.0, 0.0, 0.0, 0.0);
+
+/// @group Dynamics   @sort 1   @desc Flow and outlet field transform.
+uniform float4 HydroMap = float4(0.0, 0.0, 0.0, 0.0);
+/// @group Dynamics   @sort 2   @desc Current, height, whitewater and junction.
+/// @default /Engine/EngineResources/WhiteSquareTexture
+uniform Texture2D HydroField;
+/// @group Dynamics   @sort 3   @desc Coarse wave centres and inverse spans.
+uniform float4 LongWake = float4(0.0, 0.0, 0.0, 0.0);
+/// @group Dynamics   @sort 4
+uniform float4 LongWakeB = float4(0.0, 0.0, 0.0, 0.0);
+/// @group Dynamics   @sort 5
+uniform float4 LongWakeC = float4(0.0, 0.0, 0.0, 0.0);
+/// @group Dynamics   @sort 6
+uniform float4 LongWakeD = float4(0.0, 0.0, 0.0, 0.0);
+/// @group Dynamics   @sort 7   @desc Shallow propagation beyond near wakes.
+/// @default /Engine/EngineResources/WhiteSquareTexture
+uniform Texture2D LongField;
+/// @group Dynamics   @sort 8   @desc Shore raster bounds.
+uniform float4 CoastMap = float4(0.0, 0.0, 0.0, 0.0);
+/// @group Dynamics   @sort 9   @desc Swell and tide.
+uniform float4 Ocean = float4(0.0, 0.0, 0.0, 0.0);
+/// @group Dynamics   @sort 10   @desc Wind, frozen surface and night light.
+uniform float4 CoastLook = float4(0.0, 0.0, 0.0, 0.0);
+/// @group Dynamics   @sort 11   @desc Coastal state and wave data.
+/// @default /Engine/EngineResources/WhiteSquareTexture
+uniform Texture2D CoastField;
+/// @group Dynamics   @sort 12   @desc Receiving water extinction and suspended sediment.
+uniform float4 HydroAbsorb = float4(0.0, 0.0, 0.0, 0.0);
+/// @group Dynamics   @sort 13
+uniform float4 HydroScatter = float4(0.0, 0.0, 0.0, 0.0);
+/// @group Dynamics   @sort 14   @desc Source water extinction and suspended sediment.
+uniform float4 HydroInletAbsorb = float4(0.0, 0.0, 0.0, 0.0);
+/// @group Dynamics   @sort 15
+uniform float4 HydroInletScatter = float4(0.0, 0.0, 0.0, 0.0);
+/// @group Dynamics   @sort 16   @desc Water exclusion bounds and box count.
+uniform float4 DryInfo = float4(0.0, 0.0, 0.0, 0.0);
+/// @group Dynamics   @sort 17   @desc Oriented air volumes along the view ray.
+/// @default /Engine/EngineResources/WhiteSquareTexture
+uniform Texture2D DryBoxes;
+
+/// @custom
+/// @name Dream Water Immersion
+float3 DreamWaterImmersion(float3 Scene, float3 Camera, float3 World, float2 ViewUV,
+	float4 Sun, float4 SunColor, float4 Ambient, float4 Origin, float4 Waves, float4 Heading, float4 Look,
+	float4 Absorb, float4 Scatter, float4 Eye, float4 LeftBank, float4 RightBank, float4 Upstream, float4 Downstream,
+	float4 Row0, float4 Row1, float4 Row2, float4 A0, float4 A1, float4 A2, float4 A3, Texture2D Field,
+	float4 Center, float4 Right, float4 Up, float4 Aim, Texture2D LightDepth, float4 Settings,
+	float4 HydroMap, Texture2D HydroField, float4 LongWake, float4 LongWakeB, float4 LongWakeC, float4 LongWakeD, Texture2D LongField, float4 CoastMap, float4 Ocean, float4 CoastLook, Texture2D CoastField, float4 HydroAbsorb, float4 HydroScatter, float4 HydroInletAbsorb, float4 HydroInletScatter,
+	float4 DryInfo, Texture2D DryBoxes)
+{
+	#include "/Plugin/DreamDynamicWorld/Private/DreamWaterImmersion.ush"
+	return DWW_Immersion(Scene, Camera, World, ViewUV, Sun, SunColor, Ambient, Origin, Waves, Heading, Look,
+		Absorb, Scatter, Eye, LeftBank, RightBank, Upstream, Downstream, Row0, Row1, Row2, A0, A1, A2, A3, Field, FieldSampler,
+		Center, Right, Up, Aim, LightDepth, LightDepthSampler,
+		HydroMap, HydroField, HydroFieldSampler, LongWake, LongWakeB, LongWakeC, LongWakeD, LongField, LongFieldSampler, CoastMap, Ocean, CoastLook, CoastField, CoastFieldSampler, HydroAbsorb, HydroScatter, HydroInletAbsorb, HydroInletScatter,
+		DryInfo, DryBoxes
+#if PIXELSHADER && SHADING_PATH_MOBILE && POST_PROCESS_MATERIAL && NEEDS_SCENE_TEXTURES
+		, Parameters, Settings.y
+#endif
+	);
+}
+
+export void M_DreamImmersion(inout material m)
+{
+	float4 MainLight = UE.CollectionParameter(Collection = "/DreamDynamicWorld/MPC_DreamDynamicWorld.MPC_DreamDynamicWorld", Parameter = "DDW_MainLight");
+	float4 MainLightColor = UE.CollectionParameter(Collection = "/DreamDynamicWorld/MPC_DreamDynamicWorld.MPC_DreamDynamicWorld", Parameter = "DDW_MainLightColor");
+	float4 AmbientSky = UE.CollectionParameter(Collection = "/DreamDynamicWorld/MPC_DreamDynamicWorld.MPC_DreamDynamicWorld", Parameter = "DDW_AmbientSky");
+	float3 Scene = UE.SceneTexture(SceneTextureId = "PostProcessInput0").Color.rgb;
+	m.EmissiveColor = DreamWaterImmersion(Scene, UE.CameraPositionWS(), UE.WorldPosition().XYZ, UE.ScreenPosition().ViewportUV,
+		MainLight, MainLightColor, AmbientSky, WaterOrigin, Wave, Axis, WaterLook, Absorption, Scattering, EyePlane,
+		ClipLeft, ClipRight, ClipStart, ClipEnd, LensLow, LensMiddle, LensHigh, Wake, WakeB, WakeC, WakeD, WaveField,
+		SunCenter, SunRight, SunUp, SunAim, SunDepth, Optics,
+		HydroMap, HydroField, LongWake, LongWakeB, LongWakeC, LongWakeD, LongField, CoastMap, Ocean, CoastLook, CoastField, HydroAbsorb, HydroScatter, HydroInletAbsorb, HydroInletScatter,
+		DryInfo, DryBoxes);
+}

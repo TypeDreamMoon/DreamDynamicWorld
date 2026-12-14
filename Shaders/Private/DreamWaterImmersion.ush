@@ -1,0 +1,318 @@
+// Copyright DreamMoon. All Rights Reserved.
+#ifndef DREAM_WATER_IMMERSION_USH
+#define DREAM_WATER_IMMERSION_USH
+#include "/Plugin/DreamDynamicWorld/Private/DreamWaterCoast.ush"
+
+// Return the visibility at the water entry point. Travel in air is along
+// the original sunlight direction. Only the segment below this point bends.
+float DWW_SunPath(float3 Top, float3 L, float4 Center, float4 Right, float4 Up, float4 Aim,
+	Texture2D LightDepth, SamplerState LightDepthSampler)
+{
+#if PIXELSHADER && SHADING_PATH_DEFERRED && FEATURE_LEVEL >= FEATURE_LEVEL_SM5
+	[branch] if (Center.w > 0)
+	{
+		float3 D = Top - Center.xyz;
+		float2 Offset = float2(dot(D, Right.xyz), -dot(D, Up.xyz)) * Center.w;
+		float Edge = 1 - smoothstep(0.38, 0.49, max(abs(Offset.x), abs(Offset.y)));
+		// A sun jump or another split-screen player must not reuse unrelated shadows.
+		float Valid = Edge * smoothstep(0.997, 0.9998, dot(L, Aim.xyz));
+		[branch] if (Valid > 0)
+		{
+			float2 UV = Offset + 0.5;
+			float Z = Aim.w - dot(D, Aim.xyz);
+			float4 Block = LightDepth.GatherRed(LightDepthSampler, UV).wzxy;
+			float4 V = 1 - smoothstep(3.0, 15.0, Z - Block) * step(0.01, Block);
+			// PCF for the 256-square capture. Compare before filtering to
+			// keep a thin dock plank from becoming a semi-infinite blocker.
+			float2 F = frac(UV * 256.0 - 0.5);
+			float2 Rows = lerp(V.xz, V.yw, F.x);
+			return lerp(1, lerp(Rows.x, Rows.y, F.y), Valid);
+		}
+	}
+#endif
+	return 1.0;
+}
+
+#if PIXELSHADER && SHADING_PATH_MOBILE && POST_PROCESS_MATERIAL && NEEDS_SCENE_TEXTURES
+float3 DWW_MobileRippleNormal(float2 Hit, float4 Waves, float2 Axis, float2 Grade, float Detail, float RayCm)
+{
+	float2 Slope = DWW_Swell(Hit, Waves, Axis).yz + Grade;
+	float2 Cross = float2(-Axis.y, Axis.x);
+	float2 Local = float2(dot(Hit, Axis), dot(Hit, Cross)) * 0.01;
+	float4 Phase = Local.x * float4(12.1, -8.5, 25.2, 28.1) + Local.y * float4(4.4, 14.9, -12.7, 16.4);
+	float4 Train = cos(Phase - Waves.z * (6.2831853 / DWW_Period()) * float4(3650, 4228, 5407, 5826));
+	float2 Small = float2(dot(Train, float4(0.012, -0.006, 0.010, 0.009)), dot(Train, float4(0.004, 0.013, -0.005, 0.005)));
+	Slope += (Small.x * Axis + Small.y * Cross) * (Detail * (1 - smoothstep(90, 400, RayCm)));
+	return normalize(float3(-Slope, 1));
+}
+#endif
+
+float3 DWW_Immersion(float3 Scene, float3 Camera, float3 World, float2 ViewUV,
+	float4 Sun, float4 SunColor, float4 Ambient, float4 Origin, float4 Waves, float4 Heading, float4 Look,
+	float4 Absorb, float4 Scatter, float4 Eye, float4 LeftBank, float4 RightBank, float4 Upstream, float4 Downstream,
+	float4 Row0, float4 Row1, float4 Row2, float4 A0, float4 A1, float4 A2, float4 A3, Texture2D Field, SamplerState FieldSampler,
+	float4 Center, float4 Right, float4 Up, float4 Aim, Texture2D LightDepth, SamplerState LightDepthSampler,
+	float4 HydroMap, Texture2D HydroField, SamplerState HydroFieldSampler, float4 LongWake, float4 LongWakeB, float4 LongWakeC, float4 LongWakeD, Texture2D LongField, SamplerState LongFieldSampler, float4 CoastMap, float4 Ocean, float4 CoastLook, Texture2D CoastField, SamplerState CoastFieldSampler, float4 HydroAbsorb, float4 HydroScatter, float4 HydroInletAbsorb, float4 HydroInletScatter,
+	float4 DryInfo, Texture2D DryBoxes
+#if PIXELSHADER && SHADING_PATH_MOBILE && POST_PROCESS_MATERIAL && NEEDS_SCENE_TEXTURES
+	, FMaterialPixelParameters Pixel, float SceneReflection
+#endif
+)
+{
+#if PIXELSHADER
+	float4x4 Area = float4x4(A0, A1, A2, A3);
+	float3 Delta = World - Camera;
+	float Distance = max(0.001, length(Delta));
+	float3 Ray = Delta / Distance;
+	// Test the wave at the near plane, not just at the camera. The split follows pitch and roll
+	// even while the camera centre stays below a crest. All distances up to this point are cm.
+	float NearT = min(Distance, max(View.NearPlane, 0.1) / max(0.1, dot(View.ViewForward, Ray)));
+	float3 Lens = Camera + NearT * Ray;
+	float4x4 LongArea = float4x4(LongWake, LongWakeB, LongWakeC, LongWakeD);
+	float4 Junction = DWW_HydroBlend(Lens.xy, HydroMap, HydroField, HydroFieldSampler);
+	float4 Destination = Junction.x < 0 ? HydroInletAbsorb : HydroAbsorb;
+	float BlendWater = saturate(abs(Junction.x));
+	Absorb.rgb = lerp(Absorb.rgb, Destination.rgb, BlendWater);
+	Scatter.rgb = lerp(Scatter.rgb, (Junction.x < 0 ? HydroInletScatter.rgb : HydroScatter.rgb), BlendWater);
+	FDWW_Coast Shore = DWW_Coast(Lens.xy, Origin, Waves, Heading.xy, CoastMap, Ocean, CoastLook, CoastField, CoastFieldSampler);
+	Look.w = saturate(lerp(Look.w, Destination.w, BlendWater) + .4 * Shore.SuspendedSand);
+	Look.z *= 1 - smoothstep(.30, 5, Shore.Ice);
+	float3 S = DWW_Swell(Lens.xy - Origin.xy, Waves, Heading.xy) * Junction.w
+		+ DWW_Wake(Lens.xy, Area, Field, FieldSampler).xyz + DWW_LongWake(Lens.xy, LongArea, LongField, LongFieldSampler).xyz;
+	S = S * Shore.WaveFactor + Shore.Swell;
+	S.x += Shore.Level + DWW_HydroFlow(Lens.xy, HydroMap, HydroField, HydroFieldSampler).z;
+	float Rate = Ray.z - dot(Ray.xy, Eye.yz);
+	// Intersect the local water column before evaluating the lens or lighting the receiver.
+	float4 Facing = float4(dot(Ray.xy, LeftBank.xy), dot(Ray.xy, RightBank.xy), dot(Ray.xy, Upstream.xy), dot(Ray.xy, Downstream.xy));
+	float4 Span = float4(LeftBank.z, RightBank.z, Upstream.z, Downstream.z);
+	float4 InvHit = Facing / max(Span, 0.001);
+	float LastSide = max(max(InvHit.x, InvHit.y), max(InvHit.z, InvHit.w));
+	float Limit = rcp(max(1.e-7, max(LastSide, -Rate / max(LeftBank.w, 0.001))));
+	float2 Patch = Ray.xy * NearT * Row1.w;
+	float2 PatchUV = clamp(Patch, -1, 1);
+	float3 WeightsX = float3(saturate(-PatchUV.x), 1 - abs(PatchUV.x), saturate(PatchUV.x));
+	float3 WeightsY = float3(saturate(-PatchUV.y), 1 - abs(PatchUV.y), saturate(PatchUV.y));
+	float MeshOffset = dot(WeightsX, WeightsY.x * Row0.xyz + WeightsY.y * Row1.xyz + WeightsY.z * Row2.xyz);
+	float UsePatch = Row1.w > 0 ? 1 - smoothstep(1.0, 1.23, max(abs(Patch.x), abs(Patch.y))) : 0;
+	float Head = Eye.x + lerp(S.x, MeshOffset, UsePatch) - Camera.z;
+	float2 NearP = (Lens.xy - Origin.xy) * 0.01;
+	float2 Meniscus = float2(dot(NearP, Heading.xy), dot(NearP, float2(-Heading.y, Heading.x)));
+	float Seam = DWW_Seam(Waves.z);
+	float Fine = DWW_LensWavelet(Meniscus, Waves.z);
+	[branch] if (Seam > 0) { Fine = lerp(Fine, DWW_LensWavelet(Meniscus, Waves.z - DWW_Period()), Seam); }
+	float Wet = Head - Rate * NearT;
+	// Convert the near-plane signed distance to pixels per eye. A physical-width
+	// border becomes a white strip at close range, especially in a narrow FOV.
+	float2 WetGradient = float2(ddx(Wet), ddy(Wet));
+	float InvPixel = rcp(max(0.00005, length(WetGradient)));
+	float2 WetDirection = WetGradient * InvPixel;
+	// The mesh is clipped at the actual near plane. A high frequency lens
+	// ripple must bend the image and move the coverage in lockstep. Shifting
+	// only the coverage would expose a strip of dry riverbed at each trough.
+	float BasePx = Wet * InvPixel;
+	float PixelScale = clamp(View.ViewSizeAndInvSize.y * (1.0 / 1080.0), 0.65, 2.0);
+	float Offset = 0;
+#if SHADING_PATH_DEFERRED && POST_PROCESS_MATERIAL && NEEDS_SCENE_TEXTURES
+	float Band = 9 * PixelScale;
+	float Fade = 1 - smoothstep(Band + 5, 3.2 * Band + 9, abs(BasePx));
+	Offset = clamp(Fine * (0.075 * Look.x) * InvPixel, -Band, Band) * Fade;
+#endif
+	float SignedPx = BasePx + Offset + 0.74;
+	float InBounds = smoothstep(0, 1.25, Limit - NearT);
+	float Cover = smoothstep(-0.82, 0.82, SignedPx) * InBounds;
+	float Tube = (4.3 + 1.12 * Fine + 1.75 * saturate(abs(WetDirection.x) * 5.0)) * PixelScale;
+	float Rim = (1 - smoothstep(0.12, Tube, abs(SignedPx))) * InBounds;
+	float Foot = min(1, 0.01 * max(length(ddx(World)), length(ddy(World))));
+#if PIXELSHADER && SHADING_PATH_MOBILE && POST_PROCESS_MATERIAL && NEEDS_SCENE_TEXTURES
+	// A mobile translucent surface can blend over depth, but has no copy of scene
+	// colour. The immersion pass already has the image. At the lens a direction
+	// reflected across the local tangent has very little parallax. Reproject just
+	// this narrow strip of sky reflection onto the air side of this same view.
+	[branch] if (SceneReflection > 0.5 && InBounds > 0 && Cover < 1 && Head < 0 && Head > -18 && Rate < -0.0001)
+	{
+		float T = Head / Rate;
+		float Gap = min(Limit, Distance) - T;
+		[branch] if (T >= NearT - 0.5 && Gap > 0)
+		{
+			float2 Hit = Camera.xy - Origin.xy + Ray.xy * T;
+			float3 Normal = DWW_MobileRippleNormal(Hit, Waves, Heading.xy, Eye.yz, Look.x, T);
+			float3 Bounce = reflect(Ray, Normal);
+			// Keep the fetch off the sky-coloured surface itself even if a ripple
+			// points below the horizon. The eye is at most a few cm above it.
+			float Horizon = dot(Bounce.xy, Eye.yz);
+			Bounce.z = Horizon + max(0.012, abs(Bounce.z - Horizon));
+			float3 Clip = mul(float4(Bounce, 0), View.TranslatedWorldToClip).xyw;
+			float2 UV = ScreenPosToViewportUV(Clip.xy / max(0.001, Clip.z));
+			float2 Padding = min(UV, 1 - UV);
+			float Edge = smoothstep(0.0, 0.022, min(Padding.x, Padding.y)) * step(0.001, Clip.z);
+			float Weight = (1 - smoothstep(3, 18, -Head)) * Edge * InBounds * smoothstep(0.0, 3.0, Gap);
+			// The air-side interface was already blended with Fresnel. Replace its
+			// sky estimate only at grazing angles, without applying Fresnel twice.
+			Weight *= 1 - smoothstep(0.078, 0.32, abs(dot(Normal, Ray)));
+			float2 SampleUV = ClampSceneTextureUV(ViewportUVToSceneTextureUV(UV, PPI_PostProcessInput0), PPI_PostProcessInput0);
+			float3 Mirror = MobileSceneTextureLookup(Pixel, PPI_PostProcessInput0, SampleUV).rgb * View.OneOverPreExposure;
+			Scene = lerp(Scene, Mirror, Weight);
+		}
+	}
+#endif
+	[branch] if (InBounds <= 0 || (Cover + Rim <= 0 && abs(Offset) <= 0.001)) { return Scene; }
+
+	float3 Raw = Scene;
+#if SHADING_PATH_DEFERRED && POST_PROCESS_MATERIAL && NEEDS_SCENE_TEXTURES
+	// The meniscus bends the image toward the tangent of the curved contact line. Work in view UV,
+	// then clamp to the current eye's PostProcessInput0. The graph input has already undone pre-exposure.
+	[branch] if (Rim > 0.001 || abs(Offset) > 0.001)
+	{
+		float2 Bend = WetDirection * View.ViewSizeAndInvSize.zw;
+		float Side = Cover * 2 - 1;
+		float2 UV = ViewUV + Bend * (Offset + (Side * Tube * 2.65 + 0.86 * Fine) * Rim);
+		float2 A = ClampSceneTextureUV(ViewportUVToSceneTextureUV(UV, PPI_PostProcessInput0), PPI_PostProcessInput0);
+		float2 B = ClampSceneTextureUV(ViewportUVToSceneTextureUV(UV + Bend * Rim * 2.6, PPI_PostProcessInput0), PPI_PostProcessInput0);
+		float3 Upper = SceneTextureLookup(A, PPI_PostProcessInput0, true).rgb;
+		float3 Lower = SceneTextureLookup(B, PPI_PostProcessInput0, true).rgb;
+		Raw = lerp(Upper, Lower, float3(0.27, 0.41, 0.58)) * View.OneOverPreExposure;
+	}
+#endif
+	[branch] if (Cover + Rim <= 0) { return Raw; }
+
+	// Clip light paths leaving through the free surface. This also keeps caustics off the dry half of a hull.
+	float Exit = Distance;
+	if (Rate > 0.0001)
+	{
+		float T = max(NearT, Head / Rate);
+		float2 Cross = Camera.xy + Ray.xy * min(T, Distance);
+		FDWW_Coast Remote = DWW_Coast(Cross, Origin, Waves, Heading.xy, CoastMap, Ocean, CoastLook, CoastField, CoastFieldSampler);
+		float Offset = DWW_Swell(Cross - Origin.xy, Waves, Heading.xy).x * DWW_HydroBlend(Cross, HydroMap, HydroField, HydroFieldSampler).w
+			+ DWW_Wake(Cross, Area, Field, FieldSampler).x + DWW_LongWake(Cross, LongArea, LongField, LongFieldSampler).x;
+		Offset = Offset * Remote.WaveFactor + Remote.Level + Remote.Swell.x + DWW_HydroFlow(Cross, HydroMap, HydroField, HydroFieldSampler).z;
+		Exit = clamp((Eye.x + Offset - Camera.z) / Rate, NearT, Distance);
+	}
+	Exit = min(Exit, Limit);
+	// Never move the waterline or the geometric hit. Only the submerged part of the
+	// sightline attenuates the image, even when a lit stair lies behind an air window.
+	bool ReceiverDry;
+	float AirCm = DWW_DryPath(Camera, Camera + Ray * Exit, DryInfo, DryBoxes, ReceiverDry);
+	float WetCm = max(0.0, Exit - AirCm);
+	float LengthM = min(100.0, WetCm * 0.01);
+	float DepthM = max(0.0, (Eye.x - Camera.z - Rate * Distance) * 0.01);
+	float HeadM = max(0.0, Head * 0.01);
+	float EndM = max(0.0, HeadM - Rate * (ReceiverDry ? LengthM : min(100.0, Exit * 0.01)));
+	float3 L = normalize(Sun.xyz + float3(0, 0, 1.e-5));
+	float3 Irradiance = SunColor.rgb * Sun.w;
+	float3 Sigma = DWW_Extinction(Absorb.rgb, Scatter.rgb, Look.w);
+	float Day = DWW_SunVisibility(Sun, SunColor);
+	float3 Bottom = Raw;
+#if PIXELSHADER && SHADING_PATH_MOBILE && POST_PROCESS_MATERIAL && NEEDS_SCENE_TEXTURES
+	// On the water side the scene behind the interface is not the reflected
+	// scene. At supercritical angles look back down into the same viewport.
+	// Leave the air window, the bank and solid silhouettes untouched.
+	[branch] if (SceneReflection > 0.5 && Head > 0 && Rate > 0.001 && Exit + 1 < min(Limit, Distance))
+	{
+		float3 Start = Ray * Exit;
+		float3 N = DWW_MobileRippleNormal(Camera.xy - Origin.xy + Start.xy, Waves, Heading.xy, Eye.yz, Look.x, Exit);
+		float NV = saturate(dot(N, Ray));
+		float Weight = 1 - smoothstep(0.59, 0.67, NV);
+		float3 Return = reflect(Ray, N);
+		float Drop = dot(Return.xy, Eye.yz) - Return.z;
+		float DepthZ = dot(Return, View.ViewForward);
+		[branch] if (Weight > 0 && Drop > 0.02)
+		{
+			float BedCm = max(8, Head + LeftBank.w);
+			float Walk = min(6500, BedCm / Drop);
+			float3 Kd = DWW_Downward(Sigma, Scatter.rgb);
+			float3 DepthColor = Ambient.rgb * (0.09 * Drop) * exp(-Kd * (Walk * Drop * 0.01));
+			float3 Lit = DWW_Volume(DepthColor, Return, L, Irradiance, Ambient.rgb, Sigma, Scatter.rgb,
+				Look.w, Walk * 0.01, 0, Walk * Drop * 0.01);
+			[branch] if (DepthZ > 0.12)
+			{
+				float3 Target = Start + Return * Walk;
+				float3 Clip = mul(float4(Target, 0), View.TranslatedWorldToClip).xyw;
+				float2 UV = ScreenPosToViewportUV(Clip.xy / max(0.001, Clip.z));
+				float2 Border = min(UV, 1 - UV);
+				float Confidence = smoothstep(0.0, 0.075, min(Border.x, Border.y));
+				float2 SceneUV = clamp(ViewportUVToBufferUV(UV), ResolvedView.BufferBilinearUVMinMax.xy, ResolvedView.BufferBilinearUVMinMax.zw);
+				float Depth = MobileSceneTextureLookup(Pixel, PPI_SceneDepth, SceneUV).r;
+				float Path = (Depth - dot(Start, View.ViewForward)) / DepthZ;
+				float Receiver = Path * Drop;
+				Confidence *= smoothstep(0.0, 0.35, Path / max(Exit, 1.0)) * (1 - smoothstep(1.0, 1.35, Receiver / BedCm));
+				[branch] if (Confidence > 0)
+				{
+					float2 SampleUV = ClampSceneTextureUV(ViewportUVToSceneTextureUV(UV, PPI_PostProcessInput0), PPI_PostProcessInput0);
+					float3 Echo = MobileSceneTextureLookup(Pixel, PPI_PostProcessInput0, SampleUV).rgb * View.OneOverPreExposure;
+					bool EchoDry;
+					float ReturnAir = DWW_DryPath(Camera + Start, Camera + Start + Path * Return, DryInfo, DryBoxes, EchoDry);
+					float ReturnM = max(0.0, Path - ReturnAir) * 0.01;
+					float3 WetBed = EchoDry ? Echo : Echo * exp(-Kd * (Receiver * 0.01));
+					float3 HitLight = DWW_Volume(WetBed, Return, L, Irradiance, Ambient.rgb, Sigma, Scatter.rgb,
+						Look.w, ReturnM, 0, ReturnM * Drop);
+					Lit = lerp(Lit, HitLight, Confidence);
+				}
+			}
+			Bottom = lerp(Bottom, Lit, Weight);
+		}
+	}
+#endif
+
+	// Only an opaque hit inside the local column receives the incoming light.
+	// A ray that has already left the surface gets the camera segment alone.
+	[branch] if (!ReceiverDry && DepthM > 0.0 && Distance < Exit + 3.0)
+	{
+		float3 Focus = 0;
+		float Power = 1.92 * Look.z * Day * exp(-Look.w * DepthM);
+		[branch] if (Power > 0.001 && DepthM < 18 && Foot < 0.11)
+		{
+			Focus = DWW_Caustic(World, DepthM, L, Origin, Waves, Heading.xy, Area, Field, FieldSampler,
+				0.52 + 0.45 * Look.x * (0.83 + Waves.w * 0.94), Foot);
+		}
+		else { Power = 0; }
+		float2 GUV = clamp(ViewportUVToBufferUV(ViewUV), ResolvedView.BufferBilinearUVMinMax.xy, ResolvedView.BufferBilinearUVMinMax.zw);
+		Bottom = DWW_LightBed(Raw, GUV, L, Irradiance, Ambient.rgb, Sigma, Scatter.rgb, DepthM, Focus, SunColor.rgb, Power);
+	}
+	// Redistribute the direct part of the segment integral into sunlit
+	// and shadowed areas. Skylight remains available under a bridge.
+	float3 PathLight = 1;
+	[branch] if (Day > 0.001 && LengthM > 0.12 && Look.z > 0.001)
+	{
+		float3 Beam = -refract(-L, float3(0, 0, 1), 0.7502);
+		float Step = min(LengthM, 14.0) / 10;
+		float3 ToSurface = Beam / max(0.36, Beam.z - dot(Eye.yz, Beam.xy));
+		float3 Q = Camera + (100 * HeadM) * ToSurface;
+		float3 D = Ray - ToSurface * Rate;
+		float3 Incident = 0;
+		float3 Total = 0;
+		float Forward = pow(saturate(dot(Ray, Beam)), 4);
+		float3 Kd = DWW_Downward(Sigma, Scatter.rgb);
+		float3 Band = DWW_ShaftBand(D.xy * Step);
+		[loop] for (int I = 0; I < 10; ++I)
+		{
+			float T = (I + 0.5) * Step;
+			float3 Surface = Q + D * (T * 100);
+			float2 P = (Surface.xy - Origin.xy) * 0.01;
+			float Depth = max(0.0, HeadM - Rate * T);
+			float Mask = DWW_Shaft(P, Waves.z, Depth, Band);
+			[branch] if (Seam > 0) { Mask = lerp(Mask, DWW_Shaft(P, Waves.z - DWW_Period(), Depth, Band), Seam); }
+			float Transmission = DWW_SunPath(Surface, L, Center, Right, Up, Aim, LightDepth, LightDepthSampler);
+			float3 Weight = exp(-Sigma * T - Kd * Depth);
+			float Pattern = max(0.14, 1 + Mask * (1.22 + 0.63 * Forward));
+			Incident += Weight * (Transmission * Pattern);
+			Total += Weight;
+		}
+		float3 Ratio = Incident / max(0.00001, Total);
+		PathLight = lerp(1, Ratio, Day * saturate(Look.z) * smoothstep(0.12, 0.5, LengthM));
+	}
+	float3 InWater = DWW_VolumeLit(Bottom, Ray, L, Irradiance, Ambient.rgb, PathLight, Sigma, Scatter.rgb, Look.w, LengthM, HeadM, EndM);
+	InWater += DWW_GlowColumn(Camera, Ray, WetCm, Head, Rate, Waves.z, CoastLook, CoastField, CoastFieldSampler, Sigma);
+	float3 Result = lerp(Raw, InWater, Cover);
+	// Attenuate the steep part of the glass/water interface. Catch light only
+	// on the air-facing side; never paint a constant colour across a dark pier.
+	float Thread = (1 - smoothstep(0.19, 1.18, abs(SignedPx + 0.54 * Tube))) * InBounds;
+	float Spark = (0.125 + 0.875 * smoothstep(-0.68, 1.31, Fine)) * saturate(dot(L, Ray) * 0.45 + 0.55);
+	float3 Edge = min(Ambient.rgb * 0.38 + Irradiance * (0.094 * Day), Raw * 0.52 + Ambient.rgb * 0.068);
+	Result = Result * (1 - Rim * 0.56) + Edge * (Thread * Spark);
+	return max(0.0, Result);
+#else
+	return Scene;
+#endif
+}
+
+#endif
