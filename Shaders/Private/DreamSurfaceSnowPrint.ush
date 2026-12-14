@@ -1,0 +1,306 @@
+// Copyright DreamMoon. All Rights Reserved.
+//
+// Snow tracks on terrain. The existing trail map stores increasing pressure in R, water activity in G.
+// Heights are in cm. A positive cut goes down, so its positive XY gradient points into the hollow.
+
+#ifndef DREAMSURFACE_SNOW_PRINT_USH
+#define DREAMSURFACE_SNOW_PRINT_USH
+
+#include "/Plugin/DreamDynamicWorld/Private/DreamSurfaceMaterial.ush"
+
+float2 DSM_SnowStamp(float3 WorldPos, float4 Place, Texture2D Map, SamplerState MapSampler)
+{
+	float2 UV = DSM_MapUV(WorldPos, Place);
+	float Inside = DSM_Inside(UV, Place.w);
+	[branch] if (Inside <= 0.0f)
+	{
+		return float2(0.0f, 0.0f);
+	}
+	return saturate(Map.SampleLevel(MapSampler, UV, 0).rg) * Inside;
+}
+
+// A sole leaves some packed snow even in a light covering. Do not sink a boot by the full depth of a drift.
+float DSM_PrintDepthLimit(float Layer, float Limit)
+{
+	return max(0.0f, min(0.82f * Layer, Limit));
+}
+
+float DSM_PrintDepth(float3 WorldPos, float Snow, float Up, float Gain, float Layer, float Limit)
+{
+	float Hollow = DSF_Hollow(WorldPos.x, WorldPos.y, 260.0f);
+	float Edge = DSF_SnowEdge(WorldPos.x, WorldPos.y);
+	float Cover = DSF_SnowCover(saturate(Snow * Gain), Up, Hollow, Edge);
+	return DSM_PrintDepthLimit(Layer, Limit) * Cover;
+}
+
+// A softened ramp and its derivative with respect to pressure.
+float2 DSM_PrintRamp(float Pressure, float Start, float Width)
+{
+	float T = saturate((Pressure - Start) / Width);
+	return float2(T * T * (3.0f - 2.0f * T), 6.0f * T * (1.0f - T) / Width);
+}
+
+float2 DSM_PrintCut(float Pressure)
+{
+	return 0.08f * float2(Pressure, 1.0f) + 0.92f * DSM_PrintRamp(Pressure, 0.07f, 0.87f);
+}
+
+// Push a little powder up on the outer shoulder. Require a deeper neighbour so a fading sole
+// never turns into a raised pad. X is signed cut, Y is its slope in the direction of the print.
+float2 DSM_PrintSection(float Pressure, float Neighbour)
+{
+	float Edge = saturate(2.0f * (Neighbour - Pressure));
+	float2 Lip = DSM_PrintRamp(Pressure, 0.0f, 0.16f) - DSM_PrintRamp(Pressure, 0.16f, 0.24f);
+	return DSM_PrintCut(Pressure) - 0.12f * Edge * Lip;
+}
+
+float4 DSM_PrintNeighbours(float2 UV, float2 StepUV, float Inside, Texture2D Map, SamplerState MapSampler)
+{
+	float2 DX = float2(StepUV.x, 0.0f);
+	float2 DY = float2(0.0f, StepUV.y);
+	return Inside * saturate(float4(
+		Map.SampleLevel(MapSampler, UV + DX, 0).r, Map.SampleLevel(MapSampler, UV - DX, 0).r,
+		Map.SampleLevel(MapSampler, UV + DY, 0).r, Map.SampleLevel(MapSampler, UV - DY, 0).r));
+}
+
+// Centred height and its two analytic derivatives. Use the same integer lattice as the ground:
+// a corner must return the same value from all four cells, even far from the world origin.
+float3 DSM_PowderNoise(float2 Q, uint Seed)
+{
+	int2 I = int2(floor(Q));
+	float2 F = frac(Q);
+	float2 W = F * F * (3.0f - 2.0f * F);
+	float2 D = 6.0f * F * (1.0f - F);
+	float A = DSF_LatticeHash(I.x, I.y, Seed);
+	float B = DSF_LatticeHash(I.x + 1, I.y, Seed);
+	float C = DSF_LatticeHash(I.x, I.y + 1, Seed);
+	float E = DSF_LatticeHash(I.x + 1, I.y + 1, Seed);
+	float Lo = lerp(A, B, W.x);
+	float Hi = lerp(C, E, W.x);
+	return float3(lerp(Lo, Hi, W.y) - 0.5f, D.x * lerp(B - A, E - C, W.y), D.y * (Hi - Lo));
+}
+
+// Break the shoulder by a few mm, identically for a displaced mesh and a traced wall.
+// Never warp the map itself, the water channels, the bare ground or a print's untouched surroundings.
+float2 DSM_PowderRim(float2 UV, float2 WorldXY, float Scale, float Inside, float Amount,
+	Texture2D Map, SamplerState MapSampler, inout float Pressure)
+{
+	[branch] if (Amount > 0.0f && Pressure > 0.0f && Pressure < 0.95f)
+	{
+		float Edge = smoothstep(0.0f, 0.05f, Pressure) * (1.0f - smoothstep(0.55f, 0.95f, Pressure));
+		float2 Scatter = DSM_PowderNoise(WorldXY * 0.55f, 314159u).yz;
+		UV += Scatter * (0.24f * Scale * Edge * saturate(Amount));
+		Pressure = saturate(Map.SampleLevel(MapSampler, UV, 0).r) * Inside;
+	}
+	return UV;
+}
+
+// World XY normal tilt, fractional albedo change and roughness change. Do not add light.
+// Fade out each scale before individual crystals or clumps shrink below the pixel footprint.
+float4 DSM_PowderFinish(float3 WorldPos, float Snow, float Pressure, float Amount)
+{
+	float2 P = WorldPos.xy;
+	float Pixel = max(length(ddx(P)), length(ddy(P)));
+	float Loose = 1.0f - smoothstep(0.6f, 2.0f, Pixel);
+	[branch] if (Snow <= 0.0f || Amount <= 0.0f || Loose <= 0.0f)
+	{
+		return 0.0f;
+	}
+	float2 Q = float2(0.8f * P.x + 0.6f * P.y, -0.6f * P.x + 0.8f * P.y);
+	float3 Clump = DSM_PowderNoise(Q * 0.21f, 11117u);
+	float2 SoftTilt = float2(0.8f * Clump.y - 0.6f * Clump.z, 0.6f * Clump.y + 0.8f * Clump.z);
+	float Packed = smoothstep(0.15f, 0.9f, Pressure);
+	float2 Tilt = -SoftTilt * lerp(0.105f, 0.036f, Packed);
+	float Value = 0.07f * Clump.x - 0.031f;
+	float Rough = 0.08f * Clump.x;
+	float Fine = 1.0f - smoothstep(0.13f, 0.46f, Pixel);
+	[branch] if (Fine > 0.0f)
+	{
+		float3 Grain = DSM_PowderNoise(P * 1.45f, 33457u);
+		float Facet = smoothstep(0.22f, 0.46f, Grain.x);
+		Tilt -= Grain.yz * (Fine * lerp(0.18f, 0.115f, Packed));
+		Value += Grain.x * (Fine * 0.085f);
+		Rough += Fine * (0.06f * Grain.x - Facet * lerp(0.12f, 0.08f, Packed));
+	}
+	return min(Amount, 1.5f) * Loose * float4(Tilt, clamp(Value, -0.10f, 0.0f), Rough);
+}
+
+// Only for dense vertices and Nanite displacement. No eye-dependent inputs in this path.
+float DSM_PrintHeight(float3 WorldPos, float4 Place, Texture2D Map, SamplerState MapSampler,
+	float Pressure, float Layer, float Limit, float Snow, float Up, float Gain, float Grain)
+{
+	[branch] if (Pressure <= 0.0f || Layer <= 0.0f || Limit <= 0.0f || Gain <= 0.0f)
+	{
+		return Layer;
+	}
+	float Depth = DSM_PrintDepth(WorldPos, Snow, Up, Gain, Layer, Limit);
+	[branch] if (Depth <= 0.0f)
+	{
+		return Layer;
+	}
+	float2 UV = DSM_MapUV(WorldPos, Place);
+	float Inside = DSM_Inside(UV, Place.w);
+	UV = DSM_PowderRim(UV, WorldPos.xy, Place.z, Inside, Grain, Map, MapSampler, Pressure);
+	float Peak = Pressure;
+	[branch] if (Pressure < 0.4f)
+	{
+		float2 Size;
+		Map.GetDimensions(Size.x, Size.y);
+		float4 N = DSM_PrintNeighbours(UV, 0.7f / Size, Inside, Map, MapSampler);
+		Peak = max(max(N.x, N.y), max(N.z, N.w));
+	}
+	return Layer - Depth * DSM_PrintSection(Pressure, Peak).x;
+}
+
+// Visible pressure, world XY slope and the full distance along the view ray (before the depth-buffer limit).
+// On coarse triangles the vertices still lift the snow, while the print resolves at the map's own spacing.
+float4 DSM_PrintHit(float3 WorldPos, float4 Place, Texture2D Map, SamplerState MapSampler, float Pressure,
+	float Depth, float3 ToEye, float3 NormalWS, float Geometry, float Grain)
+{
+	[branch] if (Depth <= 0.0f || Pressure <= 0.0f)
+	{
+		return float4(Pressure, 0.0f, 0.0f, 0.0f);
+	}
+
+	float2 UV = DSM_MapUV(WorldPos, Place);
+	float Inside = DSM_Inside(UV, Place.w);
+	UV = DSM_PowderRim(UV, WorldPos.xy, Place.z, Inside, Grain, Map, MapSampler, Pressure);
+	float2 Size;
+	Map.GetDimensions(Size.x, Size.y);
+	float Offset = 0.0f;
+	[branch] if (Geometry < 0.5f)
+	{
+		// Stop at the first wall. Cap travel at grazing incidence to avoid crossing a second print.
+		float Facing = dot(NormalWS, ToEye);
+		float Reach = Depth * saturate(NormalWS.z) * smoothstep(0.02f, 0.22f, Facing) / max(0.42f, Facing);
+		float2 Run = -ToEye.xy * (Reach * Place.z);
+		float Hit = DSM_PrintCut(Pressure).x;
+		[branch] if (dot(Run * Size, Run * Size) > 1.0e-6f)
+		{
+			// Short steps near the lip avoid jumping over the first intersection when the
+			// ray grazes a steep wall. The last sample refines the root in its own interval.
+			float First = clamp(2.5f * Hit, 0.0001f, 0.08f);
+			float Above = Hit;
+			float Previous = 0.0f;
+			float Next = 1.0f;
+			float Scale = 0.0f;
+			[unroll] for (int I = 0; I <= 6; ++I)
+			{
+				float T = lerp(First, 1.0f, float(I * I) / 36.0f);
+				float P = saturate(Map.SampleLevel(MapSampler, UV + Run * T, 0).r) * Inside;
+				float Gap = DSM_PrintCut(P).x - T;
+				if (Gap <= 0.0f)
+				{
+					Next = T;
+					Scale = (Next - Previous) / max(Above - Gap, 1.0e-5f);
+					break;
+				}
+				Previous = T;
+				Above = Gap;
+			}
+			Hit = clamp(Previous + Scale * Above, Previous, Next);
+			Pressure = saturate(Map.SampleLevel(MapSampler, UV + Run * Hit, 0).r) * Inside;
+			Hit = clamp(Hit + min(Scale, 1.0f) * (DSM_PrintCut(Pressure).x - Hit), Previous, Next);
+			UV += Run * Hit;
+		}
+		Offset = Hit * Reach;
+	}
+
+	// Scale the normal by real texel spacing. A little loose snow on the outer lip tilts outwards.
+	float2 StepUV = 0.7f / Size;
+	float4 N = DSM_PrintNeighbours(UV, StepUV, Inside, Map, MapSampler);
+	float Peak = max(max(N.x, N.y), max(N.z, N.w));
+	float2 Gradient = float2(N.x - N.y, N.z - N.w) * (Place.z / (2.0f * StepUV));
+	float Slope = DSM_PrintSection(Pressure, Peak).y * smoothstep(0.0f, 0.05f, Pressure);
+	float2 Bend = Gradient * (Depth * Slope);
+	return float4(Pressure, Bend, Offset);
+}
+
+// A pixel-depth cut on a coarse mesh has no wall in the shadow pass. Starting at the visible
+// contact point, test three positions up the light ray against the same pressed snow profile.
+// Real vertex and Nanite cuts cast their own shadows, but still occlude the diffuse sky in the bowl.
+float DSM_PrintShade(float3 HitPos, float4 Place, Texture2D Map, SamplerState MapSampler,
+	float4 Hit, float Layer, float Limit, float Geometry, float3 NormalWS, float4 Light, float3 Sky, float Strength)
+{
+	float Depth = DSM_PrintDepthLimit(Layer, Limit);
+	[branch] if (Hit.x <= 0.0f || Depth <= 0.0f || Strength <= 0.0f)
+	{
+		return 0.0f;
+	}
+
+	float3 L = Light.xyz * rsqrt(max(dot(Light.xyz, Light.xyz), 1.0e-6f));
+	float Facing = saturate(dot(NormalWS, L));
+	float Flux = max(0.0f, Light.w) * Facing;
+	float Ambient = max(0.0f, dot(Sky, float3(0.2126f, 0.7152f, 0.0722f)));
+	float Direct = smoothstep(0.0f, 0.20f, Facing) * Flux / (Flux + 3.14159f * Ambient + 0.30f);
+	float Bowl = DSM_PrintCut(Hit.x).x;
+	[branch] if (Geometry > 0.5f)
+	{
+		// Do not add a second directional shadow to a real cut. The recessed snow receives
+		// less light from the hemisphere, especially below the sides of a deep, narrow sole.
+		float Cavity = smoothstep(0.0f, 4.5f, Depth) * (0.25f * Hit.x + 0.75f * Bowl);
+		return min(0.56f, Strength * Cavity * lerp(0.35f, 0.27f, Direct));
+	}
+	float Drop = Depth * Bowl;
+	float Obstruction = 0.0f;
+	[branch] if (Direct > 0.01f && Drop > 0.10f && dot(L.xy, L.xy) > 1.0e-4f)
+	{
+		float2 UV = DSM_MapUV(HitPos, Place);
+		float Inside = DSM_Inside(UV, Place.w);
+		// Rise relative to the local ground plane, per cm along the ray.
+		float Rise = Facing / max(NormalWS.z, 0.3f);
+		float Reach = min(18.0f, Drop / max(Rise, 0.10f));
+		[unroll] for (int I = 1; I <= 3; ++I)
+		{
+			float Travel = Reach * (float(I) * 0.25f);
+			float P = saturate(Map.SampleLevel(MapSampler, UV + L.xy * (Travel * Place.z), 0).r) * Inside;
+			float Block = Drop - Depth * DSM_PrintCut(P).x - Rise * Travel;
+			float Blur = 0.45f + 0.18f * Travel;
+			Obstruction = max(Obstruction, smoothstep(-0.2f * Blur, Blur, Block));
+		}
+	}
+
+	float Wall = dot(Hit.yz, L.xy) * rsqrt(1.0f + dot(Hit.yz, Hit.yz));
+	float Sunward = saturate(2.0f * Wall);
+	float Away = saturate(-2.0f * Wall);
+	float InsideWall = smoothstep(0.04f, 0.66f, Hit.x);
+	float Cavity = lerp(0.32f, 0.26f, Direct) * (0.25f * Hit.x + 0.75f * Bowl);
+	float Shade = Cavity * (1.0f - 0.45f * Direct * Sunward)
+		+ Direct * InsideWall * (0.43f * Obstruction + 0.20f * Away);
+	return min(0.68f, Strength * smoothstep(0.0f, 4.5f, Depth) * Shade);
+}
+
+// The usual terrain layers, with packed snow over the wet ground. Only a shallow cover breaks
+// through to mud. The normal is in the material's tangent frame, so actual lights shade both walls.
+FDreamSurfaceLook DSM_PrintLook(float3 Color, float Rough, float Metal, float3 Normal, float4 State, float3 WorldPos,
+	float Up, float Rain, float Time, float4 Trail, float4 Wave, float Soft, float Low, float PuddleScale,
+	float4 LookWet, float4 LookWater, float4 LookSnow, float4 LookDust, float4 LookMore, float4 Finish)
+{
+	float WetSoil = saturate(Soft * max(State.x, State.y));
+	float Thin = 1.0f - smoothstep(1.0f, 9.0f, LookMore.w);
+	float Reveal = lerp(0.08f, lerp(0.78f, 1.0f, WetSoil), Thin);
+	float Visible = lerp(1.0f, Reveal, saturate(LookMore.w * LookMore.x));
+	float4 Wear = float4(Trail.x * Visible, Trail.y, 0.0f, 0.0f);
+	float4 Look = float4(LookMore.xy, 0.0f, 0.0f);
+	FDreamSurfaceLook L = DSM_Realistic(Color, Rough, Metal, Normal, State, WorldPos, Up, Rain, Time, Wear, Wave,
+		Soft, Low, PuddleScale, LookWet, LookWater, LookSnow, LookDust, Look);
+	[branch] if (Trail.x > 0.0f && L.SnowCover > 0.0f)
+	{
+		float Cover = saturate(L.SnowCover / (1.0f - 0.75f * Wear.x));
+		float Packed = Trail.x * Cover;
+		L.Color *= 1.0f - LookMore.z * Packed;
+		L.Roughness = lerp(L.Roughness, min(L.Roughness, LookSnow.w * lerp(0.85f, 0.62f, WetSoil)), Packed);
+		// The face of a soft bank breaks into crumbs before it becomes a sheer wall.
+		float2 Wall = Trail.zw * rsqrt(1.0f + 1.25f * dot(Trail.zw, Trail.zw));
+		L.Normal = normalize(L.Normal + float3(Wall, 0.0f));
+	}
+	[branch] if (L.SnowCover > 0.0f && any(Finish != 0.0f))
+	{
+		L.Color *= 1.0f + Finish.z * L.SnowCover;
+		L.Roughness = saturate(L.Roughness + Finish.w * L.SnowCover);
+		L.Normal = normalize(L.Normal + float3(Finish.xy * L.SnowCover, 0.0f));
+	}
+	return L;
+}
+
+#endif // DREAMSURFACE_SNOW_PRINT_USH

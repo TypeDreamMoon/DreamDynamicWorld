@@ -49,11 +49,22 @@ FDreamSurfaceContact UDreamSurfaceInteractionComponent::PrintNow()
 		return Contact;
 	}
 	Contact = Surface->SampleContact(Location, Normal);
-	Surface->Stamp(Location, Radius, Strength, bAffectsSnowAndDust, bAffectsPuddles);
+	const FVector Sole = bShoePrint ? GetForwardVector() : FVector::ZeroVector;
+	Surface->ReportContact(Contact, GetComponentVelocity(), Sole, Radius, Strength, bAffectsSnowAndDust, bAffectsPuddles);
 	LastPrint = GetComponentLocation();
 	++PrintCount;
 	OnContact.Broadcast(Contact);
 	return Contact;
+}
+
+void UDreamSurfaceInteractionComponent::ApplyWorldOffset(const FVector& InOffset, bool bWorldShift)
+{
+	Super::ApplyWorldOffset(InOffset, bWorldShift);
+	if (bWorldShift && PrintCount > 0)
+	{
+		// Rebasing a planted foot is not another step.
+		LastPrint += InOffset;
+	}
 }
 
 void UDreamSurfaceInteractionComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)

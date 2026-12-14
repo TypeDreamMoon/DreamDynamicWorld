@@ -73,6 +73,7 @@ public:
 	void WalkFor(float Seconds);
 
 	virtual void BeginPlay() override;
+	virtual void ApplyWorldOffset(const FVector& InOffset, bool bWorldShift) override;
 	virtual void Tick(float DeltaSeconds) override;
 
 private:

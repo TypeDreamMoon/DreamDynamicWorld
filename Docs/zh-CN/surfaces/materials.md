@@ -18,6 +18,14 @@ description: 用于道具、地形、卡通表面以及窗户和车辆玻璃的�
 | `MF_DreamSurfaceSample` | 你自己的 | 世界位置处的湿润、水、雪、灰尘和暴露程度，以及冰、霜、雾凇和冻结水，还有冰雹 |
 | `MF_DreamWaterRipples` | 你自己的水体 | 切线空间法线上的雨滴涟漪（池塘、喷泉），数量与视野中的降雨一致 |
 
+<a id="snow-prints"></a>
+
+## 雪地压痕
+
+把地表材质属性送进 `MF_DreamSurfaceWeatherTerrain`，将包含 World Position Offset 和 Pixel Depth Offset 的完整结果接回材质。演示地面使用默认的粗网格方案。积雪整体抬高，脚印处沿视线计算凹陷。*Print Depth* 默认为 6 厘米，薄雪至少保留局部厚度的 18%。*Print Occlusion* 控制坑壁明暗。*Print Pixel Depth Scale* 控制额外写入深度缓冲的量，上限为 1 毫米，以减少粗网格自阴影。*Snow Grain* 控制结团、雪晶和松散的边缘，设为 0 可恢复平滑表面。
+
+网格间距明显小于鞋底宽度时，开启 *Dense Snow Prints* 可直接压低顶点。使用已启用镶嵌的 Nanite 网格时，开启 *Nanite Tessellation*，位移幅度设为 *Max Snow Depth*，中心设为 0。这两种方式都跳过额外像素深度。碰撞保持不变。踩踏组件与远行保留见[脚印](interaction.md#footprints)。
+
 <a id="tuning-the-look"></a>
 
 ## 调整外观

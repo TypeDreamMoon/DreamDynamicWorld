@@ -272,6 +272,42 @@ FDreamSurfaceMaps::FDreamSurfaceMaps()
 
 FDreamSurfaceMaps::~FDreamSurfaceMaps() = default;
 
+bool FDreamSurfaceMaps::RememberSnowPrint(const FVector& Location, float Radius, float Strength, const FVector2f& Sole,
+	const FDreamSurfaceState& State, double WorldSeconds, bool bDeferred)
+{
+	SnowPrints.AdvanceTo(WorldSeconds, UDreamSurfaceSettings::Get()->SnowPrintBudget);
+	const bool bStored = SnowPrints.Remember(Location, Radius, Strength, Sole, State.Snow);
+	// Even a frame full of ripples cannot consume the snow archive's capacity for new contacts.
+	bDeferredSnow |= bDeferred && bStored;
+	return bStored;
+}
+
+void FDreamSurfaceMaps::ShiftSnowPrints(const FVector& Delta)
+{
+	if (Delta.ContainsNaN() || Delta.IsZero())
+	{
+		return;
+	}
+	SnowPrints.ShiftSnowPrints(Delta);
+	// All texels are map-relative. Translating both centres and the snap origin keeps the same physical
+	// texels underfoot, even for sub-texel offsets, with no new disturbances or loss of transient water.
+	TrailGridOrigin += FVector2D(Delta);
+	if (TrailCenter.X < 1.0e29)
+	{
+		TrailCenter += FVector2D(Delta);
+	}
+}
+
+void FDreamSurfaceMaps::ClearSnowPrints()
+{
+	SnowPrints.Clear();
+	bDeferredSnow = false;
+	bHadSnowPrints = false;
+	LastSnowSync = -1.0e30;
+	// The next pass clears just R before pressing any new steps. Settling water and its waves keep running.
+	bClearPrints = true;
+}
+
 void FDreamSurfaceMaps::AddReferencedObjects(FReferenceCollector& Collector)
 {
 	Collector.AddReferencedObject(Near.Target);
@@ -375,6 +411,8 @@ void FDreamSurfaceMaps::Update(UDreamSurfaceSubsystem& Surface, UDreamWorldSubsy
 {
 	using namespace DreamSurface::Names;
 	const UDreamSurfaceSettings* S = UDreamSurfaceSettings::Get();
+	SnowPrints.AdvanceTo(Clock.GetWorldSeconds(), S->SnowPrintBudget);
+	SnowPrints.UpdateWeather(Surface);
 	// Beyond both maps the land takes the region's state: the weather with no zone, no lee and no water body over it, as
 	// the far map has it away from the zones (the view's own state would carry a zone or a flood at the camera out to
 	// the horizon).
@@ -489,7 +527,7 @@ void FDreamSurfaceMaps::Update(UDreamSurfaceSubsystem& Surface, UDreamWorldSubsy
 	const bool bCoverHere = !bCoverFailed && CoverCenter == Near.Center && CoverExtent == Near.Extent;
 
 	using namespace DreamSurface::Maps;
-	DrawTrails(Surface, Clock, Weather.GetViewSample(), Now);
+	DrawTrails(Surface, Clock, Weather.GetViewSample(), Now, Near.bLive && Near.SliceCount == 0 && !bNearFailed);
 	Clock.SetVectorParameter(MPC_SurfaceTrails, Placement(TrailCenter, UDreamSurfaceSettings::Get()->TrailExtent, TrailCenter.X < 1.0e29));
 	Clock.SetVectorParameter(MPC_SurfaceNear, Placement(Near.Center, Near.Extent, Near.bLive && bCoverHere && !bNearFailed));
 	Clock.SetVectorParameter(MPC_SurfaceFar, Placement(Far.Center, Far.Extent, Far.bLive && !bFarFailed));
@@ -787,7 +825,7 @@ void FDreamSurfaceMaps::DrawCover(UDreamWorldSubsystem& Clock, const FVector2D& 
 	LastCoverDraw = Now;
 }
 
-void FDreamSurfaceMaps::DrawTrails(UDreamSurfaceSubsystem& Surface, UDreamWorldSubsystem& Clock, const FDreamWeatherSample& View, double Now)
+void FDreamSurfaceMaps::DrawTrails(UDreamSurfaceSubsystem& Surface, UDreamWorldSubsystem& Clock, const FDreamWeatherSample& View, double Now, bool bValidGround)
 {
 	const UDreamSurfaceSettings* S = UDreamSurfaceSettings::Get();
 	const bool bPrints = Surface.GetPendingStamps().Num() > 0;
@@ -795,7 +833,28 @@ void FDreamSurfaceMaps::DrawTrails(UDreamSurfaceSubsystem& Surface, UDreamWorldS
 	{
 		WavesUntil = Now + 3.0 * double(FMath::Max(S->WaveSeconds, S->FlowBackSeconds));
 	}
-	if (!bPrints && Now >= WavesUntil && Now - LastTrailDraw < S->MapInterval)
+	// The map moves in eighths of its size. Restore an entering strip immediately, even on a paused clock.
+	const float Extent = FMath::Max(500.0f, S->TrailExtent);
+	const double Snap = Extent / 8.0;
+	const FVector At = Clock.HasFocusLocation() ? Clock.GetFocusLocation() : FVector::ZeroVector;
+	const FVector2D Relative = FVector2D(At) - TrailGridOrigin;
+	const FVector2D Center = TrailGridOrigin + FVector2D(FMath::GridSnap(Relative.X, Snap), FMath::GridSnap(Relative.Y, Snap));
+	const FIntPoint Resolution(Trails->SizeX, Trails->SizeY);
+	const double WorldSeconds = Clock.GetWorldSeconds();
+	const bool bFirst = TrailCenter.X > 1.0e29;
+	const bool bReset = bFirst || WorldSeconds < LastTrailWorldSeconds || LastTrailExtent != Extent || LastTrailResolution != Resolution;
+	// Age the visible snow with the very same site samples as a return trip. In particular, a camera under
+	// a roof cannot protect tracks outside it. Keep a sub-percent step in normalised wind and snowfall,
+	// and settle both sides of a moving strip to the same time. No full-window replay on a paused clock.
+	const bool bRemembered = S->SnowPrintBudget > 0 && SnowPrints.Num() > 0;
+	const double Step = UDreamSurfaceSubsystem::StepSeconds();
+	const double MaxRate = 1.0 / FMath::Max(0.01f, S->PrintFillHours) + 1.0 / FMath::Max(0.01f, S->PrintWindHours)
+		+ 1.0 / FMath::Max(0.01f, S->PrintFadeHours);
+	const double Interval = S->bKeepSnowPrintsUntilThaw ? Step : FMath::Min(Step, 36.0 / MaxRate);
+	const bool bDue = WorldSeconds > LastSnowSync && (WorldSeconds - LastSnowSync >= Interval || Center != TrailCenter);
+	const bool bRefreshSnow = bDeferredSnow || (bRemembered && (bDue || bReset || bClearPrints))
+		|| (bHadSnowPrints && !bRemembered && S->SnowPrintBudget > 0);
+	if (!bReset && !bClearPrints && !bRefreshSnow && Center == TrailCenter && !bPrints && Now >= WavesUntil && Now - LastTrailDraw < S->MapInterval)
 	{
 		return;
 	}
@@ -805,21 +864,31 @@ void FDreamSurfaceMaps::DrawTrails(UDreamSurfaceSubsystem& Surface, UDreamWorldS
 	{
 		return;
 	}
-	// The map moves in eighths of its size; what it held moves with it.
-	const float Extent = FMath::Max(500.0f, S->TrailExtent);
-	const double Snap = Extent / 8.0;
-	const FVector At = Clock.HasFocusLocation() ? Clock.GetFocusLocation() : FVector::ZeroVector;
-	const FVector2D Center(FMath::GridSnap(At.X, Snap), FMath::GridSnap(At.Y, Snap));
-	const double WorldSeconds = Clock.GetWorldSeconds();
-	const bool bFirst = TrailCenter.X > 1.0e29;
 	// A print fills with new snow, blows away with the wind and settles; the stirred water calms in real seconds.
 	const double GameHours = bFirst ? 0.0 : FMath::Clamp((WorldSeconds - LastTrailWorldSeconds) / 3600.0, 0.0, 48.0);
 	const double RealSeconds = bFirst ? 0.0 : FMath::Clamp(Now - LastTrailDraw, 0.0, 10.0);
-	const double FillRate = View.SnowHere / S->PrintFillHours + View.Wind / S->PrintWindHours + 1.0 / S->PrintFadeHours;
-	Args.Center = FVector2f(Center);
-	Args.PreviousCenter = FVector2f(bFirst ? Center : TrailCenter);
+	const double FillRate = View.SnowHere / FMath::Max(0.01f, S->PrintFillHours) + View.Wind / FMath::Max(0.01f, S->PrintWindHours)
+		+ 1.0 / FMath::Max(0.01f, S->PrintFadeHours);
+	// Subtract in double, then send centimetres relative to this map. No large float positions in TrailsCS.
+	Args.PreviousCenter = bReset ? FVector2f::ZeroVector : FVector2f(TrailCenter - Center);
 	Args.Extent = Extent;
-	Args.PrintKeep = float(FMath::Exp(-GameHours * FillRate));
+	Args.PrintKeep = bClearPrints ? 0.0f : float(FMath::Exp(-GameHours * FillRate));
+	// A zero keep replaces the positive layer from the local archive. Dust and active water remain live.
+	Args.SnowKeep = (bRefreshSnow || bClearPrints) ? 0.0f : (bRemembered || S->bKeepSnowPrintsUntilThaw ? 1.0f : Args.PrintKeep);
+	// Only compare seasons in a ready ground map. A relocation on a frozen clock changes no weather.
+	// Integration can span several frames after a time jump. Wait for its final slice, even if time
+	// has stopped again by then, so a half-built map never clears the tracks.
+	if (bReset)
+	{
+		LastCoverCheckSeconds = WorldSeconds;
+	}
+	if (bValidGround && Near.Target && Near.Extent > 0.0f && WorldSeconds > LastCoverCheckSeconds)
+	{
+		const FVector2D UV = (Center - Near.Center) / double(Near.Extent) + FVector2D(0.5);
+		Args.Ground = Near.Target->GameThread_GetRenderTargetResource();
+		Args.GroundAtTrail = FVector4f(float(UV.X), float(UV.Y), 1.0f / Near.Extent, 1.0f);
+		LastCoverCheckSeconds = WorldSeconds;
+	}
 	Args.RippleKeep = float(FMath::Exp(-RealSeconds / FMath::Max(0.05f, S->RippleSeconds)));
 	// The water's surface: one step of the wave equation over the real time gone by (no further than half a texel's
 	// reach, where it stays stable: a long frame slows the waves rather than blowing them up).
@@ -828,9 +897,25 @@ void FDreamSurfaceMaps::DrawTrails(UDreamSurfaceSubsystem& Surface, UDreamWorldS
 	Args.WaveStep = float(Reach * Reach);
 	Args.WaveKeep = float(FMath::Exp(-RealSeconds / FMath::Max(0.05f, S->WaveSeconds)));
 	Args.WaveSettle = float(FMath::Exp(-RealSeconds / FMath::Max(0.05f, S->FlowBackSeconds)));
-	Args.bReset = bFirst || WorldSeconds < LastTrailWorldSeconds;
-	Args.Stamps = Surface.TakePendingStamps();
+	Args.bReset = bReset;
+	// A queued contact can wait across a weather jump. During a full replay the archive already
+	// includes its current pressure (possibly zero). Do not stamp the original pressure over it.
+	// An empty archive can mean every pending contact expired before this world's first draw.
+	const bool bUseArchivedSnow = S->SnowPrintBudget > 0 && (bRefreshSnow || bReset || !bRemembered);
+	Args.Stamps = Surface.TakePendingStamps(&Center, bUseArchivedSnow);
+	Args.NumStamps = uint32(Args.Stamps.Num() / 2);
+	Args.ReplayGrid = SnowPrints.AppendReplay(Center, Extent, (bReset || bRefreshSnow) ? nullptr : &TrailCenter,
+		[&Surface](const FVector& Position, double Time) { return Surface.DriveAt(Position, Time); }, Args.Stamps, &Surface);
 	Renderer->EnqueueTrails(MoveTemp(Args));
+	bHadSnowPrints = SnowPrints.Num() > 0;
+	if (bRefreshSnow || !bHadSnowPrints)
+	{
+		LastSnowSync = WorldSeconds;
+	}
+	bDeferredSnow = false;
+	bClearPrints = false;
+	LastTrailExtent = Extent;
+	LastTrailResolution = Resolution;
 	TrailCenter = Center;
 	LastTrailDraw = Now;
 	LastTrailWorldSeconds = WorldSeconds;

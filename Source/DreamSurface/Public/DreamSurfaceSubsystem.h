@@ -157,9 +157,24 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Dream Surface")
 	void Stamp(FVector Location, float Radius = 50.0f, float Strength = 1.0f, bool bSnowAndDust = true, bool bPuddles = true);
 
-	/** The prints waiting for the next trail map update (two float4 each: x, y, radius, strength; snow/dust, ripple, -, -). */
+	/** A single received step or tyre contact, distributed to the ground and the vegetation independently. */
+	void ReportStep(FVector Location, FVector Velocity, float Radius, float Strength, bool bSnowAndDust, bool bPuddles, bool bWheel = false);
+
+	/** A sampled interaction. Reuse the hit and its ground state. A zero forward vector makes a round stamp. */
+	void ReportContact(const FDreamSurfaceContact& Contact, FVector Velocity, FVector SoleForward, float Radius, float Strength, bool bSnowAndDust, bool bPuddles);
+
+	/** Snow contacts remembered across trail-map moves in this world. Excludes transient water and plant motion. */
+	UFUNCTION(BlueprintPure, Category = "Dream Surface|Trails")
+	int32 GetSnowPrintCount() const;
+
+	/** Clear the shared snow and dust print channel and remembered snow contacts. Leaves puddles undisturbed. */
+	UFUNCTION(BlueprintCallable, Category = "Dream Surface|Trails")
+	void ClearSurfacePrints();
+
+	/** The prints waiting for the next trail map update (two float4 each: x, y, radius, strength; off/dust/snow (0/1/2), ripple, sole forward xy). */
 	const TArray<FVector4f>& GetPendingStamps() const { return PendingStamps; }
-	TArray<FVector4f> TakePendingStamps() { return MoveTemp(PendingStamps); }
+	/** Subtract the map centre in double precision. On a full replay skip only the archived snow channel. */
+	TArray<FVector4f> TakePendingStamps(const FVector2D* RelativeTo = nullptr, bool bUseArchivedSnow = false);
 
 	/** Mask brushes register themselves (UDreamSurfaceMaskComponent). */
 	void RegisterMask(class UDreamSurfaceMaskComponent* Mask);
@@ -181,6 +196,13 @@ public:
 	static void AddReferencedObjects(UObject* InThis, FReferenceCollector& Collector);
 
 private:
+	friend class FDreamSnowPrintHistory;
+	/** Use a known global sample and water levels, including when a distant print outlives the rolling map. */
+	FDreamSurfaceDrive DriveFrom(const FVector& Position, double WorldSeconds, const FDreamWeatherValues& Global,
+		const TArray<FVector4f>& Water, bool bOpenSky, bool bRegion) const;
+	void SyncStampTimeline(double WorldSeconds);
+	void QueueStep(FVector Location, FVector Velocity, float Radius, float Strength, bool bSnowAndDust, bool bPuddles, bool bWheel,
+		FVector SoleForward, const FDreamSurfaceContact* Sampled);
 	void OnWeatherFrame(UDreamWorldSubsystem& Clock, UDreamWeatherSubsystem& Weather, const FDreamWeatherSample& View, float RealDeltaSeconds);
 	void MapStepRecord(int64 StepIndex, FVector4f& OutWeather, FVector4f& OutChannels, FVector4f& OutAir, FVector4f& OutKinds) const;
 	void BuildMapSteps(int64 StepIndex);
@@ -217,9 +239,18 @@ private:
 	TSharedPtr<FDreamSurfaceMaps> Maps;
 	TArray<TWeakObjectPtr<class UDreamSurfaceMaskComponent>> MaskBrushes;
 	TArray<FVector4f> PendingStamps;
+	struct FPendingStamp
+	{
+		FVector2D Position;
+		bool bArchived = false;
+	};
+	TArray<FPendingStamp> PendingStampData;
+	double LastStampWorldSeconds = -1.0e30;
 
 	TWeakObjectPtr<UDreamWeatherSubsystem> WeatherSubsystem;
 	TWeakObjectPtr<UDreamWorldSubsystem> ClockSubsystem;
 	FDelegateHandle FrameHandle;
 	FDelegateHandle StoppedHandle;
+	FDelegateHandle OriginHandle;
+	void OnOriginShift(UWorld* World, FIntVector From, FIntVector To);
 };

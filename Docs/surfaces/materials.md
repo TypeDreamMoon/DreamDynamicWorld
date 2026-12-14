@@ -17,6 +17,20 @@ One node at the end of a material's attributes (Material Attributes in and out):
 | `MF_DreamWaterRipples` | your own water | rain ripples on a tangent-space normal (a pond, a fountain), as many as the rain at the view brings |
 | `MF_DreamDispersion` | clear ice, glass, crystal (translucent) | what lies behind it seen bent through it and split into colours at its edges and bevels (below) |
 
+## Snow prints
+
+Pass the ground's material attributes through `MF_DreamSurfaceWeatherTerrain` and connect the complete result,
+including World Position Offset and Pixel Depth Offset. The demo uses the default path for coarse geometry.
+It lifts the snow layer and traces a depression through it, up to *Print Depth* (6 cm), leaving at least 18% of
+the local layer. *Print Occlusion* shades the walls. *Print Pixel Depth Scale* limits the extra depth written to
+the buffer to 1 mm to avoid deep self-shadow on coarse meshes. *Snow Grain* controls the clumps, crystals and rim.
+Set it to 0 for a smooth finish.
+
+For vertices spaced more closely than a footprint, enable *Dense Snow Prints* to lower them directly.
+On a Nanite mesh with tessellation enabled use *Nanite Tessellation*, displacement magnitude *Max Snow Depth*
+and centre 0. Those routes bypass the additional pixel depth. Collision remains unchanged.
+See [Footprints](interaction.md#footprints) for the foot component and distance settings.
+
 ## Tuning the look
 
 What the weather does to a surface is set in the editor, per material instance: every shift,

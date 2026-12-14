@@ -18,6 +18,7 @@
 #include "DreamWorldSubsystem.h"
 #include "DreamWindSubsystem.h"
 #include "Engine/World.h"
+#include "Misc/CoreDelegates.h"
 
 namespace DreamSurface::Private
 {
@@ -130,10 +131,38 @@ void UDreamSurfaceSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 		});
 	}
 	Maps = MakeShared<FDreamSurfaceMaps>();
+	OriginHandle = FCoreDelegates::PostWorldOriginOffset.AddUObject(this, &UDreamSurfaceSubsystem::OnOriginShift);
+}
+
+void UDreamSurfaceSubsystem::OnOriginShift(UWorld* World, FIntVector From, FIntVector To)
+{
+	if (World != GetWorld() || From == To)
+	{
+		return;
+	}
+
+	// Convert before subtracting. A teleport between the two ends of an int32 axis can exceed int32.
+	const FVector Delta = FVector(From) - FVector(To);
+	for (int32 i = 0; i < PendingStampData.Num(); ++i)
+	{
+		PendingStampData[i].Position += FVector2D(Delta);
+		PendingStamps[2 * i].X = float(PendingStampData[i].Position.X);
+		PendingStamps[2 * i].Y = float(PendingStampData[i].Position.Y);
+	}
+	for (auto& Pair : WaterHistory)
+	{
+		FDreamSnowPrintHistory::ShiftWater(Pair.Value, Delta);
+	}
+	if (Maps)
+	{
+		Maps->ShiftSnowPrints(Delta);
+	}
+	ViewStep = GroundStep = TNumericLimits<int64>::Min();
 }
 
 void UDreamSurfaceSubsystem::Deinitialize()
 {
+	FCoreDelegates::PostWorldOriginOffset.Remove(OriginHandle);
 	if (UDreamWeatherSubsystem* Weather = WeatherSubsystem.Get())
 	{
 		Weather->OnWeatherFrame.Remove(FrameHandle);
@@ -206,6 +235,14 @@ float UDreamSurfaceSubsystem::WindFactorAt(const FVector& Position) const
 
 FDreamSurfaceDrive UDreamSurfaceSubsystem::DriveAt(const FVector& Position, double WorldSeconds, bool bOpenSky, bool bRegion) const
 {
+	const int64 StepIndex = FMath::FloorToInt64(WorldSeconds / StepSeconds());
+	static const TArray<FVector4f> NoWater;
+	return DriveFrom(Position, WorldSeconds, GlobalAtStep(StepIndex), bRegion ? NoWater : WaterAtStep(StepIndex), bOpenSky, bRegion);
+}
+
+FDreamSurfaceDrive UDreamSurfaceSubsystem::DriveFrom(const FVector& Position, double WorldSeconds, const FDreamWeatherValues& Global,
+	const TArray<FVector4f>& Water, bool bOpenSky, bool bRegion) const
+{
 	bOpenSky |= bRegion;
 	FDreamSurfaceDrive Drive;
 	const UDreamWeatherSubsystem* Weather = WeatherSubsystem.Get();
@@ -214,9 +251,8 @@ FDreamSurfaceDrive UDreamSurfaceSubsystem::DriveAt(const FVector& Position, doub
 	{
 		return Drive;
 	}
-	const int64 StepIndex = FMath::FloorToInt64(WorldSeconds / StepSeconds());
-	const FDreamWeatherSample W = bRegion ? Weather->SampleRegionalWeatherAt(Position, GlobalAtStep(StepIndex), WorldSeconds)
-		: Weather->SampleWeatherAt(Position, GlobalAtStep(StepIndex), WorldSeconds);
+	const FDreamWeatherSample W = bRegion ? Weather->SampleRegionalWeatherAt(Position, Global, WorldSeconds)
+		: Weather->SampleWeatherAt(Position, Global, WorldSeconds);
 	const FDreamCelestialState Sky = DreamWorld::Celestial::Evaluate(Clock->GetCelestialSettings(), WorldSeconds);
 	// The open-sky drive is the one the surface map computes per texel (DSF_OpenD0 / D1)...
 	using namespace DreamSurface::Private;
@@ -245,8 +281,6 @@ FDreamSurfaceDrive UDreamSurfaceSubsystem::DriveAt(const FVector& Position, doub
 	Drive.Lee = D2.y;
 	Drive.Exposed = D2.z;
 	// A water body's water over the point at that step (the deepest of those whose area it is in; none for the region).
-	static const TArray<FVector4f> NoWater;
-	const TArray<FVector4f>& Water = bRegion ? NoWater : WaterAtStep(StepIndex);
 	for (int32 i = 0; i + 1 < Water.Num(); i += 2)
 	{
 		const FVector4f& A = Water[i];
@@ -430,12 +464,121 @@ float UDreamSurfaceSubsystem::GetGripAt(FVector Location) const
 
 void UDreamSurfaceSubsystem::Stamp(FVector Location, float Radius, float Strength, bool bSnowAndDust, bool bPuddles)
 {
-	if (PendingStamps.Num() >= 512)
+	ReportStep(Location, FVector::ZeroVector, Radius, Strength, bSnowAndDust, bPuddles);
+}
+
+void UDreamSurfaceSubsystem::ReportStep(FVector Location, FVector Velocity, float Radius, float Strength, bool bSnowAndDust, bool bPuddles, bool bWheel)
+{
+	QueueStep(Location, Velocity, Radius, Strength, bSnowAndDust, bPuddles, bWheel, bWheel ? FVector::ZeroVector : Velocity, nullptr);
+}
+
+void UDreamSurfaceSubsystem::ReportContact(const FDreamSurfaceContact& Contact, FVector Velocity, FVector SoleForward, float Radius, float Strength, bool bSnowAndDust, bool bPuddles)
+{
+	QueueStep(Contact.Location, Velocity, Radius, Strength, bSnowAndDust, bPuddles, false, SoleForward, &Contact);
+}
+
+void UDreamSurfaceSubsystem::SyncStampTimeline(double WorldSeconds)
+{
+	// A rewind can happen between two draws. Drop the old queue before accepting a step on the new
+	// timeline, even if the clock is still ahead of the last GPU draw. Equal times share one queue.
+	if (WorldSeconds < LastStampWorldSeconds)
+	{
+		PendingStamps.Reset();
+		PendingStampData.Reset();
+		if (Maps)
+		{
+			Maps->ClearSnowPrints();
+		}
+	}
+	LastStampWorldSeconds = WorldSeconds;
+}
+
+void UDreamSurfaceSubsystem::QueueStep(FVector Location, FVector Velocity, float Radius, float Strength, bool bSnowAndDust, bool bPuddles, bool bWheel,
+	FVector SoleForward, const FDreamSurfaceContact* Sampled)
+{
+	if (Location.ContainsNaN() || !FMath::IsFinite(Radius) || !FMath::IsFinite(Strength))
 	{
 		return;
 	}
-	PendingStamps.Add(FVector4f(float(Location.X), float(Location.Y), FMath::Max(Radius, 1.0f), FMath::Clamp(Strength, 0.0f, 1.0f)));
-	PendingStamps.Add(FVector4f(bSnowAndDust ? 1.0f : 0.0f, bPuddles ? 1.0f : 0.0f, 0.0f, 0.0f));
+	const UDreamWorldSubsystem* Clock = ClockSubsystem.Get();
+	if (Clock)
+	{
+		SyncStampTimeline(Clock->GetWorldSeconds());
+	}
+	const UDreamSurfaceSettings* S = UDreamSurfaceSettings::Get();
+	const bool bFull = PendingStamps.Num() >= 512;
+	const bool bCheckSnow = bSnowAndDust && Strength > 0.0f && Maps && Clock && S->bSurfaceMaps && IsActive();
+	if (bFull && (!bCheckSnow || S->SnowPrintBudget <= 0))
+	{
+		return;
+	}
+	const FVector2f Sole = SoleForward.ContainsNaN() ? FVector2f::ZeroVector : FVector2f(FVector2D(SoleForward).GetSafeNormal());
+	const float Size = FMath::Max(Radius, 1.0f);
+	const float Pressure = FMath::Clamp(Strength, 0.0f, 1.0f);
+	if (!bFull)
+	{
+		PendingStampData.Add(FPendingStamp{ FVector2D(Location) });
+		PendingStamps.Add(FVector4f(float(Location.X), float(Location.Y), Size, Pressure));
+		PendingStamps.Add(FVector4f(bSnowAndDust ? 1.0f : 0.0f, bPuddles ? 1.0f : 0.0f, Sole.X, Sole.Y));
+	}
+	if (bCheckSnow)
+	{
+		// Use the same underlying snow channel as the ground map. A thin, broken cover can be bare at
+		// the centre of the sole and still carry snow at the toe. Only the material decides the fine edge.
+		const FDreamSurfaceState Ground = Sampled ? Sampled->State : SampleSurface(Location);
+		if (Ground.Snow > 0.0f && (!Sampled || Sampled->Normal.Z > 0.3))
+		{
+			if (bFull)
+			{
+				// The 256 live slots also serve water and dust. Merge only the excess snow through history.
+				Maps->RememberSnowPrint(Location, Size, Pressure, Sole, Ground, Clock->GetWorldSeconds(), /*bDeferred=*/true);
+				return;
+			}
+			PendingStamps.Last().X = 2.0f;
+			if (S->SnowPrintBudget > 0)
+			{
+				PendingStampData.Last().bArchived = Maps->RememberSnowPrint(Location, Size, Pressure, Sole, Ground, Clock->GetWorldSeconds());
+			}
+		}
+	}
+}
+
+TArray<FVector4f> UDreamSurfaceSubsystem::TakePendingStamps(const FVector2D* RelativeTo, bool bUseArchivedSnow)
+{
+	check(PendingStampData.Num() * 2 == PendingStamps.Num());
+	for (int32 i = 0; i < PendingStampData.Num(); ++i)
+	{
+		if (bUseArchivedSnow && PendingStampData[i].bArchived)
+		{
+			PendingStamps[2 * i + 1].X = 0.0f; // The live ripple in Y must still reach the GPU once.
+		}
+		if (RelativeTo)
+		{
+			const FVector2D Offset = PendingStampData[i].Position - *RelativeTo;
+			PendingStamps[2 * i].X = float(Offset.X);
+			PendingStamps[2 * i].Y = float(Offset.Y);
+		}
+	}
+	PendingStampData.Reset();
+	return MoveTemp(PendingStamps);
+}
+
+int32 UDreamSurfaceSubsystem::GetSnowPrintCount() const
+{
+	return Maps ? Maps->GetSnowPrintCount() : 0;
+}
+
+void UDreamSurfaceSubsystem::ClearSurfacePrints()
+{
+	// Suppress only prints queued before the clear. The second word still carries the splash request.
+	for (int32 i = 1; i < PendingStamps.Num(); i += 2)
+	{
+		PendingStamps[i].X = 0.0f;
+	}
+	if (Maps)
+	{
+		Maps->ClearSnowPrints();
+	}
 }
 
 void UDreamSurfaceSubsystem::RegisterMask(UDreamSurfaceMaskComponent* Mask)
@@ -502,6 +645,8 @@ void UDreamSurfaceSubsystem::Record(int64 StepIndex, const FDreamWeatherValues& 
 
 void UDreamSurfaceSubsystem::OnWeatherFrame(UDreamWorldSubsystem& Clock, UDreamWeatherSubsystem& Weather, const FDreamWeatherSample& View, float RealDeltaSeconds)
 {
+	const double Now = Clock.GetWorldSeconds();
+	SyncStampTimeline(Now);
 	if (!IsActive())
 	{
 		ViewState = FDreamSurfaceState();
@@ -514,7 +659,6 @@ void UDreamSurfaceSubsystem::OnWeatherFrame(UDreamWorldSubsystem& Clock, UDreamW
 		}
 		return;
 	}
-	const double Now = Clock.GetWorldSeconds();
 	const double Seconds = StepSeconds();
 	const int64 StepIndex = FMath::FloorToInt64(Now / Seconds);
 	Record(StepIndex, Weather.GetGlobalValues());

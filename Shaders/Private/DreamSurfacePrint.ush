@@ -1,0 +1,21 @@
+// Copyright DreamMoon. All Rights Reserved.
+
+#pragma once
+
+// The same footprint for a fresh step and a restored one. Facing is the toe direction in the ground plane.
+// A zero facing preserves the circular pressure brush for wheels, hooves and un-oriented stamps.
+float DSM_PrintShape(float2 Delta, float Radius, float2 Facing)
+{
+	if (dot(Facing, Facing) < 0.5)
+	{
+		return 1.0 - smoothstep(Radius * 0.6, Radius, length(Delta));
+	}
+	float2 Q = float2(dot(Delta, float2(-Facing.y, Facing.x)), dot(Delta, Facing)) / max(1.0, Radius);
+	// Round heel, forefoot and toe box. Keep a continuous sole at a 5 cm texel pitch.
+	float Y = clamp(Q.y, -0.82, 0.71);
+	float Arch = 1.0 - smoothstep(0.0, 0.54, abs(Y + 0.25));
+	float Width = 0.52 + 0.12 * smoothstep(-0.30, 0.40, Y) - 0.065 * Arch;
+	float Outline = length(float2(Q.x / Width, (Q.y - Y) / (Y > 0.0 ? 0.65 : 0.50)));
+	float Press = 1.0 - smoothstep(0.42, 1.14, Outline);
+	return Press * (1.0 - 0.38 * Arch);
+}

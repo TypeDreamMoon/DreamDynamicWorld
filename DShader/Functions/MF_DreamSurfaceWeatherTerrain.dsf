@@ -4,11 +4,10 @@
 // MF_DreamSurfaceWeatherTerrain(Attributes) -> Attributes
 //
 // The snow's depth is DDW_SurfaceParams.x cm (Max Snow Depth) for a full cover, on what faces up:
-//   "Nanite Tessellation" off (default)  a World Position Offset straight up - needs the ground's vertices dense
-//                                        enough to show it
-//   "Nanite Tessellation" on             Displacement 0..1 of the cover instead; set the material's displacement
-//                                        magnitude to the deepest snow and its centre to 0
-// The HLSL is Shaders/Private/DreamSurfaceMaterial.ush (the same look as MF_DreamSurfaceWeather's).
+//   Default: the layer lifts by World Position Offset. Coarse ground traces the full cut for parallax, with at most 1 mm in the depth buffer.
+//   "Dense Snow Prints": use the actual vertices for tracks on ground finer than a footprint.
+//   "Nanite Tessellation": Displacement 0..1 of the tracked layer. Set its magnitude to the deepest snow, centre 0.
+// The shared look is DreamSurfaceMaterial.ush. Terrain adds DreamSurfaceSnowPrint.ush for pressed snow.
 
 Function float DreamSurfaceTerrain_Exposure(in float3 WorldPos, in float4 NearPlace, in float4 Params, in Texture2D CoverMap)
 {
@@ -78,10 +77,61 @@ Function float4 DreamSurfaceTerrain_Wave(in float3 WorldPos, in float4 TrailPlac
 	return DSM_Wave(WorldPos, TrailPlace, TrailMap, TrailMapSampler);
 }
 
-Function float4 DreamSurfaceTerrain_Trail(in float3 WorldPos, in float4 TrailPlace, in Texture2D TrailMap)
+Function float2 DreamSurfaceTerrain_Stamp(in float3 WorldPos, in float4 TrailPlace, in Texture2D TrailMap)
 {
-	#include "/Plugin/DreamDynamicWorld/Private/DreamSurfaceMaterial.ush"
-	return DSM_Trail(WorldPos, TrailPlace, TrailMap, TrailMapSampler);
+	#include "/Plugin/DreamDynamicWorld/Private/DreamSurfaceSnowPrint.ush"
+	return DSM_SnowStamp(WorldPos, TrailPlace, TrailMap, TrailMapSampler);
+}
+
+Function float DreamSurfaceTerrain_PrintHeight(in float3 WorldPos, in float4 TrailPlace, in Texture2D TrailMap,
+	in float Pressure, in float Layer, in float Limit, in float Snow, in float Up, in float Gain, in float Grain)
+{
+	#include "/Plugin/DreamDynamicWorld/Private/DreamSurfaceSnowPrint.ush"
+	return DSM_PrintHeight(WorldPos, TrailPlace, TrailMap, TrailMapSampler, Pressure, Layer, Limit, Snow, Up, Gain, Grain);
+}
+
+Function float4 DreamSurfaceTerrain_PrintHit(in float3 WorldPos, in float3 StampPos, in float4 TrailPlace, in Texture2D TrailMap,
+	in float Pressure, in float Limit, in float3 ToEye, in float3 NormalWS, in float Geometry, in float Gain, in float Grain,
+	in float4 NearPlace, in float4 FarPlace, in float4 ViewState, in float4 Params,
+	in Texture2D NearMap, in Texture2D FarMap, in Texture2D CoverMap, in Texture2D MaskMap)
+{
+	#include "/Plugin/DreamDynamicWorld/Private/DreamSurfaceSnowPrint.ush"
+	float Up = saturate(NormalWS.z);
+	float4 Uncut = float4(Pressure, 0.0f, 0.0f, 0.0f);
+	[branch] if (Pressure <= 0.0f || Limit <= 0.0f || Gain <= 0.0f || Params.x <= 0.0f || Up <= 0.3f)
+	{
+		return Uncut;
+	}
+
+	// A triangle may span a roof or a snow-free brush. Test the same cover as the colour pass,
+	// but only at a print, to keep the depth pass off the other maps on untouched ground.
+	float Mask = DSM_Mask(WorldPos, NearPlace, MaskMap, MaskMapSampler).z;
+	[branch] if (Mask <= 0.0f)
+	{
+		return Uncut;
+	}
+	float Exposure = DSM_Exposure(WorldPos, NearPlace, Params, CoverMap, CoverMapSampler);
+	[branch] if (Exposure <= 0.0f)
+	{
+		return Uncut;
+	}
+	float Snow = saturate(DSM_SnowSoft(WorldPos, NearPlace, FarPlace, ViewState, NearMap, NearMapSampler, FarMap, FarMapSampler) * Mask) * Exposure;
+	float Layer = Params.x * Snow * saturate((Up - 0.3f) / 0.5f);
+	float Depth = DSM_PrintDepth(WorldPos, Snow, Up, Gain, Layer, Limit);
+	return DSM_PrintHit(StampPos, TrailPlace, TrailMap, TrailMapSampler, Pressure, Depth, ToEye, NormalWS, Geometry, Grain);
+}
+
+Function float DreamSurfaceTerrain_PrintShade(in float3 HitPos, in float4 TrailPlace, in Texture2D TrailMap,
+	in float4 Hit, in float Layer, in float Limit, in float Geometry, in float3 NormalWS, in float4 Light, in float3 Sky, in float Strength)
+{
+	#include "/Plugin/DreamDynamicWorld/Private/DreamSurfaceSnowPrint.ush"
+	return DSM_PrintShade(HitPos, TrailPlace, TrailMap, TrailMapSampler, Hit, Layer, Limit, Geometry, NormalWS, Light, Sky, Strength);
+}
+
+Function float4 DreamSurfaceTerrain_Finish(in float3 WorldPos, in float Snow, in float Pressure, in float Grain)
+{
+	#include "/Plugin/DreamDynamicWorld/Private/DreamSurfaceSnowPrint.ush"
+	return DSM_PowderFinish(WorldPos, Snow, Pressure, Grain);
 }
 
 Function float DreamSurfaceTerrain_Low(in float3 WorldPos, in float4 NearPlace, in Texture2D CoverMap)
@@ -90,19 +140,20 @@ Function float DreamSurfaceTerrain_Low(in float3 WorldPos, in float4 NearPlace, 
 	return DSM_Low(WorldPos, NearPlace, CoverMap, CoverMapSampler);
 }
 
-Function float4 DreamSurfaceTerrain_ColorRough(in float3 Color, in float Rough, in float Metal, in float3 Normal, in float4 State, in float3 WorldPos, in float Up, in float Rain, in float Time, in float4 Trail, in float4 Wave, in float Soft, in float Low, in float PuddleScale, in float4 LookWet, in float4 LookWater, in float4 LookSnow, in float4 LookDust, in float4 LookMore, in float4 Ice, in float4 LookIce, in float4 LookIce2, in float4 LookFrost, in float4 LookCold, in float4 LookCold2, in float3 NormalWS, in float Hail, in float4 LookHail, in float4 LookHail2, in float3 ToEye, in float4 SunDir, in float4 LookFire)
+Function float4 DreamSurfaceTerrain_ColorRough(in float3 Color, in float Rough, in float Metal, in float3 Normal, in float4 State, in float3 WorldPos, in float Up, in float Rain, in float Time, in float4 Trail, in float4 Wave, in float Soft, in float Low, in float PuddleScale, in float4 LookWet, in float4 LookWater, in float4 LookSnow, in float4 LookDust, in float4 LookMore, in float4 Finish, in float4 Ice, in float4 LookIce, in float4 LookIce2, in float4 LookFrost, in float4 LookCold, in float4 LookCold2, in float3 NormalWS, in float Hail, in float4 LookHail, in float4 LookHail2, in float3 ToEye, in float4 SunDir, in float4 LookFire, in float PrintShade)
 {
-	#include "/Plugin/DreamDynamicWorld/Private/DreamSurfaceMaterial.ush"
-	FDreamSurfaceLook L = DSM_Realistic(Color, Rough, Metal, Normal, State, WorldPos, Up, Rain, Time, Trail, Wave, Soft, Low, PuddleScale, LookWet, LookWater, LookSnow, LookDust, LookMore);
+	#include "/Plugin/DreamDynamicWorld/Private/DreamSurfaceSnowPrint.ush"
+	FDreamSurfaceLook L = DSM_PrintLook(Color, Rough, Metal, Normal, State, WorldPos, Up, Rain, Time, Trail, Wave, Soft, Low, PuddleScale, LookWet, LookWater, LookSnow, LookDust, LookMore, Finish);
+	L.Color *= 1.0f - PrintShade * L.SnowCover;
 	L = DSM_RealisticCold(L, Ice, WorldPos, NormalWS, LookIce, LookIce2, LookFrost, LookCold, LookCold2, ToEye, SunDir, LookFire);
 	L = DSM_RealisticHail(L, Hail, WorldPos, NormalWS, LookHail, LookHail2);
 	return float4(L.Color, L.Roughness);
 }
 
-Function float4 DreamSurfaceTerrain_NormalMetal(in float3 Color, in float Rough, in float Metal, in float3 Normal, in float4 State, in float3 WorldPos, in float Up, in float Rain, in float Time, in float4 Trail, in float4 Wave, in float Soft, in float Low, in float PuddleScale, in float4 LookWet, in float4 LookWater, in float4 LookSnow, in float4 LookDust, in float4 LookMore, in float4 Ice, in float4 LookIce, in float4 LookIce2, in float4 LookFrost, in float4 LookCold, in float4 LookCold2, in float3 NormalWS, in float Hail, in float4 LookHail, in float4 LookHail2)
+Function float4 DreamSurfaceTerrain_NormalMetal(in float3 Color, in float Rough, in float Metal, in float3 Normal, in float4 State, in float3 WorldPos, in float Up, in float Rain, in float Time, in float4 Trail, in float4 Wave, in float Soft, in float Low, in float PuddleScale, in float4 LookWet, in float4 LookWater, in float4 LookSnow, in float4 LookDust, in float4 LookMore, in float4 Finish, in float4 Ice, in float4 LookIce, in float4 LookIce2, in float4 LookFrost, in float4 LookCold, in float4 LookCold2, in float3 NormalWS, in float Hail, in float4 LookHail, in float4 LookHail2)
 {
-	#include "/Plugin/DreamDynamicWorld/Private/DreamSurfaceMaterial.ush"
-	FDreamSurfaceLook L = DSM_Realistic(Color, Rough, Metal, Normal, State, WorldPos, Up, Rain, Time, Trail, Wave, Soft, Low, PuddleScale, LookWet, LookWater, LookSnow, LookDust, LookMore);
+	#include "/Plugin/DreamDynamicWorld/Private/DreamSurfaceSnowPrint.ush"
+	FDreamSurfaceLook L = DSM_PrintLook(Color, Rough, Metal, Normal, State, WorldPos, Up, Rain, Time, Trail, Wave, Soft, Low, PuddleScale, LookWet, LookWater, LookSnow, LookDust, LookMore, Finish);
 	L = DSM_RealisticCold(L, Ice, WorldPos, NormalWS, LookIce, LookIce2, LookFrost, LookCold, LookCold2, float3(0.0f, 0.0f, 1.0f), float4(0.0f, 0.0f, 1.0f, 0.0f), float4(0.0f, 0.0f, 0.0f, 0.0f));
 	L = DSM_RealisticHail(L, Hail, WorldPos, NormalWS, LookHail, LookHail2);
 	return float4(L.Normal, L.Metallic);
@@ -136,6 +187,8 @@ ShaderFunction(Name="Surface/MaterialFunctions/MF_DreamSurfaceWeatherTerrain", R
 		UE.CollectionParam(Collection = Path(Plugin.DreamDynamicWorld, "MPC_DreamDynamicWorld"), Parameter = "DDW_SurfaceTrails") TrailPlace;
 		UE.CollectionParam(Collection = Path(Plugin.DreamDynamicWorld, "MPC_DreamDynamicWorld"), Parameter = "DDW_Weather0") Weather0;
 		UE.CollectionParam(Collection = Path(Plugin.DreamDynamicWorld, "MPC_DreamDynamicWorld"), Parameter = "DDW_SunDir") SunDir;
+		UE.CollectionParam(Collection = Path(Plugin.DreamDynamicWorld, "MPC_DreamDynamicWorld"), Parameter = "DDW_MainLight") MainLight;
+		UE.CollectionParam(Collection = Path(Plugin.DreamDynamicWorld, "MPC_DreamDynamicWorld"), Parameter = "DDW_AmbientSky") AmbientSky;
 
 		Group("Weather Look|Wet") {
 			ScalarParameter WetValueHard    = 0.85 [Slider(0, 1); Description="How much of its colour a wet hard surface (stone, paving) keeps: 1 none darker."];
@@ -153,6 +206,10 @@ ShaderFunction(Name="Surface/MaterialFunctions/MF_DreamSurfaceWeatherTerrain", R
 			VectorParameter SnowColor       = float4(0.88, 0.9, 0.93, 1.0) [Description="The snow's colour."];
 			ScalarParameter SnowRoughness   = 0.6  [Slider(0, 1)];
 			ScalarParameter SnowCoverGain   = 1.0  [Slider(0, 3); Description="How readily the snow covers: above 1 a thin fall covers sooner, below 1 later."];
+			ScalarParameter SnowGrain       = 1.0  [Slider(0, 1.5); Description="Snow crystals, loose clumps and the broken lip of a print. Zero leaves a smooth surface."];
+			ScalarParameter PrintPixelDepthScale = 0.0125 [Slider(0, 0.1); Description="Share of the cut written to the depth buffer, capped at 1 mm. Parallax and mesh deformation keep their full depth."];
+			ScalarParameter PrintOcclusion  = 1.45 [Slider(0, 1.5); Description="Soft cavity shading inside a snow print, with a light-ray shadow on coarse ground."];
+			ScalarParameter PrintDepth      = 6.0  [Slider(0, 15); Description="Deepest cut of a full print, cm, limited by the snow lying here."];
 			ScalarParameter PrintDarken     = 0.12 [Slider(0, 1); Description="How much darker a print trodden in the snow is."];
 		}
 		Group("Weather Look|Dust") {
@@ -207,14 +264,38 @@ ShaderFunction(Name="Surface/MaterialFunctions/MF_DreamSurfaceWeatherTerrain", R
 		float4 State = DreamSurfaceTerrain_Shown(WP, NearPlace, FarPlace, ViewState, Params, NearMap, FarMap, Mask, Exposure);
 		float Rain = DreamSurfaceTerrain_RainHere(Weather0, Exposure);
 		float Seconds = UE.Time();
-		float4 Trail = DreamSurfaceTerrain_Trail(WP, TrailPlace, TrailMap);
+		float3 NormalWS = UE.VertexNormalWS();
+		// Nanite moves along the mesh normal, including XY on a slope. Keep the mask attached to the footprint.
+		float3 StampPos = UE.StaticSwitchParameter(Name = "Nanite Tessellation", True = UE.Expression(Class = "WorldPosition", WorldPositionShaderOffset = ExcludeAllShaderOffsets, Output = "XYZ"), False = WP, Default = false, Group = "DreamSurface");
+		float2 Stamp = DreamSurfaceTerrain_Stamp(StampPos, TrailPlace, TrailMap);
+		// Ask about cover above the deepest possible drift, so the snow cannot shelter itself.
+		float LiftExposure = DreamSurfaceTerrain_Exposure(WP + float3(0.0, 0.0, Params.x), NearPlace, Params, CoverMap);
+		float4 StateLift = DreamSurfaceTerrain_Shown(WP, NearPlace, FarPlace, ViewState, Params, NearMap, FarMap, Mask, LiftExposure);
+		float Cover = saturate(StateLift.z * saturate((Up - 0.3) / 0.5));
+		float Layer = Cover * Params.x;
+		float Pressed = DreamSurfaceTerrain_PrintHeight(StampPos, TrailPlace, TrailMap, Stamp.x, Layer, PrintDepth, StateLift.z, Up, SnowCoverGain, SnowGrain);
+		float Tessellated = UE.StaticSwitchParameter(Name = "Nanite Tessellation", True = 1.0, False = 0.0, Default = false, Group = "DreamSurface");
+		float Dense = UE.StaticSwitchParameter(Name = "Dense Snow Prints", True = 1.0, False = 0.0, Default = false, Group = "DreamSurface");
+
+		float Thickness = State.z * Params.x * saturate((Up - 0.3) / 0.5);
+		float4 Hit = DreamSurfaceTerrain_PrintHit(WP, StampPos, TrailPlace, TrailMap, Stamp.x, PrintDepth, UE.CameraVectorWS(), NormalWS, max(Dense, Tessellated), SnowCoverGain, SnowGrain, NearPlace, FarPlace, ViewState, Params, NearMap, FarMap, CoverMap, MaskMap);
+		// For vertical WPO a slope changes the tangent Z as well as XY. Nanite extrudes along the normal.
+		float3 Slope = UE.TransformVector(Input = float3(Hit.yz, 0.0), Source = "World", Destination = "Tangent");
+		float2 Bend = Slope.xy * lerp(Up / max(0.25, 1.0 + Up * Slope.z), 1.0, Tessellated);
+		float4 Trail = float4(Hit.x, Stamp.y, Bend.x, Bend.y);
+		// Sample the grains at the hit inside the print so they stay fixed while the camera moves.
+		float3 HitPos = StampPos - UE.CameraVectorWS() * Hit.w;
+		float PrintShade = DreamSurfaceTerrain_PrintShade(HitPos, TrailPlace, TrailMap, Hit, Thickness * saturate(SnowCoverGain), PrintDepth, max(Dense, Tessellated), NormalWS, MainLight, AmbientSky.rgb, PrintOcclusion);
+		float4 Grain = DreamSurfaceTerrain_Finish(HitPos, State.z * SnowCoverGain * Up, Hit.x, SnowGrain);
+		float3 GrainTS = UE.TransformVector(Input = float3(Grain.xy, 0.0), Source = "World", Destination = "Tangent");
+		float4 Finish = float4(GrainTS.xy, Grain.z, Grain.w);
 		float4 Wave = DreamSurfaceTerrain_Wave(WP, TrailPlace, TrailMap);
 		float Low = DreamSurfaceTerrain_Low(WP, NearPlace, CoverMap);
 		float4 LookWet = float4(WetValueHard, WetValuePorous, WetRoughHard, WetRoughPorous);
 		float4 LookWater = float4(PuddleValue, PuddleRoughness, RippleStrength, WaveStrength);
 		float4 LookSnow = float4(SnowColor.rgb, SnowRoughness);
 		float4 LookDust = float4(DustColor.rgb, DustAmount);
-		float4 LookMore = float4(SnowCoverGain, DustRoughness, PrintDarken, 0.0);
+		float4 LookMore = float4(SnowCoverGain, DustRoughness, PrintDarken, Thickness);
 		float4 Ice = DreamSurfaceTerrain_Ice(WP, NearPlace, FarPlace, ViewIce, Params, NearIceMap, FarIceMap, Mask, Exposure);
 		float4 LookIce = float4(IceTint.rgb, IceRoughness);
 		float4 LookIce2 = float4(FrozenPuddleColor.rgb, FrozenPuddleRoughness);
@@ -223,28 +304,23 @@ ShaderFunction(Name="Surface/MaterialFunctions/MF_DreamSurfaceWeatherTerrain", R
 		float2 RimeWind = WindP0.xy * saturate(WindP0.w / 1200.0);
 		float4 LookCold2 = float4(FrostAmount, RimeAmount, RimeWind.x, RimeWind.y);
 		float4 LookFire = float4(CrystalIor, CrystalDispersion, CrystalFire, 0.0);
-		float3 NormalWS = UE.VertexNormalWS();
 		float Hail = DreamSurfaceTerrain_Hail(WP, NearPlace, FarPlace, ViewHail, Params, NearHailMap, FarHailMap, Mask, Exposure);
 		float4 LookHail = float4(HailColor.rgb, HailRoughness);
 		float4 LookHail2 = float4(HailCoverGain, HailBumps, 0.0, 0.0);
 		float4 Mud = DreamSurfaceTerrain_SiltBase(Attributes.BaseColor, Attributes.Roughness, WP, Up, NearPlace, FarPlace, ViewHail, float4(SiltColor.rgb, SiltAmount), SiltRoughness, NearHailMap, FarHailMap);
-		float4 CR = DreamSurfaceTerrain_ColorRough(Mud.xyz, Mud.w, Attributes.Metallic, Attributes.Normal, State, WP, Up, Rain, Seconds, Trail, Wave, Softness, Low, Params.w, LookWet, LookWater, LookSnow, LookDust, LookMore, Ice, LookIce, LookIce2, LookFrost, LookCold, LookCold2, NormalWS, Hail, LookHail, LookHail2, UE.CameraVectorWS(), SunDir, LookFire);
-		float4 NM = DreamSurfaceTerrain_NormalMetal(Mud.xyz, Mud.w, Attributes.Metallic, Attributes.Normal, State, WP, Up, Rain, Seconds, Trail, Wave, Softness, Low, Params.w, LookWet, LookWater, LookSnow, LookDust, LookMore, Ice, LookIce, LookIce2, LookFrost, LookCold, LookCold2, NormalWS, Hail, LookHail, LookHail2);
+		float4 CR = DreamSurfaceTerrain_ColorRough(Mud.xyz, Mud.w, Attributes.Metallic, Attributes.Normal, State, WP, Up, Rain, Seconds, Trail, Wave, Softness, Low, Params.w, LookWet, LookWater, LookSnow, LookDust, LookMore, Finish, Ice, LookIce, LookIce2, LookFrost, LookCold, LookCold2, NormalWS, Hail, LookHail, LookHail2, UE.CameraVectorWS(), SunDir, LookFire, PrintShade);
+		float4 NM = DreamSurfaceTerrain_NormalMetal(Mud.xyz, Mud.w, Attributes.Metallic, Attributes.Normal, State, WP, Up, Rain, Seconds, Trail, Wave, Softness, Low, Params.w, LookWet, LookWater, LookSnow, LookDust, LookMore, Finish, Ice, LookIce, LookIce2, LookFrost, LookCold, LookCold2, NormalWS, Hail, LookHail, LookHail2);
 
-		// The depth follows the snow smoothly over the ground (no broken edge: a snowfield's surface is continuous), and
-		// sinks where it was trodden. The snow's own lift is no roof over the ground: the wind's capture sees the lifted
-		// surface, so the cover map holds it, and asked from the bare ground the snow would shade itself (thinner snow,
-		// a lower capture, thicker snow again...). The depth asks from the top of the deepest snow instead.
-		float LiftExposure = DreamSurfaceTerrain_Exposure(WP + float3(0.0, 0.0, Params.x), NearPlace, Params, CoverMap);
-		float4 StateLift = DreamSurfaceTerrain_Shown(WP, NearPlace, FarPlace, ViewState, Params, NearMap, FarMap, Mask, LiftExposure);
-		float Depth = saturate(StateLift.z * saturate((Up - 0.3) / 0.5)) * (1.0 - 0.85 * Trail.x);
-		float Tessellated = UE.StaticSwitchParameter(Name = "Nanite Tessellation", True = 1.0, False = 0.0, Default = false, Group = "DreamSurface");
 		Result = Attributes;
 		Result.BaseColor = CR.xyz;
 		Result.Roughness = CR.w;
 		Result.Normal = NM.xyz;
 		Result.Metallic = NM.w;
-		Result.WorldPositionOffset = Attributes.WorldPositionOffset + float3(0.0, 0.0, Depth * Params.x * (1.0 - Tessellated));
-		Result.Displacement = lerp(Attributes.Displacement, Depth, Tessellated);
+		// Coarse meshes use one view-ray cut. Dense vertices and Nanite carry the actual cut instead.
+		Result.WorldPositionOffset = Attributes.WorldPositionOffset + float3(0.0, 0.0, lerp(Layer, Pressed, Dense) * (1.0 - Tessellated));
+		Result.Displacement = lerp(Attributes.Displacement, saturate(Pressed / max(Params.x, 0.001)), Tessellated);
+		// Cull the snow's pixel-depth path at compile time when the geometry already carries the print.
+		float CoarseOffset = UE.StaticSwitchParameter(Name = "Dense Snow Prints", True = Attributes.PixelDepthOffset, False = Attributes.PixelDepthOffset + min(0.10, Hit.w * saturate(PrintPixelDepthScale)), Default = false, Group = "DreamSurface");
+		Result.PixelDepthOffset = UE.StaticSwitchParameter(Name = "Nanite Tessellation", True = Attributes.PixelDepthOffset, False = CoarseOffset, Default = false, Group = "DreamSurface");
 	}
 }

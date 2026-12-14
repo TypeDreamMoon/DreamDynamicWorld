@@ -19,7 +19,19 @@ description: 遮罩笔刷、屋顶捕获、滴水线、脚印以及脚下的水�
 
 ## 脚印
 
-角色、脚或车轮上的**表面交互**组件（`UDreamSurfaceInteractionComponent`）会留下印记：每移动一个 *Step Distance*（或在 `PrintNow` 时）便向下描迹到地面，询问那里是什么（`UDreamSurfaceSubsystem::SampleContact`：干、湿、水洼、雪、尘、冰或霜，带有状态、水洼深度、积雪深度与剩余抓地力），并据此调用 `OnContact`——这里可放置脚步声或溅水声——然后用 `Stamp(Location, Radius, Strength)` 压下一个印记。印记会写入相机周围的**足迹图**（`RT_DreamSurfaceTrails`，在 *Trail Extent* 即 51.2 m 上为 1024²；由 `DDW_SurfaceTrails` 放置）：印记有多深、水被搅动得如何。材质会在被踩过处使雪和尘下陷（地形函数也会降低其积雪，卡通函数则切出硬边孔洞），并在脚步踏入处使水洼泛起环纹。随着新雪落下，印记会被填平（*Print Fill Hours* 小时的雪），风会将其吹平（*Print Wind Hours*），无论如何它们都会淡去（*Print Fade Hours*，游戏小时）；被搅动的水则在 *Ripple Seconds*（真实时间）内恢复平静。该图以自身尺寸的八分之一为单位跟随相机，并保留其携带过来的内容；离开该图的印记便消失了。足迹图只用于外观：`SampleSurface` 看不到这些印记。
+在左右脚的骨骼插槽上各挂一个 **Dream Surface Interaction** 组件（`UDreamSurfaceInteractionComponent`），打开 *Shoe Print*，让组件局部 X 轴指向脚尖。每移动一个 *Step Distance* 就会向下检测地面。只想跟随动画落脚时，关闭组件的 **Start with Tick Enabled**，在每次落脚通知里对相应的脚调用 `PrintNow`。积雪较厚时要让向下的检测距离能到达碰撞地面。组件复用 `SampleContact` 的地表状态、水洼深度、雪深和抓地力，`OnContact` 可以触发声音。同一步也能压弯[植物](plants.md)。关闭 *Shoe Print* 可保留圆形印记。`Stamp` 仍画圆形。C++ 的 `ReportStep` 用水平速度决定鞋尖方向，车轮与静止接触使用圆形。
+
+### 走远后再回来
+
+相机附近的 `RT_DreamSurfaceTrails` 默认为 1024²，覆盖 51.2 米，每次移动范围的八分之一。红通道记录压力，其余通道记录水面扰动和波动。雪印按位置另存在当前世界的内存中。暂停时间时，平移镜头只需补回新进入画面的区域。时间推进时，系统按每处脚印实际受到的降雪和风分批刷新。即使镜头在屋檐下，露天的脚印也会继续变浅。距离本身不会淘汰雪印，回访也不会重放水花、声音或植被受力。尘土印记和水波只保留在局部范围。
+
+在 **Dream Surface → Trails** 或「脚印和涟漪」卡片的高级选项中，**可保留的雪印数** 默认为 131,072。满额后先移除最早的记录，设为 0 可关掉远处记录。默认会按游戏时间自然消退，受 *Print Fill Hours*、*Print Wind Hours* 和 *Print Fade Hours* 控制。开启 **保留雪印至融雪** 后，风、新雪和自然沉降都不会使压痕变浅。雪融尽或水淹仍会清除压痕。地表滚动窗口移出较早的天气和水位记录时，系统会分批计算它们对各处雪印的影响。直接跳过的日期不会沿用上次强制设置的天气。切换世界或回拨时间会清空历史，当前没有跨存档或网络同步。
+
+水波和印迹共用的即时队列每次最多接收 256 次接触。队列满时，已开启历史记录的雪印仍会通过雪层更新显示，超出的接触不再搅动水面。地表记忆窗口内若已无支撑脚印的雪，后续新雪不会恢复原来的压痕。
+
+估算容量时要把所有角色、去程和回程一起算进去。一个人每 50 厘米一步，往返各走 100 公里，算上起点共需 400,001 条。将上限设为 524,288 条可留出一些余量，记录随脚印增长而分配，最多可设 1,048,576 条。希望一路下雪回来还能看到原来的深浅时，同时开启**保留雪印至融雪**。
+
+用 `DreamSurface.Prints` 或 `GetSnowPrintCount` 查看记录数。回访时会补算尚未处理的天气影响。用 `DreamSurface.Prints clear` 或 `ClearSurfacePrints` 清空压痕与历史，水波会继续自然平息。[地形材质](materials.md#snow-prints)负责下陷。碰撞、`SampleSurface` 和 `SampleContact` 的雪深仍按未压实的地面计算。
 
 <a id="water-underfoot"></a>
 

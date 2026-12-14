@@ -204,4 +204,41 @@ bool FDreamSurfaceLookDispersionTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSurfaceSnowPrintLookTest, "DreamWorld.SurfaceLook.SnowPrints",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FDreamSurfaceSnowPrintLookTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamWorld::SurfaceLookTests;
+	UMaterialInterface* Terrain = LoadObject<UMaterialInterface>(nullptr,
+		TEXT("/DreamDynamicWorld/Surface/Materials/M_DreamSurfaceTerrainDemo.M_DreamSurfaceTerrainDemo"));
+	if (!TestNotNull(TEXT("Terrain weather material"), Terrain))
+	{
+		return false;
+	}
+
+	const FScalar Settings[] = {
+		{ TEXT("PrintDepth"), 6.0f }, { TEXT("SnowGrain"), 1.0f },
+		{ TEXT("PrintOcclusion"), 1.45f }, { TEXT("PrintPixelDepthScale"), 0.0125f },
+	};
+	for (const FScalar& Setting : Settings)
+	{
+		float Value = -1.0f;
+		TestTrue(Setting.Name, Terrain->GetScalarParameterDefaultValue(FHashedMaterialParameterInfo(FName(Setting.Name)), Value));
+		TestEqual(Setting.Name, Value, Setting.Default, 1.0e-4f);
+	}
+
+	bool bDense = true, bTessellated = true;
+	TestTrue(TEXT("Coarse terrain uses the parallax path"), Switch(Terrain, TEXT("Dense Snow Prints"), bDense) && !bDense);
+	TestTrue(TEXT("Tessellation is opt-in"), Switch(Terrain, TEXT("Nanite Tessellation"), bTessellated) && !bTessellated);
+	if (FApp::CanEverRender())
+	{
+		bool bReads = false;
+		if (TestTrue(TEXT("The terrain has a material resource"), ReadsSceneColor(*this, Terrain, bReads)))
+		{
+			TestFalse(TEXT("Snow imprints on opaque ground do not sample scene colour"), bReads);
+		}
+	}
+	return true;
+}
+
 #endif // WITH_DEV_AUTOMATION_TESTS

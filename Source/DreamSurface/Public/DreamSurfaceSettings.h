@@ -130,6 +130,14 @@ public:
 	UPROPERTY(Config, EditAnywhere, Category = "Trails", meta = (ClampMin = "500", Units = "cm"))
 	float TrailExtent = 5120.0f;
 
+	/** Maximum snow prints kept in this world when the trail map moves. Zero disables history. Oldest prints leave first. */
+	UPROPERTY(Config, EditAnywhere, Category = "Trails", meta = (ClampMin = "0", ClampMax = "1048576"))
+	int32 SnowPrintBudget = 131072;
+
+	/** Preserve snow prints against settling, wind and fresh snowfall. Melting and flooding still erase them. */
+	UPROPERTY(Config, EditAnywhere, Category = "Trails")
+	bool bKeepSnowPrintsUntilThaw = false;
+
 	/** Game hours a heavy snowfall takes to fill a print in. */
 	UPROPERTY(Config, EditAnywhere, Category = "Trails", meta = (ClampMin = "0.01", Units = "Hours"))
 	float PrintFillHours = 1.0f;

@@ -389,20 +389,24 @@ class FDreamSurfaceTrailsCS : public FGlobalShader
 	SHADER_USE_PARAMETER_STRUCT(FDreamSurfaceTrailsCS, FGlobalShader);
 
 	BEGIN_SHADER_PARAMETER_STRUCT(FParameters, )
-		SHADER_PARAMETER(FVector2f, TrailCenter)
 		SHADER_PARAMETER(FVector2f, PreviousCenter)
 		SHADER_PARAMETER(float, TrailExtent)
 		SHADER_PARAMETER(float, PrintKeep)
+		SHADER_PARAMETER(float, SnowKeep)
+		SHADER_PARAMETER(FVector4f, GroundAtTrail)
+		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, TrailGround)
 		SHADER_PARAMETER(float, RippleKeep)
 		SHADER_PARAMETER(float, WaveStep)
 		SHADER_PARAMETER(float, WaveKeep)
 		SHADER_PARAMETER(float, WaveSettle)
 		SHADER_PARAMETER(uint32, NumStamps)
+		SHADER_PARAMETER(uint32, ReplayGrid)
 		SHADER_PARAMETER(FIntPoint, TrailResolution)
 		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, PreviousTrails)
 		SHADER_PARAMETER_SAMPLER(SamplerState, PreviousSampler)
 		SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<float4>, Stamps)
 		SHADER_PARAMETER_RDG_TEXTURE_UAV(RWTexture2D<float4>, OutTrails)
+		SHADER_PARAMETER_RDG_TEXTURE_UAV(RWTexture2D<float4>, NextTrails)
 	END_SHADER_PARAMETER_STRUCT()
 
 	static bool ShouldCompilePermutation(const FGlobalShaderPermutationParameters& Parameters) { return DreamSurface::Render::ShouldCompile(Parameters); }
@@ -441,42 +445,44 @@ void FDreamSurfaceMapRenderer::Trails_RenderThread(FRDGBuilder& GraphBuilder, co
 	const FIntPoint Resolution(Size.X, Size.Y);
 	FRDGTextureRef Target = RegisterExternalTexture(GraphBuilder, TargetRHI, TEXT("DreamSurface.Trails"));
 
-	// The previous map, kept here: a new one (first use, a resize, a reset) starts from nothing.
-	bool bReset = Args.bReset;
-	if (!TrailHistory.IsValid() || TrailHistory->GetDesc().Extent != Resolution)
-	{
-		const FPooledRenderTargetDesc Desc = FPooledRenderTargetDesc::Create2DDesc(Resolution, PF_FloatRGBA, FClearValueBinding::Black,
-			TexCreate_None, TexCreate_ShaderResource | TexCreate_RenderTargetable, false);
-		GRenderTargetPool.FindFreeElement(GraphBuilder.RHICmdList, Desc, TrailHistory, TEXT("DreamSurface.TrailHistory"));
-		bReset = true;
-	}
-	FRDGTextureRef History = GraphBuilder.RegisterExternalTexture(TrailHistory, TEXT("DreamSurface.TrailHistory"));
+	// Signed pressure lives only in the renderer's history. The public target stays a non-negative
+	// snow/dust mask for all existing materials. Write both together instead of a subsequent copy.
+	const bool bReset = Args.bReset || !TrailHistory.IsValid() || TrailHistory->GetDesc().Extent != Resolution;
+	FRDGTextureRef History = bReset ? GSystemTextures.GetBlackDummy(GraphBuilder)
+		: GraphBuilder.RegisterExternalTexture(TrailHistory, TEXT("DreamSurface.TrailHistory"));
+	FRDGTextureRef Next = GraphBuilder.CreateTexture(FRDGTextureDesc::Create2D(Resolution, PF_FloatRGBA,
+		FClearValueBinding::Black, TexCreate_ShaderResource | TexCreate_UAV), TEXT("DreamSurface.TrailNext"));
+	FRHITexture* Ground = Args.Ground ? Args.Ground->GetRenderTargetTexture() : nullptr;
 
 	const TArray<FVector4f> NoStamp = { FVector4f(0.0f, 0.0f, 1.0f, 0.0f), FVector4f::Zero() };
 	FRDGBufferRef StampBuffer = CreateStructuredBuffer(GraphBuilder, TEXT("DreamSurface.Stamps"), NonEmpty(Args.Stamps, NoStamp));
 
 	FDreamSurfaceTrailsCS::FParameters* Params = GraphBuilder.AllocParameters<FDreamSurfaceTrailsCS::FParameters>();
-	Params->TrailCenter = Args.Center;
 	// Starting over: the previous map lies nowhere near.
-	Params->PreviousCenter = bReset ? Args.Center + FVector2f(Args.Extent * 4.0f) : Args.PreviousCenter;
+	Params->PreviousCenter = bReset ? FVector2f(Args.Extent * 4.0f) : Args.PreviousCenter;
 	Params->TrailExtent = Args.Extent;
 	Params->PrintKeep = Args.PrintKeep;
+	Params->SnowKeep = Args.SnowKeep;
+	Params->GroundAtTrail = Ground ? Args.GroundAtTrail : FVector4f::Zero();
+	Params->TrailGround = Ground ? RegisterExternalTexture(GraphBuilder, Ground, TEXT("DreamSurface.TrailGround")) : GSystemTextures.GetBlackDummy(GraphBuilder);
 	Params->RippleKeep = Args.RippleKeep;
 	Params->WaveStep = Args.WaveStep;
 	Params->WaveKeep = Args.WaveKeep;
 	Params->WaveSettle = Args.WaveSettle;
-	Params->NumStamps = uint32(Args.Stamps.Num() / 2);
+	Params->NumStamps = Args.NumStamps;
+	Params->ReplayGrid = Args.ReplayGrid;
 	Params->TrailResolution = Resolution;
 	Params->PreviousTrails = History;
 	Params->PreviousSampler = TStaticSamplerState<SF_Point, AM_Clamp, AM_Clamp, AM_Clamp>::GetRHI();
 	Params->Stamps = GraphBuilder.CreateSRV(StampBuffer);
 	Params->OutTrails = GraphBuilder.CreateUAV(Target);
+	Params->NextTrails = GraphBuilder.CreateUAV(Next);
 
 	TShaderMapRef<FDreamSurfaceTrailsCS> Shader(GetGlobalShaderMap(GMaxRHIFeatureLevel));
-	FComputeShaderUtils::AddPass(GraphBuilder, RDG_EVENT_NAME("DreamSurfaceTrails %dx%d, %d prints", Resolution.X, Resolution.Y, Args.Stamps.Num() / 2),
+	FComputeShaderUtils::AddPass(GraphBuilder, RDG_EVENT_NAME("DreamSurfaceTrails %dx%d, %u prints", Resolution.X, Resolution.Y, Args.NumStamps),
 		Shader, Params, FComputeShaderUtils::GetGroupCount(Resolution, ThreadGroupSize));
 	// What this update made is what the next one carries over.
-	AddCopyTexturePass(GraphBuilder, Target, History);
+	GraphBuilder.QueueTextureExtraction(Next, &TrailHistory);
 	GraphBuilder.SetTextureAccessFinal(Target, ERHIAccess::SRVMask);
 	DrawCount.fetch_add(1);
 }

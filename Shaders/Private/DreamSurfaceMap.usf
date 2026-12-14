@@ -720,20 +720,28 @@ void CoverCS(uint3 DispatchThreadId : SV_DispatchThreadID)
 // away), then presses the new prints (UDreamSurfaceSubsystem::Stamp): under a foot in the water the surface goes down
 // to -1, the water pushed away.
 
-float2 TrailCenter;      // world cm, this update
-float2 PreviousCenter;   // world cm, the previous map's
+#include "/Plugin/DreamDynamicWorld/Private/DreamSurfacePrint.ush"
+
+float2 PreviousCenter;   // previous centre relative to this one, cm
 float TrailExtent;       // world cm the map spans
 float PrintKeep;         // how much of a print stays over this update (new snow and wind fill it)
 float RippleKeep;        // how much of the stirred water's energy stays
 float WaveStep;          // the wave equation's (speed x seconds / texel)^2 over this update, at most 0.5
 float WaveKeep;          // how much of the water's motion stays over this update
 float WaveSettle;        // how much of the surface's height stays (the water flowing back level)
+float SnowKeep;
+float4 GroundAtTrail;  // ground UV at this centre, inverse size, ready
+Texture2D TrailGround;
 uint NumStamps;
+uint ReplayGrid;         // bit mask of grid sides present (1, 2, 4, 8, 16, 32), zero if none
 int2 TrailResolution;
 Texture2D PreviousTrails;
 SamplerState PreviousSampler;
-StructuredBuffer<float4> Stamps;  // two float4 each: (x, y, radius, strength), (presses snow/dust, stirs water, -, -)
+// Live pairs: (map-relative x, y, radius, strength), (off=0/dust=1/snow=2, stirs water, sole x, y).
+// Optional replay follows: a float4 per bin (first float4, pair count, -, -), then snow-only pairs.
+StructuredBuffer<float4> Stamps;
 RWTexture2D<float4> OutTrails;
+RWTexture2D<float4> NextTrails;
 
 [numthreads(THREADGROUP_SIZE, THREADGROUP_SIZE, 1)]
 void TrailsCS(uint3 DispatchThreadId : SV_DispatchThreadID)
@@ -743,14 +751,15 @@ void TrailsCS(uint3 DispatchThreadId : SV_DispatchThreadID)
 		return;
 	}
 	float2 UV = (float2(DispatchThreadId.xy) + 0.5f) / float2(TrailResolution);
-	float2 P = TrailCenter + (UV - 0.5f) * TrailExtent;
+	float2 P = (UV - 0.5f) * TrailExtent;
 
 	// The previous map where this texel was in it.
 	float2 Before = (P - PreviousCenter) / TrailExtent + 0.5f;
 	float4 T = float4(0.0f, 0.0f, 0.0f, 0.0f);
 	float Sides = 0.0f;
 	float Corners = 0.0f;
-	if (all(Before >= 0.0f) && all(Before <= 1.0f))
+	bool Carried = all(Before >= 0.0f) && all(Before <= 1.0f);
+	if (Carried)
 	{
 		T = PreviousTrails.SampleLevel(PreviousSampler, Before, 0);
 		// The water's surface around the texel, its four sides and four corners (beyond the map, level).
@@ -761,7 +770,49 @@ void TrailsCS(uint3 DispatchThreadId : SV_DispatchThreadID)
 		Corners = PreviousTrails.SampleLevel(PreviousSampler, Before + X + Y, 0).b + PreviousTrails.SampleLevel(PreviousSampler, Before - X - Y, 0).b
 			+ PreviousTrails.SampleLevel(PreviousSampler, Before + X - Y, 0).b + PreviousTrails.SampleLevel(PreviousSampler, Before - X + Y, 0).b;
 	}
-	T.x *= PrintKeep;
+	// Only this private history has a sign. Dust (-) must never become an imprint in a fresh
+	// snowfall, and a melted-out imprint (+) must not reappear during the next cold spell.
+	T.x *= T.x > 0.0f ? SnowKeep : PrintKeep;
+	[branch] if (T.x != 0.0f && GroundAtTrail.w > 0.5f)
+	{
+		float2 GroundUV = GroundAtTrail.xy + P * GroundAtTrail.z;
+		if (all(GroundUV >= 0.0f) && all(GroundUV < 1.0f))
+		{
+			bool SnowNow = TrailGround.SampleLevel(PreviousSampler, GroundUV, 0).b > 0.0f;
+			if (SnowNow != (T.x > 0.0f))
+			{
+				T.x = 0.0f;
+			}
+		}
+	}
+	// Entering strips or a refresh of all local snow (zero retention) use contacts aged at their own
+	// sites. Never replay a ripple or restart a wave when refreshing the snow layer.
+	if ((!Carried || SnowKeep == 0.0f) && ReplayGrid != 0u)
+	{
+		uint Table = NumStamps * 2u;
+		// Only active levels have tables. Most frames that restore a strip have a single 32x32 table.
+		[loop]
+		for (uint Levels = ReplayGrid; Levels != 0u; Levels &= Levels - 1u)
+		{
+			uint Side = Levels & (~Levels + 1u); // lowest set bit
+			uint2 Bin = min(uint2(UV * float(Side)), Side - 1u);
+			uint2 Range = uint2(Stamps[Table + Bin.y * Side + Bin.x].xy);
+			Table += Side * Side;
+			[loop]
+			for (uint j = 0u; j < Range.y; ++j)
+			{
+				uint Offset = Range.x + 2u * j;
+				float4 Saved = Stamps[Offset];
+				float2 Sole = Stamps[Offset + 1u].zw;
+				float Press = Saved.w * DSM_PrintShape(P - Saved.xy, Saved.z, Sole);
+				// A bin also covers the bare space between prints. Do not erase dust (negative) there.
+				if (Press > 0.0f)
+				{
+					T.x = max(T.x, Press);
+				}
+			}
+		}
+	}
 	T.y *= RippleKeep;
 	// A step of the waves: the surface's pull toward its neighbours (a nine-point Laplacian, the same every way round, so
 	// a ring stays round on the grid) speeds it up or slows it down, the motion dies away, the surface settles level and
@@ -776,8 +827,12 @@ void TrailsCS(uint3 DispatchThreadId : SV_DispatchThreadID)
 	{
 		float4 S0 = Stamps[i * 2 + 0];
 		float4 S1 = Stamps[i * 2 + 1];
-		float Disc = 1.0f - smoothstep(S0.z * 0.6f, S0.z, length(P - S0.xy));
-		T.x = max(T.x, Disc * S0.w * S1.x);
+		float Disc = DSM_PrintShape(P - S0.xy, S0.z, S1.zw);
+		float Press = Disc * S0.w;
+		if (S1.x > 0.0f && Press > 0.0f)
+		{
+			T.x = S1.x > 1.5f ? max(T.x, Press) : min(T.x, -Press);
+		}
 		// A step stirs the water further than its print: the splash spreads some three times as wide.
 		float Splash = 1.0f - smoothstep(S0.z * 0.5f, S0.z * 3.0f, length(P - S0.xy));
 		T.y = max(T.y, Splash * S1.y);
@@ -789,5 +844,6 @@ void TrailsCS(uint3 DispatchThreadId : SV_DispatchThreadID)
 			T.w = T.w * (1.0f - Under);
 		}
 	}
-	OutTrails[DispatchThreadId.xy] = T;
+	NextTrails[DispatchThreadId.xy] = T;
+	OutTrails[DispatchThreadId.xy] = float4(abs(T.x), T.yzw);
 }

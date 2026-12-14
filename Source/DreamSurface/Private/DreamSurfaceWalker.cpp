@@ -32,6 +32,7 @@ ADreamSurfaceWalker::ADreamSurfaceWalker()
 		// The walker steps them in turn: they do not print on their own.
 		Foot->StepDistance = 1.0e7f;
 		Foot->Radius = 10.0f;
+		Foot->bShoePrint = true;
 		return Foot;
 	};
 	LeftFoot = MakeFoot(TEXT("LeftFoot"), -1.0);
@@ -97,6 +98,15 @@ void ADreamSurfaceWalker::WalkFor(float Seconds)
 		(bLeftNext ? LeftFoot : RightFoot)->PrintNow();
 		bLeftNext = !bLeftNext;
 		++Steps;
+	}
+}
+
+void ADreamSurfaceWalker::ApplyWorldOffset(const FVector& InOffset, bool bWorldShift)
+{
+	Super::ApplyWorldOffset(InOffset, bWorldShift);
+	if (bWorldShift)
+	{
+		Center += FVector2D(InOffset);
 	}
 }
 

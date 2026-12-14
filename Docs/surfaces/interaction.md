@@ -31,18 +31,45 @@ puddles' rings.
 
 ## Footprints
 
-A **surface interaction** component (`UDreamSurfaceInteractionComponent`) on a character, a foot or a
-wheel leaves prints: every *Step Distance* it moves (or on `PrintNow`) it traces down to the ground, asks what is
-there (`UDreamSurfaceSubsystem::SampleContact`: dry, wet, puddle, snow, dust, ice or frost, with the state, the
-puddle's depth, the snow's and the grip left) and calls `OnContact` with it — the place for a footstep sound or a splash — then presses a print
-with `Stamp(Location, Radius, Strength)`. The prints go to a **trail map** around the camera
-(`RT_DreamSurfaceTrails`, 1024² over *Trail Extent*, 51.2 m; placed by `DDW_SurfaceTrails`): how deep a print is and
-how stirred the water. The materials sink the snow and the dust where it was trodden (the terrain function lowers
-its snow too, the toon function cuts hard-edged holes) and ring the puddles where a step went in. Prints fill in as
-fresh snow falls (*Print Fill Hours* of snow), the wind blows them over (*Print Wind Hours*) and they fade in any
-case (*Print Fade Hours*, in game hours); the stirred water settles in *Ripple Seconds*, real time. The map follows
-the camera in eighths of its size and keeps what it carried over; prints that leave it are gone. The trail map is
-for the look: `SampleSurface` does not see the prints.
+Attach a **Dream Surface Interaction** component (`UDreamSurfaceInteractionComponent`) to each foot socket.
+Enable *Shoe Print* and aim local X toward the toes. At each *Step Distance* it traces to the ground. For animation-driven
+steps, turn off *Start with Tick Enabled* and call `PrintNow` on the corresponding foot in each landing notify.
+Allow enough trace distance to reach the collision surface beneath deep snow. The component calls `SampleContact`
+once for the state, puddle and snow depths, and grip. `OnContact` can trigger audio. The same step can bend
+[plants](plants.md). Leave *Shoe Print* off for a disc. `Stamp` still uses a disc. In C++, a walking `ReportStep`
+points the sole along the horizontal velocity. Wheels and stationary contacts keep the circular brush.
+
+### Walking away and back
+
+`RT_DreamSurfaceTrails` is a 1024² local map covering 51.2 m by default, shifted one eighth of its extent at a time.
+Red carries pressure. Green and the other channels carry the water disturbance and waves. A sparse history in this
+world stores individual snow contacts by position. With the clock paused, moving the camera restores just the
+incoming strip. As time advances, the local snow layer catches up with weather at each site. An observer under
+a roof can still see outdoor prints fill with snow. Returning to an area never replays splashes, sounds or plant events. Distance alone never expires a record. Dust and moving water stay local.
+
+Under **Dream Surface → Trails** or the advanced settings of **Footprints and Ripples**, *Snow Print Budget*
+defaults to 131,072 records. The oldest go first at the limit. Zero turns off history. By default snow, wind and
+settling soften the marks over *Print Fill Hours*, *Print Wind Hours* and *Print Fade Hours* in game time.
+Enable *Keep Snow Prints Until Thaw* to keep the original pressure through those changes. A thaw or flood can
+still remove the snow. When observed weather and flood levels leave the ground map's rolling window, the
+system applies them to older contacts in batches. It does not extend a weather override across a skipped date.
+Changing the world or winding the clock back clears the timeline. This feature does not write a save game
+or replicate steps to another client.
+
+Each update accepts up to 256 immediate surface contacts. With history enabled, excess snow contacts still
+reach the pressure layer through the spatial index without stirring water again. When the rolling ground
+window no longer supports any snow at a footprint, fresh snowfall cannot bring the old pressure back.
+
+Count every actor and both legs when choosing the budget. A single 100 km walk out and 100 km back
+at 50 cm per step needs 400,001 contacts including the first. A budget of 524,288 covers that route with
+some room for other contacts. Entries are allocated as the track grows. The maximum is 1,048,576.
+Only enable preservation if fresh snow should leave old impressions unchanged.
+
+Use `DreamSurface.Prints` or `GetSnowPrintCount` to count stored contacts. A returning area catches up with
+any weather the background pass has not applied yet. `DreamSurface.Prints clear` or `ClearSurfacePrints` clears pressure and history
+and lets the water settle normally. The [terrain material](materials.md#snow-prints) handles the depression.
+Collision, `SampleSurface` and the snow depth returned by `SampleContact` describe the undisturbed ground.
+
 
 ## Water underfoot
 

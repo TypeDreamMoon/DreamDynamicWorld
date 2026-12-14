@@ -3,6 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "DreamSnowPrintHistory.h"
 #include "DreamWorldSharedTargets.h"
 #include "UObject/WeakObjectPtr.h"
 
@@ -41,6 +42,16 @@ public:
 	UTextureRenderTarget2D* GetMaskMap() const { return Mask; }
 	UTextureRenderTarget2D* GetTrailMap() const { return Trails; }
 	FVector2D GetTrailCenter() const { return TrailCenter; }
+
+	/** Remember an accepted snow contact across trail-map moves in this world. */
+	bool RememberSnowPrint(const FVector& Location, float Radius, float Strength, const FVector2f& Sole,
+		const FDreamSurfaceState& State, double WorldSeconds, bool bDeferred = false);
+	/** A world origin change translates existing contacts by OldOrigin - NewOrigin, including their Z. */
+	void ShiftSnowPrints(const FVector& Delta);
+	void ClearSnowPrints();
+	int32 GetSnowPrintCount() const { return SnowPrints.Num(); }
+
+	bool HasMovingWater() const { return Trails && TrailCenter.X < 1.0e29 && FPlatformTime::Seconds() < WavesUntil; }
 	FVector2D GetNearCenter() const { return Near.Center; }
 	float GetNearExtent() const { return Near.Extent; }
 	FVector2D GetFarCenter() const { return Far.Center; }
@@ -109,7 +120,7 @@ private:
 	 */
 	bool EnqueueState(int32 Slot, FMap& Map, const FVector2D& Center, float Extent, bool bIntegrate, int32 StepBegin, int32 StepEnd, UDreamSurfaceSubsystem& Surface);
 	void DrawCover(UDreamWorldSubsystem& Clock, const FVector2D& Center, float Extent, double Now);
-	void DrawTrails(UDreamSurfaceSubsystem& Surface, UDreamWorldSubsystem& Clock, const struct FDreamWeatherSample& View, double Now);
+	void DrawTrails(UDreamSurfaceSubsystem& Surface, UDreamWorldSubsystem& Clock, const struct FDreamWeatherSample& View, double Now, bool bValidGround);
 
 	/** The maps are shared by every world: this world draws them only while it owns them. */
 	DreamWorld::SharedTargets::FWriter Writer;
@@ -119,10 +130,21 @@ private:
 	TObjectPtr<UTextureRenderTarget2D> Mask;
 	TObjectPtr<UTextureRenderTarget2D> Trails;
 	FVector2D TrailCenter = FVector2D(1.0e30, 1.0e30);
+	/** Translate the snap grid along with the map so a rebase never rounds a fraction of a texel. */
+	FVector2D TrailGridOrigin = FVector2D::ZeroVector;
 	double LastTrailDraw = -1.0e30;
 	/** Real time until which the water in the puddles may still be moving (the trail map updates every frame till then). */
 	double WavesUntil = -1.0e30;
 	double LastTrailWorldSeconds = -1.0e30;
+	double LastCoverCheckSeconds = -1.0e30;
+	float LastTrailExtent = 0.0f;
+	FIntPoint LastTrailResolution = FIntPoint::ZeroValue;
+	FDreamSnowPrintHistory SnowPrints;
+	/** Active snow ages at each footprint. The separate water simulation continues between these updates. */
+	double LastSnowSync = -1.0e30;
+	bool bHadSnowPrints = false;
+	bool bDeferredSnow = false;
+	bool bClearPrints = false;
 	/** Where the cover and the mask maps were last drawn. */
 	FVector2D CoverCenter = FVector2D(1.0e30, 1.0e30);
 	float CoverExtent = 0.0f;

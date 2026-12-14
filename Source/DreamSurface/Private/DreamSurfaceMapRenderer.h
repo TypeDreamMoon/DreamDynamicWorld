@@ -108,11 +108,15 @@ public:
 	struct FTrailArgs
 	{
 		FTextureRenderTargetResource* Target = nullptr;
-		FVector2f Center = FVector2f::ZeroVector;
+		/** Surface before the material's fine breakup. The trail pass drops a stamp on a change of cover. */
+		FTextureRenderTargetResource* Ground = nullptr;
+		FVector4f GroundAtTrail = FVector4f::Zero();
+		/** Previous centre minus this centre, cm. Stamps also use this centre as their origin. */
 		FVector2f PreviousCenter = FVector2f::ZeroVector;
 		float Extent = 5120.0f;
 		/** How much of a print and of the stirred water stays over this update. */
 		float PrintKeep = 1.0f;
+		float SnowKeep = 1.0f;
 		float RippleKeep = 1.0f;
 		/** The water's surface over this update (DreamSurfaceMap.usf's TrailsCS). */
 		float WaveStep = 0.0f;
@@ -120,7 +124,9 @@ public:
 		float WaveSettle = 1.0f;
 		/** Start from nothing (the first update, a jump). */
 		bool bReset = false;
-		/** Two float4 per print (UDreamSurfaceSubsystem::GetPendingStamps). */
+		/** NumStamps new pairs, then optional bin tables (ReplayGrid is the mask of grid sizes) and snow-only pairs. */
+		uint32 NumStamps = 0;
+		uint32 ReplayGrid = 0;
 		TArray<FVector4f> Stamps;
 	};
 

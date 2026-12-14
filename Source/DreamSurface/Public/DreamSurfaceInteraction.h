@@ -26,7 +26,11 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Interaction", meta = (ClampMin = "1"))
 	float Radius = 12.0f;
 
-	/** How deep a print presses, 0..1 (1 = down to the ground). */
+	/** Stamp a sole pointing along this component's local X axis. Leave off for a round contact, wheel or hoof. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Interaction")
+	bool bShoePrint = false;
+
+	/** Pressure, 0..1. Full pressure uses the terrain material's maximum print depth, capped by local snow. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Interaction", meta = (ClampMin = "0", ClampMax = "1"))
 	float Strength = 0.9f;
 
@@ -58,6 +62,7 @@ public:
 	/** Prints so far. */
 	int32 GetPrintCount() const { return PrintCount; }
 
+	virtual void ApplyWorldOffset(const FVector& InOffset, bool bWorldShift) override;
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
 
 private:
