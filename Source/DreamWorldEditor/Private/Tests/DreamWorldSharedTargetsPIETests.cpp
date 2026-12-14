@@ -35,6 +35,7 @@ namespace DreamWorldSharedTargetsPIETests
 	{
 		uint32 Weather = 0;
 		uint32 Surface = 0;
+		uint32 Plants = 0;
 	};
 
 	FCounts CountsOf(const UWorld* World)
@@ -49,6 +50,7 @@ namespace DreamWorldSharedTargetsPIETests
 			if (const UDreamSurfaceSubsystem* Surface = World->GetSubsystem<UDreamSurfaceSubsystem>())
 			{
 				C.Surface = Surface->GetMapDrawCount();
+				C.Plants = Surface->GetPlantDrawCount();
 			}
 		}
 		return C;
@@ -92,9 +94,9 @@ namespace DreamWorldSharedTargetsPIETests
 		const UDreamWeatherSubsystem* Weather = World->GetSubsystem<UDreamWeatherSubsystem>();
 		const UDreamSurfaceSubsystem* Surface = World->GetSubsystem<UDreamSurfaceSubsystem>();
 		const FCounts C = CountsOf(World);
-		return FString::Printf(TEXT("%s: owns the targets %d, weather active %d, surface active %d, weather maps %u, surface maps %u, ticked to %.2f s real time (Slate allowing it %d)"),
+		return FString::Printf(TEXT("%s: owns the targets %d, weather active %d, surface active %d, weather maps %u, surface maps %u, plant fields %u, ticked to %.2f s real time (Slate allowing it %d)"),
 			*World->GetName(), DreamWorld::SharedTargets::Owns(World) ? 1 : 0, Weather && Weather->IsActive() ? 1 : 0,
-			Surface && Surface->IsActive() ? 1 : 0, C.Weather, C.Surface, World->GetRealTimeSeconds(),
+			Surface && Surface->IsActive() ? 1 : 0, C.Weather, C.Surface, C.Plants, World->GetRealTimeSeconds(),
 			FSlateThrottleManager::Get().IsAllowingExpensiveTasks() ? 1 : 0);
 	}
 
@@ -135,6 +137,8 @@ bool FDreamWorldSharedTargetsPIETest::RunTest(const FString& Parameters)
 	GetMutableDefault<UEditorPerformanceSettings>()->bThrottleCPUWhenNotForeground = false;
 	// (The editor world ticking whatever the mouse does: given back at the end.)
 	FSlateThrottleManager::Get().DisableThrottle(true);
+	const TSharedRef<DreamQA::FVariableOverrides> Fields = MakeShared<DreamQA::FVariableOverrides>();
+	TestTrue(TEXT("request both plant fields without changing the showcase"), Fields->Set(TEXT("r.DreamSurface.Plants"), 1));
 	FAutomationEditorCommonUtils::LoadMap(Map);
 	for (FLevelEditorViewportClient* C : GEditor->GetLevelViewportClients())
 	{
@@ -157,13 +161,18 @@ bool FDreamWorldSharedTargetsPIETest::RunTest(const FString& Parameters)
 		*BeforeTicked = EditorWorld() ? EditorWorld()->GetRealTimeSeconds() : 0.0;
 	});
 	TSharedRef<FWait> Drawing = MakeShared<FWait>();
-	WaitUntil(Drawing, [Before]() { return CountsOf(EditorWorld()).Surface > Before->Surface; });
+	WaitUntil(Drawing, [Before]()
+	{
+		const FCounts Editor = CountsOf(EditorWorld());
+		return Editor.Surface > Before->Surface && Editor.Plants > Before->Plants;
+	});
 	Then([this, Before, BeforeTicked, Drawing]()
 	{
 		const FCounts Now = CountsOf(EditorWorld());
 		AddInfo(FString::Printf(TEXT("nothing playing, after %d frames (from %.2f s real time): %s"), Drawing->Frames, *BeforeTicked, *Describe(EditorWorld())));
 		TestTrue(TEXT("the editor world owns the shared targets with nothing playing"), DreamWorld::SharedTargets::Owns(EditorWorld()));
 		TestTrue(FString::Printf(TEXT("and draws the surface maps (%u -> %u)"), Before->Surface, Now.Surface), Drawing->bMet);
+		TestTrue(FString::Printf(TEXT("and draws both plant fields (%u -> %u)"), Before->Plants, Now.Plants), Now.Plants > Before->Plants);
 	});
 
 	// Play, in a window of its own (the editor viewport keeps drawing the editor world beside it, as when the targets
@@ -189,7 +198,7 @@ bool FDreamWorldSharedTargetsPIETest::RunTest(const FString& Parameters)
 	WaitUntil(Playing, [PlayAtStart]()
 	{
 		const FCounts Play = CountsOf(PlayWorld());
-		return Play.Surface > PlayAtStart->Surface && Play.Weather > 0;
+		return Play.Surface > PlayAtStart->Surface && Play.Weather > 0 && Play.Plants > PlayAtStart->Plants;
 	});
 	WaitFrames(60);   // (and a while more: the editor world must stay quiet all along)
 	Then([this, AtStart, PlayAtStart, AtEnd, Playing]()
@@ -199,6 +208,8 @@ bool FDreamWorldSharedTargetsPIETest::RunTest(const FString& Parameters)
 		AddInfo(FString::Printf(TEXT("playing, after %d frames: %s; %s"), Playing->Frames + 60, *Describe(PlayWorld()), *Describe(EditorWorld())));
 		TestEqual(TEXT("while it plays the editor world draws no weather map"), Editor.Weather, AtStart->Weather);
 		TestEqual(TEXT("nor any surface map"), Editor.Surface, AtStart->Surface);
+		TestEqual(TEXT("nor either plant field"), Editor.Plants, AtStart->Plants);
+		TestTrue(FString::Printf(TEXT("the play session draws the plant fields (%u -> %u)"), PlayAtStart->Plants, Play.Plants), Play.Plants > PlayAtStart->Plants);
 		TestTrue(FString::Printf(TEXT("the play session draws its surface maps (%u -> %u)"), PlayAtStart->Surface, Play.Surface), Play.Surface > PlayAtStart->Surface);
 		TestTrue(FString::Printf(TEXT("and has drawn its weather map (%u)"), Play.Weather), Play.Weather > 0);
 		*AtEnd = Editor;
@@ -212,15 +223,18 @@ bool FDreamWorldSharedTargetsPIETest::RunTest(const FString& Parameters)
 	WaitUntil(Back, [AtEnd]()
 	{
 		const FCounts Editor = CountsOf(EditorWorld());
-		return Editor.Weather > AtEnd->Weather && Editor.Surface > AtEnd->Surface;
+		return Editor.Weather > AtEnd->Weather && Editor.Surface > AtEnd->Surface && Editor.Plants > AtEnd->Plants;
 	});
-	Then([this, AtEnd, Back]()
+	Then([this, AtEnd, Back, Fields]()
 	{
 		const FCounts Editor = CountsOf(EditorWorld());
 		AddInfo(FString::Printf(TEXT("back in the editor, after %d frames: %s"), Back->Frames, *Describe(EditorWorld())));
 		TestTrue(TEXT("back in the editor, it owns them again"), DreamWorld::SharedTargets::Owns(EditorWorld()));
 		TestTrue(FString::Printf(TEXT("and redraws the weather map at once (%u -> %u)"), AtEnd->Weather, Editor.Weather), Editor.Weather > AtEnd->Weather);
 		TestTrue(FString::Printf(TEXT("and the surface maps (%u -> %u)"), AtEnd->Surface, Editor.Surface), Editor.Surface > AtEnd->Surface);
+		TestTrue(FString::Printf(TEXT("and both plant fields (%u -> %u)"), AtEnd->Plants, Editor.Plants), Editor.Plants > AtEnd->Plants);
+		Fields->Restore();
+		TestTrue(TEXT("the plant field switch is restored"), Fields->NotRestored().IsEmpty());
 		FAutomationEditorCommonUtils::CreateNewMap();
 	});
 	// (The showcase out of memory: a test that loads it next gets it fresh from disk, not the editor's played copy.)

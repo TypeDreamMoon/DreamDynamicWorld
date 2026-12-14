@@ -14,7 +14,7 @@
 - [天气](weather/index.md)：[雾](weather/fog.md)、[降水、沙尘与碎屑](weather/precipitation.md)、
   [风暴与手绘云量](weather/storms.md)、[温度、气候与角色](weather/climate.md)、
   [雷达与 HUD 控件](weather/radar.md)；[声音](sound.md)
-- [表面](surfaces/index.md)：[材质与玻璃](surfaces/materials.md)、[遮罩、屋檐与脚印](surfaces/interaction.md)；
+- [表面](surfaces/index.md)：[材质与玻璃](surfaces/materials.md)、[遮罩、屋檐与脚印](surfaces/interaction.md)、[交互植物](surfaces/plants.md)、
   [水体](water.md)
 - [风](wind/index.md)：[地形风图与风流体](wind/terrain-and-fluid.md)、[旋风](wind/whirlwinds.md)、
   [调试视图](wind/debugging.md)、[性能](wind/performance.md)

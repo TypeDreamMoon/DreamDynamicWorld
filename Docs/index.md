@@ -30,7 +30,7 @@ They share one set of conventions:
 | Atmosphere | `DreamAtmosphere` | — | [atmosphere](atmosphere.md) |
 | Weather | `DreamWeather`, `DreamWeatherFX` | `/DreamDynamicWorld/Weather/**` | [weather](weather/index.md), [fog](weather/fog.md), [precipitation](weather/precipitation.md), [storms](weather/storms.md), [climate](weather/climate.md), [radar](weather/radar.md) |
 | Sound | `DreamWeatherAudio` | `/DreamDynamicWorld/Audio/**` | [sound](sound.md) |
-| Surfaces | `DreamSurface` | `/DreamDynamicWorld/Surface/**` | [surfaces](surfaces/index.md), [materials](surfaces/materials.md), [masks and footprints](surfaces/interaction.md) |
+| Surfaces | `DreamSurface` | `/DreamDynamicWorld/Surface/**` | [surfaces](surfaces/index.md), [materials](surfaces/materials.md), [masks and footprints](surfaces/interaction.md), [interactive plants](surfaces/plants.md) |
 | Water | `DreamWater` | `/DreamDynamicWorld/Water/**` | [water](water.md) |
 | Wind | `DreamWind`, `DreamWindNiagara`, `DreamWindEditor` | `/DreamDynamicWorld/Wind/**` | [wind](wind/index.md), [terrain and fluid](wind/terrain-and-fluid.md), [whirlwinds](wind/whirlwinds.md) |
 | Sequencer and the gameplay showcase | `DreamWorldSequencer`, `DreamWorldPlayEditor` | `/DreamDynamicWorld/Play/**`, `/DreamDynamicWorld/Showcase/**` | [sequencer](sequencer.md), [showcase](tools/showcase.md) |

@@ -17,7 +17,7 @@ merged.
   [storms and painted cloud cover](weather/storms.md), [temperature, climate and characters](weather/climate.md),
   [radar and HUD widgets](weather/radar.md); [sound](sound.md)
 - [Surfaces](surfaces/index.md): [materials and glass](surfaces/materials.md),
-  [masks, eaves and footprints](surfaces/interaction.md); [water](water.md)
+  [masks, eaves and footprints](surfaces/interaction.md), [interactive plants](surfaces/plants.md), [water](water.md)
 - [Wind](wind/index.md): [terrain map and fluid](wind/terrain-and-fluid.md), [whirlwinds](wind/whirlwinds.md),
   [debug views](wind/debugging.md), [performance](wind/performance.md)
 - [Quality levels](quality.md), [Sequencer and offline renders](sequencer.md)

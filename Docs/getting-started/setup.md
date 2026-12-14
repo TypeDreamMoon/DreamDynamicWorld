@@ -48,6 +48,7 @@ the moon map and the sky light's white cubemap.
 | `-TestMap` | also writes the sky test level, `Lvl_DreamSkyTest` (with `-Force` over an existing one) |
 | `-CloudTestMap` | also writes the cloud volume test level, `Lvl_DreamCloudVolumeTest` (with `-Force` over an existing one) |
 | `-SurfaceTestMap` | writes the surface test level, `Lvl_DreamSurfaceTest` |
+| `-PlantMeshes` | rebuilds the five [plant meshes](../surfaces/plants.md) and `MI_DreamPlantLow`. For a source rebuild, run setup for the targets and collection first, then compile `MF_DreamPlantMotion` and `M_DreamPlant` in that order before using this switch. |
 | `-WindFieldTestMap` | writes the wind field test level, `Lvl_DreamWindFieldTest` |
 | `-WorldShowcase` | writes the showcase level, its dusk level and their assets (afresh on every run) |
 | `-ForceStyle` / `-ForcePresets` | writes the class defaults over the existing default sky style / weather presets |

@@ -55,7 +55,7 @@ namespace DreamWorld::SurfaceSetup
 	}
 
 	/** A render target a compute pass writes, of this size and format; made or brought up to date. */
-	bool EnsureTarget(const FSoftObjectPath& Path, int32 Resolution, EPixelFormat Format, const FLinearColor& Clear)
+	bool EnsureTarget(const FSoftObjectPath& Path, int32 Resolution, EPixelFormat Format, const FLinearColor& Clear, int32 Rows = 1)
 	{
 		UTextureRenderTarget2D* RT = Cast<UTextureRenderTarget2D>(Path.TryLoad());
 		const bool bCreated = RT == nullptr;
@@ -65,7 +65,7 @@ namespace DreamWorld::SurfaceSetup
 			Package->FullyLoad();
 			RT = NewObject<UTextureRenderTarget2D>(Package, *Path.GetAssetName(), RF_Public | RF_Standalone);
 		}
-		if (!bCreated && RT->SizeX == Resolution && RT->bSupportsUAV && RT->GetFormat() == Format)
+		if (!bCreated && RT->SizeX == Resolution && RT->SizeY == Resolution * Rows && RT->bSupportsUAV && RT->GetFormat() == Format)
 		{
 			UE_LOG(LogDreamWorld, Display, TEXT("Surface map %s: up to date"), *RT->GetPathName());
 			return true;
@@ -75,7 +75,7 @@ namespace DreamWorld::SurfaceSetup
 		RT->AddressX = TA_Clamp;
 		RT->AddressY = TA_Clamp;
 		RT->bSupportsUAV = true;
-		RT->InitCustomFormat(Resolution, Resolution, Format, true);
+		RT->InitCustomFormat(Resolution, Resolution * Rows, Format, true);
 		RT->PostEditChange();
 		if (bCreated)
 		{
@@ -101,6 +101,9 @@ bool DreamWorld::Setup::EnsureSurfaceMaps()
 	bOk &= SurfaceSetup::EnsureTarget(S->MaskMapTexture, 256, PF_FloatRGBA, FLinearColor(1.0f, 1.0f, 1.0f, 1.0f));
 	// The trail map: 5 cm a texel over its 51 m.
 	bOk &= SurfaceSetup::EnsureTarget(S->TrailMapTexture, 1024, PF_FloatRGBA, FLinearColor(0.0f, 0.0f, 0.0f, 0.0f));
+	// The current and previous low and tall poses. The material selects the previous row for velocities.
+	bOk &= SurfaceSetup::EnsureTarget(S->PlantLowTexture, 512, PF_FloatRGBA, FLinearColor::Transparent, 2);
+	bOk &= SurfaceSetup::EnsureTarget(S->PlantTallTexture, 512, PF_FloatRGBA, FLinearColor::Transparent, 2);
 	return bOk;
 }
 
@@ -125,7 +128,7 @@ namespace DreamWorld::SurfaceSetup
 		return Package;
 	}
 
-	UStaticMesh* SaveMesh(const TCHAR* Path, FMeshDescription&& Description, const TCHAR* Slot, float DistanceField)
+	UStaticMesh* SaveMesh(const TCHAR* Path, FMeshDescription&& Description, const TCHAR* Slot, float DistanceField, bool bKeepRootUVs, bool bNanite)
 	{
 		UPackage* Package = FreshPackage(Path);
 		UStaticMesh* Mesh = NewObject<UStaticMesh>(Package, *FPackageName::GetShortName(Path), RF_Public | RF_Standalone);
@@ -134,6 +137,22 @@ namespace DreamWorld::SurfaceSetup
 		Source.BuildSettings.bRecomputeNormals = false;
 		Source.BuildSettings.bRecomputeTangents = true;
 		Source.BuildSettings.DistanceFieldResolutionScale = DistanceField;
+		if (bKeepRootUVs)
+		{
+			Source.BuildSettings.bGenerateLightmapUVs = false;
+			Source.BuildSettings.bUseFullPrecisionUVs = true;
+		}
+		if (bNanite)
+		{
+			// Preserve the individual blade roots, including on the conventional fallback.
+			FMeshNaniteSettings& Nanite = Mesh->GetNaniteSettings();
+			Nanite.bEnabled = true;
+			Nanite.bLerpUVs = false;
+			Nanite.ShapePreservation = ENaniteShapePreservation::PreserveArea;
+			Nanite.FallbackTarget = ENaniteFallbackTarget::PercentTriangles;
+			Nanite.FallbackPercentTriangles = 1.0f;
+			Nanite.FallbackRelativeError = 0.0f;
+		}
 		FMeshDescription* Target = Mesh->CreateMeshDescription(0);
 		*Target = MoveTemp(Description);
 		Mesh->CommitMeshDescription(0);

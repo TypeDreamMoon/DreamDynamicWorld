@@ -24,7 +24,7 @@ DreamDynamicWorld 是一组让世界充满生机的系统，适用于 Unreal Eng
 | 大气 | `DreamAtmosphere` | — | [大气](atmosphere.md) |
 | 天气 | `DreamWeather`, `DreamWeatherFX` | `/DreamDynamicWorld/Weather/**` | [天气](weather/index.md)，[雾](weather/fog.md)，[降水](weather/precipitation.md)，[风暴](weather/storms.md)，[气候](weather/climate.md)，[雷达](weather/radar.md) |
 | 声音 | `DreamWeatherAudio` | `/DreamDynamicWorld/Audio/**` | [声音](sound.md) |
-| 表面 | `DreamSurface` | `/DreamDynamicWorld/Surface/**` | [表面](surfaces/index.md)，[材质](surfaces/materials.md)，[遮罩与脚印](surfaces/interaction.md) |
+| 表面 | `DreamSurface` | `/DreamDynamicWorld/Surface/**` | [表面](surfaces/index.md)，[材质](surfaces/materials.md)，[遮罩与脚印](surfaces/interaction.md)，[交互植物](surfaces/plants.md) |
 | 水 | `DreamWater` | `/DreamDynamicWorld/Water/**` | [水](water.md) |
 | 风 | `DreamWind`, `DreamWindNiagara`, `DreamWindEditor` | `/DreamDynamicWorld/Wind/**` | [风](wind/index.md)，[地形与流体](wind/terrain-and-fluid.md)，[旋风](wind/whirlwinds.md) |
 | Sequencer 与玩法展示关卡 | `DreamWorldSequencer`, `DreamWorldPlayEditor` | `/DreamDynamicWorld/Play/**`, `/DreamDynamicWorld/Showcase/**` | [Sequencer](sequencer.md)，[展示关卡](tools/showcase.md) |

@@ -736,6 +736,10 @@ int32 UDreamDynamicWorldSetupCommandlet::Main(const FString& Params)
 	bOk &= !Style || BakeStyleSky(Style, true);
 	bOk &= EnsureWeatherMap();
 	bOk &= EnsureSurfaceMaps();
+	if (FParse::Param(*Params, TEXT("PlantMeshes")))
+	{
+		bOk &= BuildPlantMeshes();
+	}
 	bOk &= EnsureCloudPanorama();
 	bOk &= EnsureCloudNoise(FParse::Param(*Params, TEXT("ForceCloudNoise")));
 	bOk &= EnsureStarMap(Params, FParse::Param(*Params, TEXT("ForceStarMap")));

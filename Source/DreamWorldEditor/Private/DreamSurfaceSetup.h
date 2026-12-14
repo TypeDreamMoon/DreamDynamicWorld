@@ -43,7 +43,7 @@ namespace DreamWorld::SurfaceSetup
 	 * A static mesh built afresh from a mesh description, with one material slot. DistanceField scales its mesh distance
 	 * field (0: none, for a mesh too large to need one).
 	 */
-	UStaticMesh* SaveMesh(const TCHAR* Path, FMeshDescription&& Description, const TCHAR* Slot, float DistanceField = 1.0f);
+	UStaticMesh* SaveMesh(const TCHAR* Path, FMeshDescription&& Description, const TCHAR* Slot, float DistanceField = 1.0f, bool bKeepRootUVs = false, bool bNanite = false);
 }
 
 namespace DreamWorld::Setup
@@ -55,6 +55,9 @@ namespace DreamWorld::Setup
 	 * (RGBA16F, 256 and 128 texels) and the cover map (RG32F, 256), all writable by a compute pass.
 	 */
 	bool EnsureSurfaceMaps();
+
+	/** Regenerate the meshes for the optional interactive patch. Leaves existing levels untouched. */
+	bool BuildPlantMeshes();
 
 	/**
 	 * The surface test level, around a camera at the origin looking along +x under a clear schedule (force the weather

@@ -40,6 +40,7 @@ UnrealEditor-Cmd.exe <project>.uproject -run=DreamDynamicWorldSetup [switches] -
 | `-TestMap` | 还会写出天空测试关卡 `Lvl_DreamSkyTest`（配合 `-Force` 覆盖已有文件） |
 | `-CloudTestMap` | 还会写出云体积测试关卡 `Lvl_DreamCloudVolumeTest`（配合 `-Force` 覆盖已有文件） |
 | `-SurfaceTestMap` | 写出表面测试关卡 `Lvl_DreamSurfaceTest` |
+| `-PlantMeshes` | 重新生成五种[植物模型](../surfaces/plants.md)和 `MI_DreamPlantLow`。从源码重建时，先运行一次基础生成以备好渲染目标与参数集，再依次编译 `MF_DreamPlantMotion` 和 `M_DreamPlant`，最后带上此开关运行。 |
 | `-WindFieldTestMap` | 写出风场测试关卡 `Lvl_DreamWindFieldTest` |
 | `-WorldShowcase` | 写出展示关卡、其黄昏关卡及它们的资产（每次运行都重新生成） |
 | `-ForceStyle` / `-ForcePresets` | 将类默认值写入现有的默认天空风格 / 天气预设之上 |
