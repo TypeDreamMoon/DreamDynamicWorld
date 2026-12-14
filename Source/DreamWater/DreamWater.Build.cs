@@ -2,12 +2,7 @@
 
 using UnrealBuildTool;
 
-/*
- * Water the weather fills: water bodies whose level rises with the rain and falls back after, turning muddy and
- * clearing again, with the level's offset, its bands and events, what the view's water is (the shared collection) and
- * the light patterns under the surface. No dependency on the engine's Water plugin: its bodies are driven from the
- * offset by the project (see the README).
- */
+// Weather-driven water, moving surfaces and spline rivers. No engine Water plugin dependency.
 public class DreamWater : ModuleRules
 {
 	public DreamWater(ReadOnlyTargetRules Target) : base(Target)
@@ -27,6 +22,18 @@ public class DreamWater : ModuleRules
 		{
 			"Json",
 			"JsonUtilities",
+			"DreamSky",
+			"DreamWind",
+			"MeshDescription",
+			"StaticMeshDescription",
+			"RenderCore",
+			"Renderer",
+			"RHI",
 		});
+
+		if (Target.bBuildEditor)
+		{
+			PrivateDependencyModuleNames.AddRange(new string[] { "Landscape", "Foliage", "UnrealEd" });
+		}
 	}
 }

@@ -1,8 +1,11 @@
 // Copyright DreamMoon. All Rights Reserved.
 
 #include "DreamWaterSubsystem.h"
+#include "DreamWaterStats.h"
 #include "DreamWorldParameters.h"
 #include "Modules/ModuleManager.h"
+
+CSV_DEFINE_CATEGORY(DreamWater, true);
 
 namespace DreamWater::Module
 {
