@@ -5,6 +5,7 @@
 #include "Async/ParallelFor.h"
 #include "DreamWaterBody.h"
 #include "DreamWaterLanding.h"
+#include "DreamWaterSprayComponent.h"
 #include "DreamWaterSurface.h"
 
 namespace DreamWater::Coast
@@ -58,6 +59,26 @@ namespace DreamWater::Coast
 				break;
 			}
 		}
+	}
+
+	bool FBlow::Sheet(int32 Branch, float Fraction, float Gain, const FCell& C, FDreamWaterSheet& Out) const
+	{
+		const FJet& Jet = Jets[Branch];
+		const float T = Age + Fraction * FDreamWaterCoastRuntime::Step - Jet.Delay;
+		if (T < 0.f || Jet.Gain <= 0.f) { return false; }
+		const float Tail = 1.f - Ease(Jet.Flight, Jet.Flight * 1.54f + .046f * Jet.Scale, T);
+		Out.Intensity = FMath::Min(1.24f, Gain * Jet.Gain) * Tail;
+		if (Out.Intensity < .01f) { return false; }
+		Out.Crest = Jet.Crest;
+		Out.Crest.Age = T / Jet.Scale;
+		const FVector2f Offset = Jet.Crest.Origin + Drift * (T * T);
+		// Track the rolling waterline between fixed steps. A receding crest
+		// cannot leave a suspended white arc at its old launch height.
+		const float Level = FMath::Lerp(FootZ, C.Previous, Fraction);
+		Out.Foot = FVector3f(Offset.X, Offset.Y, Level + 1.3f);
+		Out.WaterDepth = FMath::Max(0.f, Level + C.Depth - C.Sand);
+		Out.DistanceToBank = 460.f;
+		return true;
 	}
 
 	void FCell::Swash(float Dt, float Height, float Breaking, float Energy, float SandDepth)
@@ -404,6 +425,31 @@ void FDreamWaterCoastRuntime::SettleSpray(float Dt)
 			if (!C.bValid || !C.bShoreCell || C.Ice > .05f || C.Previous + C.Depth - C.Sand < 2.f) { continue; }
 			// A return is a little transient air, never another breaking crest.
 			C.Foam += (1.f - C.Foam) * Jet.Deposit;
+		}
+	}
+}
+
+bool UDreamWaterCoastComponent::HasSpray() const
+{
+	return Runtime && !Runtime->Impacts.IsEmpty();
+}
+
+void UDreamWaterCoastComponent::AppendSpray(TArray<FDreamWaterSheet>& Sheets, float Gain, int32 Limit) const
+{
+	if (!Runtime || !GetOwner()) { return; }
+	const ADreamWaterSurface* Surface = Cast<ADreamWaterSurface>(GetOwner());
+	const float Base = Surface && Surface->WaterBody && Surface->WaterBody->bMoveOwner ? Runtime->SeaLevel : 0.f;
+	const float Fraction = DreamWater::Coast::Unit(float(Runtime->Remainder) / FDreamWaterCoastRuntime::Step);
+	// Reserve capacity for every primary burst before drawing the smaller sprays.
+	for (int32 Branch = 0; Branch < 2; ++Branch)
+	{
+		for (const DreamWater::Coast::FBlow& B : Runtime->Impacts)
+		{
+			if (Sheets.Num() >= Limit) { return; }
+			FDreamWaterSheet Sheet;
+			if (!B.Sheet(Branch, Fraction, Gain, Runtime->Cells[B.Cell], Sheet)) { continue; }
+			Sheet.Foot += FVector3f(FVector(Runtime->Point(B.Cell), -Base));
+			Sheets.Add(Sheet);
 		}
 	}
 }

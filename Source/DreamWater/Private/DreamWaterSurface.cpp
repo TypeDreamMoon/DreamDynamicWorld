@@ -12,6 +12,8 @@
 #include "DreamWaterOcean.h"
 #include "DreamWaterRipples.h"
 #include "DreamWaterSubsystem.h"
+#include "DreamWaterSprayComponent.h"
+#include "DreamWaterSpindrift.h"
 #include "DreamWindSubsystem.h"
 #include "DreamWindSourceComponent.h"
 #include "HAL/IConsoleManager.h"
@@ -70,6 +72,7 @@ struct FDreamWaterSurfaceRuntime
 	bool bFreeze = false;
 	bool bHiddenByDryBed = false;
 	DreamWater::Strand::FContacts Swash;
+	FDreamWaterSpindrift Spindrift;
 	struct FGust
 	{
 		TWeakObjectPtr<UDreamWindSourceComponent> Source;
@@ -106,6 +109,9 @@ struct FDreamWaterSurfaceRuntime
 
 namespace DreamWater::Surface
 {
+	static TAutoConsoleVariable<int32> DrawSpray(TEXT("DreamWater.Spray"), 1,
+		TEXT("Render airborne sheets and droplets at breaking hull contacts. Surface foam and hydrodynamics are unchanged."));
+
 	static float Finite(float Value, float Low, float High)
 	{
 		return FMath::IsFinite(Value) ? FMath::Clamp(Value, Low, High) : Low;
@@ -190,6 +196,8 @@ ADreamWaterSurface::ADreamWaterSurface()
 	// Hard references on the class default object keep all three materials in cooked levels.
 	static ConstructorHelpers::FObjectFinderOptional<UMaterialInterface> Top(TEXT("/DreamDynamicWorld/Water/M_DreamWaterSurface.M_DreamWaterSurface"));
 	static ConstructorHelpers::FObjectFinderOptional<UMaterialInterface> Below(TEXT("/DreamDynamicWorld/Water/M_DreamImmersion.M_DreamImmersion"));
+	static ConstructorHelpers::FObjectFinderOptional<UMaterialInterface> Spray(TEXT("/DreamDynamicWorld/Water/M_DreamWaterSpray.M_DreamWaterSpray"));
+	SprayMaterial = Spray.Get();
 	SurfaceMaterial = Top.Get();
 	UnderwaterMaterial = Below.Get();
 }
@@ -455,6 +463,11 @@ FVector ADreamWaterSurface::SampleSurfaceWind(const FVector& Position) const
 	}
 	if (Far.ContainsNaN()) { Far = FVector2D::ZeroVector; }
 	return FVector(FMath::Lerp(Far.GetClampedToMaxSize(3500.), Near, double(Weight)), 0.);
+}
+
+int32 ADreamWaterSurface::GetSpindriftCount() const
+{
+	return Runtime ? Runtime->Spindrift.Num() : 0;
 }
 
 float ADreamWaterSurface::GetWaveTime() const
@@ -803,10 +816,12 @@ void ADreamWaterSurface::ClearRipples()
 	if (Runtime)
 	{
 		Runtime->Swash = {};
+		Runtime->Spindrift.Reset();
 		Runtime->Field = FDreamWaterAtlas();
 		Runtime->LongWaves = FDreamWaterAtlas();
 		Runtime->LongPixels.Reset();
 	}
+	if (IsValid(SprayComponent)) { SprayComponent->Publish({}); }
 	for (const FName& Name : DreamWater::Surface::WakeNames)
 	{
 		if (SurfaceInstance) { SurfaceInstance->SetVectorParameterValue(Name, FLinearColor::Transparent); }
@@ -849,6 +864,63 @@ float ADreamWaterSurface::RenderedOffset(FVector At) const
 		H += float(Face.Barycentric[I]) * Displacement(Transform.TransformPosition(Face.Corners[I]));
 	}
 	return H;
+}
+
+void ADreamWaterSurface::UpdateSpray()
+{
+	CSV_SCOPED_TIMING_STAT(DreamWater, UpdateSpray);
+	TArray<FDreamWaterSheet> Sheets;
+	const float Gain = DreamWater::Surface::Finite(Foam, 0.f, 3.f);
+	UWorld* World = GetWorld();
+	if (Gain > 0.f && IsValid(SprayMaterial) && (Runtime->Field.Active() || (Coast && (Coast->bLocalWind || Coast->HasSpray()))) && HasWater() && !IsHidden()
+		&& IsValid(SurfaceInstance.Get()) && IsValid(SurfaceMesh.Get()) && SurfaceMesh->IsRegistered()
+		&& SurfaceMesh->IsVisible() && !SurfaceMesh->bHiddenInGame && FApp::CanEverRender() && !GUsingNullRHI
+		&& World && World->Scene && World->GetFeatureLevel() >= ERHIFeatureLevel::SM5
+		&& DreamWater::Surface::DrawSpray.GetValueOnGameThread() != 0)
+	{
+		constexpr int32 Limit = UDreamWaterSprayComponent::Limit;
+		const FVector Anchor = GetActorLocation();
+		Runtime->Field.VisitSpray(Limit, [&](const FDreamWaterRipples& Tile, const FDreamWaterCrest& Crest)
+		{
+			const FVector2D At = Tile.Origin + FVector2D(Crest.Origin);
+			FVector2D Flow;
+			double Base, Edge;
+			if (!QueryRestSurface(FVector(At, Anchor.Z), Base, Flow, Edge) || Edge < 2.f) { return false; }
+			const double Level = Base + WaterBody->GetLevelOffset();
+			const FVector Reference(At, WaterBody->bMoveOwner ? Level : Base);
+			const double Z = Level + RenderedOffset(Reference);
+			FDreamWaterHydroSample Column;
+			if (!QueryHydro(FVector(At, Z), Column)) { return false; }
+			// Dissolve older droplets near capacity instead of cutting them off mid-flight.
+			const float Tail = 1.f - FMath::SmoothStep(0.78f, 1.f, float(Sheets.Num()) / Limit);
+			FDreamWaterSheet& Sheet = Sheets.AddDefaulted_GetRef();
+			Sheet.Crest = Crest;
+			Sheet.Foot = FVector3f(FVector(At, Z) - Anchor);
+			Sheet.Intensity = FMath::Min(1.2f, Gain * FMath::Sqrt(Crest.Weight)) * Tail;
+			Sheet.DistanceToBank = float(FMath::Min(Edge, 2000.0));
+			Sheet.WaterDepth = float(FMath::Max(0., Z - Column.BottomHeight));
+			return true;
+		});
+		if (Coast) { Coast->AppendSpray(Sheets, Gain, Limit); }
+		if (Coast && Coast->bLocalWind) { Runtime->Spindrift.Append(*this, Sheets, Gain); }
+		else { Runtime->Spindrift.Reset(); }
+	}
+	else { Runtime->Spindrift.Reset(); }
+	if (Sheets.IsEmpty())
+	{
+		if (IsValid(SprayComponent)) { SprayComponent->Publish({}); }
+		return;
+	}
+	if (!IsValid(SprayComponent))
+	{
+		SprayComponent = NewObject<UDreamWaterSprayComponent>(this, NAME_None, RF_Transient);
+		SprayComponent->SetAbsolute(true, true, true);
+		SprayComponent->SetupAttachment(SurfaceMesh);
+		SprayComponent->SetMaterial(0, SprayMaterial);
+	}
+	SprayComponent->SetWorldLocation(GetActorLocation());
+	SprayComponent->Publish(MoveTemp(Sheets));
+	if (!SprayComponent->IsRegistered()) { SprayComponent->RegisterComponent(); }
 }
 
 void ADreamWaterSurface::UpdateRipples(float DeltaSeconds)
@@ -894,6 +966,7 @@ void ADreamWaterSurface::UpdateRipples(float DeltaSeconds)
 	}
 	if (!Atlas.Active())
 	{
+		if (IsValid(SprayComponent) || Runtime->Spindrift.Num() || (Coast && (Coast->bLocalWind || Coast->HasSpray()))) { UpdateSpray(); }
 		return;
 	}
 	for (int32 I = 0; I < Atlas.Count; ++I)
@@ -915,6 +988,7 @@ void ADreamWaterSurface::UpdateRipples(float DeltaSeconds)
 			Atlas.DirtyMask |= 1 << I;
 		}
 	}
+	UpdateSpray();
 	if (!Atlas.Active() || !Atlas.DirtyMask || !SurfaceInstance || !FApp::CanEverRender()) { return; }
 	constexpr int32 Size = FDreamWaterRipples::Side;
 	constexpr int32 Stride = FDreamWaterAtlas::Size;
@@ -1084,7 +1158,7 @@ void ADreamWaterSurface::UpdateWater(float DeltaSeconds)
 	const bool bWet = HasWater();
 	if (!bWet)
 	{
-		if (R.Field.Active() || R.LongWaves.Active()) { ClearRipples(); }
+		if (R.Field.Active() || R.LongWaves.Active() || R.Spindrift.Num()) { ClearRipples(); }
 		if (SurfaceMesh && SurfaceMesh->IsVisible())
 		{
 			R.bHiddenByDryBed = true;

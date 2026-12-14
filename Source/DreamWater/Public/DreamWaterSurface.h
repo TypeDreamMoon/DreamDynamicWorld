@@ -12,6 +12,7 @@
 
 class UDreamWaterBodyComponent;
 class UDreamWaterCoastComponent;
+class UDreamWaterSprayComponent;
 struct FDreamWaterContact;
 class USplineComponent;
 class UStaticMeshComponent;
@@ -245,6 +246,7 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Dream Water|Wind")
 	bool SweepWind(FVector2D Start, FVector2D End, float PeakSpeed = 1500.f, float Radius = 1800.f, float Duration = 6.f);
 
+	int32 GetSpindriftCount() const;
 	bool HasWater() const;
 
 	virtual void OnConstruction(const FTransform& Transform) override;
@@ -268,6 +270,7 @@ private:
 	void UpdateWater(float DeltaSeconds);
 	void UpdateRipples(float DeltaSeconds);
 	void UpdateHydro();
+	void UpdateSpray();
 	float RenderedOffset(FVector At) const;
 	// Shared dry/ice gate for reported contacts and visual injection. 接触报告与视觉波纹共用干区和冰层判定。
 	bool AcceptsImpulse(FVector Position, float Radius, float Strength) const;
@@ -278,6 +281,7 @@ private:
 	friend class UDreamWaterInteractionComponent;
 	friend struct FDreamWaterChannel;
 	friend struct FDreamWaterWaveDomain;
+	friend struct FDreamWaterSpindrift;
 	const FDreamWaterChannel* GetWaveChannel() const;
 	bool SampleColumn(FVector Position, FDreamWaterSample& OutSample, bool bIncludeRipples, const AActor* Hull = nullptr) const;
 
@@ -298,6 +302,12 @@ private:
 
 	UPROPERTY(Transient, DuplicateTransient)
 	TObjectPtr<UTexture2D> DryBoxes;
+
+	UPROPERTY()
+	TObjectPtr<UMaterialInterface> SprayMaterial;
+
+	UPROPERTY(Transient, DuplicateTransient)
+	TObjectPtr<UDreamWaterSprayComponent> SprayComponent;
 
 	UPROPERTY(Transient, DuplicateTransient)
 	FPostProcessSettings ImmersionSettings;

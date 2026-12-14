@@ -11,6 +11,7 @@ class UTexture2D;
 class UDreamWorldSubsystem;
 struct FDreamWorldSnapshot;
 struct FDreamWaterCoastRuntime;
+struct FDreamWaterSheet;
 
 /** A cross section at mean water. Order points south to north in surface space (+X faces the sea). */
 USTRUCT(BlueprintType)
@@ -339,6 +340,8 @@ public:
 	float WaterLevelOffset(FVector Position) const;
 	float BedOffset(FVector Position) const;
 	float ShoreReflection(FVector Position) const;
+	bool HasSpray() const;
+	void AppendSpray(TArray<FDreamWaterSheet>& Sheets, float Gain, int32 Limit) const;
 	FVector2D ReturnFlow(FVector Position) const;
 	FVector2D SurfaceAir(FVector Position, float& OutWeight) const;
 

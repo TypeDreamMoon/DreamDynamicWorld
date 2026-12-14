@@ -134,6 +134,7 @@ namespace DreamWater::Coast
 		FJet Jets[2];
 
 		FBlow(int32 Index, const FCell& C, float Power, float Seed);
+		bool Sheet(int32 Branch, float Fraction, float Gain, const FCell& C, FDreamWaterSheet& Out) const;
 	};
 
 	struct FFlash

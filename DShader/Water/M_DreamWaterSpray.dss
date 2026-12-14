@@ -1,0 +1,214 @@
+// Copyright DreamMoon. All Rights Reserved.
+// Short curling sheets and ballistic drops, drawn after the translucent water.
+// UV0 carries the local film coordinates. UV1 holds the envelope and a stable seed.
+#pragma material(ShadingModel = Unlit, BlendMode = Translucent, TwoSided = true, bEnableResponsiveAA = true, TranslucencyPass = BeforeDOF)
+
+/// @custom
+float4 DreamWaterSpray(float2 UV, float2 State, float3 Eye, float4 Key, float3 Colour, float3 Sky, float Depth, float SceneZ)
+{
+	#include "/Plugin/DreamDynamicWorld/Private/DreamWaterOptics.ush"
+#if PIXELSHADER
+	float2 Pixel = min(1.0, fwidth(UV));
+	float Fade = saturate((SceneZ - Depth) * 0.43) * saturate(State.x);
+	float FacingSun = saturate(dot(normalize(Key.xyz + float3(0, 0, 1.e-4)), -Eye));
+	float3 Sun = Colour * Key.w * smoothstep(-0.06, 0.13, Key.z);
+	float3 Tint = Sky * float3(0.52, 0.62, 0.69) + Sun * (0.081 + 0.096 * saturate(Key.z) + 0.11 * pow(FacingSun, 6));
+	[branch] if (UV.x > 17.5)
+	{
+		float2 P = UV - float2(19,0);
+		float Distance = length(P);
+		float Wire = 1 - smoothstep(.04, .22 + Pixel.x * .35, abs(Distance - .71));
+		float Line = 1 - smoothstep(.71, .93, Distance);
+		float Cap = saturate(1 - 3.5 * length(P - float2(-.23,.4)));
+		float3 Reflection = Tint * (.39 + .75 * Wire + .81 * Cap);
+		return float4(Reflection * float3(.52,.92,1.15), Fade * Line * (.043 + .62 * Wire + .34 * Cap));
+	}
+	// Observation panes in the study use a constant optical thickness.
+	[branch] if (UV.x > 15.5)
+	{
+		float Fresnel = pow(1 - abs(Eye.y), 4);
+		float Stripe = smoothstep(.965, .988, cos(9.3 * Eye.z - 5.1 * Eye.x));
+		return float4(Tint * float3(.36, .55, .65), .053 + .19 * Fresnel + .046 * Stripe);
+	}
+	// Waterfall vertices occupy disjoint UV0 intervals. Keep every triangle
+	// inside one interval. UV1 is the local amount and the parcel launch time.
+	[branch] if (UV.x > 14.25)
+	{
+		// Gravity-aligned spray. Thin silhouettes shrink in coverage rather than
+		// flickering between a full white pixel and nothing in a grazing view.
+		float2 P = float2((UV.x - 14.82) * 2, UV.y);
+		float AA = clamp(max(Pixel.x, Pixel.y * .56), .065, .69);
+		float Radius = length(P * float2(1, .94 + P.y * .085));
+		float Coverage = 1 - smoothstep(.72 - AA, .83 + AA, Radius);
+		float Spot = saturate(1 - 2.17 * length(P - float2(-.21, .32)));
+		float3 Light = Tint * (.57 + .26 * Radius) + Sun * (.088 * Spot);
+		return float4(Light, Fade * Coverage * (.56 + .27 * Spot) * smoothstep(21, 91, Depth));
+	}
+	[branch] if (UV.x > 13.08)
+	{
+		// Short crowns at the base. Open the upper half into uneven fingers.
+		float U = UV.x - 13.15;
+		float V = UV.y;
+		float2 Q = float2(U * 4.7, State.y * 2.92);
+		float Bend = DWW_Noise(Q * .68 + 13.1);
+		float Head = DWW_Noise(Q + float2(Bend, .43 * U));
+		float Foam = DWW_Noise(Q * float2(3.4, 1.91) + Bend);
+		float Detail = (Foam - .5) * (1 - smoothstep(.21, .87, max(Pixel.x * 16, Pixel.y * 4)));
+		float Body = .63 * Head + .37 * Bend + Detail * .41;
+		float Edge = smoothstep(0, .21, min(U, 1 - U));
+		float Wet = smoothstep(0, .125, V) * (1 - smoothstep(.62, 1, V));
+		float Cut = .08 + .59 * smoothstep(.05, .91, V);
+		float W = .09 + min(.21, Pixel.x * 3.1 + Pixel.y * 1.2);
+		float Lace = smoothstep(Cut - W, Cut + W, Body);
+		float3 White = Tint * (.56 + .34 * Body + .16 * Detail);
+		return float4(White, Fade * Edge * Wet * Lace * (.46 + .42 * Body));
+	}
+	[branch] if (UV.x > 11.5)
+	{
+		// Torn, low rolling foam at the surface of the plunge pool.
+		float U = UV.x - 12;
+		float2 Q = float2(U * 21, UV.y * 2.35 - State.y);
+		float Fold = DWW_Noise(Q + .62 * DWW_Noise(Q * .58 - 11.3));
+		float Grain = (DWW_Noise(Q * float2(3.8, 2.4) + Fold * 1.3) - .5)
+			* (1 - smoothstep(.15, .77, max(Pixel.x * 80, Pixel.y * 5.7)));
+		float Twirl = DWW_Noise(Q * float2(2.1, 2.9) + Fold * 2.6) - .5;
+		float LaceNoise = (DWW_Noise(Q * float2(7.7, 6.6) + 1.9 * Twirl) - .5)
+			* (1 - smoothstep(.19, .84, max(Pixel.x * 161, Pixel.y * 15.5)));
+		float Front = UV.y - .49 + .48 * (Fold - .5) + .22 * Twirl + .12 * Grain;
+		float Ridge = 1 - smoothstep(.023, .34, abs(Front));
+		float Sides = smoothstep(0, .16, min(U, 1 - U)) * smoothstep(0, .095, min(UV.y, 1 - UV.y));
+		float Web = .51 * Fold + .37 * Grain + .32 * Twirl + .23 * LaceNoise + .28 * Ridge;
+		float Lace = smoothstep(.23, .65, Web);
+		float Pinholes = smoothstep(.53, .82, .65 * Fold + .35 * Ridge + .4 * Grain + .18 * LaceNoise);
+		float3 White = Tint * (.38 + .32 * Fold + .19 * Grain + .082 * Ridge);
+		return float4(White, Fade * Sides * (.105 * Lace + Ridge * (.52 * Lace + .21 * Pinholes)));
+	}
+	[branch] if (UV.x > 8.5)
+	{
+		// Small ventilated plumes on the downstream side. Do not fog the whole
+		// image if the camera passes immediately beside one of the billboards.
+		float2 P = UV - float2(10, 0);
+		float2 Q = 2.55 * P + float2(13.81, 27.32) * State.y;
+		float Lobes = DWW_Noise(Q);
+		float Foam = DWW_Noise(Q * 2.72 + 1.21 * Lobes);
+		float Wisp = (DWW_Noise(Q * 5.29 + 1.35 * Foam) - .5)
+			* (1 - smoothstep(.019, .094, max(Pixel.x, Pixel.y)));
+		float Cloud = smoothstep(.31, .8, .64 * Lobes + .36 * Foam + .26 * Wisp);
+		float Haze = 1 - smoothstep(.11, .98, length(P) + .29 * (.5 - Lobes));
+		float Ease = smoothstep(58, 223, Depth) * smoothstep(0, 53, SceneZ - Depth);
+		return float4(Tint * float3(.56, .62, .65), Fade * Cloud * Haze * Ease);
+	}
+	[branch] if (UV.x > 5.5)
+	{
+		bool Fork = UV.x > 7.12;
+		float U = UV.x - (Fork ? 7.25 : 6);
+		float V = saturate(UV.y);
+		float Phase = State.y;
+		float Falling = smoothstep(.055, .91, V);
+		float Side = min(U, 1 - U);
+		float Foot = abs(fwidth(Phase));
+		float Across = Fork ? 1.63 : 11.7;
+
+		// A broad, slow channel pattern, shorter advected cavities and strands
+		// carried by the same launch-time coordinate. The gravity arc stretches
+		// each parcel in world space. Filter the small scales before thresholding.
+		float2 Q = float2(U * Across, Phase);
+		float Band = DWW_Noise(Q * float2(.91, .77) + 5.49);
+		float Split = DWW_Noise(Q * float2(.66, 2.61) + float2(.72 * Band, .37 * Band));
+		float Shift = .79 * (Split - .5) + .52 * (Band - .5);
+		float2 Rope = float2(Q.x + Shift * (.43 + .57 * Falling), Phase);
+		float Cavity = DWW_Noise(Rope * float2(1.62, 4.43) + float2(.31 * Band, .74 * Split));
+		float Flow = DWW_Noise(Rope * float2(3.79, 3.53) + float2(.87 * Cavity, 3.71));
+		float Texel = max(Pixel.x * Across, Foot);
+		Flow = lerp(Flow, .5, smoothstep(.09, .32, Texel));
+		float Fines = (DWW_Noise(Rope * float2(7.51, 7.08) + Flow * 1.11) - .5)
+			* (1 - smoothstep(.031, .115, Texel));
+		float Threads = (DWW_Noise(Rope * float2(16.45, 8.84) + .57 * Cavity + Fines * .68) - .5)
+			* (1 - smoothstep(.016, .061, Texel));
+
+		// Air pockets arrive in clusters, stretching with the accelerating sheet.
+		// Remove bubble-sized detail below one pixel and keep the lip continuous.
+		float2 Pocket = Rope * float2(3.7, 11.9) + float2(.8 * Flow + .27 * Split, .72 * Cavity);
+		float Arc = DWW_Noise(Pocket) - .5;
+		float Braid = (DWW_Noise(Pocket * float2(1.81, 1.6) + .72 * Arc + .38 * Flow) - .5)
+			* (1 - smoothstep(.16, .72, max(Pixel.x * Across * 6.7, Foot * 19)));
+		float Boil = (.24 * Arc + .27 * Braid) * smoothstep(.04, .61, V);
+		float Feathers = smoothstep(0, Fork ? .27 : .056, Side);
+		float Mass = .28 * Band + .19 * Split + .29 * Cavity + .24 * Flow + .16 * Fines + .068 * Threads + .59 * Boil;
+		float Cut = .172 + .269 * Falling + .095 * (1 - Feathers) + .081 * (1 - Fade);
+		Cut += Fork ? .021 : 0;
+		float W = .046 + .101 * smoothstep(.03, .26, Texel);
+		float Open = smoothstep(Cut - W, Cut + W, Mass);
+		float Edge = 1 - smoothstep(.013, .063 + W, abs(Mass - Cut - .037));
+		float Churn = .23 * Band + .34 * Flow + .43 * Cavity + .26 * Fines + .17 * Threads + Boil;
+		float Aeration = smoothstep(.42, .87, Churn + .14 * Falling + .19 * Edge);
+		float White = saturate(.82 * Aeration + .13 * Edge + .09 * Falling);
+
+		// Reconstruct the sheet in eye-relative centimetres. This respects the
+		// actor's rotation and lights the side and face of a fold differently.
+		float3 Position = -Eye * (Depth / max(.055, -dot(Eye, View.ViewForward)));
+		float3 DX = ddx(Position), DY = ddy(Position);
+		float3 Normal = cross(DY, DX);
+		Normal *= rsqrt(max(1.e-14, dot(Normal, Normal)));
+		float3 AlongLip = DX * ddy(UV.y) - DY * ddx(UV.y);
+		AlongLip *= rsqrt(max(1.e-14, dot(AlongLip, AlongLip)));
+		float3 N = normalize(Normal + AlongLip * (.39 * (Flow - .5) + .19 * Fines) + float3(0, 0, 1.e-6));
+		float3 L = normalize(Key.xyz + float3(0, 0, 1.e-5));
+		float Light = abs(dot(N, L));
+		float Grazing = 1 - saturate(abs(dot(N, Eye)));
+		float Flash = pow(saturate(dot(reflect(-L, N), Eye)), 42) * Light;
+		float3 Glass = Sky * float3(.071, .19, .215) + Sun * float3(.008, .026, .032) * (.36 + .64 * Light);
+		float3 Scatter = Tint * float3(.81, .94, 1) * (.37 + .21 * Light + .15 * Churn + .09 * Grazing);
+		float3 ColourOut = lerp(Glass, Scatter, White) + Sun * (.084 * Flash * (1 - .67 * White));
+		float Alpha = (.33 + .29 * White + .136 * Mass + .06 * Grazing) * (Fork ? .86 : 1);
+		return float4(max(0, ColourOut), Fade * Feathers * Open * Alpha);
+	}
+	[branch] if (UV.x > 1.5)
+	{
+		float2 P = UV - float2(3, 0);
+		float D = length(P);
+		float AA = clamp(0.48 * max(Pixel.x, Pixel.y), 0.06, 0.65);
+		float Body = 1 - smoothstep(0.63 - AA, 0.78 + AA, D);
+		float Rim = 1 - smoothstep(0.06, 0.25 + AA, abs(D - 0.52));
+		float Glint = saturate(1 - length(P - float2(-0.17, 0.24)) * 1.95);
+		return float4(Tint * (0.83 + Rim * 0.42) + Sun * (0.15 * Glint), Body * Fade * (0.47 + 0.28 * Rim));
+	}
+	// The film tears first near its rim. Advect detail with the sheet vertices,
+	// so two eyes see the holes at the same positions in world space.
+	float2 Q = UV * float2(4.3, 3.4) + float2(State.y * 71, State.y * 53);
+	float2 Fold = float2(DWW_Noise(Q * 0.84), DWW_Noise(Q * 0.67 - 7.21));
+	Q += Fold * float2(0.69, 0.51);
+	float Vein = DWW_Noise(Q);
+	float Fine = (DWW_Noise(Q * 3.13) - 0.5) * (1 - smoothstep(0.04, 0.24, length(Pixel)));
+	float Beads = (DWW_Noise(Q * 7.64) - 0.5) * (1 - smoothstep(0.012, 0.082, length(Pixel)));
+	float Film = Vein + 0.68 * Fine + 0.41 * Beads;
+	float Sides = 1 - smoothstep(0.42, 1.0, abs(UV.x));
+	float Base = smoothstep(0.008, 0.24, UV.y);
+	// Vary the fluted edge before it folds over. Terminating inside the
+	// mesh keeps its straight outer edge invisible in a close view.
+	float Edge = 0.43 + 0.55 * saturate(0.32 * Fold.y + 0.82 * Film);
+	float Lip = Edge - UV.y;
+	float W = clamp(Pixel.y, 0.023, 0.24);
+	float Rim = smoothstep(0.0, W + 0.047, Lip);
+	float Crest = 1 - smoothstep(0, 0.079 + W, abs(Lip - 0.08));
+	float Lace = smoothstep(0.27, 0.76, Film + 0.17 * Crest);
+	float White = smoothstep(0.15, 0.67, UV.y + Fine * 0.52 + 0.14 * Film);
+	float Mask = Sides * Base * Rim * (0.09 + 0.81 * Lace + 0.12 * Crest);
+	float3 Liquid = Tint * float3(0.13, 0.25, 0.32);
+	float3 Froth = Tint * (0.54 + 0.39 * Film + 0.21 * Crest);
+	return float4(lerp(Liquid, Froth, White), Mask * Fade);
+#else
+	return 0;
+#endif
+}
+
+export void M_DreamWaterSpray(inout material m)
+{
+	float4 MainLight = UE.CollectionParameter(Collection = "/DreamDynamicWorld/MPC_DreamDynamicWorld.MPC_DreamDynamicWorld", Parameter = "DDW_MainLight");
+	float4 MainLightColor = UE.CollectionParameter(Collection = "/DreamDynamicWorld/MPC_DreamDynamicWorld.MPC_DreamDynamicWorld", Parameter = "DDW_MainLightColor");
+	float4 Sky = UE.CollectionParameter(Collection = "/DreamDynamicWorld/MPC_DreamDynamicWorld.MPC_DreamDynamicWorld", Parameter = "DDW_AmbientSky");
+	float4 Spray = DreamWaterSpray(UE.TexCoord(Index = 0), UE.TexCoord(Index = 1), UE.CameraVectorWS(),
+		MainLight, MainLightColor.rgb, Sky.rgb, UE.PixelDepth(), UE.SceneDepth());
+	m.EmissiveColor = Spray.rgb;
+	m.Opacity = Spray.a;
+}
