@@ -18,6 +18,12 @@ uniform float4 WaterSurface = float4(0.0, 0.0, 1.0, -200.0);
 /// @group Water   @sort 20   @desc The net's size (cm across a cell), how fast it moves, the depth it fades over (cm), the colours' spread (0 none)
 uniform float4 CausticLook = float4(45.0, 0.6, 250.0, 0.0);
 
+/// @group Water   @sort 30   @desc Water exclusion bounds and box count.
+uniform float4 DryInfo = float4(0.0, 0.0, 0.0, 0.0);
+/// @group Water   @sort 40   @desc Oriented rooms and hull interiors.
+/// @default /Engine/EngineResources/WhiteSquareTexture
+uniform Texture2D DryBoxes;
+
 /// @custom
 float CausticCells(float2 P, float Seconds, float Seed)
 {
@@ -62,11 +68,13 @@ float2 CausticNet(float2 P, float T)
 }
 
 /// @custom
-float3 DreamWaterCaustics_Light(float3 World, float4 MainLight, float4 MainLightColor, float4 Surface, float4 Look, float Seconds)
+float3 DreamWaterCaustics_Light(float3 World, float4 MainLight, float4 MainLightColor, float4 Surface, float4 Look, float Seconds,
+	float4 DryInfo, Texture2D DryBoxes)
 {
 	#include "/Plugin/DreamDynamicWorld/Shared/DreamSurfaceShared.h"
+	#include "/Plugin/DreamDynamicWorld/Private/DreamWaterHydro.ush"
 	float Depth = Surface.x - World.z;
-	if (Depth <= 0.0 || World.z < Surface.w - 20.0)
+	if (Depth <= 0.0 || World.z < Surface.w - 20.0 || DWW_Dry(World, DryInfo, DryBoxes))
 	{
 		return 0.0;
 	}
@@ -100,6 +108,7 @@ export void M_DreamWaterCaustics(inout material m)
 {
 	float4 MainLight      = UE.CollectionParameter(Collection = "/DreamDynamicWorld/MPC_DreamDynamicWorld.MPC_DreamDynamicWorld", Parameter = "DDW_MainLight");
 	float4 MainLightColor = UE.CollectionParameter(Collection = "/DreamDynamicWorld/MPC_DreamDynamicWorld.MPC_DreamDynamicWorld", Parameter = "DDW_MainLightColor");
-	m.EmissiveColor = DreamWaterCaustics_Light(UE.WorldPosition().XYZ, MainLight, MainLightColor, WaterSurface, CausticLook, UE.Time());
+	m.EmissiveColor = DreamWaterCaustics_Light(UE.WorldPosition().XYZ, MainLight, MainLightColor, WaterSurface, CausticLook, UE.Time(),
+		DryInfo, DryBoxes);
 	m.Opacity = 1.0;
 }

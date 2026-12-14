@@ -1,0 +1,110 @@
+// Copyright DreamMoon. All Rights Reserved.
+
+#ifndef DREAM_WATER_HYDRO_USH
+#define DREAM_WATER_HYDRO_USH
+
+// Two equally sized panels in one bilinear texture. XY of the mapping is the outside corner
+// of a padded texel; ZW is reciprocal world size. No implicit derivatives in the WPO path.
+float4 DWW_HydroFlow(float2 XY, float4 Mapping, Texture2D Atlas, SamplerState AtlasSampler)
+{
+	[branch] if (Mapping.z <= 0) { return 0; }
+	float2 UV = (XY - Mapping.xy) * Mapping.zw;
+	return Atlas.SampleLevel(AtlasSampler, float2(UV.x, 0.5 * UV.y), 0);
+}
+
+// Signed receiver share, water-origin Z minus bed Z, solid/ownership mask, local swell gain.
+float4 DWW_HydroBlend(float2 XY, float4 Mapping, Texture2D Atlas, SamplerState AtlasSampler)
+{
+	[branch] if (Mapping.z <= 0) { return float4(0, 60000, 1, 1); }
+	float2 UV = (XY - Mapping.xy) * Mapping.zw;
+	return Atlas.SampleLevel(AtlasSampler, float2(UV.x, 0.5 + 0.5 * UV.y), 0);
+}
+
+// The long field uses 160 cells too but a 30 cm pitch. A stationary world coordinate sees
+// the same sum as the CPU even where two active patches overlap.
+float4 DWW_LongTile(float2 XY, float4 Area, float2 Quadrant, Texture2D Atlas, SamplerState AtlasSampler)
+{
+	[branch] if (Area.w <= 0) { return 0; }
+	float2 P = (XY - Area.xy) * Area.z;
+	[branch] if (max(abs(P.x), abs(P.y)) > 0.496875) { return 0; }
+	return Atlas.SampleLevel(AtlasSampler, (Quadrant + P + 0.5) * 0.5, 0);
+}
+
+float4 DWW_LongWake(float2 XY, float4x4 Area, Texture2D Atlas, SamplerState AtlasSampler)
+{
+	float4 H = DWW_LongTile(XY, Area[0], float2(0, 0), Atlas, AtlasSampler)
+		+ DWW_LongTile(XY, Area[1], float2(1, 0), Atlas, AtlasSampler)
+		+ DWW_LongTile(XY, Area[2], float2(0, 1), Atlas, AtlasSampler)
+		+ DWW_LongTile(XY, Area[3], float2(1, 1), Atlas, AtlasSampler);
+	H.x = clamp(H.x, -18, 18);
+	return H;
+}
+
+// Info.xy and Info.z bound all active boxes in a square. Reject a point or an entire ray
+// outside that square before fetching a single texel. Each row stores the centre, bounding
+// radius and three world unit axes divided by the scaled half extents.
+bool DWW_NearDry(float3 A, float3 B, float4 Info)
+{
+	return Info.w > 0 && all(min(A.xy, B.xy) <= Info.xy + Info.z) && all(max(A.xy, B.xy) >= Info.xy - Info.z);
+}
+
+bool DWW_Dry(float3 World, float4 Info, Texture2D Boxes)
+{
+	[branch] if (!DWW_NearDry(World, World, Info)) { return false; }
+	[loop] for (int I = 0; I < int(Info.w); ++I)
+	{
+		float4 Box = Boxes.Load(int3(0, I, 0));
+		float3 Relative = (World - float3(Info.xy, 0)) - Box.xyz;
+		if (dot(Relative, Relative) > Box.w * Box.w) { continue; }
+		float3 Q = float3(dot(Relative, Boxes.Load(int3(1, I, 0)).xyz),
+			dot(Relative, Boxes.Load(int3(2, I, 0)).xyz), dot(Relative, Boxes.Load(int3(3, I, 0)).xyz));
+		if (all(abs(Q) <= 1.00001)) { return true; }
+	}
+	return false;
+}
+
+// Length of the union of air intervals, in cm. Continue from the last interval's far
+// face so overlapping or nested cabins never subtract the same water twice. A single
+// box is one scan. A clear sightline never makes a second pass.
+float DWW_DryPath(float3 Start, float3 End, float4 Info, Texture2D Boxes, out bool ReceiverDry)
+{
+	ReceiverDry = false;
+	[branch] if (!DWW_NearDry(Start, End, Info)) { return 0; }
+	float3 A = Start - float3(Info.xy, 0);
+	float3 Ray = End - Start;
+	float Span2 = dot(Ray, Ray);
+	float Inv = rcp(max(1.e-8, Span2));
+	float Total = 0, Cursor = 0;
+	int Count = int(Info.w);
+	[loop] for (int Scan = 0; Scan < Count; ++Scan)
+	{
+		float Left = 2, Right = 0;
+		[loop] for (int I = 0; I < Count; ++I)
+		{
+			float4 Box = Boxes.Load(int3(0, I, 0));
+			float3 Rel = A - Box.xyz;
+			float3 Nearest = Rel + Ray * saturate(-dot(Rel, Ray) * Inv);
+			if (dot(Nearest, Nearest) > Box.w * Box.w) { continue; }
+			float3 X = Boxes.Load(int3(1, I, 0)).xyz;
+			float3 Y = Boxes.Load(int3(2, I, 0)).xyz;
+			float3 Z = Boxes.Load(int3(3, I, 0)).xyz;
+			float3 P = float3(dot(Rel, X), dot(Rel, Y), dot(Rel, Z));
+			float3 V = float3(dot(Ray, X), dot(Ray, Y), dot(Ray, Z));
+			ReceiverDry = ReceiverDry || all(abs(P + V) <= 1.00001);
+			// A tiny expansion contains a ray travelling along a face, without any 0/0.
+			float3 Rcp = (2 * step(0, V) - 1) / max(abs(V), 1.e-8);
+			float3 T0 = (-1.00001 - P) * Rcp, T1 = (1.00001 - P) * Rcp;
+			float3 NearT = min(T0, T1), FarT = max(T0, T1);
+			float Lo = max(Cursor, max(NearT.x, max(NearT.y, NearT.z)));
+			float Hi = min(1.0, min(FarT.x, min(FarT.y, FarT.z)));
+			if (Hi > Lo && (Lo < Left || (Lo == Left && Hi > Right))) { Left = Lo; Right = Hi; }
+		}
+		if (Right <= Left) { break; }
+		Total += Right - Left;
+		Cursor = Right;
+		if (Cursor >= 1) { break; }
+	}
+	return saturate(Total) * sqrt(Span2);
+}
+
+#endif

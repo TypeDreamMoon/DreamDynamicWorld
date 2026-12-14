@@ -1,0 +1,144 @@
+// Copyright DreamMoon. All Rights Reserved.
+// Procedural material for the optional photography stage. UV0.x stores the local wet level (cm).
+#pragma material(ShadingModel = DefaultLit, TwoSided = true, bTangentSpaceNormal = false)
+
+/// @group Shore   @sort 10
+uniform float4 CoastMap = float4(0, 0, 0, 0);
+/// @group Shore   @sort 11
+/// @default /Engine/EngineResources/WhiteSquareTexture
+uniform Texture2D CoastField;
+/// @group Shore   @sort 12   @desc Centre of the receiving pool and wet radius in cm.
+uniform float4 FallWet = float4(0, 0, 0, 0);
+
+/// @custom
+float4 DreamBedBeach(float3 P, float4 Region, Texture2D History)
+{
+	#include "/Plugin/DreamDynamicWorld/Private/DreamWaterCoast.ush"
+	return DWW_Beach(P.xy, Region, History, HistorySampler);
+}
+
+/// @custom
+float3 DreamBedFinish(float3 P, float3 Colour, float4 Marks, float Sand)
+{
+	#include "/Plugin/DreamDynamicWorld/Private/DreamWaterCoast.ush"
+	return DWW_BeachColour(Colour, Marks, P.xy, Sand);
+}
+
+/// @custom
+/// @name Dream Water Shore
+float4 DreamBedAlbedo(float3 P, float3 N, float4 Colour, float Level)
+{
+	#include "/Plugin/DreamDynamicWorld/Private/DreamWaterOptics.ush"
+	float2 Q = P.xy + P.z * float2(0.584, -0.746);
+	float Px = max(length(ddx(Q)), length(ddy(Q)));
+	float Strata = DWW_Noise(Q * 0.0051 + DWW_Noise(Q * 0.0143));
+	float Grain = lerp(DWW_Noise(Q * 0.87), 0.5, smoothstep(0.12, 1.94, Px));
+	float Mid = DWW_Noise(Q * 0.213 + Grain * 0.31);
+	float Coarse = DWW_Noise(Q * 0.038 + Mid * 0.24);
+	float3 Base = Colour.rgb;
+	float Relief = 0.0;
+	float Tone = 1.0;
+	if (Colour.a < 0.092)
+	{
+		// Glass lights and tightly woven fabric on the moving models.
+		Tone = .94 + .12 * Grain;
+		Relief = .008 * Grain;
+	}
+	else if (Colour.a < 0.29)
+	{
+		// Saw lines on the planks, long fibres along each post, then smaller splits.
+		float2 GrainUV = abs(N.z) > 0.65 ? P.xy : float2(P.z, dot(P.xy, float2(0.66, 0.73)));
+		GrainUV.y += (DWW_Noise(GrainUV * float2(0.025, 0.045)) - 0.5) * 1.78;
+		float Ridge = DWW_Noise(GrainUV * float2(0.055, 1.08));
+		Ridge = lerp(Ridge, 0.5, smoothstep(0.23, 1.78, Px));
+		float Vein = DWW_Noise(GrainUV * float2(0.023, 0.387));
+		float Scar = smoothstep(0.78, 0.92, Ridge * 0.7 + Vein * 0.3);
+		Tone = 0.44 + 0.46 * Ridge + 0.43 * Vein + 0.25 * Grain - Scar * 0.38;
+		Relief = Ridge * 0.19 + Vein * 0.23 - 0.16 * Scar;
+		Base *= lerp(float3(0.74, 0.71, 0.60), float3(1.19, 1.21, 1.28), Coarse);
+	}
+	else if (Colour.a < 0.53)
+	{
+		float Tip = saturate(N.z * 0.5 + 0.5);
+		Tone = (0.57 + Coarse * 0.58 + Strata * 0.41) * (0.84 + 0.26 * Tip);
+		Base *= lerp(float3(0.54, 0.73, 0.8), float3(1.53, 1.26, 0.92), Mid);
+	}
+	else if (Colour.a < 0.84)
+	{
+		float Band = DWW_Noise(float2(dot(Q, float2(0.006, 0.004)), (P.z - Q.x * 0.42 + Q.y * 0.23) * 0.083) + Coarse * 0.38);
+		float Vein = smoothstep(0.83, 0.935, Band + Mid * 0.09);
+		Tone = 0.23 + 0.65 * Grain + 0.31 * Mid + 0.35 * Coarse + 0.27 * Band + 0.37 * Vein;
+		Base *= lerp(float3(0.79, 0.84, 0.93), float3(1.12, 1.015, 0.83), Strata);
+		Relief = 0.16 * Grain + 0.41 * Mid + 1.61 * Coarse + 0.41 * Band;
+	}
+	else
+	{
+		float2 Cell = Q * 0.216 + 0.25 * Mid;
+		float Pebble = 0;
+		[unroll] for (int J = -1; J <= 1; ++J)
+		{
+			[unroll] for (int I = -1; I <= 1; ++I)
+			{
+				float2 T = floor(Cell) + float2(I, J);
+				float Seed = DWW_Hash(T);
+				float2 R = Cell - T - float2(Seed, DWW_Hash(T + 4.8));
+				float Radius = 0.063 + 0.378 * Seed;
+				Pebble = max(Pebble, saturate(1 - dot(R, R) / (Radius * Radius)));
+			}
+		}
+		Pebble *= (1 - smoothstep(1.6, 6.35, Px)) * smoothstep(0.31, 0.61, Coarse + 0.15 * Mid);
+		// Broken fans of fine sand washed across older grain. There is no common
+		// ridge pitch to line up with the retreating foam or the camera samples.
+		float2 Drift = float2(dot(Q, float2(0.79, -0.61)), dot(Q, float2(0.61, 0.79)));
+		float Sand = lerp(DWW_Noise(Drift * float2(0.019, 0.073) + float2(Mid, Coarse) * 1.26),
+			DWW_Noise((Drift.yx + 6.8 * Coarse) * float2(0.047, 0.031)), 0.38);
+		Relief = Grain * 0.067 + Pebble * 0.164 + Mid * 0.19 + 0.14 * Sand;
+		Tone = 0.3775 + 0.44 * Grain + 0.37 * Mid + 0.18 * Coarse + 0.055 * Sand + Strata * 0.16;
+		Base = lerp(Base, Base * float3(0.84, 0.87, 0.90), smoothstep(0.12, 0.6, Pebble));
+	}
+	float Dry = smoothstep(-3.0, 15.0, P.z - Level - 8.0 * Coarse);
+	Base *= lerp(float3(0.54, 0.61, 0.67), 1.0, Dry);
+	return float4(max(0.001, Base * Tone), Relief);
+}
+
+/// @custom
+/// @name Dream Water Shore Gradient
+float3 DreamBedNormal(float3 P, float3 N, float H)
+{
+	float3 X = ddx(P);
+	float3 Y = ddy(P);
+	float3 A = cross(Y, N);
+	float3 B = cross(N, X);
+	float Det = dot(A, X);
+	float3 Slope = (A * ddx(H) + B * ddy(H)) * sign(Det) / max(0.000001, abs(Det));
+	return normalize(N - clamp(Slope, -0.56, 0.56) * 0.74);
+}
+
+export void M_DreamRiverbed(inout material m)
+{
+	float3 World = UE.WorldPosition().XYZ;
+	float3 N = normalize(UE.VertexNormalWS());
+	float4 Colour = UE.VertexColor();
+	float Level = UE.TexCoord(Index = 0).x;
+	float4 Bed = DreamBedAlbedo(World, N, Colour, Level);
+	float Dry = smoothstep(-5.0, 16.0, World.z - Level);
+	float4 AmbientSky = UE.CollectionParameter(Collection = "/DreamDynamicWorld/MPC_DreamDynamicWorld.MPC_DreamDynamicWorld", Parameter = "DDW_AmbientSky");
+	float Plant = smoothstep(0.28, 0.32, Colour.a) * (1.0 - smoothstep(0.5, 0.54, Colour.a));
+
+	// Keep the wet margin glossy. Fully immersed stone reflects much less at
+	// the water/mineral interface, particularly on the fine-grained bed.
+	float Submerged = smoothstep(3.0, 22.0, Level - World.z) * (1.0 - Plant);
+	float Sand = smoothstep(0.83, 0.88, Colour.a);
+	float4 Marks = DreamBedBeach(World, CoastMap, CoastField);
+	float Mist = 1.0 - smoothstep(0.0, max(0.01, FallWet.w), length(World - FallWet.xyz));
+	float Wet = saturate(Marks.x + Marks.w + Mist) * (1.0 - Plant);
+	float3 Finish = DreamBedFinish(World, Bed.rgb, Marks, Sand) * (1.0 - 0.34 * Mist);
+	Dry = Dry * (1.0 - Wet);
+	m.WorldPositionOffset = float3(0.0, 0.0, Marks.z * Sand);
+	m.BaseColor = Finish;
+	float Beacon = 1.0 - smoothstep(0.04, 0.055, Colour.a);
+	m.EmissiveColor = Finish * AmbientSky.rgb * (0.14 + 0.65 * Plant) + Colour.rgb * (5.3 * Beacon);
+	m.Roughness = lerp(lerp(0.31, 0.88, Dry), lerp(0.45, 0.59, Sand), Submerged);
+	m.Specular = lerp(lerp(0.38, 0.26, Dry), lerp(0.11, 0.076, Sand), Submerged);
+	m.Normal = DreamBedNormal(World, N, Bed.a);
+}

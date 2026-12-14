@@ -1,0 +1,371 @@
+// Copyright DreamMoon. All Rights Reserved.
+#ifndef DREAM_WATER_OPTICS_USH
+#define DREAM_WATER_OPTICS_USH
+#include "/Plugin/DreamDynamicWorld/Private/DreamWaterHydro.ush"
+#include "/Plugin/DreamDynamicWorld/Shared/DreamWaterWaves.h"
+
+// One texture, four independent spaces. Half-texel borders keep bilinear filtering from
+// crossing into a neighbouring wake, even when the second impact is kilometres away.
+float4 DWW_Tile(float2 XY, float4 Place, float2 Quadrant, Texture2D Field, SamplerState FieldSampler)
+{
+	float2 P = (XY - Place.xy) * Place.z;
+	[branch] if (Place.w < 0.5 || max(abs(P.x), abs(P.y)) >= 0.5)
+	{
+		return 0;
+	}
+	float2 UV = (Quadrant + clamp(P + 0.5, 0.003125, 0.996875)) * 0.5;
+	return Field.SampleLevel(FieldSampler, UV, 0);
+}
+
+float4 DWW_Wake(float2 XY, float4x4 Area, Texture2D Field, SamplerState FieldSampler)
+{
+	float4 H = DWW_Tile(XY, Area[0], float2(0, 0), Field, FieldSampler)
+		+ DWW_Tile(XY, Area[1], float2(1, 0), Field, FieldSampler)
+		+ DWW_Tile(XY, Area[2], float2(0, 1), Field, FieldSampler)
+		+ DWW_Tile(XY, Area[3], float2(1, 1), Field, FieldSampler);
+	H.x = clamp(H.x, -25, 25);
+	H.w = saturate(H.w);
+	return H;
+}
+
+float DWW_Hash(float2 P)
+{
+	float3 A = frac(P.xyx * float3(0.1031, 0.1030, 0.0973));
+	A += dot(A, A.yzx + 33.33);
+	return frac((A.x + A.y) * A.z);
+}
+
+float DWW_Noise(float2 P)
+{
+	float2 I = floor(P);
+	float2 F = frac(P);
+	float2 B = F * F * (3 - 2 * F);
+	return lerp(lerp(DWW_Hash(I), DWW_Hash(I + float2(1, 0)), B.x),
+		lerp(DWW_Hash(I + float2(0, 1)), DWW_Hash(I + 1), B.x), B.y);
+}
+
+// Beer-Lambert beam transmittance and the single-scattering integral. All lengths here are metres.
+float3 DWW_Extinction(float3 A, float3 S, float Silt)
+{
+	return max(0.00001, A + S + Silt * float3(0.43, 0.50, 0.69));
+}
+
+// Diffuse irradiance declines with vertical depth. View extinction instead uses the
+// actual distance in water. Both are RGB approximations in inverse metres.
+float3 DWW_Downward(float3 Sigma, float3 S)
+{
+	// Forward-scattered light still reaches the bed. Only a fraction of the
+	// scattering coefficient contributes to loss from the downwelling hemisphere.
+	return max(0, 0.76 * Sigma - 0.38 * S);
+}
+
+float3 DWW_VolumeLit(float3 InLight, float3 Ray, float3 L, float3 Irradiance, float3 Sky, float3 LightPath,
+	float3 Sigma, float3 S, float Silt, float LengthM, float StartM, float EndM)
+{
+	float3 T = exp(-LengthM * Sigma);
+	float3 Kd = DWW_Downward(Sigma, S);
+	float3 InScatter = min(Sigma, S + Silt * float3(0.18, 0.155, 0.108));
+	float G = lerp(0.63, 0.78, Silt);
+	float3 Sun = -refract(-L, float3(0, 0, 1), 0.7502);
+	float Den = max(0.04, 1 + G * G - 2 * G * dot(Sun, Ray));
+	float HG = (1 - G * G) * rsqrt(Den * Den * Den);
+	// Long paths lose directional contrast. Keep a forward lobe at the surface.
+	float Angular = lerp(min(HG, 12.0), 1.0, saturate(dot(InScatter, 0.20 * (1 - T))));
+	float3 Direct = Irradiance * (0.014 + 0.057 * Angular) * saturate(1.5 * L.z);
+	// Integrate exp(-Sigma * t) * exp(-Kd * depth(t)) analytically on a segment.
+	// Evaluate the difference of endpoint transmissions, not exp(+x) * exp(-x).
+	float3 U = Sigma * LengthM + Kd * (EndM - StartM);
+	float3 First = exp(-Kd * StartM);
+	float3 Last = T * exp(-Kd * EndM);
+	float3 Mean = lerp((First + Last) * 0.5, (First - Last) * sign(U) / max(abs(U), 0.0001), step(0.002, abs(U)));
+	return InLight * T + (Sky * 0.30 + Direct * LightPath) * InScatter * (LengthM * Mean);
+}
+
+float3 DWW_Volume(float3 InLight, float3 Ray, float3 L, float3 Irradiance, float3 Sky,
+	float3 Sigma, float3 S, float Silt, float LengthM, float StartM, float EndM)
+{
+	return DWW_VolumeLit(InLight, Ray, L, Irradiance, Sky, float3(1, 1, 1), Sigma, S, Silt, LengthM, StartM, EndM);
+}
+
+float DWW_SunVisibility(float4 MainLight, float4 MainColor)
+{
+	return (1 - saturate(MainColor.w)) * smoothstep(0.045, 0.56, MainLight.z) * saturate(MainLight.w * 0.4);
+}
+
+// Estimate the sunlit portion of an opaque receiver at its actual refracted UV.
+// The GBuffer contains its pre-water normal and albedo. Scene luminance alone
+// would classify dark stones as shadows, and screen depth alone misses self-shadow.
+float DWW_Exposure(float3 Scene, float2 BufferUV, float3 L, float3 Irradiance, float3 Sky)
+{
+	float3 W = float3(0.2126, 0.7152, 0.0722);
+#if PIXELSHADER && SHADING_PATH_DEFERRED && NEEDS_SCENE_TEXTURES && !SCENE_TEXTURES_DISABLED && !FORWARD_SHADING
+	float3 NR = SceneTextureLookup(BufferUV, PPI_WorldNormal, false).xyz;
+	float3 Colour = max(0, SceneTextureLookup(BufferUV, PPI_BaseColor, false).rgb);
+	float NL = saturate(dot(NR, L));
+	float Est = dot(Scene, W) / max(0.025, dot(Colour, W));
+	float Indirect = 0.30 * dot(Sky, W);
+	float Beam = dot(Irradiance, W) * (0.31831 * NL);
+	float Visibility = smoothstep(Indirect * 0.68, Indirect + max(0.055, 0.67 * Beam), Est);
+	return smoothstep(0.02, 0.43, NL) * Visibility;
+#else
+	return smoothstep(0.017, 0.155, dot(Scene, W));
+#endif
+}
+
+float3 DWW_LightBed(float3 Scene, float2 BufferUV, float3 L, float3 Irradiance, float3 Sky, float3 Sigma, float3 S,
+	float DepthM, float3 Focus, float3 SunTint, float Power)
+{
+	float3 T = exp(-DWW_Downward(Sigma, S) * DepthM);
+	[branch] if (Power > 0.0001)
+	{
+		float Lit = DWW_Exposure(Scene, BufferUV, L, Irradiance, Sky);
+		Scene *= max(0.18, 1 + Focus * SunTint * (Power * Lit));
+	}
+	return T * Scene;
+}
+
+float DWW_Fresnel(float C)
+{
+	// Exact unpolarized air-water Fresnel. The same function applies to the reverse ray at its transmitted angle.
+	float B = sqrt(saturate(1 - (1 - C * C) * 0.5628));
+	float Rs = (C - 1.333 * B) / max(C + 1.333 * B, 0.0001);
+	float Rp = (B - 1.333 * C) / max(B + 1.333 * C, 0.0001);
+	return (Rs * Rs + Rp * Rp) * 0.5;
+}
+
+// An optical and a surface sample of the same short-wave packet. Its gradient rotates
+// the transmitted ray and its Hessian focuses light on the bed. Phase is in local metres.
+// Separate the motion of the large groups from the much shorter crests.
+// Rotated, non-collinear drifts keep the noise lattice out of the sun glitter.
+// The last pair carries phase offsets, never a rotation of the absolute position.
+float4 DWW_PacketPoint(float2 P, float T)
+{
+	float2 A = float2(dot(P, float2(.41, .23)), dot(P, float2(-.23, .41)));
+	float2 B = float2(dot(P, float2(.72, -.53)), dot(P, float2(.53, .72)));
+	float2 Group = float2(DWW_Noise(A - T * float2(.078, .046)),
+		DWW_Noise(B * .61 + T * float2(.062, -.081))) - .5;
+	float2 Slip = float2(DWW_Noise(B * 1.49 - T * float2(.243, -.087)),
+		DWW_Noise(A * 3.78 - T * float2(.091, .317))) - .5;
+	return float4(P + Group * float2(.91, .76), Slip);
+}
+
+void DWW_Packet(float4 Point, float T, out float4 U, out float4 V, out float4 K, out float4 Phase, out float4 Amplitude)
+{
+	U = float4(0.962, -0.259, 0.666, 0.115);
+	V = float4(0.273, 0.966, 0.746, -0.993);
+	K = float4(11.7, 15.2, 23.6, 27.8);
+	// Offset each train independently. Keep the carrier spectrum used by DWW_FoldAverage.
+	Phase = (Point.x * U + Point.y * V) * K - T * float4(10.71, 12.21, 15.21, 16.51)
+		+ Point.z * float4(5.97, -3.58, 2.71, -6.42) + Point.w * float4(2.01, 5.52, -6.80, -3.18);
+	Amplitude = float4(0.075, 0.061, 0.043, 0.039);
+}
+
+// Integrate an oriented wave over the projected pixel. At grazing angles a pixel
+// spans many crests in one direction but can still resolve the perpendicular ripple.
+// Keep variance in the discarded slope, not just the count of discarded waves.
+float4 DWW_SpanFilter(float4 A, float4 B)
+{
+	float4 Span2 = A * A + B * B;
+	return exp2(-0.072 * Span2) * (1 - smoothstep(4.0, 14.0, Span2));
+}
+
+float4 DWW_Band(float4 X, float4 Y, float2 Dx, float2 Dy)
+{
+	return DWW_SpanFilter(X * Dx.x + Y * Dx.y, X * Dy.x + Y * Dy.y);
+}
+
+// The carrier alone misses the local compression of a curved wavefront.
+// Differentiate the continuous phase, before any trigonometric wrapping.
+float4 DWW_PhaseBand(float4 Phase)
+{
+	return DWW_SpanFilter(ddx(Phase), ddy(Phase));
+}
+
+float3 DWW_PacketSlope(float2 P, float T, float2 Dx, float2 Dy, float OpenSea)
+{
+	float4 U, V, K, Phase, Amplitude;
+	float4 Point = DWW_PacketPoint(P, T);
+	DWW_Packet(Point, T, U, V, K, Phase, Amplitude);
+	float4 Filter = DWW_PhaseBand(Phase);
+	// Broad pixels see a distribution of short waves. Keep its unresolved energy
+	// in the slope variance below so distant highlights widen rather than blink.
+	Filter *= lerp(1.0, 0.46, smoothstep(0.018, 0.087, max(length(Dx), length(Dy))));
+	// A larger sea resolves the wind band separately. Preserve the lost
+	// capillary energy as variance, especially where packet axes cross.
+	Filter *= 1.0 - OpenSea * float4(.44, .38, .22, .17);
+	float4 D = -sin(Phase) * Amplitude * Filter;
+	return float3(dot(D, U), dot(D, V), 0.5 * dot(Amplitude * Amplitude, 1 - Filter * Filter));
+}
+
+// Gradients summed in a common current frame. Each wavelet is weighted by its
+// local wind envelope. High capillary frequencies never displace the physics mesh.
+float3 DWW_TrainSlope(float2 P, float T, float4 Kx, float4 Ky, float4 PhaseSpeed, float4 Slope, float4 Offset)
+{
+	float4 Phase = P.x * Kx + P.y * Ky - T * PhaseSpeed + Offset;
+	float4 Filter = DWW_PhaseBand(Phase);
+	float4 Wave = cos(Phase);
+	float4 Amp = Slope * Filter * Wave * rsqrt(Kx * Kx + Ky * Ky);
+	return float3(dot(Kx, Amp), dot(Ky, Amp), 0.5 * dot(Slope * Slope, 1 - Filter * Filter));
+}
+
+// Adjacent patches favour alternate wave trains. A gradual change of direction
+// is preferable to changing the UV basis around a moving world-space pivot.
+float4 DWW_Lobes(float4 Slope, float2 Tilt)
+{
+	float4 Group = Slope * (1 + Tilt.xxyy * float4(1.64, -1.64, 1.52, -1.52));
+	return Group * sqrt(dot(Slope, Slope) / dot(Group, Group));
+}
+
+float4 DWW_Ripples(float2 P, float T, float Energy, float Storm)
+{
+	// Two crossing gusts. Carry each frequency band in a different part of
+	// the wind field so an entire line of crests never lights up together.
+	float2 Along = float2(dot(P, float2(.914, .406)), dot(P, float2(-.406, .914)));
+	float2 Cross = float2(dot(P, float2(.793, -.609)), dot(P, float2(.609, .793)));
+	float2 Field = float2(DWW_Noise(Along * float2(.20, .39) - T * float2(.126, .039)),
+		DWW_Noise(Cross * float2(.54, .83) + T * float2(-.188, .074)));
+	float2 Gust = float2(DWW_Noise(Along * 1.11 - T * float2(.205, .103)),
+		DWW_Noise(Cross * 1.89 - T * float2(.284, -.148)));
+	float2 Group = Field - .5;
+	float2 Breeze = Gust - .5;
+	float2 M = P + Group * float2(1.24, .72) + Breeze * .135;
+	float2 Fine = P + Group.yx * float2(-.38, .58) + Breeze.yx * float2(.122, -.097);
+	float Drive = .42 + 1.15 * smoothstep(.17, .85, Field.x * .73 + Field.y * .27);
+	float4 Shift = Group.yxxy * float4(4.1, -7.27, 5.71, 3.12) + Breeze.xyxy * float4(3.83, -3.57, -3.21, 2.71);
+	float3 Mid = DWW_TrainSlope(M, T,
+		float4(2.79, 3.41, 1.84, -2.44), float4(.73, -1.72, 3.98, 4.26),
+		float4(5.32, 6.12, 6.56, 6.94), DWW_Lobes(float4(.012, .010, .010, .008), Group),
+		Group.yxyx * float4(-5.7, 5.1, 4.8, -5.1) + Breeze.yxxy * float4(1.67, -2.12, 1.82, 1.96));
+	float3 A = DWW_TrainSlope(M, T,
+		float4(4.1, 7.6, 3.7, -6.8), float4(2.8, -2.1, -7.23, 8.34),
+		float4(6.98, 8.8, 8.93, 10.27), float4(.020, .018, .018, .015), Shift);
+	float3 B = DWW_TrainSlope(P + float2(-Group.y, Group.x) * .54, T,
+		float4(11.68, -7.66, 16.39, 19.64), float4(-4.49, 14.73, 9.31, -16.24),
+		float4(11.09, 12.77, 13.62, 15.85), float4(.026, .018, .021, .017), Shift.wzyx * 1.28);
+	float3 C = DWW_TrainSlope(Fine, T,
+		float4(25.29, 38.6, -32.98, 55.9), float4(13.93, -11.4, 31.56, 7.1),
+		float4(16.9, 19.99, 21.34, 23.81), float4(0.018, 0.017, 0.010, 0.014), Shift * 1.29);
+	float3 D = DWW_TrainSlope(Fine, T,
+		float4(-49.8, 68.23, 99.1, 83.3), float4(48.8, 46.1, -28.22, 103.8),
+		float4(26.62, 29.28, 32.78, 37.7), float4(0.0104, 0.0123, 0.0094, 0.0072), Shift.ywzx * 1.52);
+
+	float Broad = Energy * (0.39 + 0.49 * Drive);
+	float Short = Energy * (0.32 + 0.70 * Drive) * (0.73 + 0.55 * Gust.x + Storm * 0.32);
+	float3 Large = Mid + A + B, Small = C + D;
+	// Break up the broad reflection between capillary and swell scales.
+	// A curved front catches light on different parts of its length.
+	float Twist = dot(Group, float2(.63, -1.23)) + dot(Breeze, float2(.87, -.73));
+	Large.xy = (Large.xy + Twist * float2(-Large.y, Large.x)) * rsqrt(1 + Twist * Twist);
+	return float4(Large.xy * Broad + Small.xy * Short, Large.z * (Broad * Broad) + Small.z * (Short * Short), Field.x);
+}
+
+float2 DWW_Rain(float2 P, float T, float Footprint)
+{
+	float2 Coord = P * 2.4;
+	float2 Cell = floor(Coord);
+	float Seed = DWW_Hash(Cell);
+	float Life = frac(Seed * 8.1 + T * (1.3 + 0.4 * Seed));
+	float2 Diff = frac(Coord) - lerp(0.39, 0.61, float2(Seed, DWW_Hash(Cell + 53)));
+	float R = max(0.001, length(Diff));
+	float Band = R - Life * 0.40;
+	float Slope = sin(92 * Band) * (1 - smoothstep(0.02, 0.13, abs(Band)));
+	return (Diff / R) * Slope * (1 - Life) * (1 - smoothstep(0.005, 0.03, Footprint));
+}
+
+// Inverse area of a small bundle of refracted solar rays. For each wave h = a cos(k.x - wt)
+// the second derivative is -a cos(...) k k^T. The fold where det(I + d D) approaches zero
+// is a bright caustic. Limit the singularity by source size and the receiver footprint.
+float3 DWW_Fold(float4 P, float T, float Lever, float Width)
+{
+	float4 U, V, K, Phase, Amplitude;
+	DWW_Packet(P, T, U, V, K, Phase, Amplitude);
+	float4 C = cos(Phase) * K * Amplitude * Lever;
+	float XX = dot(C, U * U);
+	float YY = dot(C, V * V);
+	float XY = dot(C, U * V);
+	float3 Colour = float3(0.99, 1.0, 1.016);
+	float3 Det = 1 - Colour * (XX + YY) + Colour * Colour * (XX * YY - XY * XY);
+	return Width * Width / (Det * Det + Width * Width);
+}
+
+float DWW_Seam(float T)
+{
+	float End = 0.5 * DWW_Period();
+	return smoothstep(End - 2, End, T);
+}
+
+float DWW_LensWavelet(float2 Meniscus, float T)
+{
+	return sin(dot(Meniscus, float2(32.25, -22.36)) - T * 3.41)
+		+ 0.39 * sin(dot(Meniscus, float2(26.25, 71.41)) - T * 6.6)
+		+ 0.26 * sin(dot(Meniscus, float2(-122.75, 51.62)) + T * 8.9);
+}
+
+// A pair of folds has a non-zero mean that varies with depth, dispersion and filter width.
+// This rational fit integrates the specific four cosines and 1 : 0.66 mixture below over
+// independent phases (width 0.06..0.47, lever 0..2). Refit if changing the packet spectrum.
+float3 DWW_FoldAverage(float Lever, float Width)
+{
+	float3 X = Lever * float3(0.99, 1.0, 1.016);
+	X *= X;
+	float3 P = float3(-1.44393, 39.91011, -4.08434) + Width * float3(13.45582, -22.53166, 11.04432);
+	float3 Q = float3(-5.71148, 20.12782, 1.92823) + Width * float3(15.51128, -4.03613, 14.15356);
+	return Width * (1.66 * Width + X * (P.x + X * (P.y + X * P.z))) /
+		(1 + Width * Width + X * (Q.x + X * (Q.y + X * Q.z)));
+}
+
+// Integrate a three-mode approximation of the refracted wave packet.
+// A long step spans multiple crests along the ray. Dampen the unresolved
+// modes before sampling to avoid crawling interference in the distance.
+float3 DWW_ShaftBand(float2 Stride)
+{
+	float3 Span = (Stride.x * float3(0.962, -0.259, 0.666) + Stride.y * float3(0.273, 0.966, 0.746))
+		* float3(11.7, 15.2, 23.6);
+	return exp2(-0.081 * Span * Span);
+}
+
+float DWW_Shaft(float2 At, float Time, float Depth, float3 Band)
+{
+	float2 Warp = float2(DWW_Noise(At * 1.24 - Time * 0.35), DWW_Noise(At * 1.79 + Time * 0.23));
+	float2 P = At + 0.17 * Warp;
+	float3 Phase = (P.x * float3(0.962, -0.259, 0.666) + P.y * float3(0.273, 0.966, 0.746))
+		* float3(11.7, 15.2, 23.6) - Time * float3(10.71, 12.21, 15.21);
+	float3 A = float3(0.33, 0.28, 0.24) * Band;
+	float Fold = dot(cos(Phase), A);
+	// Mean of a squared cosine is one half. Remove the DC term after
+	// filtering so that increasing the sample spacing preserves energy.
+	float Shape = Fold + 0.87 * (Fold * Fold - 0.5 * dot(A, A));
+	float Group = Warp.x * 0.72 + Warp.y * 0.28 - 0.5;
+	return (Shape * (0.58 + Group * 0.61) + Group * 0.64) * smoothstep(0.0, 0.76, Depth);
+}
+
+float3 DWW_Concentration(float2 P, float T, float Lever, float Width)
+{
+	float4 Point = DWW_PacketPoint(P, T);
+	float3 First = DWW_Fold(Point, T, Lever * 1.32, Width);
+	float3 Second = DWW_Fold(float4(float2(Point.y, -Point.x) * 1.47 + 4.2, Point.w, -Point.z), T * 1.22, Lever, Width);
+	return First + Second * 0.66 - DWW_FoldAverage(Lever, Width);
+}
+
+float3 DWW_Caustic(float3 Receiver, float DepthM, float3 L, float4 Origin, float4 Wave, float2 Heading,
+	float4x4 Area, Texture2D Field, SamplerState FieldSampler, float Energy, float Footprint)
+{
+	float3 Through = -refract(-L, float3(0, 0, 1), 0.7502);
+	float2 Top = Receiver.xy + Through.xy * (DepthM * 100 / max(0.56, Through.z));
+	float3 S = DWW_Swell(Top - Origin.xy, Wave, Heading) + DWW_Wake(Top, Area, Field, FieldSampler).xyz;
+	float2 P = (Top - Origin.xy) * 0.01 - S.yz * min(2.0, DepthM * 0.26);
+	// Give a shallow focus a narrow core. Disk size and receiver coverage
+	// broaden the footprint with depth, independently of the eye-water distance.
+	// Wave trains focus in groups. Spread the defocused parts before
+	// estimating the mean, even if their footprint is small on screen.
+	float Group = smoothstep(0.26, 0.74, DWW_Noise(P * 0.34) * 0.71 + DWW_Noise(P * 0.83 + 1.37) * 0.29);
+	float Width = clamp(0.087 + 0.012 * DepthM + Footprint * 2.32 + 0.055 * (1 - Group), 0.06, 0.47);
+	float Lever = min(2.0, (1 - exp(-1.14 * DepthM)) * Energy);
+	float3 Focus = DWW_Concentration(P, Wave.z, Lever, Width);
+	float Seam = DWW_Seam(Wave.z);
+	[branch] if (Seam > 0) { Focus = lerp(Focus, DWW_Concentration(P, Wave.z - DWW_Period(), Lever, Width), Seam); }
+	float Fade = smoothstep(0.01, 0.32, DepthM) * exp(-0.19 * DepthM) * (1 - smoothstep(0.018, 0.11, Footprint));
+	return Focus * (Fade * lerp(0.52, 1.12, Group) * (0.142 / max(0.12, Width)));
+}
+
+#endif
