@@ -3,13 +3,16 @@
 #include "DreamWaterSurface.h"
 #include "DreamWaterStats.h"
 
+#include "DreamWaterBedProbe.h"
 #include "DreamWaterBody.h"
 #include "DreamWaterCoast.h"
 #include "DreamWaterShoreRelief.h"
 #include "DreamWaterFlow.h"
 #include "DreamWaterHydroTextures.h"
+#include "DreamWaterLens.h"
 #include "DreamWaterMesh.h"
 #include "DreamWaterOcean.h"
+#include "DreamWaterReflection.h"
 #include "DreamWaterRipples.h"
 #include "DreamWaterSubsystem.h"
 #include "DreamWaterSprayComponent.h"
@@ -72,6 +75,7 @@ struct FDreamWaterSurfaceRuntime
 	bool bFreeze = false;
 	bool bHiddenByDryBed = false;
 	DreamWater::Strand::FContacts Swash;
+	FDreamWaterBedProbe BedProbe;
 	FDreamWaterSpindrift Spindrift;
 	struct FGust
 	{
@@ -103,6 +107,7 @@ struct FDreamWaterSurfaceRuntime
 			Source->SetWorldLocation(Origin + FVector(FMath::Lerp(Front.From, Front.To, double(T)), 85.));
 		}
 	}
+	FDreamWaterReflection Reflection;
 	double BedLevel = 0.;
 	DreamWorld::FWaterLens Lens{ FVector4f(0.f, 0.f, 0.f, 0.f) };
 };
@@ -250,6 +255,8 @@ void ADreamWaterSurface::PostUnregisterAllComponents()
 {
 	if (Runtime)
 	{
+		Runtime->BedProbe.Stop(SurfaceInstance, SubmergedInstance);
+		Runtime->Reflection.Stop(SurfaceInstance);
 	}
 	if (UWorld* World = RegisteredVolumeWorld.Get())
 	{
@@ -286,6 +293,8 @@ void ADreamWaterSurface::RebuildSurface()
 		Runtime = MakeShared<FDreamWaterSurfaceRuntime>();
 	}
 	FDreamWaterSurfaceRuntime& R = *Runtime;
+	R.BedProbe.Stop(SurfaceInstance, SubmergedInstance);
+	R.Reflection.Stop(SurfaceInstance);
 	R.Geometry = DreamWaterMesh::FGeometry();
 	R.Channel.Invalidate();
 	R.bHiddenByDryBed = false;
@@ -515,6 +524,8 @@ void ADreamWaterSurface::ApplyWorldOffset(const FVector& InOffset, bool bWorldSh
 	Super::ApplyWorldOffset(InOffset, bWorldShift);
 	if (Runtime && WaterBody)
 	{
+		Runtime->BedProbe.Stop(SurfaceInstance, SubmergedInstance);
+		Runtime->Reflection.Stop(SurfaceInstance);
 		Runtime->Channel.Invalidate();
 		Runtime->Channel.Prepare(*this);
 		UpdateHydro();
@@ -1156,6 +1167,14 @@ void ADreamWaterSurface::UpdateWater(float DeltaSeconds)
 	R.Scale = Finite(WavelengthScale, 0.15f, 20.f);
 	if (Coast) { Coast->Advance(DeltaSeconds, R.MaterialTime(R.Seconds), R.Amplitude, R.Heading, R.bFreeze); }
 	const bool bWet = HasWater();
+	if ((!bWet || !bSceneReflections || !bUnderwater) && R.BedProbe.Schedule.HasWork())
+	{
+		R.BedProbe.Stop(SurfaceInstance, SubmergedInstance);
+	}
+	else if (R.BedProbe.Schedule.HasWork() && (!FMath::IsFinite(Caustics) || Caustics <= .001f))
+	{
+		R.BedProbe.Sun.Stop(SubmergedInstance);
+	}
 	if (!bWet)
 	{
 		if (R.Field.Active() || R.LongWaves.Active() || R.Spindrift.Num()) { ClearRipples(); }
@@ -1204,6 +1223,12 @@ void ADreamWaterSurface::Tick(float DeltaSeconds)
 	{
 		Runtime->AdvanceGusts(GetActorLocation(), Runtime->bFreeze ? 0.f : DeltaSeconds, Coast && Coast->bLocalWind);
 		UpdateWater(DeltaSeconds);
+		// Scene rendering must stay outside the per-eye post-process callback.
+		if (RegisteredVolumeWorld.IsValid())
+		{
+			Runtime->BedProbe.Tick(*this, SurfaceInstance, SubmergedInstance);
+			Runtime->Reflection.Tick(*this, SurfaceInstance);
+		}
 	}
 }
 
@@ -1269,6 +1294,12 @@ void ADreamWaterSurface::OverrideBlendableSettings(FSceneView& View, float Weigh
 	if (Runtime && Weight > 0.f && Runtime->Lens.Plane.W > 0.f)
 	{
 		View.FinalPostProcessSettings.BlendableManager.PushBlendableData(Weight, Runtime->Lens);
+		DreamWater::Lens::Mark(View, *this);
+		if (bSceneReflections && bUnderwater && IsInGameThread() && DreamWorld::IsWatchingView(View))
+		{
+			Runtime->BedProbe.Schedule.Request(View.ViewMatrices.GetViewOrigin(), Runtime->BedLevel,
+				Runtime->Lens.Plane.Z, View.PlayerIndex, GFrameCounter);
+		}
 	}
 }
 

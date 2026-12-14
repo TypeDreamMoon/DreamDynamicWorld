@@ -163,6 +163,22 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Water|Optics")
 	bool bSceneReflections = true;
 
+	/** Capture nearby scenery to fill gaps when a reflection ray leaves the current view. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Water|Optics")
+	bool bLocalReflections = false;
+
+	/** Leave a temporary film on this view's lens when the camera emerges from the water. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Water|Optics")
+	bool bExitLens = false;
+
+	/** Strength of the film and streaks on a wet lens. Zero hides them. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Water|Optics", meta = (ClampMin = "0", ClampMax = "2"))
+	float ExitLensStrength = 1.f;
+
+	/** How long the lens takes to dry after surfacing, in seconds. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Water|Optics", meta = (ClampMin = "0.25", ClampMax = "10", Units = "s"))
+	float ExitLensSeconds = 4.f;
+
 	/** Additional depth tests refine the refracted image near occluders. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Water|Optics")
 	bool bTraceRefraction = true;
