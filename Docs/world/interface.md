@@ -167,9 +167,10 @@ ones near the view as it moves.
 nearest a point, at most a number of them; they push and drag the wind fluid as the plugin's mover components do,
 sharing the same `MaxMovers`. What only looks: `SampleWind` does not feel them.
 
-**Footprints and tracks**, `PushDisturbances(Disturbances)` (Blueprint: *Push Disturbances*) each frame: they pack
-snow and dust down and stir puddles. Only those within 51.2 m of the view count, up to 256 a frame, the nearest first.
-`Velocity` and `Kind` are reserved: accepted, not used yet.
+Call **Push Disturbances** (`PushDisturbances(Disturbances)`) each frame for footprints and tracks. The nearest
+contacts within 51.2 m of the view pack snow and dust down and stir puddles. With [plant motion](../surfaces/plants.md)
+enabled, the same batch bends vegetation on the selected floor. `Velocity` (cm/s) supplies travel direction, and
+`Kind = Wheel` extends the contact behind the wheel. Prints and plant contacts each accept up to 256 per frame.
 
 **Walls that changed**, `MarkObstaclesDirty(Bounds)`: something in the box was built, knocked down or streamed in, and
 the wind looks at its walls there again.

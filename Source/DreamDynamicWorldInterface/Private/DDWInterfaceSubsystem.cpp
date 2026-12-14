@@ -1047,7 +1047,8 @@ void UDDWInterfaceSubsystem::PushDisturbances(TConstArrayView<FDDWDisturbance> D
 		return;
 	}
 	const FVector View = Clock->GetFocusLocation();
-	// Those in the footprint map's reach, the nearest first, as many as the ground still takes this frame.
+	// The existing ground budget and reach stay unchanged. The plant field filters the same
+	// sorted batch by its own layer and bounds, even if the weather has stopped drawing prints.
 	TArray<TPair<double, int32>> Near;
 	for (int32 Index = 0; Index < Disturbances.Num(); ++Index)
 	{
@@ -1059,10 +1060,15 @@ void UDDWInterfaceSubsystem::PushDisturbances(TConstArrayView<FDDWDisturbance> D
 	}
 	Near.Sort([](const TPair<double, int32>& A, const TPair<double, int32>& B) { return A.Key < B.Key; });
 	const int32 Room = FMath::Max(MaxDisturbances - Surface->GetPendingStamps().Num() / 2, 0);
-	for (int32 i = 0; i < FMath::Min(Near.Num(), Room); ++i)
+	const int32 Limit = Surface->WantsPlantMotion() ? Near.Num() : FMath::Min(Near.Num(), Room);
+	for (int32 i = 0; i < Limit; ++i)
 	{
+		if (i >= Room && Surface->GetPendingPlantCount() >= MaxDisturbances)
+		{
+			break;
+		}
 		const FDDWDisturbance& D = Disturbances[Near[i].Value];
-		Surface->Stamp(D.Location, D.Radius, D.Strength, D.bSnowAndDust, D.bPuddles);
+		Surface->ReportStep(D.Location, D.Velocity, D.Radius, D.Strength, D.bSnowAndDust, D.bPuddles, D.Kind == EDDWDisturbanceKind::Wheel);
 	}
 }
 

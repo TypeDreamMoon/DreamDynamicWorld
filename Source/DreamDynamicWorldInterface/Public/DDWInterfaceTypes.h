@@ -21,7 +21,7 @@ enum class EDDWQualityGroup : uint8
 	Wind,
 };
 
-/** What left a footprint (reserved: the ground takes them all alike for now). */
+/** What left a footprint. The ground takes both alike. A wheel presses a longer strip of vegetation. */
 UENUM(BlueprintType)
 enum class EDDWDisturbanceKind : uint8
 {
@@ -324,9 +324,9 @@ struct DREAMDYNAMICWORLDINTERFACE_API FDDWDisturbance
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "DDW") float Radius = 50.0f;
 	/** 0..1. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "DDW") float Strength = 1.0f;
-	/** cm/s (reserved: not used yet). */
+	/** cm/s. Biases the direction plants lie in after the step. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "DDW") FVector Velocity = FVector::ZeroVector;
-	/** Reserved: not used yet. */
+	/** A foot or a wheel. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "DDW") EDDWDisturbanceKind Kind = EDDWDisturbanceKind::Foot;
 	/** It packs snow and dust down. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "DDW") bool bSnowAndDust = true;

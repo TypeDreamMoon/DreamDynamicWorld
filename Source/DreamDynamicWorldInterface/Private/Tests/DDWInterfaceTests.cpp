@@ -762,6 +762,47 @@ bool FDDWInterfaceDisturbancesTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDDWInterfacePlantStepsTest, "DDW.Interface.PlantSteps", DDWInterfaceTests::Flags)
+bool FDDWInterfacePlantStepsTest::RunTest(const FString& Parameters)
+{
+	DreamWorld::Tests::FScopedVariables Variables;
+	Variables.Set(TEXT("r.DreamSurface.Plants"), 1);
+	Variables.Set(TEXT("r.DreamSurface.Quality"), 3);
+	DDWInterfaceTests::FTestWorld W;
+	UDreamSurfaceSubsystem* Surface = W.Get<UDreamSurfaceSubsystem>();
+	if (!W.Interface || !W.Clock || !TestNotNull(TEXT("surface"), Surface))
+	{
+		return false;
+	}
+	const FVector At = W.Clock->GetFocusLocation();
+	FDDWDisturbance Step;
+	Step.Location = At;
+	Step.Location.Z = 0.;
+	Step.Kind = EDDWDisturbanceKind::Wheel;
+	Step.Velocity = FVector(200., 0., 0.);
+	TArray<FDDWDisturbance> Steps{ Step };
+	W.Interface->PushDisturbances(Steps);
+	TestEqual(TEXT("one step for the ground"), Surface->GetPendingStamps().Num(), 2);
+	TestEqual(TEXT("the same step once for plants"), Surface->GetPendingPlantCount(), 1);
+	Steps[0].Location.X += 4500.;
+	W.Interface->PushDisturbances(Steps);
+	TestEqual(TEXT("still within the interface's reach"), Surface->GetPendingStamps().Num(), 4);
+	TestEqual(TEXT("outside the plant window"), Surface->GetPendingPlantCount(), 1);
+	Steps.Init(Step, 300);
+	for (FDDWDisturbance& D : Steps)
+	{
+		D.Location.Z = 900.;
+	}
+	W.Interface->PushDisturbances(Steps);
+	TestEqual(TEXT("the full ground queue"), Surface->GetPendingStamps().Num(), 512);
+	TestEqual(TEXT("the bridge never consumes plant slots"), Surface->GetPendingPlantCount(), 1);
+	Steps.Init(Step, 300);
+	W.Interface->PushDisturbances(Steps);
+	TestEqual(TEXT("plant capacity independent of ground"), Surface->GetPendingPlantCount(), 256);
+	TestEqual(TEXT("no duplicate ground entries"), Surface->GetPendingStamps().Num(), 512);
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDDWInterfaceSkyGlowTest, "DDW.Interface.SkyGlow", DDWInterfaceTests::Flags)
 bool FDDWInterfaceSkyGlowTest::RunTest(const FString& Parameters)
 {

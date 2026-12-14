@@ -141,8 +141,10 @@ CPU 上算出，所以在每台机器上、读档后、无论摄像机在哪都�
 **人群和车流**，`RegisterMoverProvider(Provider)`（仅 C++）：每帧询问的委托，返回离某点最近、不超过给定数量的移动体；它们像插件的
 移动体组件一样推动和拖曳风流体，共用同一个 `MaxMovers`。只影响视觉：`SampleWind` 感受不到它们。
 
-**脚印和车辙**，每帧调用 `PushDisturbances(Disturbances)`（蓝图：*Push Disturbances*）：压实积雪和沙尘、搅动水洼。只有离视角
-51.2 m 以内的有效，每帧最多 256 个，最近的优先。`Velocity` 和 `Kind` 为保留字段：接受但暂不生效。
+每帧调用 **Push Disturbances**（`PushDisturbances(Disturbances)`）上报脚印和车辙，压实积雪和沙尘、搅动水洼。
+离视角 51.2 m 以内的接触按距离从近到远处理。启用[交互植物](../surfaces/plants.md)后，同一批输入还会压弯
+当前高度层的植物。`Velocity`（cm/s）提供行进方向，`Kind = Wheel` 把接触范围向车轮后方延伸。
+地面印记和植物接触每帧各有 256 个名额。
 
 **改变了的墙**，`MarkObstaclesDirty(Bounds)`：盒子范围内有东西建成、倒塌或流入，风会重新查看那里的墙。
 

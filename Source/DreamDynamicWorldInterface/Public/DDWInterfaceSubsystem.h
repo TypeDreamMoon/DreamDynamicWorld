@@ -372,8 +372,9 @@ public:
 	void Unregister(FDDWHandle Handle);
 
 	/**
-	 * Footprints and wheel tracks this frame: they pack the snow and the dust and stir the puddles. Only those within
-	 * 51.2 m of the view count, up to 256 a frame (the nearest). Velocity and Kind are kept for later and not used yet.
+	 * Submit each step or wheel track once. Within 51.2 m of the view each batch is processed nearest first.
+	 * Ground prints and enabled plant contacts have independent budgets of 256 per frame. Vegetation also
+	 * checks the active ground layer and window, uses Velocity for direction and a longer stroke for wheels.
 	 */
 	void PushDisturbances(TConstArrayView<FDDWDisturbance> Disturbances);
 
