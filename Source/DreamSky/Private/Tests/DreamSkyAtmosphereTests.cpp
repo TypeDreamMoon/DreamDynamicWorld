@@ -149,8 +149,10 @@ bool FDreamSkyAtmosphereBakedTest::RunTest(const FString& Parameters)
 	}
 	ForceBaked.Set(TEXT("0"));
 	Physical.Set(TEXT("1"));
+#if WITH_EDITOR
 	// (The bake of another layout below: one warning, however many frames it is there.)
 	AddExpectedMessagePlain(TEXT("so it is not used"), ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Contains, 1);
+#endif
 	UWorld* World = UWorld::CreateWorld(EWorldType::Game, false);
 	if (!TestNotNull(TEXT("world"), World))
 	{
@@ -191,6 +193,7 @@ bool FDreamSkyAtmosphereBakedTest::RunTest(const FString& Parameters)
 	{
 		return false;
 	}
+#if WITH_EDITOR
 	const FDreamSkyLighting Gpu = SkySubsystem->GetLighting();
 	const FDreamSkyLook GpuLook = SkySubsystem->GetLook();
 
@@ -246,6 +249,14 @@ bool FDreamSkyAtmosphereBakedTest::RunTest(const FString& Parameters)
 	Settle();
 	TestFalse(TEXT("a bake of other air is not taken"), Atmosphere->IsSkyReady());
 	TestEqual(TEXT("and the dome draws the gradient (no table)"), Atmosphere->GetSkyDecode(), 0.0f);
+#else
+	// The CPU summary is available in a game build. Creating the source texture
+	// and comparing it with the live GPU table require the editor bake.
+	FDreamAtmosphereBakedSky Baked;
+	if (!TestTrue(TEXT("sky summary"), Atmosphere->GetTables()->MakeBakedSummary(Baked))) { return false; }
+	TestTrue(TEXT("a zenith and a horizon for each light elevation"), Baked.Zenith.Num() == Atmosphere->GetTables()->GetCpuSkySize().Z && Baked.IsFor(Style->Atmosphere));
+	TestEqual(TEXT("baked in the layout the sky is read with"), Baked.Layout, FDreamAtmosphereBakedSky::CurrentLayout());
+#endif
 	return true;
 }
 

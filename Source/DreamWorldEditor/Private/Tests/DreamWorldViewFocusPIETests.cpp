@@ -28,16 +28,43 @@ namespace DreamWorldViewFocusPIETests
 		return GEditor ? GEditor->PlayWorld.Get() : nullptr;
 	}
 
-	void WaitFrames(int32 Frames)
+	// Slate can advance the editor's frame counter without ticking PIE or updating
+	// the players' cameras. Count world updates, independent of the focus being tested.
+	void WaitPlayFrames(FAutomationTestBase& Test, int32 Frames)
 	{
-		TSharedRef<uint64> Start = MakeShared<uint64>(0);
-		ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Start, Frames]()
+		struct FProgress
 		{
-			if (*Start == 0)
+			double Start = -1.;
+			double Previous = -1.;
+			int32 Seen = 0;
+		};
+		const TSharedRef<FProgress> Wait = MakeShared<FProgress>();
+		ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([&Test, Wait, Frames]()
+		{
+			const double Now = FPlatformTime::Seconds();
+			if (Wait->Start < 0.)
 			{
-				*Start = GFrameCounter;
+				Wait->Start = Now;
 			}
-			return GFrameCounter - *Start >= uint64(Frames);
+			if (const UWorld* World = PlayWorld())
+			{
+				const double Time = World->GetRealTimeSeconds();
+				if (Wait->Previous >= 0. && Time > Wait->Previous)
+				{
+					++Wait->Seen;
+				}
+				Wait->Previous = Time;
+			}
+			if (Wait->Seen >= Frames)
+			{
+				return true;
+			}
+			if (Now - Wait->Start >= 10.)
+			{
+				Test.AddError(FString::Printf(TEXT("PIE advanced %d of %d frames in ten seconds"), Wait->Seen, Frames));
+				return true;
+			}
+			return false;
 		}));
 	}
 
@@ -72,8 +99,7 @@ bool FDreamWorldViewFocusPlayerTest::RunTest(const FString& Parameters)
 	const TSharedRef<DreamQA::FPinnedPlayWindow> PlayWindow = MakeShared<DreamQA::FPinnedPlayWindow>();
 	const TSharedRef<FState> State = MakeShared<FState>();
 	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
-	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([]() { return PlayWorld() != nullptr; }));
-	WaitFrames(2);
+	WaitPlayFrames(*this, 2);
 
 	// A second player, and each player's camera.
 	Then([this, State]()
@@ -104,7 +130,7 @@ bool FDreamWorldViewFocusPlayerTest::RunTest(const FString& Parameters)
 			}
 		}
 	});
-	WaitFrames(10);
+	WaitPlayFrames(*this, 10);
 
 	Then([this, State]()
 	{
@@ -136,12 +162,12 @@ bool FDreamWorldViewFocusPlayerTest::RunTest(const FString& Parameters)
 			Camera->SetActorLocation(SecondMovedTo);
 		}
 	});
-	WaitFrames(5);
+	WaitPlayFrames(*this, 5);
 
 	Then([this, State]()
 	{
 		UDreamWorldSubsystem* Clock = PlayWorld() ? PlayWorld()->GetSubsystem<UDreamWorldSubsystem>() : nullptr;
-		if (!Clock)
+		if (!TestNotNull(TEXT("the clock after moving the camera"), Clock))
 		{
 			return;
 		}

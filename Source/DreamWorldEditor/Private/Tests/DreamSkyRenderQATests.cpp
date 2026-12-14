@@ -22,6 +22,7 @@
 #include "DreamQATestShared.h"
 #include "DreamSkyCloudTrace.h"
 #include "DreamSurfaceSubsystem.h"
+#include "DreamWeatherFXSettings.h"
 #include "DreamWeatherPreset.h"
 #include "DreamWeatherSettings.h"
 #include "DreamWeatherSubsystem.h"
@@ -3018,10 +3019,9 @@ bool FDreamQAEdgesGlareTest::RunTest(const FString& Parameters)
 // its own share of the screen), a mirror sphere in a reflection capture (no view of the capture was seen to draw the
 // clouds, so this is not asked of it), and the sky light capturing in real time; the glare on a lamp in the second view.
 // Each session draws the same frames from the start (a fixed step, the clock held, the shaders compiled in a session
-// before), and what was never written is filled with 0, 1000 or NaN: the window's picture is the same whatever the fill,
-// but for the few pixels by a level or two that two sessions differ in anyway. Without the clouds and the glare the same
-// is asked of the engine alone, to the bit (the anti-aliasing, the eye adaptation and the motion blur are off: they read
-// past a view of their own).
+// before). The picture must hold when unwritten resources are filled with 0, 1000 or NaN. The engine alone must repeat
+// to the bit without the clouds and the glare. Anti-aliasing, eye adaptation and motion blur stay off as they read
+// past a view of their own.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamQAEdgesPathsTest, "DreamQA.Edges.Paths", DreamQA::Flags)
 bool FDreamQAEdgesPathsTest::RunTest(const FString& Parameters)
 {
@@ -3046,6 +3046,10 @@ bool FDreamQAEdgesPathsTest::RunTest(const FString& Parameters)
 	/** The fixed step, put back when the last step holding it goes. */
 	struct FFixedStep
 	{
+		// The map normally waits a real-time interval before drawing a change. The wind can turn a camera as its
+		// GPU samples arrive. Even a difference in the first few frames stays in the clouds' history at readback.
+		TGuardValue<float> MapInterval{ GetMutableDefault<UDreamWeatherSettings>()->WeatherMapInterval, 0.0f };
+		TGuardValue<bool> WindShake{ GetMutableDefault<UDreamWeatherFXSettings>()->bWindCameraShake, false };
 		bool bWas = FApp::UseFixedTimeStep();
 		double WasDelta = FApp::GetFixedDeltaTime();
 		FFixedStep() { FApp::SetUseFixedTimeStep(true); FApp::SetFixedDeltaTime(1.0 / 30.0); }
@@ -3215,7 +3219,11 @@ bool FDreamQAEdgesPathsTest::RunTest(const FString& Parameters)
 	}
 	Then([this, State]()
 	{
+		const float MapInterval = State->Step->MapInterval.GetOriginalValue();
+		const bool bWindShake = State->Step->WindShake.GetOriginalValue();
 		State->Step.Reset();
+		TestEqual(TEXT("the weather map interval is restored"), UDreamWeatherSettings::Get()->WeatherMapInterval, MapInterval);
+		TestEqual(TEXT("wind camera shake is restored"), UDreamWeatherFXSettings::Get()->bWindCameraShake, bWindShake);
 		const TArray<FPicture>& P = State->Pictures;
 		if (!TestTrue(TEXT("the pictures read back"), P.Num() == NumSessions && Algo::AllOf(P, [&P](const FPicture& One) { return One.IsValid() && One.Size == P[0].Size; })))
 		{
@@ -3258,8 +3266,7 @@ bool FDreamQAEdgesPathsTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("both players watch the world, each its view drawn with the clouds"), State->Kinds.FindRef(TEXT("watching")) >= 2 * Frames);
 		TestTrue(TEXT("the planar reflection draws the clouds"), State->Kinds.FindRef(TEXT("planar reflection")) > 0);
 		TestTrue(TEXT("the clouds and the glare show"), Changed(Plain, Engine) * 10 >= P[Plain].Pixels.Num());
-		// With the plugin's passes two sessions are not the same to the bit (a few hundred pixels by a level or two, measured;
-		// the engine alone is): what was never written, read, would show by more than that.
+		// Keep the existing limit for the renderer and the exact comparison for the engine alone.
 		constexpr int32 Noise = 2;
 		TestTrue(FString::Printf(TEXT("pixels changed between two sessions: by at most %d levels (%d)"), Noise, MostAgain), MostAgain <= Noise);
 		TestTrue(FString::Printf(TEXT("pixels changed by what was never written, at 1000: by at most %d levels (%d)"), Noise, Most1000), Most1000 <= Noise);
