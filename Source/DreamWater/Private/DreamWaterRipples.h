@@ -6,6 +6,7 @@
 #include "Math/Float16Color.h"
 
 class ADreamWaterSurface;
+struct FDreamWaterWaveDomain;
 
 /** A low-pass part of one impulse. The contact solver subtracts the same kernel that the
  * broad solver receives, so that there is never a second pressure centre in the overlap. */
@@ -104,6 +105,7 @@ private:
 	TArray<float> Previous;
 	TArray<float> Aeration;
 	TArray<FDreamWaterCrest> Crests;
+	TSharedPtr<FDreamWaterWaveDomain> Domain;
 	uint32 Sequence = 0;
 };
 

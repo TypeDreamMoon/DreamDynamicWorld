@@ -3,6 +3,7 @@
 #include "DreamWaterRipples.h"
 #include "DreamWaterStats.h"
 #include "DreamWaterLanding.h"
+#include "DreamWaterWaveDomain.h"
 
 FDreamWaterLongImpulse FDreamWaterLongImpulse::Split(float ImpactRadius)
 {
@@ -135,6 +136,7 @@ void FDreamWaterRipples::Centre(FVector2D Position, bool bTravelling)
 	}
 	if (!bLive || Distance >= PatchSpan() - Pitch())
 	{
+		Domain.Reset();
 		Height.SetNumUninitialized(Side * Side);
 		Previous.SetNumUninitialized(Side * Side);
 		Crests.Reset();
@@ -203,6 +205,11 @@ void FDreamWaterRipples::Impulse(FVector2D Position, float Radius, float Strengt
 	}
 	Centre(Position, Contact.Radius > 0.f || !Crests.IsEmpty());
 	Idle = 0.0f;
+	if (Surface)
+	{
+		if (!Domain) { Domain = MakeShared<FDreamWaterWaveDomain>(); }
+		Domain->Update(*Surface, Origin, Pitch(), 0.f);
+	}
 	const FVector2D P = (Position - Origin) / Pitch() + FVector2D(0.5 * (Side - 1));
 	const float R = FMath::Clamp(Radius, 1.5f * Pitch(), 0.16f * PatchSpan()) / Pitch();
 	const float Broad = Low.Radius / Pitch();
@@ -220,6 +227,7 @@ void FDreamWaterRipples::Impulse(FVector2D Position, float Radius, float Strengt
 	const int32 Y0 = FMath::Max(1, FMath::CeilToInt32(P.Y - Reach));
 	const int32 X1 = FMath::Min(Side - 2, FMath::FloorToInt32(P.X + Reach));
 	const int32 Y1 = FMath::Min(Side - 2, FMath::FloorToInt32(P.Y + Reach));
+	const bool bTrace = Domain && Domain->HasBarrier(X0, Y0, X1, Y1);
 	for (int32 Y = Y0; Y <= Y1; ++Y)
 	{
 		for (int32 X = X0; X <= X1; ++X)
@@ -227,7 +235,7 @@ void FDreamWaterRipples::Impulse(FVector2D Position, float Radius, float Strengt
 			const float D2 = 3.0f * float(FVector2D::DistSquared(P, FVector2D(X, Y)));
 			const float S = D2 / (R * R);
 			const float Coarse = Broad > 0.f ? D2 / (Broad * Broad) : 15.f;
-			if (S >= 15.f && Coarse >= 15.f) { continue; }
+			if ((S >= 15.f && Coarse >= 15.f) || (bTrace && !Domain->Connected(P, X, Y))) { continue; }
 			const float Window = 1.f - FMath::SmoothStep(9.f, 15.f, S);
 			float Lift = Amount * (S - 1.0f) * FMath::Exp(-S) * Window;
 			if (Coarse < 15.f)
@@ -273,8 +281,14 @@ bool FDreamWaterRipples::Advance(float DeltaSeconds, FVector2D Current, const AD
 		Idle = Lifetime;
 		return true;
 	}
-	if (!Current.ContainsNaN())
+	if (Surface)
 	{
+		if (!Domain) { Domain = MakeShared<FDreamWaterWaveDomain>(); }
+		Domain->Update(*Surface, Origin, Pitch(), DeltaSeconds);
+	}
+	else if (!Current.ContainsNaN())
+	{
+		Domain.Reset();
 		Origin += Current * DeltaSeconds;
 	}
 	// Ballistic spray is evaluated each render frame. Quantising its age
@@ -289,6 +303,12 @@ bool FDreamWaterRipples::Advance(float DeltaSeconds, FVector2D Current, const AD
 	bool bChanged = false;
 	for (int32 Tick = 0; Tick < Steps; ++Tick)
 	{
+		if (Domain)
+		{
+			Domain->Advance(Height, Previous, Aeration, bLongWave);
+			bChanged = true;
+			continue;
+		}
 		// Spread entrained air independently of the wave height and velocity.
 		// Save the old north row and west neighbour to make the stencil symmetric
 		// without a second grid or any allocation in the stepping loop.
@@ -318,7 +338,7 @@ bool FDreamWaterRipples::Advance(float DeltaSeconds, FVector2D Current, const AD
 		Swap(Height, Previous);
 		bChanged = true;
 	}
-	if (bChanged && Idle > Lifetime - 1.5f)
+	if (Domain && bChanged && Idle > Lifetime - 1.5f)
 	{
 		// Attenuate the actual state, not just the uploaded pixels. Resuming a
 		// nearly expired wake must not bring the old displacement back to full size.
@@ -345,6 +365,7 @@ FVector3f FDreamWaterRipples::Read(int32 X, int32 Y) const
 		return FVector3f::ZeroVector;
 	}
 	const int32 I = Y * Side + X;
+	if (Domain) { return Domain->Read(Height, I, Pitch()); }
 	return FVector3f(Height[I], (Height[I + 1] - Height[I - 1]) / (2.f * Pitch()), (Height[I + Side] - Height[I - Side]) / (2.f * Pitch()));
 }
 
@@ -362,6 +383,7 @@ FVector3f FDreamWaterRipples::Sample(FVector2D Position) const
 	const int32 X = int32(P.X);
 	const int32 Y = int32(P.Y);
 	FVector2f F(float(P.X - X), float(P.Y - Y));
+	if (Domain) { F = Domain->Filter(Y * Side + X, F); }
 	return FMath::Lerp(FMath::Lerp(Read(X, Y), Read(X + 1, Y), F.X),
 		FMath::Lerp(Read(X, Y + 1), Read(X + 1, Y + 1), F.X), F.Y);
 }
