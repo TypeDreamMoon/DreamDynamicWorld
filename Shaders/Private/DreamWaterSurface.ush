@@ -1,0 +1,771 @@
+// Copyright DreamMoon. All Rights Reserved.
+#ifndef DREAM_WATER_SURFACE_USH
+#define DREAM_WATER_SURFACE_USH
+#include "/Plugin/DreamDynamicWorld/Private/DreamWaterCoast.ush"
+
+#if PIXELSHADER && SHADING_PATH_DEFERRED
+#include "/Plugin/DreamDynamicWorld/Private/DreamWaterReflection.ush"
+
+// Clamp the bilinear footprint as well as the tap. A neighbouring split view can share the texture.
+float2 DWW_EyeUV(float2 UV)
+{
+	return clamp(ViewportUVToBufferUV(UV), ResolvedView.BufferBilinearUVMinMax.xy, ResolvedView.BufferBilinearUVMinMax.zw);
+}
+
+float DWW_Border(float2 UV)
+{
+	float2 Edge = min(UV, 1 - UV);
+	// A grazing return usually stays inside the horizontal projection. Do
+	// not replace a valid bank with the sky just because it is near a side.
+	return smoothstep(-0.001, 0.0015, Edge.x) * smoothstep(0.001, 0.028, Edge.y);
+}
+
+float3 DWW_Project(float3 From, float3 Step)
+{
+	float3 Point = From + Step;
+	return float3(ScreenPosToViewportUV(Point.xy / max(Point.z, 1.0)), Point.z);
+}
+
+// Return radiance, confidence and travelled distance separately. Under the water
+// a reflection through the submerged part of the scene needs its own medium segment.
+float4 DWW_Reflect(float3 Start, float3 Ray, bool Below, out float TravelCm)
+{
+	TravelCm = 0;
+	float3 Slope = mul(float4(Ray, 0), View.TranslatedWorldToClip).xyw;
+	// Limit only *outward* lateral travel at the sides of a viewport. Preserve
+	// forward depth and the vertical ray for occlusion. Keep the estimator local
+	// to the current view (split-screen and asymmetric projections included).
+	float X = Start.x / max(1, Start.z);
+	float Lateral = Slope.x - X * Slope.z;
+	float Room = max(0.00001, 1 - X * sign(Lateral));
+	float Ratio = Lateral / (Room * max(0.15, Slope.z));
+	float Guard = (1 - smoothstep(0.02, 0.31, Room)) * smoothstep(0.01, 0.29, Slope.z);
+	Slope.x += Guard * Lateral * (rsqrt(1 + Ratio * Ratio) - 1);
+	// A long step can leave the screen right after crossing a post or
+	// treetop. Test the last in-frustum point on both sides of the water.
+	float4 GuardBand = float4(0.9999, 0.996, 0.9999, 0.996);
+	float4 Clearance = Start.zzzz * GuardBand + float4(Start.xy, -Start.xy);
+	float4 Rate = -(Slope.zzzz * GuardBand + float4(Slope.xy, -Slope.xy));
+	float4 Limits = lerp(1.e7, max(0, Clearance) / max(0.000001, Rate), step(0.000001, Rate));
+	float2 Ends = min(Limits.xy, Limits.zw);
+	float Last = min(Ends.x, Ends.y);
+	float NearT = 0.0;
+	float FarT = max(3.0, Start.z * 0.012);
+	[loop] for (int I = 0; I < 20; ++I)
+	{
+		if (NearT >= Last) { break; }
+		FarT = min(FarT, Last);
+		float3 Test = DWW_Project(Start, FarT * Slope);
+		if (DWW_Border(Test.xy) <= 0 || Test.z <= 1) { break; }
+		float Z = CalcSceneDepth(DWW_EyeUV(Test.xy));
+		if (Test.z > Z)
+		{
+			// Refine in ray distance. A nearer column can hide a distant target;
+			// only accept the hit when the ray actually approaches that column.
+			[unroll] for (int J = 0; J < 5; ++J)
+			{
+				float T = (NearT + FarT) * 0.5;
+				float3 M = DWW_Project(Start, T * Slope);
+				float HitZ = CalcSceneDepth(DWW_EyeUV(M.xy));
+				if (M.z > HitZ) { FarT = T; Test = M; Z = HitZ; }
+				else { NearT = T; }
+			}
+			float Quality = 1 - smoothstep(5 + 0.005 * Z, 31 + 0.023 * Z, Test.z - Z);
+			if (Quality <= 0.01 || (Z < Start.z - 13 && Slope.z > 0)) { break; }
+			TravelCm = FarT;
+			if (Below)
+			{
+				// Allow a gradual handoff to the overhead depth image before the
+				// screen ray runs out of samples at the lower edge of this view.
+				Quality *= smoothstep(0.003, 0.225, 1.0 - Test.y);
+			}
+			float2 HitUV = DWW_EyeUV(Test.xy);
+			return float4(DecodeSceneColorForMaterialNode(HitUV), Quality * DWW_Border(Test.xy));
+		}
+		NearT = FarT;
+		FarT = FarT * 1.394 + 6.5;
+	}
+	return 0;
+}
+
+// The current screen can miss most of the reflected hemisphere when looking
+// up from the water. Trace against a short-lived downward radiance/depth image.
+// Its horizontal axis is +Y and its vertical axis is -X. All distances in cm.
+float4 DWW_TraceBed(float3 World, float3 Ray, float4 Map, Texture2D Image, SamplerState BedSampler, out float Travel)
+{
+	Travel = 0;
+	float2 UV = 0.5 + (World.yx - Map.yx) * float2(1, -1) * Map.w;
+	float2 Step = Ray.yx * float2(1, -1) * Map.w;
+	float Height = World.z - Map.z;
+	float Low = 0;
+	float High = 12;
+	[loop] for (int I = 0; I < 14; ++I)
+	{
+		float2 P = UV + Step * High;
+		if (any(abs(P - 0.5) >= 0.497)) { break; }
+		float4 Sample = Image.SampleLevel(BedSampler, P, 0);
+		float Gap = Height + Sample.a + Ray.z * High;
+		if (Gap <= 0 && Sample.a > 0.5 && Sample.a < 8190)
+		{
+			// Keep the first surface along the ray. A fixed point iteration
+			// from the deepest hit can skip a rock protruding above a sand bar.
+			[unroll] for (int J = 0; J < 4; ++J)
+			{
+				float Mid = 0.5 * (High + Low);
+				float2 Test = UV + Step * Mid;
+				float4 Candidate = Image.SampleLevel(BedSampler, Test, 0);
+				float Error = Height + Candidate.a + Ray.z * Mid;
+				if (Error <= 0 && Candidate.a > 0.5 && Candidate.a < 8190)
+				{
+					Sample = Candidate;
+					Gap = Error;
+					High = Mid;
+					P = Test;
+				}
+				else { Low = Mid; }
+			}
+			float2 Edge = min(P, 1 - P);
+			float Confidence = smoothstep(0.005, 0.135, min(Edge.x, Edge.y));
+			Confidence *= 1 - smoothstep(22.0, 135.0, -Gap);
+			Confidence *= smoothstep(0.028, 0.16, -Ray.z);
+			Travel = High;
+			return float4(Sample.rgb, Confidence);
+		}
+		Low = High;
+		High = High * 1.45 + 6.0;
+	}
+	return 0;
+}
+
+// Along a line in viewport coordinates reciprocal depth, not distance, is linear.
+// March from the surface first, so a post in the foreground can veto a displaced sample.
+float4 DWW_Transmit(float3 Start, float3 Dir, float Path, float Gain, float Trace, float4 Raw, float AirScale, float BackgroundZ,
+	inout float3 Hit, inout float LengthCm, inout float2 ReceiverUV)
+{
+	float2 UV = ScreenPosToViewportUV(Start.xy / max(Start.z, 1.0));
+	float3 Slope = mul(float4(Dir, 0), View.TranslatedWorldToClip).xyw;
+	float3 End = DWW_Project(Start, Slope * min(Path, 1800));
+	if (End.z < 1) { return Raw; }
+	float2 Bend = End.xy - UV;
+	Bend *= min(Gain, 0.16 / max(0.01, length(Bend)));
+	// Compress the remaining excursion monotonically. Fading at the destination can reverse
+	// the derivative and duplicate a rock where a refracted ray leaves the viewport.
+	float2 Room = lerp(UV, 1 - UV, step(0, Bend));
+	float2 Ratio = abs(Bend) / max(Room * 0.38, 1.0e-5);
+	float Limit = max(Ratio.x, Ratio.y);
+	Bend *= rsqrt(1 + Limit * Limit) * smoothstep(1.0, 9.0, LengthCm);
+	float Lo = 0;
+	float Hi = 1;
+	float Z = CalcSceneDepth(DWW_EyeUV(UV + Bend));
+	[branch] if (Trace > 0.5)
+	{
+		float LowerZ = BackgroundZ;
+		float InvA = rcp(max(1, Start.z));
+		float InvB = rcp(max(1, End.z));
+		[loop] for (int I = 1; I <= 4; ++I)
+		{
+			float T = I * 0.25;
+			float Zm = I == 4 ? Z : CalcSceneDepth(DWW_EyeUV(UV + T * Bend));
+			if (Zm < Start.z + 0.35) { return Raw; }
+			if (Zm * lerp(InvA, InvB, T) < 1.0)
+			{
+				Hi = T;
+				Z = Zm;
+				[unroll] for (int J = 0; J < 4; ++J)
+				{
+					float M = (Lo + Hi) * 0.5;
+					float Zs = CalcSceneDepth(DWW_EyeUV(UV + M * Bend));
+					if (Zs * lerp(InvA, InvB, M) < 1.0) { Hi = M; Z = Zs; }
+					else { Lo = M; LowerZ = Zs; }
+				}
+				// Solve the last bracket continuously on a smooth surface.
+				// Using Hi alone quantizes the bend in steps of 1/64, often
+				// multiple pixels. Never interpolate through a depth edge.
+				if (abs(Z - LowerZ) <= max(1.2, Z * 0.012))
+				{
+					float2 InvScene = rcp(max(float2(LowerZ, Z), 1.0));
+					float2 E = lerp(InvA, InvB, float2(Lo, Hi)) - InvScene;
+					float W = saturate(E.x / max(E.x - E.y, 1.0e-9));
+					Hi = lerp(Lo, Hi, W);
+					Z = rcp(lerp(InvScene.x, InvScene.y, W));
+				}
+				break;
+			}
+			Lo = T;
+			LowerZ = Zm;
+		}
+	}
+	float2 Target = UV + Bend * Hi;
+	float Blend = smoothstep(0.5, 5.5, Z - Start.z) * (1 - smoothstep(1.45, 2.8, (Z - Start.z) / max(250.0, LengthCm)));
+	float2 TargetUV = DWW_EyeUV(Target);
+	ReceiverUV = Blend > 0.5 ? TargetUV : ReceiverUV;
+	float3 Colour = DecodeSceneColorForMaterialNode(TargetUV);
+	// Reconstruct the actual receiver, including the screen-edge correction, in camera-relative space.
+	// The caustic footprint must not slide over the rock as the camera moves.
+	// Blend already rejects incompatible depth jumps. A second limit
+	// based on the original shallow gap would put a deep bed's colour
+	// and normal on the rim of the foreground stone.
+	float Depth = min(Z, Start.z + 30000.0);
+	float2 Projected = GetScreenPositionForProjectionType(ViewportUVToScreenPos(Target), Depth);
+	float3 Reached = mul(float4(Projected - Start.xy, Depth - Start.z, 0), View.ScreenToTranslatedWorld).xyz;
+	Hit = lerp(Hit, Reached, Blend);
+	LengthCm = min(30000.0, length(Hit));
+	// Keep a premultiplied sky weight for each endpoint. The original
+	// pixel can see sky while the bent ray actually hits a beam or a hull.
+	// Use uncapped scene depth here, before the 300 m path limit.
+	float Sky = smoothstep(12000.0, 65000.0, max(Z - Start.z, 0) * AirScale);
+	return lerp(Raw, float4(Colour * (1 - Sky), Sky), Blend);
+}
+
+float3 DWW_Sky(float3 R, float4 Zenith, float4 Horizon, float Clouds, Texture2D Map, SamplerState MapSampler)
+{
+	float3 Base = lerp(Horizon.rgb, Zenith.rgb, pow(saturate(R.z), 0.56));
+	if (Clouds > 0.5)
+	{
+		float2 UV = float2(frac(atan2(R.y, R.x + 1.e-7) / 6.2831853), saturate((1.570796 - asin(clamp(R.z, -1, 1))) / 1.710422));
+		float4 Sky = Map.SampleLevel(MapSampler, UV, 0);
+		Base = Base * (1 - Sky.a) + Sky.rgb;
+	}
+	return Base;
+}
+
+float DWW_Glint(float3 L, float3 V, float3 N, float Rough)
+{
+	float3 H = normalize(L + V + float3(0, 0, 1.0e-6));
+	float NL = saturate(dot(N, L));
+	float NV = saturate(dot(N, V));
+	float NH = saturate(dot(N, H));
+	float A2 = Rough * Rough;
+	float D = (NH * NH) * (A2 - 1) + 1;
+	float GGX = A2 / max(1.0e-7, 3.141593 * D * D);
+	float LambdaV = NL * sqrt(NV * NV * (1 - A2) + A2);
+	float LambdaL = NV * sqrt(NL * NL * (1 - A2) + A2);
+	return GGX * NL * 0.5 / max(0.0001, LambdaV + LambdaL) * DWW_Fresnel(saturate(dot(H, L)));
+}
+
+// Stationary obstacles in actor space. The wake appears only on the downstream
+// side. Reversing the current reverses the wake without rebuilding the lookup.
+// XY: velocity residual along/across, Z: agitation, W: entrained air.
+float4 DWW_ObstacleFlow(float2 LocalXY, float2 Tangent, float4 Grid, Texture2D Rocks, float Speed, float T)
+{
+	float4 Field = 0;
+	[branch] if (Grid.w > 0.5 && Grid.z > 0 && abs(Speed) > 0.001)
+	{
+		float2 GridPos = (LocalXY - Grid.xy) * Grid.z;
+		int2 Cell = int2(floor(GridPos));
+		uint Columns, Rows;
+		Rocks.GetDimensions(Columns, Rows);
+		if (any(Cell < 0) || Cell.x >= int(Columns / 4) || Cell.y >= int(Rows)) { return 0; }
+		int3 Addr = int3(Cell.x * 4, Cell.y, 0);
+		float4 Data = Rocks.Load(Addr);
+		int Count = clamp(int(Data.w + 0.5), 0, 4);
+		float2 P = (frac(GridPos) - 0.5) / Grid.z;
+		float2 U = Tangent * rsqrt(max(dot(Tangent, Tangent), 0.0001));
+		float2 V = float2(-U.y, U.x);
+		float Forward = sign(Speed);
+		[loop] for (int I = 0; I < Count; ++I)
+		{
+			float4 Rock = I == 0 ? Data : Rocks.Load(Addr + int3(I, 0, 0));
+			float2 Q = (P - Rock.xy) / max(0.01, Rock.z);
+			float R2 = dot(Q, Q);
+			if (R2 >= 36 || Rock.z <= 0) { continue; }
+			float2 F = float2(dot(Q, U) * Forward, dot(Q, V));
+			float R = sqrt(max(1.e-6, R2));
+			float Fade = 1 - smoothstep(4.4, 6.0, R);
+			// Potential flow around a circular cylinder. The low-speed lee and
+			// alternating vortices are separate from its inviscid deflection.
+			float2 N = F / R;
+			float2 Residual = (float2(1, 0) - 2 * N.x * N) * rcp(max(1.0, R2));
+			float Wake = smoothstep(0.13, 1.25, F.x);
+			float Churn = sin(F.x * 3.21 - T * min(8.0, abs(Speed) / max(0.24, Rock.z)) + Rock.z * 7.3);
+			float Leeward = F.y - (0.065 + 0.044 * F.x) * Churn * Wake;
+			float Trail = Wake * (1 - smoothstep(0.62, 1.65, abs(Leeward) / (0.8 + F.x * 0.13)));
+			float Shed = Trail * (0.46 + 0.54 * smoothstep(0.08, 0.59, abs(Leeward)));
+			float Front = (1 - smoothstep(0.0, 0.34, abs(R - 1.06))) * (1 - smoothstep(-0.22, 0.85, N.x));
+			float Shoulder = 1 - smoothstep(1.02, 1.92, R);
+			Residual += Trail * float2(-0.47, Churn * 0.37);
+			Field.xy += float2(Residual.x * Forward, Residual.y) * Fade;
+			Field.zw = max(Field.zw, Fade * float2(Shoulder + 0.74 * Shed, Front + Shed * 0.82 + Shoulder * 0.24));
+		}
+	}
+	float Force = smoothstep(0.06, 1.32, abs(Speed));
+	return float4(clamp(Field.xy, -1, 1) * min(abs(Speed), 2.8), saturate(Field.zw) * Force);
+}
+
+// Coverage of small air pockets. Four jittered sites around a point are
+// enough here: each radius plus its jitter is < half the site spacing.
+// A wet film has open centres and a bright, narrow capillary rim.
+float DWW_Pores(float2 UV, float Foot)
+{
+	float2 P = float2(UV.x * 0.8 + UV.y * 0.6, UV.y * 0.8 - UV.x * 0.6) * 23.5;
+	float2 Cell = floor(P);
+	float2 F = P - Cell;
+	float Nearest = 4;
+	[unroll] for (int J = 0; J < 4; ++J)
+	{
+		float2 Off = float2(J & 1, J >> 1);
+		float2 K = Cell + Off;
+		float2 Rand = float2(DWW_Hash(K), DWW_Hash(K + float2(46.0, 87.0)));
+		float2 D = F - Off - (Rand - 0.5) * 0.36;
+		float Size = 0.085 + 0.23 * frac(5.37 * Rand.x + 3.74 * Rand.y);
+		Nearest = min(Nearest, sqrt(dot(D, D)) - Size);
+	}
+	float AA = clamp(0.018 + Foot * 13, 0.017, 0.28);
+	float Hole = 1 - smoothstep(-AA, AA, Nearest);
+	float Rim = 1 - smoothstep(0.009, 0.037 + AA, abs(Nearest));
+	return Rim * 0.33 - Hole * 0.59;
+}
+
+float4 DWW_Streaks(float2 P, float T, float Foot)
+{
+	float D = DWW_Noise(P * float2(1.17, 2.25) - T * 0.052);
+	float2 Vortex = P + float2(0.24 * D, 0.17 * DWW_Noise(P * 1.78));
+	float Chips = DWW_Noise(Vortex * float2(5.31, 8.17)) * 0.46 + D * 0.54;
+	float2 Q = Vortex + float2(Chips, D) * float2(0.147, 0.081);
+	float Lace = DWW_Noise(Q * float2(14.23, 22.7));
+	float Strand = DWW_Noise(Vortex * float2(0.94, 7.52)) * 0.64 + DWW_Noise(Vortex * float2(2.38, 13.87)) * 0.36;
+	float Extra = 0;
+	[branch] if (Foot < 0.025)
+	{
+		float2 Film = P + 0.043 * float2(Chips, Lace);
+		float Speckle = DWW_Noise(Film * float2(41, 68)) - 0.5;
+		Extra = DWW_Pores(Film, Foot) + 0.73 * Speckle;
+		Extra *= 1 - smoothstep(0.003, 0.025, Foot);
+	}
+	return float4(Chips, Lace, Strand, Extra);
+}
+
+// Two short transports separated by half a cycle. The near-zero weight at
+// each reset keeps shear bounded even after running a current for many hours.
+float4 DWW_Transport(float2 A, float2 Coord, float2 Residual, float T, out float Blend)
+{
+	float Phase = frac(T * 0.82 + 0.42 * DWW_Noise(Coord * 0.37));
+	float2 PhasePair = frac(Phase + float2(0, 0.5)) - 0.5;
+	float2 C = A - Residual * (1.22 * PhasePair.x);
+	Blend = smoothstep(0, 0.5, abs(PhasePair.x));
+	return float4(C, A - Residual * (1.22 * PhasePair.y));
+}
+
+float4 DWW_FoamPattern(float2 Coord, float Speed, float2 Residual, float T, float Foot)
+{
+	float2 A = Coord - float2(Speed * T, 0);
+	float Blend;
+	float4 SamplePair = DWW_Transport(A, Coord, Residual, T, Blend);
+	float4 Pattern = DWW_Streaks(SamplePair.xy, T, Foot);
+	[branch] if (abs(Speed) > 0.001)
+	{
+		Pattern = lerp(Pattern, DWW_Streaks(SamplePair.zw, T, Foot), Blend);
+	}
+	return Pattern;
+}
+
+// Between swell and capillary waves, a travelling wind sea breaks up long
+// specular bands. A common patch envelope turns and groups the wavelets.
+// Frequencies are integral cycles per 2048 s from the deep-water relation.
+// The surface phase cross-fade also wraps the two slow noise fields.
+float3 DWW_WindSea(float2 P, float2 Eddy, float T)
+{
+	float2 U = float2(.8621, -.5067), V = float2(.5067, .8621);
+	float2 M = float2(dot(U, P), dot(V, P));
+	float Front = DWW_Noise(M * float2(.024, .041) - T * float2(.040, .016));
+	float Side = DWW_Noise(M * float2(.061, .087) - T * float2(.051, -.022));
+	float2 Shape = float2(Front, Side) - .5;
+	float2 Cross = float2(dot(P, float2(.68, .73)), dot(P, float2(-.73, .68)));
+	float2 Group = float2(DWW_Noise(Cross * float2(.104, .147) - T * float2(.087, .062)),
+		DWW_Noise(M * float2(.24, .171) - T * float2(.141, .053))) - .5;
+	float2 Q = P + float2(dot(Shape, float2(9.8, 4.7)), dot(Shape, float2(-6.7, 5.4)));
+	float2 Chop = P + Shape.yx * float2(-5.55, 6.7) + Group * float2(2.65, -2.03);
+	float4 Drift = Group.xyxy * float4(5.27, -5.52, -4.05, 4.31);
+	float Phase = T * (6.283185307 / 2048.0);
+	float3 A = DWW_TrainSlope(Q, Phase, float4(.473, .791, 1.196, 1.342), float4(.232, -.438, .315, 1.091),
+		float4(741, 970, 1135, 1342), float4(.023, .022, .019, .017), float4(2.93, .47, 4.22, 1.74) + Drift);
+	float3 B = DWW_TrainSlope(Chop, Phase,
+		float4(1.94, 2.224, 2.957, 4.07), float4(-.645, 1.378, -1.782, .646),
+		float4(1459, 1650, 1896, 2071), DWW_Lobes(float4(.023, .021, .020, .019), Group.yx),
+		float4(.79, 3.91, 2.28, 5.52) + Drift.wzxy
+			+ Eddy.xyyx * float4(-1.92, 1.64, -1.89, 2.21));
+	float Drive = .54 + .90 * smoothstep(.21, .84, Front * .65 + Side * .35);
+	float Turn = dot(Group, float2(1.25, -.97));
+	float3 Wind = A + B;
+	Wind.xy = (Wind.xy + Turn * float2(-Wind.y, Wind.x)) * rsqrt(1 + Turn * Turn);
+	return Wind * float3(Drive, Drive, Drive * Drive);
+}
+
+void DWW_Detail(float2 P, float2 Coord, float2 Dx, float2 Dy, float2 PX, float2 PY,
+	float2 U, float2 W, float Speed, float T, float Foot, float Energy, float Rain, float4 Disturbance,
+	float OpenSea, out float3 Detail)
+{
+	float2 A = Coord - float2(Speed * T, 0);
+	// Two decoupled domains avoid locking the optical packet to the
+	// current ripples. Differentiate after warping so foreshortened
+	// crests feed the roughness term even while their direction bends.
+	float2 Fold = 0, Drift = 0, Eddy = 0;
+	[branch] if (OpenSea > 0.001)
+	{
+		float2 Pin = float2(dot(P, float2(.33, .18)), dot(P, float2(-.18, .33)));
+		Eddy = float2(DWW_Noise(Pin - T * float2(.076, .113)),
+			DWW_Noise(Pin.yx * float2(1.47, -.81) + T * float2(.097, .039))) - .5;
+		Fold = OpenSea * (Eddy * float2(.52, .46) + .087 * sin(Pin.yx * float2(4.2, 6.6) + T * .32));
+		Drift = OpenSea * (Eddy.yx * float2(-.83, .74) + .163 * sin(Pin * float2(-2.45, 3.13) - T * .28));
+	}
+	float4 Fine = DWW_Ripples(A + Drift, T, Energy, Rain);
+	[branch] if (OpenSea > 0.001)
+	{
+		float3 Chop = DWW_WindSea(Coord, Eddy, T);
+		float Weight = OpenSea * Energy;
+		Fine.xyz += Chop * float3(Weight, Weight, Weight * Weight);
+	}
+	float2 Local = Fine.xy;
+	[branch] if (Rain > 0.002 && Foot < 0.03)
+	{
+		Local += DWW_Rain(A, T, Foot) * (0.16 * Rain);
+		Local += DWW_Rain(A * 1.73 + 0.37, T * 1.32, Foot) * (0.11 * Rain);
+	}
+	[branch] if (abs(Speed) > 0.001 && (Disturbance.z > 0 || Disturbance.y != 0))
+	{
+		float Blend;
+		float2 Residual = Disturbance.xy;
+		float4 SamplePair = DWW_Transport(A, Coord, Residual, T, Blend);
+		float2 C = SamplePair.xy, B = SamplePair.zw;
+		// Curl short waves towards the local current. Keep the slowly moving
+		// swell in the world frame so the ripple texture can pass under it.
+		float Sign = sign(Speed);
+		float Turn = clamp(Residual.y * Sign * 0.91, -0.82, 0.82);
+		Local = float2(Local.x - Local.y * Turn, Local.y + Local.x * Turn) * rsqrt(1 + Turn * Turn);
+		float4 Crest = float4(10.53, 18.21, 26.5, -31.13);
+		float4 Across = float4(5.14, -7.82, 5.11, 12.36);
+		float4 Bias = T * float4(1.32, 1.87, -0.91, 2.4);
+		float4 Slope = lerp(cos(C.x * Crest + C.y * Across - Bias), cos(B.x * Crest + B.y * Across - Bias), Blend);
+		Slope *= DWW_Band(Crest, Across, Dx, Dy);
+		Local += float2(dot(Slope, float4(0.063, 0.054, 0.041, -0.033)), dot(Slope, float4(0.023, -0.028, 0.019, 0.022)))
+			* (Disturbance.z * Energy);
+	}
+	float3 Packet = DWW_PacketSlope(P + Fold, T, PX + ddx(Fold), PY + ddy(Fold), OpenSea);
+	float Scale = Energy * 0.46;
+	Detail = float3(U * Local.x + W * Local.y + Packet.xy * Scale, Fine.z + Packet.z * Scale * Scale);
+}
+
+// The transported ray alone sees the submerged object. Shore contact and foam use unbent depth.
+float4 DWW_Surface(float3 Camera, float3 World, float3 Ray, float Face, float2 ViewUV, float WaterZ, float BackgroundZ, float3 Behind,
+	float2 FlowUV, float2 Bank, float2 Tangent, float2 LocalXY, float4 Grid, Texture2D Rocks,
+	float4 BedMap, Texture2D BedProbe, SamplerState BedSampler,
+	float4 MainLight, float4 MainColor, float4 Ambient, float4 Zenith, float4 Horizon, float Clouds,
+	float4 Origin, float4 Wave, float4 Axis, float4 Stream, float4 Look, float4 Optics, float4 Absorb, float4 Scatter,
+	float4x4 Area, Texture2D Field, SamplerState FieldSampler, Texture2D Map, SamplerState MapSampler,
+	float4 HydroMap, Texture2D HydroField, SamplerState HydroFieldSampler, float4 LongWake, float4 LongWakeB, float4 LongWakeC, float4 LongWakeD, Texture2D LongField, SamplerState LongFieldSampler, float4 CoastMap, float4 Ocean, float4 CoastLook, Texture2D CoastField, SamplerState CoastFieldSampler, float4 HydroAbsorb, float4 HydroScatter, float4 HydroInletAbsorb, float4 HydroInletScatter, float4 DryInfo, Texture2D DryBoxes, float4 ReflCenter, float4 ReflForward, Texture2D ReflProbe, SamplerState ReflProbeSampler, float4 CoastPlane)
+{
+	float4 Channel = DWW_HydroFlow(World.xy, HydroMap, HydroField, HydroFieldSampler);
+	float4 Junction = DWW_HydroBlend(World.xy, HydroMap, HydroField, HydroFieldSampler);
+	if (Junction.z < 0.5 || (HydroMap.z > 0 && World.z - Origin.z + Junction.y <= 0) || DWW_Dry(World, DryInfo, DryBoxes)) { return 0; }
+	float4 Destination = Junction.x < 0 ? HydroInletAbsorb : HydroAbsorb;
+	float OutletWeight = saturate(abs(Junction.x));
+	Look.w = lerp(Look.w, Destination.w, OutletWeight);
+	Absorb.rgb = lerp(Absorb.rgb, Destination.rgb, OutletWeight);
+	Scatter.rgb = lerp(Scatter.rgb, (Junction.x < 0 ? HydroInletScatter.rgb : HydroScatter.rgb), OutletWeight);
+	// Translucent mesh triangles are not sorted within a single sheet. A
+	// downwind face behind a closer crest can overwrite it with underwater
+	// radiance. For horizontal wind lakes and ocean, check which side of
+	// the displaced surface the ray starts on, independently for each eye.
+	float BackVisibility = 1;
+	[branch] if (Face < 0 && Ocean.w > 0 && Stream.w < .5 && dot(CoastPlane.xy, CoastPlane.xy) < 1.e-8)
+	{
+		float NearT = max(View.NearPlane, .1) / max(.1, dot(View.ViewForward, Ray));
+		float3 Lens = Camera + Ray * NearT;
+		float Clearance = Lens.z - Origin.z - Ocean.z;
+		float Bound = Wave.x * 1.6 + Ocean.x * 2.1 + 110;
+		[branch] if (Clearance > -Bound)
+		{
+			FDWW_Coast EyeSea = DWW_Coast(Lens.xy, Origin, Wave, Axis.xy, CoastMap, Ocean, CoastLook, CoastField, CoastFieldSampler);
+			float Sea = DWW_Swell(Lens.xy - Origin.xy, Wave, Axis.xy).x * DWW_HydroBlend(Lens.xy, HydroMap, HydroField, HydroFieldSampler).w;
+			Sea += DWW_Wake(Lens.xy, Area, Field, FieldSampler).x;
+			Sea += DWW_LongWake(Lens.xy, float4x4(LongWake, LongWakeB, LongWakeC, LongWakeD), LongField, LongFieldSampler).x;
+			float Top = Origin.z + Sea * EyeSea.WaveFactor + EyeSea.Level + EyeSea.Swell.x
+				+ DWW_HydroFlow(Lens.xy, HydroMap, HydroField, HydroFieldSampler).z;
+			// Near the interface allow for the sub-cell difference between
+			// the analytic height and the rasterized triangle at the lens.
+			BackVisibility = 1 - smoothstep(3., 10., Lens.z - Top);
+			if (BackVisibility <= 0) { return 0; }
+		}
+	}
+	float4 Reach = DWW_LongWake(World.xy, float4x4(LongWake, LongWakeB, LongWakeC, LongWakeD), LongField, LongFieldSampler);
+	FDWW_Coast Shore = DWW_Coast(World.xy, Origin, Wave, Axis.xy, CoastMap, Ocean, CoastLook, CoastField, CoastFieldSampler);
+	if (DWW_ExposedCoast(World, Origin, CoastMap, HydroMap, Stream.w, Shore, LocalXY, CoastPlane, HydroField, HydroFieldSampler)) { return 0; }
+	Look.w = saturate(Look.w + .40 * Shore.SuspendedSand);
+	Look.z *= 1 - smoothstep(.30, 5, Shore.Ice);
+	float3 Start = float3(ViewportUVToScreenPos(ViewUV) * WaterZ, WaterZ);
+	float3 V = -Ray;
+	float WaterDist = max(1.0, length(World - Camera));
+	float Gap = max(0.0, BackgroundZ - WaterZ) * WaterDist / max(1.0, WaterZ);
+	float2 P = World.xy - Origin.xy;
+	float4 Viewed = DWW_ViewedSwell(P, Wave, Axis.xy, ddx(P), ddy(P), Shore.OpenSea);
+	float3 Swell = Viewed.xyz;
+	float4 Wake = DWW_Wake(World.xy, Area, Field, FieldSampler);
+	Swell = Shore.Swell + Swell * (Shore.WaveFactor * Junction.w);
+	Wake = (Wake + Reach) * Shore.WaveFactor;
+	float2 Across = float2(-Axis.y, Axis.x);
+	float2 U = float2(dot(Stream.xy, float2(Tangent.x, -Tangent.y)), dot(Stream.yx, Tangent));
+	U = lerp(Axis.xy, U / max(length(U), 0.001), Stream.w);
+	float2 W = float2(-U.y, U.x);
+	float2 Coord = lerp(float2(dot(P, Axis.xy), dot(P, Across)) * 0.01, FlowUV, Stream.w);
+	float Speed = Stream.z * 0.01;
+	// Keep the transport phase continuous across bends. Local energy still falls
+	// away in sheltered pockets and below a dam, even on a fast reach.
+	float CurrentSpeed = HydroMap.z > 0 ? length(Channel.xy) * 0.01 : abs(Speed);
+	float2 PX = ddx(P) * 0.01;
+	float2 PY = ddy(P) * 0.01;
+	float2 Dx = ddx(Coord);
+	float2 Dy = ddy(Coord);
+	float Foot = min(1.0, max(length(PX), length(PY)));
+	float Energy = Look.x * (0.82 + Wave.w * 0.97 + min(0.57, CurrentSpeed * 0.23));
+	float Seam = DWW_Seam(Wave.z);
+	float4 Disturbance = DWW_ObstacleFlow(LocalXY, Tangent, Grid, Rocks, Speed, Wave.z);
+	[branch] if (Seam > 0)
+	{
+		Disturbance = lerp(Disturbance, DWW_ObstacleFlow(LocalXY, Tangent, Grid, Rocks, Speed, Wave.z - DWW_Period()), Seam);
+	}
+	// Faster in the thalweg, slower at the banks. This shear is visual only.
+	float Shear = Stream.w * clamp(Speed, -3, 3) * (0.15 - Bank.y * Bank.y * 0.57);
+	Disturbance.x += Shear;
+	if (HydroMap.z > 0)
+	{
+		Disturbance.xy = float2(dot(Channel.xy, U), dot(Channel.xy, W)) * .01 - float2(Speed, 0);
+		Disturbance.zw = Channel.ww;
+	}
+	Disturbance.w = saturate(Disturbance.w + Shore.Foam);
+	Energy *= Shore.Detail;
+	float3 Fine;
+	DWW_Detail(P * 0.01, Coord, Dx, Dy, PX, PY, U, W, Speed, Wave.z, Foot, Energy, Optics.w, Disturbance, Shore.OpenSea, Fine);
+	[branch] if (Seam > 0)
+	{
+		float3 Next;
+		DWW_Detail(P * 0.01, Coord, Dx, Dy, PX, PY, U, W, Speed, Wave.z - DWW_Period(), Foot, Energy, Optics.w, Disturbance, Shore.OpenSea, Next);
+		Fine = lerp(Fine, Next, Seam);
+	}
+	// Change the directional distribution of the fine slopes without rotating
+	// their texture frame. Veering wind must not drag a distant reflection.
+	float Wind2 = dot(Shore.Breeze, Shore.Breeze);
+	float2 Downwind = Shore.Breeze * rsqrt(max(.0001, Wind2));
+	float Gust = smoothstep(.025, 1.65, Wind2);
+	float2 Parallel = Downwind * dot(Fine.xy, Downwind);
+	Fine.xy += Gust * (.28 * Parallel - .36 * (Fine.xy - Parallel));
+	Fine.z += Viewed.w * (Shore.WaveFactor * Junction.w) * (Shore.WaveFactor * Junction.w);
+	float3 GeomNormal = normalize(cross(ddy(World), ddx(World)) + float3(0, 0, 1.e-7));
+	GeomNormal *= GeomNormal.z < 0 ? -1 : 1;
+	// A sloping wake reflects the far bank without turning into a sheet of
+	// foam. Short capillaries roughen only the crest and its lee.
+	float Scuff = saturate(2.5 * length(Wake.yz) + Wake.w * 0.61);
+	float2 Slope = Swell.yz + Wake.yz + Fine.xy * (1 + Scuff * 0.71);
+	// Preserve the large-scale grade of a mountain stream. The analytic normal removes grid faceting.
+	float2 Bed = clamp(-GeomNormal.xy / max(0.2, GeomNormal.z) - Swell.yz - Wake.yz, -0.25, 0.25);
+	Slope += Bed * Stream.w * 0.55;
+	float3 Up = normalize(float3(-Slope, 1));
+	float3 N = Face > 0 ? Up : -Up;
+	N = normalize(N + V * max(0, 0.025 - dot(N, V)));
+	float NV = saturate(dot(N, V));
+	float3 R = reflect(Ray, N);
+	float3 L = normalize(MainLight.xyz + float3(0, 0, 1.e-5));
+	float3 Sun = MainColor.rgb * MainLight.w;
+	float3 Sky = Ambient.rgb;
+	float3 Sigma = DWW_Extinction(Absorb.rgb, Scatter.rgb, Look.w);
+	float BaseRough = 0.012 + Energy * 0.005 + Optics.w * 0.026 + Scuff * 0.051 + Disturbance.z * 0.021;
+	float Rough = min(0.36, sqrt(BaseRough * BaseRough + 0.74 * Fine.z));
+	float3 Through = refract(Ray, N, Face > 0 ? 0.7502 : 1.333);
+	float C = Face > 0 ? NV : saturate(dot(Through, Up));
+	float F = DWW_Fresnel(C);
+	float Travel = 0;
+	float4 Reflected = 0;
+	[branch] if (Optics.y > 0.5 && F > 0.018 && WaterDist < 26000.0)
+	{
+		Reflected = DWW_Reflect(Start, R, Face < 0, Travel);
+		Reflected.a *= (1 - smoothstep(18500, 26000, WaterDist));
+		if (Face > 0 && Shore.OpenSea > 0)
+		{
+			// Below-horizon rays reflected by the front of a distant crest
+			// re-enter water before the screen-space trace reaches the bed.
+			// Test the hit in centimetres, not just the reflected direction.
+			// A near hull can sit below a crest and still be above the water.
+			float Trough = max(10, Ocean.x + Wave.x);
+			float HitAbove = World.z - Origin.z - Shore.Level + Travel * R.z;
+			float Crossed = (1 - smoothstep(-1.35 * Trough, -.22 * Trough, HitAbove))
+				* smoothstep(.6 * Trough, 2.4 * Trough, Travel);
+			Reflected.a *= 1 - Shore.OpenSea * Crossed;
+		}
+	}
+	float3 Refl;
+	if (Face < 0)
+	{
+		// Use the water column, not a fixed cyan fallback, outside the reflected view.
+		float Depth = max(0.08, Origin.w * 0.01);
+		float Drop = max(-R.z, 0.0);
+		float Leg = min(90.0, Depth / max(0.064, Drop));
+		float3 DistantBed = Sky * 0.094 * exp(-DWW_Downward(Sigma, Scatter.rgb) * Depth) * Drop;
+		Refl = DWW_Volume(DistantBed, R, L, Sun, Sky, Sigma, Scatter.rgb, Look.w, Leg, 0, Leg * Drop);
+		[branch] if (BedMap.w > 0 && Optics.y > 0.5 && Reflected.a < 0.997 && Drop > 0.028)
+		{
+			float ProbeTravel;
+			float4 FloorHit = DWW_TraceBed(World, R, BedMap, BedProbe, BedSampler, ProbeTravel);
+			[branch] if (FloorHit.a > 0)
+			{
+				bool ProbeDry;
+				float ProbeAir = DWW_DryPath(World, World + R * ProbeTravel, DryInfo, DryBoxes, ProbeDry);
+				float PathM = max(0.0, ProbeTravel - ProbeAir) * 0.01;
+				float DepthM = PathM * Drop;
+				float3 Wet = ProbeDry ? FloorHit.rgb : FloorHit.rgb * exp(-DWW_Downward(Sigma, Scatter.rgb) * DepthM);
+				float Day = DWW_SunVisibility(MainLight, MainColor);
+				float Power = 1.29 * Look.z * Day * exp(-Look.w * DepthM);
+				[branch] if (!ProbeDry && Power > 0.001 && DepthM < 18.0 && Foot < 0.042)
+				{
+					float3 Focus = DWW_Caustic(World + R * ProbeTravel, DepthM, L, Origin, Wave, Axis.xy, Area, Field, FieldSampler,
+						0.52 + 0.45 * Look.x * (0.83 + Wave.w * 0.94), min(0.11, 0.018 + Foot * (1 + ProbeTravel / WaterDist)));
+					float Exposed = smoothstep(0.016, 0.27, dot(FloorHit.rgb, float3(0.2126, 0.7152, 0.0722)));
+					Wet *= max(0.32, 1 + Focus * MainColor.rgb * (Power * Exposed));
+				}
+				float3 ReturnRay = DWW_Volume(Wet, R, L, Sun, Sky, Sigma, Scatter.rgb, Look.w, PathM, 0, DepthM);
+				Refl = lerp(Refl, ReturnRay, FloorHit.a);
+			}
+		}
+		[branch] if (Reflected.a > 0)
+		{
+			bool MirrorDry;
+			float MirrorAir = DWW_DryPath(World, World + R * Travel, DryInfo, DryBoxes, MirrorDry);
+			float Metres = max(0.0, Travel - MirrorAir) * 0.01;
+			float3 Wet = MirrorDry ? Reflected.rgb : Reflected.rgb * exp(-DWW_Downward(Sigma, Scatter.rgb) * (Metres * Drop));
+			float3 ReturnRay = DWW_Volume(Wet, R, L, Sun, Sky, Sigma, Scatter.rgb, Look.w, Metres, 0, Metres * Drop);
+			Refl = lerp(Refl, ReturnRay, Reflected.a);
+		}
+	}
+	else
+	{
+		float3 Distant = DWW_Sky(float3(R.xy, abs(R.z)), Zenith, Horizon, Clouds, Map, MapSampler);
+		Refl = DWW_LocalReflection(World, R, Distant, Reflected, Start, Travel, ReflCenter, ReflForward, ReflProbe, ReflProbeSampler);
+	}
+	float AirScale = Face < 0 ? WaterDist / max(1.0, WaterZ) : 0.0;
+	float SkyWeight = Face < 0 ? smoothstep(12000.0, 65000.0, Gap) : 0.0;
+	float4 PathColour = float4(Behind * (1 - SkyWeight), SkyWeight);
+	float Path = min(30000.0, Gap);
+	float3 Hit = Ray * Path;
+	float2 ReceiverUV = DWW_EyeUV(ViewUV);
+	[branch] if (Optics.x > 0.001 && F < 0.999 && Gap > 1)
+	{
+		float3 Dir = normalize(lerp(Ray, Through, min(Optics.x, 1.0)));
+		float LengthEstimate = min(Path, (abs(Ray.z) * Path + 42) / max(abs(Dir.z), 0.14));
+		PathColour = DWW_Transmit(Start, Dir, LengthEstimate, Optics.x, Optics.z, PathColour, AirScale, BackgroundZ, Hit, Path, ReceiverUV);
+	}
+	float3 Transmit = PathColour.rgb;
+	if (Face < 0)
+	{
+		// If the background is the sky, use the actual transmitted direction even outside the view.
+		float3 Air = DWW_Sky(Through, Zenith, Horizon, Clouds, Map, MapSampler);
+		// The air-side aureole is refracted by each facet. A foreground
+		// silhouette takes priority over both its core and its wider skirt.
+		float Chord2 = max(0, 2 - 2 * dot(Through, L));
+		float Disk = 1 - smoothstep(0.000052, 0.00026, Chord2);
+		float Core = rcp(1 + 230 * Chord2);
+		float Skirt = rcp(1 + 21 * Chord2);
+		float Halo = (0.64 * Core * sqrt(Core) + 0.068 * Skirt * Skirt) * (1 - saturate(MainColor.w));
+		Transmit += (Air + Sun * (Disk * 7.0 + Halo)) * PathColour.a;
+		return float4(DWW_CoastLight(lerp(Transmit, Refl, F), Shore, World.xy, V.xy, Wave.z, Face, Sky, Sun, saturate(L.z), Foot), BackVisibility);
+	}
+	// The endpoint after refraction is the receiver. Test it and the air crossed on the
+	// way there together. The unbent gap below still controls contact foam and Fresnel.
+	bool ReceiverDry;
+	float AirCm = DWW_DryPath(World, World + Hit, DryInfo, DryBoxes, ReceiverDry);
+	float WetCm = max(0.0, Path - AirCm);
+	float DepthM = max(0.0, -Hit.z * 0.01);
+	float FootReceiver = min(1.0, Foot * (1 + Path / WaterDist));
+	float Day = DWW_SunVisibility(MainLight, MainColor);
+	float Strength = 1.92 * Look.z * Day * exp(-Look.w * DepthM);
+	float3 Focus = 0;
+	[branch] if (!ReceiverDry && Strength > 0.001 && DepthM < 18 && FootReceiver < 0.11)
+	{
+		Focus = DWW_Caustic(World + Hit, DepthM, L, Origin, Wave, Axis.xy, Area, Field, FieldSampler,
+			0.52 + 0.45 * Look.x * (0.83 + Wave.w * 0.94), FootReceiver);
+	}
+	else { Strength = 0; }
+	[branch] if (!ReceiverDry)
+	{
+		Transmit = DWW_LightBed(Transmit, ReceiverUV, L, Sun, Sky, Sigma, Scatter.rgb, DepthM, Focus, MainColor.rgb, Strength);
+	}
+	float EndM = ReceiverDry ? DepthM * saturate(WetCm / max(.001, Path)) : DepthM;
+	Transmit = DWW_Volume(Transmit, Through, L, Sun, Sky, Sigma, Scatter.rgb, Look.w, WetCm * 0.01, 0, EndM);
+	float3 Light = lerp(Transmit, Refl, F);
+	Light += Sun * min(55, DWW_Glint(L, V, N, Rough)) * smoothstep(0.0, 0.045, L.z);
+
+	// Keep contact in unbent centimetres. Fade subpixel gaps with the pixel
+	// footprint on the surface, not the depth jump across a foreground object.
+	float Contact = Gap * max(0.30, abs(Ray.z));
+	float NearBank = min(Contact, Stream.w > 0.5 ? 100 * max(0, Bank.x) : 1.e6);
+	float Crest = smoothstep(0.28, 0.63, length(Slope - Wake.yz)) * smoothstep(0.0, max(0.01, Wave.x * 0.7), Swell.x);
+	float Vertical = max(0, -Ray.z) * Gap * 0.01;
+	float Rapids = smoothstep(0.32, 2.33, CurrentSpeed) * (1 - smoothstep(0.38, 2.5, Vertical)) * Stream.w;
+	// Sampling the two bubble fields is expensive. The film has zero
+	// support away from banks, crests, shallow rapids, wakes and obstacles.
+	// The maximum edge width is 1.24 + 17 + 3 cm.
+	float4 Pattern = 0;
+	[branch] if (Look.y > 0 && (NearBank < 22 || Crest > 0 || Rapids > 0 || Wake.w > 0 || Disturbance.w > 0))
+	{
+		// Small creases should move as a crest rolls past, not reveal a
+		// stationary stencil. Follow its bounded orbital displacement in
+		// the lake or river frame; the longer transport is in the atlas.
+		float2 Push = float2(dot(Wake.yz, U), dot(Wake.yz, W));
+		float2 FoamCoord = Coord + clamp(Push, -0.4, 0.4) * (0.089 * smoothstep(0, 0.27, Wake.w));
+		Pattern = DWW_FoamPattern(FoamCoord, Speed, Disturbance.xy, Wave.z, Foot);
+		[branch] if (Seam > 0)
+		{
+			float4 NextPattern = DWW_FoamPattern(FoamCoord, Speed, Disturbance.xy, Wave.z - DWW_Period(), Foot);
+			Pattern = lerp(Pattern, NextPattern, Seam);
+		}
+	}
+	float Chips = Pattern.x;
+	float Lace = Pattern.y;
+	float Strand = Pattern.z;
+	float Activity = saturate(0.13 + 0.42 * CurrentSpeed + 0.53 * Wave.w + 0.67 * Wake.w + 0.25 * Optics.w);
+	float PixelCm = min(3.0, Foot * 59.0);
+	float Edge = 1 - smoothstep(0.32, 1.24 + 17 * Chips * Chips * Activity + PixelCm, NearBank);
+	float Line = 1 - smoothstep(0.11, 0.66 + 0.34 * PixelCm, Contact);
+	Line *= 1 - Shore.Beach;
+	Edge *= 1 - Shore.Beach;
+	float Ribbon = smoothstep(0.55, 0.81, Strand + (Lace - 0.5) * 0.14);
+	float Breaker = 0.58 * Crest + 0.43 * Rapids * Ribbon;
+	// Separate the amount of entrained air from the white film that survives
+	// at the surface. Air without a film only gives a little subsurface haze.
+	float Shoulder = Disturbance.w * (0.32 + 0.34 * Ribbon + 0.36 * Chips);
+	// Weak subsurface bubbles remain blue-green. Only the dense ribbon
+	// at a fresh breaking shoulder traps enough air to make a white film.
+	float Fresh = smoothstep(0.060, 0.745, Wake.w);
+	float Churn = Fresh * (0.69 + (Chips - 0.5) * 0.23);
+	float Density = saturate(0.59 * Edge * Activity + Breaker + Churn + Shoulder);
+	float Clumps = 0.5 + (Chips - 0.5) * 0.59 + (Lace - 0.5) * 0.71 + Pattern.w * 0.43;
+	float Film = smoothstep(0.79, 0.96, Clumps + Density * 0.37);
+	float Open = saturate(Film * (1 + Pattern.w * 0.65) + 0.22 * max(0, Pattern.w));
+	float Tight = smoothstep(0.01, 0.25, Density) * (1 - 0.39 * Fresh);
+	float Coverage = Open * Tight + (1 - Open) * (0.034 * Fresh + 0.035 * Density) + Line * (0.022 + 0.14 * Lace);
+	// Keep slowly dissipating bubbles visible as the wake spreads away
+	// from its source. Do not change the sampled height or buoyant loads.
+	Coverage += (1 - saturate(Coverage)) * Churn * (0.20 + 0.24 * Ribbon) * smoothstep(0.36, 0.69, Clumps);
+	// The last vestiges are broken, thin skins. A sloping clear wave or
+	// an area of unbroken air below the surface remains transparent.
+	float Margins = smoothstep(0.06, 0.33, Wake.w) * (1 - Fresh);
+	Coverage += (1 - saturate(Coverage)) * Margins * smoothstep(0.51, 0.84, Lace + Pattern.w)
+		* (0.16 + 0.31 * Chips + 0.14 * Ribbon);
+	float Mean = Density * (0.16 + 0.36 * Density) + 0.12 * Churn;
+	Coverage = saturate(lerp(Coverage, Mean, smoothstep(0.013, 0.079, Foot)) * Look.y);
+	float3 Scum = Sky * 0.28 + Sun * 0.063;
+	float Air = saturate(Wake.w * (0.35 + 0.32 * Chips) + Disturbance.z * 0.025);
+	Scum = lerp(Scum, min(Scum, Transmit * 1.73 + (Sky + Sun * 0.13) * float3(0.072, 0.157, 0.167)),
+		smoothstep(0.0, 0.06, Wake.w));
+	Light = lerp(Light, Scum, Air * saturate(Look.y));
+	Light *= 1 - 0.29 * (1 - smoothstep(0, 2.64 + PixelCm, NearBank));
+	float3 Froth = (Sky * 0.46 + Sun * saturate(L.z) * 0.141) * (0.72 + 0.33 * Chips + 0.18 * Pattern.w);
+	// Foam in the shade of a pier receives skylight and little direct sun.
+	float Illum = dot(Behind, float3(0.2126, 0.7152, 0.0722));
+	Froth *= lerp(0.36, 1.0, smoothstep(0.012, 0.24, Illum));
+	float Thickness = saturate(Fresh * 0.71 + Lace * 0.51 + Pattern.w * 0.44);
+	Froth *= lerp(1.0, 0.45 + 0.55 * Thickness, smoothstep(0, 0.091, Wake.w));
+	Light = lerp(Light, Froth, Coverage);
+	Light = DWW_CoastLight(Light, Shore, World.xy, V.xy, Wave.z, Face, Sky, Sun, saturate(L.z), Foot);
+	return float4(max(0, Light), smoothstep(0, 0.31 + 0.47 * PixelCm, Gap));
+}
+
+#endif
+#endif

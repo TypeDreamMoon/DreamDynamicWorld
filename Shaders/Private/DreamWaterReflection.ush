@@ -1,0 +1,90 @@
+// Copyright DreamMoon. All Rights Reserved.
+#ifndef DREAM_WATER_REFLECTION_USH
+#define DREAM_WATER_REFLECTION_USH
+
+// Perspective capture, with the same screen convention as USceneCaptureComponent2D.
+// ReflCenter.w is half the horizontal cotangent. The 3:2 target stores linear HDR
+// radiance and forward depth in centimetres. Empty/sky pixels never replace DDW sky.
+float4 DWW_TraceLocalReflection(float3 World, float3 Ray, float4 Center, float4 Forward,
+	Texture2D Image, SamplerState ImageSampler)
+{
+	float3 Right = normalize(float3(-Forward.y, Forward.x, 0));
+	float3 Up = cross(Forward.xyz, Right);
+	float3 From = World - Center.xyz;
+	float3 P = float3(dot(From, Right), dot(From, Up), dot(From, Forward.xyz));
+	float3 D = float3(dot(Ray, Right), dot(Ray, Up), dot(Ray, Forward.xyz));
+	if (D.z <= .075 || P.z <= 3 || P.z >= 23990 || Ray.z <= -.045) { return 0; }
+
+	// The virtual camera coincides with the reflected eye on a calm, deep pool.
+	// In shallows, on waves and after camera movement there is parallax. A straight
+	// line in capture UV interpolates reciprocal depth, not centimetres.
+	float2 Scale = Center.w * float2(1, -1.5);
+	float2 StartUV = .5 + Scale * P.xy / P.z;
+	float2 EndUV = .5 + Scale * (P.xy + D.xy * ((24000 - P.z) / D.z)) / 24000;
+	float2 Delta = EndUV - StartUV;
+	float Span = max(abs(Delta.x), abs(Delta.y));
+	if (Span >= .52) { return 0; }
+	int Steps = min(Forward.w > 1.5 ? 9 : 5, 1 + int(Span * 128));
+	float Low = 0;
+	[loop] for (int I = 1; I <= Steps; ++I)
+	{
+		float High = float(I) / Steps;
+		float2 UV = StartUV + High * Delta;
+		if (any(abs(UV - .5) > .497)) { Low = High; continue; }
+		float4 Hit = Image.SampleLevel(ImageSampler, UV, 0);
+		float Z = rcp(lerp(rcp(P.z), 1.0 / 24000, High));
+		if (Hit.a > P.z + 1 && Hit.a <= Z && Hit.a < 23996)
+		{
+			[branch] if (Steps > 1)
+			{
+				[unroll] for (int J = 0; J < 3; ++J)
+				{
+					float Mid = (High + Low) * .5;
+					float2 At = StartUV + Mid * Delta;
+					float4 Other = Image.SampleLevel(ImageSampler, saturate(At), 0);
+					float MidZ = rcp(lerp(rcp(P.z), 1.0 / 24000, Mid));
+					if (Other.a > P.z + 1 && Other.a < MidZ && all(abs(At - .5) < .497))
+					{
+						Hit = Other;
+						UV = At;
+						High = Mid;
+					}
+					else { Low = Mid; }
+				}
+			}
+			// A silhouette in front of this ray may have been crossed during a
+			// long step. Reject it unless its own depth reprojects to this texel.
+			float T = (Hit.a - P.z) / D.z;
+			float2 TrueUV = .5 + Scale * (P.xy + T * D.xy) / Hit.a;
+			float2 Edge = min(UV, 1 - UV);
+			float Weight = smoothstep(.004, .067, min(Edge.x, Edge.y));
+			Weight *= 1 - smoothstep(.003, .012, length(UV - TrueUV));
+			Weight *= 1 - smoothstep(.17, .52, Span);
+			Weight *= 1 - smoothstep(18800, 23996, Hit.a);
+			Weight *= smoothstep(-.045, .008, Ray.z) * smoothstep(-14, 1, T * Ray.z);
+			return float4(max(0, Hit.rgb), Weight);
+		}
+		Low = High;
+	}
+	return 0;
+}
+
+float3 DWW_LocalReflection(float3 World, float3 Ray, float3 Sky, float4 Screen, float3 Start, float Travel,
+	float4 Center, float4 Forward, Texture2D Image, SamplerState ImageSampler)
+{
+	float3 Original = lerp(Sky, Screen.rgb, Screen.a);
+	[branch] if (Center.w <= 0 || Forward.w <= 0) { return Original; }
+
+	// Use the true projected hit, not the water pixel or the screen ray's lateral
+	// guard band. Hand off only the confidence for which a real capture hit exists.
+	float3 Point = Start + mul(float4(Ray, 0), View.TranslatedWorldToClip).xyw * Travel;
+	float2 HitUV = ScreenPosToViewportUV(Point.xy / max(1, Point.z));
+	float2 Room = min(HitUV, 1 - HitUV);
+	float Border = smoothstep(.002, .076, min(Room.x, Room.y)) * step(1, Point.z);
+	[branch] if (Screen.a * Border > .998) { return Original; }
+	float4 Local = DWW_TraceLocalReflection(World, Ray, Center, Forward, Image, ImageSampler);
+	float3 Corrected = lerp(Local.rgb, Screen.rgb, Screen.a * Border);
+	return lerp(Original, Corrected, Local.a);
+}
+
+#endif
