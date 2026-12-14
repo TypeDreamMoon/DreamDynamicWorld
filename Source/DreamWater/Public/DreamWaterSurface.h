@@ -387,6 +387,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Water|Shape")
 	bool bPreviewSections = false;
 
+	/** Creates a separate landscape height layer in the editor. Never modifies a pre-existing layer. */
+	UFUNCTION(CallInEditor, Category = "Water|Shape")
+	void StampRiverbedLayer();
+
 	/** Sample world collision again, including points whose spline locations have not changed. */
 	UFUNCTION(CallInEditor, Category = "Water|Shape")
 	void RefreshBedSamples();
