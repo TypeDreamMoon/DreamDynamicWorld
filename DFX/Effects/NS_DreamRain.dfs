@@ -50,9 +50,15 @@ System(Name="Weather/Effects/NS_DreamRain", Root="Plugin.DreamDynamicWorld")
                 ColorMode      = DirectSet,
                 Color          = User.Tint,
                 SpriteSizeMode = NonUniform,
-                SpriteSize     = hlsl { float2(User.DropWidth, User.DropLength) }
+                SpriteSize     = hlsl {
+                    float2(User.DropWidth * lerp(0.78, 1.24, rand(1.0)), User.DropLength * lerp(0.73, 1.18, rand(1.0)))
+                }
             );
             DreamFallPath(Paths = User.Paths, Starts = User.Starts, Normals = User.Normals, AtEnd = false, Anywhere = User.Anywhere);
+            // Vary the streak only at birth. The finer drops are fainter, with no change to their path or fall time.
+            Color Particles.Color = hlsl {
+                float4(User.Tint.rgb, User.Tint.a * saturate(Particles.SpriteSize.x / max(User.DropWidth, 0.01)))
+            };
         }
 
         ParticleUpdate = {
@@ -64,7 +70,7 @@ System(Name="Weather/Effects/NS_DreamRain", Root="Plugin.DreamDynamicWorld")
 
         SpriteRenderer Streak
         {
-            Material   = "Plugin.DreamDynamicWorld:Weather/M_DreamRainDrop";
+            Material   = "Plugin.DreamDynamicWorld:Weather/M_DreamFallingRain";
             Alignment  = VelocityAligned;
             FacingMode = FaceCamera;
             SortMode   = None;
@@ -99,11 +105,11 @@ System(Name="Weather/Effects/NS_DreamRain", Root="Plugin.DreamDynamicWorld")
                 ColorMode         = DirectSet,
                 Color             = User.Tint,
                 SpriteSizeMode    = Uniform,
-                UniformSpriteSize = User.SplashSize
+                UniformSpriteSize = hlsl { User.SplashSize * lerp(0.78, 1.14, rand(1.0)) }
             );
             DreamFallPath(Paths = User.Paths, Starts = User.Starts, Normals = User.Normals, AtEnd = true);
             // Sit the crown on the surface: its sprite is centred, the crown rises from the bottom edge.
-            Position Particles.Position = hlsl { Particles.Position + Particles.DreamSurfaceNormal * (User.SplashSize * 0.45) };
+            Position Particles.Position = hlsl { Particles.Position + Particles.DreamSurfaceNormal * (Particles.SpriteSize.y * 0.45) };
         }
 
         ParticleUpdate = {

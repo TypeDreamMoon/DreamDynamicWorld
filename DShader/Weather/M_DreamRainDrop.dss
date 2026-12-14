@@ -33,11 +33,23 @@ uniform float NearFade = 100.0;
 /// @custom
 float RainStreak(float2 UV, float Core)
 {
-    // Across the sprite: a bright core with soft sides. Along it: tapered at both ends.
-    float Across = 1.0 - abs(UV.x * 2.0 - 1.0);
-    float Width = pow(saturate(Across), lerp(6.0, 1.5, saturate(Core)));
-    float Along = smoothstep(0.0, 0.25, UV.y) * (1.0 - smoothstep(0.7, 1.0, UV.y));
-    return Width * Along;
+    // VelocityAligned points the UV.y = 0 end along the velocity. A rounded bead leads a finer, dimmer wake.
+    float V = saturate(UV.y);
+    float Head = 1.0 - smoothstep(0.055, 0.24, V);
+    float Radius = lerp(0.135, 0.47, saturate(Core)) * (1.0 - 0.46 * V) * (1.0 + 0.14 * Head);
+    float Along = smoothstep(0.0, 0.065, V) * (1.0 - smoothstep(0.57, 1.0, V));
+
+    // Average a soft core across the pixel instead of sampling its peak. Its integral is r*x/sqrt(x*x+r*r).
+    // Take derivatives of the signed coordinate: abs(x) loses the footprint on pixels straddling the centre.
+    float X = UV.x * 2.0 - 1.0;
+    // The dominant axis spans one scan step. Adding both spans double-counts diagonals and breaks their rhythm.
+    float HalfPixel = max(0.5 * max(abs(ddx(X)), abs(ddy(X))), 0.005);
+    float2 Edges = X + float2(-HalfPixel, HalfPixel);
+    float2 Integral = Edges * rsqrt(Edges * Edges + Radius * Radius);
+    float Line = 0.5 * Radius * (Integral.y - Integral.x) / HalfPixel;
+    // Very near the lens a defocused drop can cover a whole post. Soften only the broadest cores.
+    float Lens = lerp(0.62, 1.0, smoothstep(0.022, 0.058, HalfPixel));
+    return saturate(Line) * Along * (0.86 + 0.14 * Head - 0.16 * V) * Lens;
 }
 
 /// @custom
@@ -61,6 +73,7 @@ export void M_DreamRainDrop(inout material m)
     float3 Light = Ambient.rgb + MainColor.rgb * MainLight.w * MainLightShare * Scatter;
     m.EmissiveColor = Particle.rgb * Light * Brightness;
     // A drop brushing past the lens would draw a sheet across the screen: fade drops out near the camera.
-    float Near = saturate((UE.PixelDepth() - NearClip) / NearFade);
-    m.Opacity = UE.DepthFade(InOpacity = RainStreak(UV, CoreWidth) * Particle.a * Near, FadeDistance = SoftEdge);
+    float Near = saturate((UE.PixelDepth() - NearClip) / max(NearFade, 0.01));
+    float Visibility = Near * Near * (2.0 - Near);
+    m.Opacity = UE.DepthFade(InOpacity = RainStreak(UV, CoreWidth) * Particle.a * Visibility, FadeDistance = SoftEdge);
 }

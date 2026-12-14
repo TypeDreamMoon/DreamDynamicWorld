@@ -1,0 +1,90 @@
+// M_DreamFallingSnow.dss -- loose clumps of falling snow on tumbling, camera-facing sprites.
+// NS_DreamSnow gives each flake one fixed seed. Its spin is in the renderer, the foreshortening here.
+// Hail and dust keep the round M_DreamSnowFlake profile.
+#pragma material(ShadingModel = Unlit, BlendMode = Translucent, TwoSided = true, bUsedWithNiagaraSprites = true)
+
+/// @group Look @desc How bright a flake is against the light around it
+uniform float Brightness = 1.8;
+
+/// @group Look @desc Share of the main (sun / moon) light a flake catches
+uniform float MainLightShare = 0.12;
+
+/// @group Look @desc How far a flake sends the main light on forward (0 evenly, toward 1 all forward): snow scatters more evenly than rain
+uniform float ForwardScatterG = 0.35;
+
+/// @group Look @desc The most the forward scatter may brighten a flake, of an even scatter
+uniform float ForwardScatterCap = 4.0;
+
+/// @group Look @desc Distance over which a flake fades into geometry, cm
+uniform float SoftEdge = 20.0;
+
+/// @custom
+float2 SnowProfile(float2 UV, float Seed, float Seconds)
+{
+    float2 P = UV * 2.0 - 1.0;
+    // Diameter in pixels, independent of sprite rotation. Resolve fine structure only on larger flakes.
+    float Pixel = max(length(ddx(P)), length(ddy(P)));
+    float Diameter = 2.0 / max(Pixel, 1.0e-4);
+    float Detail = smoothstep(3.0, 9.0, Diameter);
+
+    // A soft, separable footprint for a few pixels. Toward one pixel use the mean coverage of
+    // the old flake, then ease away unresolved specks instead of flashing a full-strength core.
+    float2 Window = 1.0 - smoothstep(0.0, 1.0, abs(P));
+    float Weight = Window.x * Window.y;
+    // Lift the shoulders, keeping the peak at one and the integrated coverage near 0.28.
+    Weight += 0.27 * Weight * (1.0 - Weight);
+    float Fine = lerp(0.28, Weight, saturate((Diameter - 0.875) * 0.85));
+    Fine *= saturate(Diameter);
+    float3 Grain = frac(Seed * float3(7.73, 19.17, 37.61) + float3(0.36, 0.58, 0.82));
+    float Value = lerp(0.84, 1.16, Grain.y);
+    if (Detail <= 0.0)
+    {
+        return float2(Fine, Value);
+    }
+
+    // Soft tufts, unevenly packed around the core. Each flake rolls slowly toward and away
+    // from the eye. Use seconds because even a flake spawned just above ground has the same roll speed.
+    float Face = 0.5 + 0.5 * cos(Seconds * (1.1 + Grain.z) + Seed * 6.2831853);
+    float2 Q = P / (lerp(0.87, 1.0, Grain.x) * float2(1.0, lerp(0.62, 1.0, Face)));
+    // A lopsided union, not concentric rings. Let a tuft extend past the flake's core.
+    // Vary packed ice and loose edges per flake, within the same clipped sprite footprint.
+    float2 A = Q - float2(0.485, (Seed - 0.5) * 0.71);
+    float2 B = Q - float2(-0.43, (Grain.y - 0.5) * 0.80);
+    float2 C = Q - float2((Grain.z - 0.5) * 0.62, -0.49);
+    float2 D = Q - float2((Grain.x - 0.5) * 0.72, 0.46);
+    float4 Cut = float4(4.05, 3.25, 4.12, 3.67) + float4(Grain.z, Seed, Grain.x, Grain.y) * float4(2.10, 1.93, 2.0, 2.83);
+    float4 Tufts = 1.0 - smoothstep(0.04, 1.0, float4(dot(A, A), dot(B, B), dot(C, C), dot(D, D)) * Cut);
+    float Packing = dot(Tufts * Tufts, float4(0.30, 0.38, 0.28, 0.35));
+    float2 Center = float2(Q.x + Q.y * (Seed - 0.5) * 0.28, Q.y * 1.10);
+    float Core = 1.0 - smoothstep(0.075, 0.59, dot(Center, Center));
+    Tufts *= float4(0.97, 0.94, 0.92, 0.89);
+    float Clump = max(Core, max(max(Tufts.x, Tufts.y), max(Tufts.z, Tufts.w)));
+    float Catch = 0.88 + 0.16 * Face + 0.32 * Packing;
+    return float2(lerp(Fine, Clump, Detail), Value * lerp(1.0, Catch, Detail));
+}
+
+/// @custom
+float ForwardScatter(float3 Look, float4 MainLight, float G, float Cap)
+{
+    #include "/Plugin/DreamDynamicWorld/Shared/DreamWeatherShared.h"
+    // Look = from the eye to the flake; MainLight.xyz = toward the light.
+    return DWX_ForwardScatter(dot(normalize(Look), normalize(MainLight.xyz)), G, Cap);
+}
+
+export void M_DreamFallingSnow(inout material m)
+{
+    float2 UV = UE.TexCoord(Index = 0);
+    float4 Particle = UE.ParticleColor();   // (not VertexColor: a Niagara sprite carries none, it reads white and opaque)
+    float4 Ambient   = UE.CollectionParameter(Collection = "/DreamDynamicWorld/MPC_DreamDynamicWorld.MPC_DreamDynamicWorld", Parameter = "DDW_AmbientSky");
+    float4 MainLight = UE.CollectionParameter(Collection = "/DreamDynamicWorld/MPC_DreamDynamicWorld.MPC_DreamDynamicWorld", Parameter = "DDW_MainLight");
+    float4 MainColor = UE.CollectionParameter(Collection = "/DreamDynamicWorld/MPC_DreamDynamicWorld.MPC_DreamDynamicWorld", Parameter = "DDW_MainLightColor");
+
+    // The main light scattered on forward: bright against the light, dim with it behind the eye.
+    float Scatter = ForwardScatter(-UE.CameraVectorWS(), MainLight, ForwardScatterG, ForwardScatterCap);
+    float3 Light = Ambient.rgb + MainColor.rgb * MainLight.w * MainLightShare * Scatter;
+    float2 Profile = SnowProfile(UV, UE.ParticleRandom(), UE.Time());
+    m.EmissiveColor = Particle.rgb * Light * Brightness * Profile.y;
+    // Let the very nearest flakes pass the lens without filling it.
+    float Near = smoothstep(35.0, 120.0, UE.PixelDepth());
+    m.Opacity = UE.DepthFade(InOpacity = Profile.x * Particle.a * Near, FadeDistance = SoftEdge);
+}

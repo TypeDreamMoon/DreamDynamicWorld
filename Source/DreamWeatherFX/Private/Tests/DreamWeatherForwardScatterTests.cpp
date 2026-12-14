@@ -58,6 +58,8 @@ bool FDreamWeatherForwardScatterTest::RunTest(const FString& Parameters)
 	// The materials take it, with rain's and snow's own defaults.
 	struct FCase { const TCHAR* Path; float G; float Cap; };
 	for (const FCase& Case : { FCase{ TEXT("/DreamDynamicWorld/Weather/M_DreamRainDrop.M_DreamRainDrop"), 0.6f, 6.0f },
+		FCase{ TEXT("/DreamDynamicWorld/Weather/M_DreamFallingRain.M_DreamFallingRain"), 0.6f, 6.0f },
+		FCase{ TEXT("/DreamDynamicWorld/Weather/M_DreamFallingSnow.M_DreamFallingSnow"), 0.35f, 4.0f },
 		FCase{ TEXT("/DreamDynamicWorld/Weather/M_DreamSnowFlake.M_DreamSnowFlake"), 0.35f, 4.0f } })
 	{
 		const UMaterialInterface* Material = LoadObject<UMaterialInterface>(nullptr, Case.Path);

@@ -328,6 +328,8 @@ UNiagaraComponent* UDreamWeatherFXSubsystem::GetEffect(int32 Layer) const
 
 void UDreamWeatherFXSubsystem::StopPrecipitation()
 {
+	// A disabled rain layer no longer ticks its fade. Do not leave the distant veil at the previous rate.
+	States[RainLayer].Presence = 0.0f;
 	DebrisRate = 0.0f;
 	if (DebrisEffect)
 	{

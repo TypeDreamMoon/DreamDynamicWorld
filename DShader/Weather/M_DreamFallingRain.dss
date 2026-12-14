@@ -1,0 +1,103 @@
+// Falling rain only. The sprite is velocity-aligned, with its leading bead at V=0.
+// Bend the scene across the streak. Only the narrow rim and the bead return sky light.
+#pragma material(ShadingModel = Unlit, BlendMode = Translucent, TwoSided = true, bUsedWithNiagaraSprites = true)
+
+/// @group Look @desc Maximum lateral refraction of a resolved drop in view pixels
+uniform float BendPixels = 1.85;
+
+/// @group Look @desc Fraction of the background seen through the water before edge reflections
+uniform float Transmission = 0.84;
+
+/// @group Look @desc Strength of the light reflected by the rim
+uniform float Brightness = 0.76;
+
+/// @group Look @desc Share of the main light reflected by the rim
+uniform float MainLightShare = 0.08;
+
+/// @group Look @desc Forward scattering of the sun or moon
+uniform float ForwardScatterG = 0.6;
+
+/// @group Look @desc Maximum forward scattering relative to an even scatter
+uniform float ForwardScatterCap = 6.0;
+
+/// @group Look @desc Width of the bead and wake across the sprite, 0..1
+uniform float CoreWidth = 0.35;
+
+/// @group Look @desc Distance over which a drop fades into geometry, cm
+uniform float SoftEdge = 40.0;
+
+/// @group Look @desc Drops closer to the camera are not drawn, cm
+uniform float NearClip = 30.0;
+
+/// @group Look @desc Distance beyond NearClip over which drops fade in, cm
+uniform float NearFade = 100.0;
+
+/// @custom
+float4 RainLens(float2 UV, float Core, float MaxPixels)
+{
+    float V = saturate(UV.y);
+    float Head = 1.0 - smoothstep(0.055, 0.24, V);
+    float Radius = lerp(0.135, 0.47, saturate(Core)) * (1.0 - 0.46 * V) * (1.0 + 0.14 * Head);
+    // The sprite covers the entire motion envelope. Keep only a short soft wake
+    // so a nearby drop cannot draw a long bright line across the sky.
+    float Along = smoothstep(0.0, 0.065, V) * (1.0 - smoothstep(0.23, 0.66, V));
+
+    // Integrate the soft line over a pixel as in M_DreamRainDrop. Differentiate signed X
+    // so diagonal streaks and pixels spanning the centre have the right footprint.
+    float X = UV.x * 2.0 - 1.0;
+    float2 Grad = float2(ddx(X), ddy(X));
+    float HalfPixel = max(0.5 * max(abs(Grad.x), abs(Grad.y)), 0.005);
+    float2 Edges = X + float2(-HalfPixel, HalfPixel);
+    float2 Integral = Edges * rsqrt(Edges * Edges + Radius * Radius);
+    float Line = 0.5 * Radius * (Integral.y - Integral.x) / HalfPixel;
+    float Lens = lerp(0.46, 1.0, smoothstep(0.022, 0.058, HalfPixel));
+    float Coverage = saturate(Line) * Along * (0.86 + 0.14 * Head - 0.26 * V) * Lens;
+
+    // Bend opposite sides towards the centre. A subpixel streak keeps its soft
+    // silhouette without pulling the background across a whole pixel.
+    float InvSlope = rsqrt(max(dot(Grad, Grad), 1.0e-8));
+    float Rpx = Radius * InvSlope;
+    float Resolved = smoothstep(0.2, 0.9, Rpx);
+    float Side = X / Radius;
+    float Bend = min(clamp(MaxPixels, 0.0, 6.0), 1.4 * Rpx) * Resolved;
+    float2 Delta = -Grad * InvSlope * clamp(Side, -1.0, 1.0) * Bend * View.ViewSizeAndInvSize.zw;
+    float Rim = smoothstep(0.24, 0.85, abs(Side)) * (0.64 + 0.36 * saturate(Side)) * Resolved;
+    return float4(Delta, Coverage, saturate(0.47 + 0.42 * Rim + 0.16 * Head));
+}
+
+/// @custom
+float ForwardScatter(float3 Look, float4 MainLight, float G, float Cap)
+{
+    #include "/Plugin/DreamDynamicWorld/Shared/DreamWeatherShared.h"
+    return DWX_ForwardScatter(dot(normalize(Look), normalize(MainLight.xyz)), G, Cap);
+}
+
+export void M_DreamFallingRain(inout material m)
+{
+    float2 UV = UE.TexCoord(Index = 0);
+    float4 Particle = UE.ParticleColor();
+    float4 Lens = RainLens(UV, CoreWidth, BendPixels);
+    float Z = UE.PixelDepth();
+    float Near = saturate((Z - NearClip) / max(NearFade, 0.01));
+    float Visibility = Near * Near * (2.0 - Near);
+    float Cover = UE.DepthFade(InOpacity = Lens.z * Particle.a * Visibility, FadeDistance = SoftEdge);
+
+    // Discard the bend where it would pick up an object in front of the drop.
+    // OffsetFraction is local to this view, including a split-screen viewport.
+    float BehindDepth = UE.SceneDepth(InputMode = "OffsetFraction", Input = Lens.xy);
+    float2 Offset = Lens.xy * saturate((BehindDepth - Z) / max(SoftEdge, 0.01));
+    float3 Behind = UE.SceneColor(InputMode = "OffsetFraction", Input = Offset).rgb;
+
+    float4 Ambient   = UE.CollectionParameter(Collection = "/DreamDynamicWorld/MPC_DreamDynamicWorld.MPC_DreamDynamicWorld", Parameter = "DDW_AmbientSky");
+    float4 MainLight = UE.CollectionParameter(Collection = "/DreamDynamicWorld/MPC_DreamDynamicWorld.MPC_DreamDynamicWorld", Parameter = "DDW_MainLight");
+    float4 MainColor = UE.CollectionParameter(Collection = "/DreamDynamicWorld/MPC_DreamDynamicWorld.MPC_DreamDynamicWorld", Parameter = "DDW_MainLightColor");
+    float Scatter = ForwardScatter(-UE.CameraVectorWS(), MainLight, ForwardScatterG, ForwardScatterCap);
+    float3 Light = Ambient.rgb + MainColor.rgb * MainLight.w * MainLightShare * Scatter;
+    float3 Reflection = Particle.rgb * Light * (max(Brightness, 0.0) * Lens.w);
+    float3 Water = Behind * saturate(Transmission) + Reflection;
+
+    // Scene colour reads require SM5. Simpler paths retain a faint rim only.
+    float4 Drop = UE.FeatureLevelSwitch(Default = float4(Water, Cover), ES3_1 = float4(Reflection, Cover * 0.18));
+    m.EmissiveColor = Drop.rgb;
+    m.Opacity = Drop.a;
+}

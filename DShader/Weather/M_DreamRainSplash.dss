@@ -1,8 +1,7 @@
 // M_DreamRainSplash.dss -- a rain drop's splash: a small crown that opens and fades over the particle's life.
 //
-// Drawn on a camera-facing Niagara sprite placed where a fall path lands. The crown is a ring of droplets
-// above the impact point that widens with the particle's relative time (0..1) and fades as it opens; lit by
-// the sky like the drops.
+// A short fan of jets rises from the hit, separates into beads and falls back through a veil of fine spray.
+// A single camera-facing sprite carries it all, timed by the particle and lit by the sky like the drops.
 #pragma material(ShadingModel = Unlit, BlendMode = Translucent, TwoSided = true, bUsedWithNiagaraSprites = true)
 
 /// @group Look @desc How bright the splash is against the light around it
@@ -12,18 +11,44 @@ uniform float Brightness = 2.6;
 uniform float Droplets = 7.0;
 
 /// @custom
-float SplashCrown(float2 UV, float Age, float Count)
+float SplashCrown(float2 UV, float Age, float Count, float Size)
 {
-    // The impact point is at the bottom centre; the crown rises and widens from it.
-    float2 P = float2(UV.x * 2.0 - 1.0, (1.0 - UV.y) * 2.0);
-    float Radius = lerp(0.15, 0.95, sqrt(saturate(Age)));
-    float Dist = length(P);
-    float Ring = 1.0 - saturate(abs(Dist - Radius) / 0.12);
-    // Break the ring into droplets, only above the ground.
-    float Angle = atan2(P.y, P.x);
-    float Beads = pow(saturate(0.5 + 0.5 * cos(Angle * Count)), 3.0);
-    float Above = saturate(P.y * 6.0);
-    return Ring * lerp(0.35, 1.0, Beads) * Above * (1.0 - saturate(Age));
+    // The renderer puts the centre 0.45 sprite heights above the hit. Leave the first 5% under the surface.
+    float2 P = float2(UV.x * 2.0 - 1.0, (1.0 - UV.y) * 2.0 - 0.10);
+    float T = saturate(Age);
+    float Pixel = max(fwidth(P.x), fwidth(P.y));
+    // The sprite is given a random radius at spawn. Keep the same lean and broken rim for its whole life.
+    float Seed = frac(Size * 1.618034);
+    float Lean = frac(Size * 0.723607) - 0.5;
+    float Radius = 0.13 + 0.73 * T * (2.0 - T);
+    float Rise = 0.06 + (1.84 + 0.62 * Seed) * T * (1.0 - T);
+
+    // Thin fingers flare out and break into beads. Keep their spacing fixed to the sprite as it opens.
+    float U = (P.x - 0.36 * Lean * P.y) / (Radius * lerp(0.65, 1.0, saturate(P.y / Rise)));
+    float Cells = clamp(Count, 1.0, 32.0);
+    float Cell = (0.5 * U + 0.5) * Cells;
+    float Resolved = 1.0 - smoothstep(0.23, 0.92, 0.5 * Pixel * Cells / Radius);
+    float Offset = (frac(floor(Cell) * 0.381966 + Seed) - 0.5) * 0.24;
+    float Finger = 1.0 - smoothstep(0.04, 0.39, abs(frac(Cell) - 0.5 - Offset));
+    float Variation = frac(floor(Cell) * 0.618034 + 3.73 * Seed) - 0.5;
+    float Rim = 1.0 - smoothstep(0.80, 1.0, abs(U));
+
+    // Each tip follows a different arc. Merge unresolved jets into a faint, soft spray at a distance.
+    float Tip = Rise * (0.60 + 0.28 * U * U + 0.63 * Variation * Resolved);
+    float D = P.y - Tip;
+    float Width = 0.077 + 0.5 * Pixel;
+    float Bead = saturate(1.0 - abs(D) / Width) * (0.077 / Width);
+    float Stem = saturate(1.0 + D / (0.05 + 0.55 * Rise)) * saturate(-D / Width);
+    float Jets = (Bead + 0.65 * Stem * (1.0 - smoothstep(0.09, 0.53, T)))
+               * lerp(0.44, Finger, Resolved) * Rim;
+
+    // A brief wet impact and a much softer puff of spray stay local to the hit, within this same sprite.
+    float2 Foot = P / float2(0.12 + Radius * 0.53, 0.125);
+    float Impact = saturate(1.0 - dot(Foot, Foot)) * (1.0 - smoothstep(0.02, 0.26, T));
+    float2 Spray = float2(P.x, P.y - (0.085 + 0.17 * T)) / float2(0.21 + 0.83 * Radius, 0.16 + 0.27 * T);
+    float Mist = saturate(1.0 - dot(Spray, Spray));
+    float Fade = (1.0 - smoothstep(0.22, 0.97, T)) * smoothstep(-0.10, 0.025, P.y);
+    return saturate(Jets + 0.58 * Impact + 0.14 * Mist * Mist) * Fade;
 }
 
 export void M_DreamRainSplash(inout material m)
@@ -37,5 +62,5 @@ export void M_DreamRainSplash(inout material m)
 
     float3 Light = Ambient.rgb + MainColor.rgb * MainLight.w * 0.08;
     m.EmissiveColor = Particle.rgb * Light * Brightness;
-    m.Opacity = SplashCrown(UV, Age, Droplets) * Particle.a;
+    m.Opacity = SplashCrown(UV, Age, Droplets, UE.ParticleRadius()) * Particle.a;
 }

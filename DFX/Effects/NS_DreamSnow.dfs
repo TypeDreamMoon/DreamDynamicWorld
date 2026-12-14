@@ -53,6 +53,8 @@ System(Name="Weather/Effects/NS_DreamSnow", Root="Plugin.DreamDynamicWorld")
             );
             DreamFallPath(Paths = User.Paths, Starts = User.Starts, Normals = User.Normals, AtEnd = false, Anywhere = User.Anywhere);
             float Particles.SnowPhase = hlsl { rand(6.2831853) };
+            // A stable roll rate and clump shape for this flake's whole flight.
+            float Particles.MaterialRandom = hlsl { rand(1.0) };
         }
 
         ParticleUpdate = {
@@ -62,19 +64,26 @@ System(Name="Weather/Effects/NS_DreamSnow", Root="Plugin.DreamDynamicWorld")
                 Particles.DreamPathVelocity + float3(sin(Particles.Age * 1.7 + Particles.SnowPhase),
                                            cos(Particles.Age * 1.3 + Particles.SnowPhase * 1.7), 0.0) * User.Sway
             };
+            // Degrees. Both directions, with a small rocking motion tied to the sway.
+            float Particles.SpriteRotation = hlsl {
+                Particles.SnowPhase * 57.29578 + Particles.Age * (Particles.MaterialRandom * 96.0 - 48.0)
+                + 12.0 * sin(Particles.Age * 1.7 + Particles.SnowPhase)
+            };
             DreamWindDeviation(Wind = User.Wind, Response = User.WindResponse, MaxOffset = 800.0);
             SolveForcesAndVelocity();
         }
 
         SpriteRenderer Flake
         {
-            Material   = "Plugin.DreamDynamicWorld:Weather/M_DreamSnowFlake";
+            Material   = "Plugin.DreamDynamicWorld:Weather/M_DreamFallingSnow";
             Alignment  = Unaligned;
             FacingMode = FaceCamera;
             SortMode   = None;
 
-            Bind SpriteSize -> Particles.SpriteSize;
-            Bind Color      -> Particles.Color;
+            Bind SpriteSize     -> Particles.SpriteSize;
+            Bind SpriteRotation -> Particles.SpriteRotation;
+            Bind MaterialRandom -> Particles.MaterialRandom;
+            Bind Color          -> Particles.Color;
         }
     }
 }

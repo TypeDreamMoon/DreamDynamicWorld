@@ -17,6 +17,9 @@
 #include "Misc/ScopeExit.h"
 #include "NiagaraComponent.h"
 #include "NiagaraDataInterfaceArrayFunctionLibrary.h"
+#include "NiagaraEmitter.h"
+#include "NiagaraEmitterHandle.h"
+#include "NiagaraSpriteRendererProperties.h"
 #include "NiagaraSystem.h"
 #include "UObject/Package.h"
 
@@ -307,7 +310,62 @@ bool FDreamWeatherFXAssetsTest::RunTest(const FString& Parameters)
 		LoadObject<UMaterialInterface>(nullptr, TEXT("/DreamDynamicWorld/Weather/M_DreamRainDrop.M_DreamRainDrop")));
 	TestNotNull(TEXT("the splash material is built (DShader/Weather/M_DreamRainSplash.dss)"),
 		LoadObject<UMaterialInterface>(nullptr, TEXT("/DreamDynamicWorld/Weather/M_DreamRainSplash.M_DreamRainSplash")));
-	TestNotNull(TEXT("the snow effect is built (DFX/Effects/NS_DreamSnow.dfs)"), Cast<UNiagaraSystem>(S->Snow.System.TryLoad()));
+	UMaterialInterface* FallingRain = LoadObject<UMaterialInterface>(nullptr, TEXT("/DreamDynamicWorld/Weather/M_DreamFallingRain.M_DreamFallingRain"));
+	if (TestNotNull(TEXT("the refracting rain material is built"), FallingRain) && Rain)
+	{
+		float Bend = 0.0f;
+		float Transmission = 0.0f;
+		TestTrue(TEXT("near rain bends the background by a few pixels"), FallingRain->GetScalarParameterDefaultValue(
+			FHashedMaterialParameterInfo(TEXT("BendPixels")), Bend) && Bend > 0.0f && Bend <= 6.0f);
+		TestTrue(TEXT("most background light passes through the drop"), FallingRain->GetScalarParameterDefaultValue(
+			FHashedMaterialParameterInfo(TEXT("Transmission")), Transmission) && Transmission > 0.5f && Transmission <= 1.0f);
+		int32 Streaks = 0;
+		for (const FNiagaraEmitterHandle& Handle : Rain->GetEmitterHandles())
+		{
+			const FVersionedNiagaraEmitterData* Data = Handle.GetEmitterData();
+			if (!Handle.GetIsEnabled() || !Data)
+			{
+				continue;
+			}
+			for (UNiagaraRendererProperties* Renderer : Data->GetRenderers())
+			{
+				const auto* Sprite = Cast<UNiagaraSpriteRendererProperties>(Renderer);
+				if (Sprite && Sprite->Material == FallingRain)
+				{
+					++Streaks;
+					TestTrue(TEXT("rain lens follows the drop's velocity"), Sprite->Alignment == ENiagaraSpriteAlignment::VelocityAligned);
+					TestTrue(TEXT("rain lens faces the view"), Sprite->FacingMode == ENiagaraSpriteFacingMode::FaceCamera);
+				}
+			}
+		}
+		TestEqual(TEXT("only the streak renderer uses refracting rain"), Streaks, 1);
+	}
+	UNiagaraSystem* Snow = Cast<UNiagaraSystem>(S->Snow.System.TryLoad());
+	UMaterialInterface* FallingSnow = LoadObject<UMaterialInterface>(nullptr, TEXT("/DreamDynamicWorld/Weather/M_DreamFallingSnow.M_DreamFallingSnow"));
+	TestNotNull(TEXT("the falling snow material is built (DShader/Weather/M_DreamFallingSnow.dss)"), FallingSnow);
+	if (TestNotNull(TEXT("the snow effect is built (DFX/Effects/NS_DreamSnow.dfs)"), Snow) && FallingSnow)
+	{
+		bool bHasFlakes = false;
+		for (const FNiagaraEmitterHandle& Handle : Snow->GetEmitterHandles())
+		{
+			const FVersionedNiagaraEmitterData* Data = Handle.GetEmitterData();
+			if (!Handle.GetIsEnabled() || !Data)
+			{
+				continue;
+			}
+			for (UNiagaraRendererProperties* Renderer : Data->GetRenderers())
+			{
+				const auto* Sprite = Cast<UNiagaraSpriteRendererProperties>(Renderer);
+				if (Sprite && Sprite->Material == FallingSnow)
+				{
+					bHasFlakes = true;
+					TestEqual(TEXT("stable flake seed"), Sprite->MaterialRandomBinding.GetDataSetBindableVariable().GetName(), FName(TEXT("MaterialRandom")));
+					TestEqual(TEXT("flake roll"), Sprite->SpriteRotationBinding.GetDataSetBindableVariable().GetName(), FName(TEXT("SpriteRotation")));
+				}
+			}
+		}
+		TestTrue(TEXT("falling flakes use the snow-only material"), bHasFlakes);
+	}
 	TestNotNull(TEXT("the flake material is built (DShader/Weather/M_DreamSnowFlake.dss)"),
 		LoadObject<UMaterialInterface>(nullptr, TEXT("/DreamDynamicWorld/Weather/M_DreamSnowFlake.M_DreamSnowFlake")));
 	TestNotNull(TEXT("the lightning bolt is built (DFX/Effects/NS_DreamLightningBolt.dfs)"), Cast<UNiagaraSystem>(S->LightningBolt.TryLoad()));

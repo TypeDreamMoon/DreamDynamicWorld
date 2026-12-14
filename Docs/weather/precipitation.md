@@ -38,17 +38,36 @@ thins the fall instead of running past the emitter; so does the quality's partic
 falling round the old place goes at once, and the air round the new one fills within the same room.
 `DreamWeather.FX.UnderTheClouds` checks both.
 
+## Drops, splashes and flakes
+
+The `NS_DreamRain.Drops` emitter uses its own material, `M_DreamFallingRain`, for nearby rain. The streaks
+vary in length and width. Most of what you see through each one is the background, refracted across its width.
+The edges pick up a faint glint from ambient light and the main light. Streaks fade softly near the camera
+and where they meet a surface.
+
+`BendPixels` limits the offset across the streak (1.85 view pixels by default). `Transmission` sets the share
+of the sampled background retained by the water (0.84). `Brightness` adjusts the reflection. The offset fades
+as the drop becomes smaller than a pixel and backs off at foreground edges. On SM5 and above this uses a copy
+of the scene colour. Other translucent particles may be absent from that copy. ES3.1 uses a faint reflection
+without sampling the background.
+
+Sleet and drips from the eaves still use `M_DreamRainDrop`. The streak material leaves rainfall and splashes
+unchanged. Each splash throws up small beads that disperse into spray. The initial size varies the arc and lean
+without spawning extra particles. The distant veil of heavy rain is controlled separately on [Wind Fog](fog.md).
+
+`NS_DreamSnow` rolls and turns uneven clusters. `M_DreamFallingSnow` uses a soft spot below three pixels across and
+gradually reveals individual tufts as the flake approaches. Hail and dust keep their regular particle material.
+For snow underfoot see [Footprints](../surfaces/interaction.md#footprints).
+
 ## Rain and snow against the light
 
-A drop or a flake sends most of the sun's (or the moon's) light on forward, so rain seen against a low sun glows in
-bright streaks and with the sun behind the eye goes dim. The drops' and flakes' materials scatter the main light so
-(`DWX_ForwardScatter` in `Shaders/Shared/DreamWeatherShared.h`, a Henyey–Greenstein lobe that averages to an even
-scatter over every direction, so they bring no light of their own): `M_DreamRainDrop` (rain and sleet)
-`ForwardScatterG` 0.6, some ten times an even scatter looking into the light, capped at `ForwardScatterCap` 6, a
-sixth of it with the light behind; `M_DreamSnowFlake` (snow and hail) 0.35, capped at 4: snow scatters more evenly.
-The ambient part is as it was. The preset `WP_Sunshower` (rain from a broken sky with the sun out) shows it; the optics
-tour's *Sunshower* views look toward the sun, away from it and across it. `DreamWeather.FX.ForwardScatter` checks the
-lobe and the materials' defaults.
+On `M_DreamFallingRain`, `ForwardScatterG` (0.6) controls how strongly a streak catches the main light when
+you look towards it. `ForwardScatterCap` (6) limits that gain. Both settings affect the faint glint along
+the edges. The background still shows through the drop.
+
+`M_DreamFallingSnow` (snow) and `M_DreamSnowFlake` (hail) use 0.35 and a cap of 4. To compare the light from
+different angles, use `WP_Sunshower` or the optics tour's *Sunshower* views. `DreamWeather.FX.ForwardScatter`
+checks the scattering function and material defaults.
 
 ## Dust and debris
 
