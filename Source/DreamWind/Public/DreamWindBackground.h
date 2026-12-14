@@ -43,8 +43,8 @@ struct FDreamWindBackgroundResources
 namespace DreamWind::Background
 {
 	/** Game thread: this frame's resources. */
-	FDreamWindBackgroundResources Gather(const FDreamWindFrameData& Frame);
+	DREAMWIND_API FDreamWindBackgroundResources Gather(const FDreamWindFrameData& Frame);
 
 	/** Render thread: fill the parameters; a missing map switches its part off. */
-	void Fill(FRDGBuilder& GraphBuilder, FDreamWindBackgroundParameters& Out, const FDreamWindFrameData& Frame, const FDreamWindBackgroundResources& Resources);
+	DREAMWIND_API void Fill(FRDGBuilder& GraphBuilder, FDreamWindBackgroundParameters& Out, const FDreamWindFrameData& Frame, const FDreamWindBackgroundResources& Resources);
 }

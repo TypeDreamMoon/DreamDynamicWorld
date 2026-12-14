@@ -6,12 +6,14 @@
 // Needs the editor with a renderer.
 
 #include "CoreMinimal.h"
+#include "DreamWindModule.h"
 #include "DreamWindSettings.h"
 #include "DreamWindQualityTier.h"
 #include "DreamWindSubsystem.h"
 #include "DreamWindTestMap.h"
 #include "DreamWindVortex.h"
 #include "DreamWorldInterior.h"
+#include "DreamWorldSubsystem.h"
 #include "DreamQATestShared.h"
 
 #include "Editor.h"
@@ -21,8 +23,11 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/StaticMeshActor.h"
 #include "Components/StaticMeshComponent.h"
+#include "Components/WindDirectionalSourceComponent.h"
 #include "HAL/IConsoleManager.h"
 #include "LevelEditorViewport.h"
+#include "Materials/MaterialParameterCollection.h"
+#include "Materials/MaterialParameterCollectionInstance.h"
 #include "Misc/App.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/PackageName.h"
@@ -564,11 +569,27 @@ bool FDreamWindFluidDisturbanceTest::RunTest(const FString& Parameters)
 		AddError(TEXT("The wind field test level is missing: run Setup -WindFieldTestMap."));
 		return false;
 	}
+	// The automation worker can discard the remaining commands while a switch is off.
+	// Keep these overrides with the commands so stopping the test restores their priorities too.
+	struct FRunOverrides
+	{
+		DreamWorld::Tests::FScopedVariables Variables;
+		const bool bThrottle = GetDefault<UEditorPerformanceSettings>()->bThrottleCPUWhenNotForeground;
+
+		~FRunOverrides()
+		{
+			if (UObjectInitialized() && !IsEngineExitRequested())
+			{
+				GetMutableDefault<UEditorPerformanceSettings>()->bThrottleCPUWhenNotForeground = bThrottle;
+			}
+		}
+	};
+	const auto Overrides = MakeShared<FRunOverrides>();
 	GetMutableDefault<UEditorPerformanceSettings>()->bThrottleCPUWhenNotForeground = false;
-	SetCVar(TEXT("DreamWind.Fluid"), 1);
-	SetCVar(TEXT("DreamWind.Fluid.DistanceField"), 1);
+	Overrides->Variables.Set(TEXT("DreamWind.Fluid"), 1);
+	Overrides->Variables.Set(TEXT("DreamWind.Fluid.DistanceField"), 1);
 	// (the epic quality level: the grids as tuned)
-	SetCVar(TEXT("r.DreamWind.Quality"), 3);
+	Overrides->Variables.Set(TEXT("r.DreamWind.Quality"), 3);
 	FAutomationEditorCommonUtils::LoadMap(DreamWorld::Setup::WindTestMapPackage);
 	WaitFrames(10);
 
@@ -730,32 +751,156 @@ bool FDreamWindFluidDisturbanceTest::RunTest(const FString& Parameters)
 	// the GPU with the downwash in it; the CPU sample has none.
 	static const FName ProbeKey(TEXT("DreamWindTests.UnderTheRotor"));
 	const FVector ProbePoint(Rotor.X, Rotor.Y, 350.0);
-	TSharedRef<int32> Asked = MakeShared<int32>(0);
-	ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Asked, ProbePoint]()
+	auto AskUnderRotor = [ProbePoint]()
 	{
 		if (UDreamWindSubsystem* W = Wind())
 		{
 			W->SampleWindVisual(ProbeKey, ProbePoint);
 		}
-		return ++(*Asked) >= 12;
-	}));
-	Then([this, ProbePoint]()
+	};
+	DreamQA::EachFrame(12, AskUnderRotor);
+	const FVector Outside = ProbePoint + FVector(100000.0, 0.0, 0.0);
+	auto Pause = MakeShared<TOptional<TGuardValue<bool>>>();
+
+	auto VolumeWeight = [](FName Parameter = DreamWind::Names::MPC_V1)
+	{
+		UDreamWorldSubsystem* Clock = UDreamWorldSubsystem::Get(EditorWorld());
+		const UMaterialParameterCollection* Collection = Clock ? Clock->GetParameterCollection() : nullptr;
+		const UMaterialParameterCollectionInstance* Instance = Collection ? EditorWorld()->GetParameterCollectionInstance(Collection) : nullptr;
+		FLinearColor Value;
+		return Instance && Instance->GetVectorParameterValue(Parameter, Value) ? Value.A : -1.0f;
+	};
+	Then([this, ProbePoint, VolumeWeight, Pause]()
 	{
 		UDreamWindSubsystem* W = Wind();
-		if (!W)
+		if (!TestNotNull(TEXT("the wind before switching off"), W))
 		{
 			return;
+		}
+		TestTrue(TEXT("the materials use the near volume"), VolumeWeight() > 0.0f);
+		if (UDreamWindSettings::Get()->bDriveEngineWindSource)
+		{
+			TestNotNull(TEXT("the engine wind source is running"), W->GetEngineWindComponent());
 		}
 		const FVector Visual = W->SampleWindVisual(ProbeKey, ProbePoint).Velocity;
 		const FVector Plain = W->SampleWindVelocity(ProbePoint);
 		AddInfo(FString::Printf(TEXT("probe under the rotor after 12 frames: as seen %s, the CPU sample %s (cm/s)"), *Visual.ToCompactString(), *Plain.ToCompactString()));
 		TestTrue(TEXT("probe: the wind as seen carries the downwash, read back from the GPU"), Visual.Z < -300.0 && FMath::Abs(Plain.Z) < 100.0);
-		GEngine->Exec(EditorWorld(), TEXT("DreamWind.Rotor off"));
+		Pause->Emplace(GetMutableDefault<UDreamWindSettings>()->bFluidProbes, false);
+	});
+	WaitFrames(3);
+	Then([this, ProbePoint, Outside, Pause]()
+	{
+		UDreamWindSubsystem* W = Wind();
+		if (!TestNotNull(TEXT("the wind while probes are off"), W))
+		{
+			Pause->Reset();
+			return;
+		}
+		TestTrue(TEXT("probes off: the fluid is still active"), W->IsFluidActive());
+		TestTrue(TEXT("probes off: the visual sample falls back to the CPU"),
+			W->SampleWindVisual(ProbeKey, ProbePoint).Velocity.Equals(W->SampleWindVelocity(ProbePoint), 0.1));
+		Pause->Reset();
+		const FVector Visual = W->SampleWindVisual(ProbeKey, Outside).Velocity;
+		TestTrue(TEXT("probes restarted: no downwash at a distant point"), Visual.Equals(W->SampleWindVelocity(Outside), 0.1));
 	});
 
-	Then([]()
+	// Let the rotor fill the readback queue again, then stop the entire field with answers in flight.
+	DreamQA::EachFrame(12, AskUnderRotor);
+	Then([this, ProbePoint, Overrides]()
 	{
-		RestoreCVars();
+		UDreamWindSubsystem* W = Wind();
+		TestTrue(TEXT("probes restarted: downwash returns under the rotor"), W && W->SampleWindVisual(ProbeKey, ProbePoint).Velocity.Z < -300.0);
+		// The request just made has not reached the fluid step yet.
+		Overrides->Variables.Set(TEXT("DreamWind.Fluid"), 0);
+	});
+	WaitFrames(3);
+	Then([this, Overrides]()
+	{
+		UDreamWindSubsystem* W = Wind();
+		TestTrue(TEXT("fluid off: the residual wind is still enabled"), W && W->IsWindEnabled() && !W->IsFluidActive());
+		Overrides->Variables.Set(TEXT("DreamWind.Fluid"), 1);
+	});
+	// Advance the readback queue using a different key. The old key has moved away.
+	static const FName RestartKey(TEXT("DreamWindTests.RestartedRotor"));
+	DreamQA::EachFrame(12, [ProbePoint]()
+	{
+		if (UDreamWindSubsystem* W = Wind())
+		{
+			W->SampleWindVisual(RestartKey, ProbePoint);
+		}
+	});
+	Then([this, ProbePoint, Outside]()
+	{
+		if (UDreamWindSubsystem* W = Wind())
+		{
+			const FVector NearWind = W->SampleWindVisual(RestartKey, ProbePoint).Velocity;
+			const double Error = FVector::Dist(W->SampleWindVisual(ProbeKey, Outside).Velocity, W->SampleWindVelocity(Outside));
+			AddInfo(FString::Printf(TEXT("fluid restarted: near Z %.2f, distant deviation %.3f cm/s"), NearWind.Z, Error));
+			TestTrue(TEXT("fluid restarted: fresh probes see downwash"), W->IsFluidActive() && NearWind.Z < -300.0);
+			TestTrue(TEXT("fluid restarted: discard unsubmitted requests"), Error < 0.1);
+		}
+		else
+		{
+			AddError(TEXT("the wind subsystem went missing while restarting the fluid"));
+		}
+	});
+	DreamQA::EachFrame(12, AskUnderRotor);
+	Then([this, ProbePoint, Overrides]()
+	{
+		UDreamWindSubsystem* W = Wind();
+		TestTrue(TEXT("before master switch: downwash under the rotor"), W && W->SampleWindVisual(ProbeKey, ProbePoint).Velocity.Z < -300.0);
+		GEngine->Exec(EditorWorld(), TEXT("DreamWind.Rotor off"));
+		Overrides->Variables.Set(TEXT("DreamWind.Enable"), 0);
+	});
+	WaitFrames(3);
+	Then([this, ProbePoint, VolumeWeight, Overrides]()
+	{
+		if (UDreamWindSubsystem* W = Wind())
+		{
+			const FVector Visual = W->SampleWindVisual(ProbeKey, ProbePoint).Velocity;
+			const FVector Plain = W->SampleWindVelocity(ProbePoint);
+			AddInfo(FString::Printf(TEXT("wind off: fluid %d, CPU %.2f, visual %.2f cm/s, near weight %.2f, engine source %d"),
+				W->IsFluidActive(), Plain.Size(), Visual.Size(), VolumeWeight(), W->GetEngineWindComponent() != nullptr));
+			TestFalse(TEXT("the master switch stops the wind"), W->IsWindEnabled());
+			TestFalse(TEXT("wind off: the fluid is inactive"), W->IsFluidActive());
+			TestTrue(TEXT("wind off: both samples are calm"), Plain.IsNearlyZero() && Visual.IsNearlyZero());
+			TestEqual(TEXT("wind off: materials ignore the old volume"), VolumeWeight(), 0.0f);
+			TestEqual(TEXT("wind off: materials ignore the far volume"), VolumeWeight(DreamWind::Names::MPC_V3), 0.0f);
+			TestEqual(TEXT("wind off: materials see no global wind"), VolumeWeight(DreamWind::Names::MPC_P0), 0.0f);
+			TestNull(TEXT("wind off: the engine wind source is gone"), W->GetEngineWindComponent());
+		}
+		else
+		{
+			AddError(TEXT("the wind subsystem went missing while off"));
+		}
+		Overrides->Variables.Set(TEXT("DreamWind.Enable"), 1);
+	});
+	WaitFrames(2);
+	TSharedRef<double> Peak = MakeShared<double>(0.0);
+	DreamQA::EachFrame(12, [Outside, Peak]()
+	{
+		if (UDreamWindSubsystem* W = Wind())
+		{
+			const FVector Visual = W->SampleWindVisual(ProbeKey, Outside).Velocity;
+			*Peak = FMath::Max(*Peak, FVector::Dist(Visual, W->SampleWindVelocity(Outside)));
+		}
+	});
+	Then([this, Peak, VolumeWeight]()
+	{
+		UDreamWindSubsystem* W = Wind();
+		AddInfo(FString::Printf(TEXT("wind restarted: largest deviation outside the volumes %.3f cm/s"), *Peak));
+		TestTrue(TEXT("wind restarted: no old probe answers"), *Peak < 0.1);
+		TestTrue(TEXT("wind restarted: both the fluid and materials are back"), W && W->IsFluidActive() && VolumeWeight() > 0.0f);
+		if (W && UDreamWindSettings::Get()->bDriveEngineWindSource)
+		{
+			TestNotNull(TEXT("wind restarted: the engine wind source is back"), W->GetEngineWindComponent());
+		}
+	});
+
+	Then([Overrides]()
+	{
+		Overrides->Variables.Restore();
 		if (UDreamWindSubsystem* W = Wind())
 		{
 			W->OverrideVolumeCenter(FVector::ZeroVector, false);

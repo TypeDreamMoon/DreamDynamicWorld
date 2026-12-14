@@ -50,11 +50,12 @@ FDreamWindFluidProbes::~FDreamWindFluidProbes()
 void FDreamWindFluidProbes::Enqueue(FRequest&& Request)
 {
 	check(IsInGameThread());
+	bHasRequests = true;
 	TSharedRef<FDreamWindFluidProbes, ESPMode::ThreadSafe> Self = AsShared();
-	ENQUEUE_RENDER_COMMAND(DreamWindFluidProbes)([Self, Request = MoveTemp(Request)](FRHICommandListImmediate& RHICmdList)
+	ENQUEUE_RENDER_COMMAND(DreamWindFluidProbes)([Self, Request = MoveTemp(Request), RequestGeneration = Generation](FRHICommandListImmediate& RHICmdList)
 	{
 		Self->Poll_RenderThread();
-		Self->Dispatch_RenderThread(RHICmdList, Request);
+		Self->Dispatch_RenderThread(RHICmdList, Request, RequestGeneration);
 	});
 }
 
@@ -71,7 +72,14 @@ bool FDreamWindFluidProbes::Get(FName Key, FVector4f& Out) const
 
 void FDreamWindFluidProbes::Clear()
 {
+	check(IsInGameThread());
+	if (!bHasRequests)
+	{
+		return;
+	}
+	bHasRequests = false;
 	FScopeLock Guard(&Lock);
+	++Generation;
 	Results.Reset();
 }
 
@@ -89,9 +97,12 @@ void FDreamWindFluidProbes::Poll_RenderThread()
 		if (const FVector4f* Data = static_cast<const FVector4f*>(Slot.Readback->Lock(Count * sizeof(FVector4f))))
 		{
 			FScopeLock Guard(&Lock);
-			for (int32 k = 0; k < Count; ++k)
+			if (Slot.Generation == Generation)
 			{
-				Results.Add(Slot.Keys[k], Data[k]);
+				for (int32 k = 0; k < Count; ++k)
+				{
+					Results.Add(Slot.Keys[k], Data[k]);
+				}
 			}
 		}
 		Slot.Readback->Unlock();
@@ -99,7 +110,7 @@ void FDreamWindFluidProbes::Poll_RenderThread()
 	}
 }
 
-void FDreamWindFluidProbes::Dispatch_RenderThread(FRHICommandListImmediate& RHICmdList, const FRequest& Request)
+void FDreamWindFluidProbes::Dispatch_RenderThread(FRHICommandListImmediate& RHICmdList, const FRequest& Request, uint64 RequestGeneration)
 {
 	const int32 Count = FMath::Min(Request.Points.Num(), MaxProbes);
 	FSlot& Slot = Slots[NextSlot];
@@ -141,6 +152,7 @@ void FDreamWindFluidProbes::Dispatch_RenderThread(FRHICommandListImmediate& RHIC
 	AddEnqueueCopyPass(GraphBuilder, Slot.Readback, Out, Count * sizeof(FVector4f));
 	GraphBuilder.Execute();
 	Slot.Keys = TArray<FName>(Request.Keys.GetData(), Count);
+	Slot.Generation = RequestGeneration;
 	Slot.bPending = true;
 	NextSlot = (NextSlot + 1) % UE_ARRAY_COUNT(Slots);
 }

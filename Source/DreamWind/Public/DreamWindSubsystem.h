@@ -575,6 +575,9 @@ private:
 	void GatherMovers();
 	/** The CPU sample, with or without the sources (the fluid's deviation already carries them). */
 	FDreamWindSampleResult SampleWindImpl(FVector WorldPosition, EDreamWindQuality Quality, bool bSources) const;
+#if WITH_DEV_AUTOMATION_TESTS
+	friend class FDreamWindCameraProbesTest;
+#endif
 	/** The fluid's probes for SampleWindVisual: this frame's asks (one point per key), read in the next fluid step. */
 	TSharedPtr<class FDreamWindFluidProbes, ESPMode::ThreadSafe> Probes;
 	mutable TMap<FName, FVector> ProbeAsks;

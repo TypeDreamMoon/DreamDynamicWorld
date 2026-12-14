@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "HAL/CriticalSection.h"
 
+class FRHICommandListImmediate;
 class FRHIGPUBufferReadback;
 class FTextureRenderTargetResource;
 
@@ -35,7 +36,7 @@ public:
 	/** Game thread: the latest answer for a key (deviation cm/s, w = how much the volumes covered the point); false if none yet. */
 	bool Get(FName Key, FVector4f& Out) const;
 
-	/** Game thread: forget every answer (the volumes started afresh). */
+	/** Game thread: discard all answers, including readbacks still in flight when probes or volumes restart. */
 	void Clear();
 
 private:
@@ -43,16 +44,21 @@ private:
 	{
 		FRHIGPUBufferReadback* Readback = nullptr;
 		TArray<FName> Keys;
+		uint64 Generation = 0;
 		bool bPending = false;
 	};
 
 	void Poll_RenderThread();
-	void Dispatch_RenderThread(FRHICommandListImmediate& RHICmdList, const FRequest& Request);
+	void Dispatch_RenderThread(FRHICommandListImmediate& RHICmdList, const FRequest& Request, uint64 RequestGeneration);
 
 	/** Render thread. */
 	FSlot Slots[4];
 	int32 NextSlot = 0;
 
+	/** Game thread only. Avoid locking every frame while probes are switched off. */
+	bool bHasRequests = false;
 	mutable FCriticalSection Lock;
+	/** Changed only by the game thread. The render thread checks it under Lock before publishing. */
+	uint64 Generation = 0;
 	TMap<FName, FVector4f> Results;
 };

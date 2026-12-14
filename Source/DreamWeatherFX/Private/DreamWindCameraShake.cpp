@@ -28,6 +28,14 @@ UDreamWindCameraModifier* UDreamWindCameraModifier::Enable(APlayerController* Pl
 	return Cast<UDreamWindCameraModifier>(Camera->AddNewCameraModifier(UDreamWindCameraModifier::StaticClass()));
 }
 
+void UDreamWindCameraModifier::AddedToCamera(APlayerCameraManager* Camera)
+{
+	Super::AddedToCamera(Camera);
+	// One point per key. A new attachment must not inherit a previous camera's delayed answers.
+	static int32 NextProbeNumber = 0;
+	CameraProbe = FName(TEXT("DreamWind.Camera"), ++NextProbeNumber);
+}
+
 float UDreamWindCameraModifier::IntensityFor(float WindSpeed, float Gust, float Interior) const
 {
 	// A gust pushes the speed over the threshold for a moment: the shake comes in bursts.
@@ -44,7 +52,6 @@ bool UDreamWindCameraModifier::ModifyCamera(float DeltaTime, FMinimalViewInfo& I
 	if (Wind)
 	{
 		// as felt at the camera: with the wind fluid's blasts and eddies (a few frames late; the CPU sample without it)
-		static const FName CameraProbe(TEXT("DreamWind.Camera"));
 		const FDreamWindSampleResult Sample = Wind->SampleWindVisual(CameraProbe, InOutPOV.Location);
 		const FDreamViewOcclusion& Occlusion = Clock ? Clock->GetViewOcclusion() : FDreamViewOcclusion();
 		// The wind sample already carries the gust in its speed; the multiplier sharpens the bursts.

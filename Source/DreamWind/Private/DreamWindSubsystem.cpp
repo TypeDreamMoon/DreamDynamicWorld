@@ -465,14 +465,25 @@ void UDreamWindSubsystem::Tick(float DeltaTime)
 		return;
 	}
 
+	const bool bCanRender = FApp::CanEverRender() && World->Scene != nullptr && !IsRunningDedicatedServer();
+	const bool bWasEnabled = bEnabledThisFrame;
 	bEnabledThisFrame = DreamWind::IsWindEnabledBySettings(Settings);
 	if (!bEnabledThisFrame)
 	{
-		// Keep the frame data honest (calm) but do nothing else.
 		FrameData.Sources.Reset();
 		FrameData.P0 = FVector4f(1, 0, 0, 0);
 		FrameData.V1.W = 0.0f;
 		FrameData.V3.W = 0.0f;
+		if (bWasEnabled)
+		{
+			// Stop the fluid and publish calm once. Otherwise the last probes and materials stay windy.
+			UpdateVolume(0.0f);
+			if (bCanRender)
+			{
+				UpdateEngineWindSource();
+				UpdateMaterialParameterCollection();
+			}
+		}
 		return;
 	}
 
@@ -505,7 +516,6 @@ void UDreamWindSubsystem::Tick(float DeltaTime)
 		FrameData.TerrainGrid.Reset();
 	}
 
-	const bool bCanRender = FApp::CanEverRender() && World->Scene != nullptr && !IsRunningDedicatedServer();
 	if (bCanRender)
 	{
 		ResolveAssets();
@@ -1008,7 +1018,7 @@ void UDreamWindSubsystem::UpdateEngineWindSource()
 	const UDreamWindSettings* Settings = UDreamWindSettings::Get();
 	UWorld* World = GetWorld();
 
-	if (!Settings->bDriveEngineWindSource)
+	if (!bEnabledThisFrame || !Settings->bDriveEngineWindSource)
 	{
 		if (EngineWindComponent)
 		{
@@ -1187,17 +1197,18 @@ void UDreamWindSubsystem::UpdateVolume(float WindDelta)
 	FrameData.V3.W = 0.0f;
 	const bool bWasFluid = bFluidActive;
 	bFluidActive = false;
-	auto ReleaseDistanceField = [this]()
+	auto StopFluidSampling = [this]()
 	{
+		ProbeAsks.Reset();
 		if (bFluidDistanceFieldRequested)
 		{
 			DreamWind::DistanceField::Request(false);
 			bFluidDistanceFieldRequested = false;
 		}
 	};
-	if (!DreamWind::IsVolumeEnabledBySettings(Settings) || !Tier.bVolume || !VolumeTexture || !VolumeRenderer.IsValid())
+	if (!bEnabledThisFrame || !DreamWind::IsVolumeEnabledBySettings(Settings) || !Tier.bVolume || !VolumeTexture || !VolumeRenderer.IsValid())
 	{
-		ReleaseDistanceField();
+		StopFluidSampling();
 		if (bWasFluid && Fluid.IsValid())
 		{
 			Fluid->EnqueueReset();   // (its grids' memory back; it starts afresh when it runs again)
@@ -1210,7 +1221,7 @@ void UDreamWindSubsystem::UpdateVolume(float WindDelta)
 	bool bRedrawAll = false;
 	if (!VolumeWriter.Acquire(World, bRedrawAll))
 	{
-		ReleaseDistanceField();
+		StopFluidSampling();
 		return;
 	}
 	if (bRedrawAll)
@@ -1239,7 +1250,7 @@ void UDreamWindSubsystem::UpdateVolume(float WindDelta)
 			return;
 		}
 	}
-	ReleaseDistanceField();
+	StopFluidSampling();
 
 	if (UpdateVolumeLevel(WindDelta, VolumeTexture, VolumeRenderer, Tier.NearResolution, Tier.NearCell, VolumeCenter, PrevVolumeCenter, bVolumeHistoryDirty))
 	{
@@ -1348,7 +1359,7 @@ bool UDreamWindSubsystem::UpdateFluid(float WindDelta, bool bRedrawAll)
 			Args.Portals.Add(FVector4f(float(Q.X), float(Q.Y), float(Q.Z), float(Q.W)));
 		}
 	}
-	if (Args.bReset && Probes.IsValid())
+	if ((Args.bReset || !Settings->bFluidProbes) && Probes.IsValid())
 	{
 		Probes->Clear();
 	}

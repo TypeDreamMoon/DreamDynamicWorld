@@ -53,9 +53,11 @@ public:
 	float IntensityFor(float WindSpeed, float Gust, float Interior) const;
 
 	//~ UCameraModifier
+	virtual void AddedToCamera(APlayerCameraManager* Camera) override;
 	virtual bool ModifyCamera(float DeltaTime, FMinimalViewInfo& InOutPOV) override;
 
 private:
+	FName CameraProbe;
 	float Intensity = 0.0f;
 	double Phase = 0.0;
 };
