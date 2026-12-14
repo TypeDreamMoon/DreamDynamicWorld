@@ -1,10 +1,10 @@
 ---
 title: "云体积"
-description: "放进关卡的局部体积云：网格或图元变成一团云，能穿过、能挖洞，卡通、写实、手绘三种外观"
+description: "用种子、图元或网格摆放局部云，选择外观，飞进云里挖出通道。"
 ---
 
-**云体积**（`ADreamCloudVolume`）是一团放在关卡里的云：给它一个网格或几个图元，它就变成那个形状的云。
-拖动、旋转、缩放都实时跟着走；镜头可以飞进去，角色和飞机可以在里面挖出通道，过一阵再长回来。
+**云体积**（`ADreamCloudVolume`）是可以在关卡里摆放、旋转和缩放的一团云。可以选择程序化造型、用图元拼出形状，或直接指定网格。
+镜头可以飞进云里，角色和飞机能在里面挖出通道，过一阵通道会重新合拢。
 
 它适合**近处、有边界的云**：主角云（鲸鱼、城堡这类造型云）、低空能穿过去的云、山腰的云、挡在建筑前面的云。
 几公里以上的大片云层和积雨云交给天空（`ADreamSky` 的云），见文末「限制」。
@@ -21,10 +21,8 @@ description: "放进关卡的局部体积云：网格或图元变成一团云，
 ## 快速开始
 
 1. 在关卡里放一个 **Dream Cloud Volume**。默认是一个半径 5 米的球形云。
-2. 在 **Cloud ▸ Shape** 里选形状来源：
-   - **Primitives**：编辑球、盒、胶囊的列表；
-   - **Mesh**：指定一个静态网格。
-3. 在 **Cloud ▸ Appearance** 里选外观：**Realistic**（写实）、**Toon**（卡通）、**Painted**（手绘）。
+2. 在 **Cloud ▸ Shape** 下选择形状来源。选 **Procedural** 用种子生成造型，选 **Primitives** 编辑球、盒和胶囊，或选 **Mesh** 指定静态网格。
+3. 在 **Cloud ▸ Appearance** 下选择 **Realistic**（写实）、**Toon**（卡通）或 **Painted**（手绘）。
 4. 拖动、缩放，看效果。改了形状才会重新烘焙，移动、旋转、缩放不会。
 
 关卡里要有 `ADreamSky`：云体积的太阳、天空光和卡通色调都从插件的共享参数集合（`MPC_DreamDynamicWorld`）里读，
@@ -34,6 +32,32 @@ description: "放进关卡的局部体积云：网格或图元变成一团云，
 
 形状先烘焙成一个**有符号距离场**：一个包住形状的盒子，切成立方体格子，每格存到形状表面的距离（里面为负）。
 材质在这个盒子里沿视线步进：远离云的地方按距离大步跳过，靠近云的地方改细步。
+
+<a id="procedural-shapes"></a>
+
+### 程序化造型
+
+在 **Cloud ▸ Shape** 中把 `ShapeSource` 设为 **Procedural**，再选择 `Formation`。造型只影响这一团局部云，[天空云](clouds.md)和天气保持原样。每种造型都能搭配三种外观。
+
+- **Cumulus**（积云）底部宽阔，顶部有向上隆起的圆团。
+- **Lenticular**（荚状云）由三层略微倾斜的透镜状云叠成，层与层的中心之间留有空隙。
+- **Supercell**（超级单体）有低垂的云墙、卷曲的层状云带和沿局部 +X 方向伸展的云砧。旋转 Actor 就能调整云砧的朝向。
+
+想并排看三种造型，可以在运行时面向开阔的地平线，保持镜头不动，逐行输入下面的命令。`@` 后面的三个偏移量依次表示向前、向右、向上的距离，单位为 cm，方向只跟随镜头的水平朝向。
+
+```text
+DreamCloud.Spawn realistic cumulus @12000 -5000 2100 4000 42
+DreamCloud.Spawn realistic lenticular @12000 0 2100 4000 42
+DreamCloud.Spawn realistic supercell @12000 5000 2100 4000 42
+```
+
+最后两个数依次为 `FormationSize`（默认 4000 cm）和 `ShapeSeed`（默认 42）。尺寸指组件缩放前的标称跨度，限定在 100–100000 cm。换一个整数种子就能改变轮廓。造型、种子、尺寸和烘焙设置相同，加载时就能重建相同的距离场。材质噪声仍按 `NoiseDrift` 漂移。
+
+**在蓝图里**，先从 Actor 调用 `GetCloud()`，再从组件调用 `SetFormation(InFormation, InSeed, InSize)`。它会切换到 **Procedural**，保留当前 `Look`，并返回操作是否成功。尺寸应为有限的正数，省略时使用 4000 cm。
+
+**默认开启外观跟随**。启用 `bAutoFormationAppearance` 后，`NoiseErosion`、`NoiseScale`、`EdgeSoftness` 和 `Extinction` 中仍等于原生组件默认值的项，会随造型和尺寸自动调整，不会改写已保存的值。关卡或蓝图里设成其他值的项会保留，包括 `NoiseErosion = 0`。调用 `SetAutoFormationAppearance(false)` 可让四项都按保存的数值生效。
+
+**想保留挖出的通道**，就复用现有的距离场。参数和烘焙设置都没变时，重复调用 `SetFormation` 会保留通道。缩放 Actor 或开关外观跟随也会保留通道。改造型、种子、标称尺寸或烘焙设置需要重新烘焙。每次 `Rebake()` 成功都会清空挖洞记录，即使手动重烘时没有改过任何参数。
 
 ### 图元
 
@@ -69,8 +93,7 @@ description: "放进关卡的局部体积云：网格或图元变成一团云，
 | `Resolution` | 96 | 场在盒子最长边上的格数（16–256）；越大越细，烘焙越慢、占用越多 |
 | `Padding` | 0.15 | 形状四周留出的空间，按形状最大边长的比例；云膨胀（`Inflate`）和噪声只在这范围内有效 |
 
-`Field` 在高级显示里能看到烘好的格数、中心和大小。蓝图或代码改了形状后调 `Rebake()`；
-只改了外观参数时调 `UpdateCloudMaterial()`。
+展开高级选项，`Field` 会显示烘焙后的格数、中心和尺寸。直接修改形状属性后，如果 `NeedsBake()` 返回真，就调用 `Rebake()`。`SetFormation` 已包含这一步。只手动改了外观时，调用 `UpdateCloudMaterial()`。
 
 ## 外观
 
@@ -153,7 +176,7 @@ description: "放进关卡的局部体积云：网格或图元变成一团云，
 
 | 命令 | 作用 |
 | :-- | :-- |
-| `DreamCloud.Spawn <realistic\|toon\|painted> <sphere\|box\|blob\|cube\|spheremesh\|网格路径> <x> <y> <z> [大小]` | 放一团云。坐标写成 `@前 右 上` 时相对于镜头 |
+| `DreamCloud.Spawn <realistic\|toon\|painted> <sphere\|box\|blob\|cube\|spheremesh\|cumulus\|lenticular\|supercell\|/Path/To.Mesh> <x> <y> <z> [size cm] [seed]` | 按世界坐标或 `@<forward> <right> <up>` 放置一团云。只有程序化造型使用种子，其他形状的默认尺寸为 1000 cm |
 | `DreamCloud.Set <属性> <值> [名字或标签]` | 像编辑器那样改所有（或名字、标签包含筛选词的）云体积的一个属性，形状变了会重烘 |
 | `DreamCloud.CarveView <半径>` | 让镜头挖穿它经过的云，0 为停止 |
 | `DreamCloud.Clear` | 删除世界里所有云体积 |

@@ -1,9 +1,11 @@
 ---
 title: "Cloud volumes"
-description: "Local volumetric clouds placed in a level: a mesh or primitives become a cloud you can fly through and carve holes in, in toon, realistic and painted looks."
+description: "Place a local cloud from a seed, primitives or a mesh. Choose a look, fly through it and carve tunnels."
 ---
 
-A **cloud volume** (`ADreamCloudVolume`) is a cloud placed in a level: give it a mesh or a few primitives and it becomes a cloud of that shape. Dragging, rotating, and scaling follow in real time; the camera can fly inside, and characters and aircraft can carve tunnels through it that grow back after a while.
+A **cloud volume** (`ADreamCloudVolume`) is a cloud you can place, rotate and scale in a level. Choose a procedural
+shape, build one from primitives or use a mesh. You can fly inside it. Characters and aircraft can carve tunnels
+through it that fill in over time.
 
 It suits **nearby clouds with clear boundaries**: hero clouds (shaped clouds such as whales or castles), low clouds you can fly through, clouds on mountain slopes, and clouds in front of buildings. Large cloud layers several kilometers across and cumulonimbus belong to the sky (the clouds of `ADreamSky`); see "Limitations" at the end of this page.
 
@@ -19,10 +21,9 @@ It suits **nearby clouds with clear boundaries**: hero clouds (shaped clouds suc
 ## Quick start
 
 1. Place a **Dream Cloud Volume** in the level. By default it is a spherical cloud with a radius of 5 meters.
-2. Under **Cloud ▸ Shape**, choose the shape source:
-   - **Primitives**: edit the list of spheres, boxes, and capsules;
-   - **Mesh**: assign a static mesh.
-3. Under **Cloud ▸ Appearance**, choose the look: **Realistic**, **Toon**, or **Painted**.
+2. Under **Cloud ▸ Shape**, choose **Procedural** for a seeded formation, **Primitives** for spheres, boxes and capsules,
+   or **Mesh** for a static mesh.
+3. Under **Cloud ▸ Appearance**, choose **Realistic**, **Toon** or **Painted**.
 4. Drag and scale to see the result. The volume rebakes only when you change the shape; moving, rotating, and scaling do not trigger a rebake.
 
 The level must contain `ADreamSky`: the cloud volume reads its sun, sky light, and toon tint from the plugin's shared parameter collection (`MPC_DreamDynamicWorld`), using the same lights as the sky clouds.
@@ -30,6 +31,42 @@ The level must contain `ADreamSky`: the cloud volume reads its sun, sky light, a
 ## Shape
 
 The shape is first baked into a **signed distance field**: a box enclosing the shape is split into cubic cells, and each cell stores the distance to the shape surface (negative inside). The material marches along the view ray inside this box: far from the cloud it skips ahead in large steps based on distance, and near the cloud it switches to fine steps.
+
+### Procedural shapes
+
+In **Cloud ▸ Shape**, set `ShapeSource` to **Procedural** and choose a `Formation`. This shapes one local volume.
+The [sky clouds](clouds.md) and the weather stay as they are. You can use any of the three looks with each shape.
+
+- **Cumulus** has a broad base and rounded, rising crowns.
+- **Lenticular** stacks three tilted lenses with gaps between their centres.
+- **Supercell** has a low wall, curling shelves and an anvil that extends along local +X. Rotate the actor to aim the anvil.
+
+To preview all three side by side, start play with a clear view of the horizon. Keep the camera still and enter
+each command separately. The offsets after `@` are forward, right and up in cm, using only the camera's yaw.
+
+```text
+DreamCloud.Spawn realistic cumulus @12000 -5000 2100 4000 42
+DreamCloud.Spawn realistic lenticular @12000 0 2100 4000 42
+DreamCloud.Spawn realistic supercell @12000 5000 2100 4000 42
+```
+
+The last two numbers are `FormationSize` (default 4000 cm) and `ShapeSeed` (default 42). Size is the nominal span
+before the component scale, clamped to 100–100000 cm. Change the integer seed to vary the outline. The same shape,
+seed, size and bake settings reproduce the same field on load. Material noise still moves with `NoiseDrift`.
+
+**In Blueprint**, call `GetCloud()` on the actor, then `SetFormation(InFormation, InSeed, InSize)` on the component.
+This selects **Procedural**, keeps the current `Look` and returns whether the operation succeeded. Give it a finite,
+positive size. If you omit the size it uses 4000 cm.
+
+**Automatic appearance** is on by default. With `bAutoFormationAppearance` enabled, `NoiseErosion`, `NoiseScale`,
+`EdgeSoftness` and `Extinction` adapt to the formation and size only where the value equals the native component
+default. The stored values stay intact. A different value set in the level or Blueprint takes precedence, even
+`NoiseErosion = 0`. Call `SetAutoFormationAppearance(false)` to use all four stored values literally.
+
+**To keep carved tunnels**, reuse the current field. Calling `SetFormation` with unchanged inputs and bake settings
+keeps the holes, as do actor scaling and toggling automatic appearance. Changing the formation, seed, nominal size
+or bake settings requires a fresh field. Every successful `Rebake()` clears the carving, even if called manually
+with the same settings.
 
 ### Primitives
 
@@ -61,7 +98,9 @@ The shape is first baked into a **signed distance field**: a box enclosing the s
 | `Resolution` | 96 | Number of cells along the longest side of the box (16-256); higher values are finer but bake more slowly and use more memory |
 | `Padding` | 0.15 | Space left around the shape, as a fraction of the shape's longest side; cloud inflation (`Inflate`) and noise only take effect within this range |
 
-`Field` shows the baked cell count, center, and size in advanced display. Call `Rebake()` after changing the shape from a Blueprint or code; call `UpdateCloudMaterial()` when only appearance parameters changed.
+`Field` shows the baked cell count, centre and size in advanced display. If you edit shape properties directly,
+call `Rebake()` when `NeedsBake()` returns true. `SetFormation` already does this. For manual appearance edits
+alone, call `UpdateCloudMaterial()`.
 
 ## Look
 
@@ -139,7 +178,7 @@ You can also call these directly from code: `Carve(Start, End, Radius, Strength)
 
 | Command | Effect |
 | :-- | :-- |
-| `DreamCloud.Spawn <realistic\|toon\|painted> <sphere\|box\|blob\|cube\|spheremesh\|/Path/To.Mesh> <x> <y> <z> [size cm]` | Spawns a cloud. Coordinates written as `@<forward> <right> <up>` are relative to the camera |
+| `DreamCloud.Spawn <realistic\|toon\|painted> <sphere\|box\|blob\|cube\|spheremesh\|cumulus\|lenticular\|supercell\|/Path/To.Mesh> <x> <y> <z> [size cm] [seed]` | Spawns a cloud at world coordinates or `@<forward> <right> <up>`. Only procedural shapes use the seed. Other shapes default to 1000 cm |
 | `DreamCloud.Set <property> <value> [name or label filter]` | Changes one property of all cloud volumes (or of those whose actor name or label contains the filter) the way the editor does; the shape is rebaked if it changes |
 | `DreamCloud.CarveView <radius cm>` | Makes the camera carve through the clouds it passes, 0 stops it |
 | `DreamCloud.Clear` | Deletes all cloud volumes in the world |

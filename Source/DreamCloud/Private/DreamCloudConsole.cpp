@@ -2,7 +2,7 @@
 //
 // Console commands for trying cloud volumes out in a running game (and from DreamWorld.Script files); the quality
 // level is DreamCloud.Quality (DreamCloudSubsystem.cpp):
-//   DreamCloud.Spawn <look> <shape> <x> <y> <z> [size cm]
+//   DreamCloud.Spawn <look> <shape> <x> <y> <z> [size cm] [seed]
 //   DreamCloud.Set <property> <value> [name filter]
 //   DreamCloud.Clear, DreamCloud.Dump, DreamCloud.CarveView <radius>
 
@@ -38,14 +38,15 @@ namespace DreamCloud::Console
 
 	static FAutoConsoleCommandWithWorldAndArgs SpawnCommand(
 		TEXT("DreamCloud.Spawn"),
-		TEXT("DreamCloud.Spawn <realistic|toon|painted> <sphere|box|blob|cube|spheremesh|/Path/To.Mesh> <x> <y> <z> [size cm = 1000]: spawns a cloud volume")
+		TEXT("DreamCloud.Spawn <realistic|toon|painted> <sphere|box|blob|cube|spheremesh|cumulus|lenticular|supercell|/Path/To.Mesh> <x> <y> <z> [size cm] [seed]: spawns a cloud volume")
 		TEXT(" (@<forward> <right> <up>: that far from the view, along its heading).")
+		TEXT(" Seeded formations default to 4000 cm, seed 42. Other shapes default to 1000 cm.")
 		TEXT(" sphere, box, blob: primitives that size; cube, spheremesh and a mesh path: the mesh, scaled to that size (meshes of 100 cm)."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
 			if (!World || Args.Num() < 5)
 			{
-				UE_LOG(LogDreamCloud, Warning, TEXT("DreamCloud.Spawn <look> <shape> <x> <y> <z> [size]"));
+				UE_LOG(LogDreamCloud, Warning, TEXT("DreamCloud.Spawn <look> <shape> <x> <y> <z> [size] [seed]"));
 				return;
 			}
 			// @forward right up: relative to the view (its heading only), so a script can place a cloud in front of it.
@@ -102,6 +103,22 @@ namespace DreamCloud::Console
 					Cloud->Primitives.Add(S);
 				}
 				Cloud->PrimitiveBlend = 0.25f * Half;
+			}
+			else if (Shape.Equals(TEXT("cumulus"), ESearchCase::IgnoreCase) || Shape.Equals(TEXT("lenticular"), ESearchCase::IgnoreCase)
+				|| Shape.Equals(TEXT("supercell"), ESearchCase::IgnoreCase))
+			{
+				const bool bLens = Shape.Equals(TEXT("lenticular"), ESearchCase::IgnoreCase);
+				const bool bStorm = Shape.Equals(TEXT("supercell"), ESearchCase::IgnoreCase);
+				Cloud->ShapeSource = EDreamCloudShapeSource::Procedural;
+				Cloud->Formation = bLens ? EDreamCloudFormation::Lenticular : bStorm ? EDreamCloudFormation::Supercell : EDreamCloudFormation::Cumulus;
+				if (Args.IsValidIndex(5) && FMath::IsFinite(Size) && Size > 0.0)
+				{
+					Cloud->FormationSize = FMath::Clamp(float(Size), DreamCloudBake::MinFormationSize, DreamCloudBake::MaxFormationSize);
+				}
+				if (Args.IsValidIndex(6))
+				{
+					Cloud->ShapeSeed = FCString::Atoi(*Args[6]);
+				}
 			}
 			else
 			{

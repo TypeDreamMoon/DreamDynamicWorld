@@ -96,8 +96,25 @@ struct DREAMCLOUD_API FDreamCloudPrimitiveShape
 	FBox Bounds() const;
 };
 
+/** A local cloud's silhouette. Its appearance, lighting and movement are independent of the shape. */
+UENUM(BlueprintType)
+enum class EDreamCloudFormation : uint8
+{
+	/** A low bank with rising cauliflower crowns and a few detached wisps. */
+	Cumulus,
+	/** Thin tilted lenses separated by clear air. */
+	Lenticular,
+	/** A lowered wall, a spiralling inflow and a downwind anvil. */
+	Supercell,
+};
+
 namespace DreamCloudBake
 {
+	/** Version only the generated shapes. Existing primitive and saved mesh fields keep their original hashes. */
+	inline constexpr uint32 FormationVersion = 1;
+	inline constexpr float MinFormationSize = 100.0f;
+	inline constexpr float MaxFormationSize = 100000.0f;
+
 	/** Bump when baking changes, so every field bakes again. */
 	inline constexpr uint32 Version = 3;
 
@@ -118,6 +135,9 @@ namespace DreamCloudBake
 	/** Bakes primitives blended together: the union of the added ones less the subtracted ones, seams rounded over
 	 *  Blend cm (0 = hard). */
 	DREAMCLOUD_API bool FromPrimitives(TConstArrayView<FDreamCloudPrimitiveShape> Shapes, float Blend, const FSettings& Settings, FDreamCloudField& Out);
+
+	/** Bake the seeded outline in local space. Size is the nominal span in cm. */
+	DREAMCLOUD_API bool FromFormation(EDreamCloudFormation Formation, int32 Seed, float Size, const FSettings& Settings, FDreamCloudField& Out);
 
 	/** The triangles of a static mesh's first LOD: its source in the editor, its CPU copy in a game (the mesh must
 	 *  allow CPU access there). False when there are none. */

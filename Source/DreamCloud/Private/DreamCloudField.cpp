@@ -2,6 +2,7 @@
 
 #include "DreamCloudField.h"
 #include "DreamCloudModule.h"
+#include "DreamCloudFormation.h"
 
 #include "Async/ParallelFor.h"
 #include "Engine/StaticMesh.h"
@@ -657,6 +658,43 @@ namespace DreamCloudBake
 			}
 		});
 		Store(Signed, Field);
+		Field.SourceHash = Out.SourceHash;
+		Out = MoveTemp(Field);
+		return true;
+	}
+
+	bool FromFormation(EDreamCloudFormation Formation, int32 Seed, float Size, const FSettings& Settings, FDreamCloudField& Out)
+	{
+		if (!FMath::IsFinite(Size) || Size <= 0.0f)
+		{
+			return false;
+		}
+		const DreamCloud::FFormation Shape(Formation, Seed);
+		FDreamCloudField Field;
+		const double Span = FMath::Clamp(Size, MinFormationSize, MaxFormationSize);
+		if (!Shape.Bounds.IsValid || !SetupGrid(FBox(Shape.Bounds.Min * Span, Shape.Bounds.Max * Span), Settings, Field))
+		{
+			return false;
+		}
+
+		// The lobes and their axes are immutable. Bake straight to half floats, one independent slice per task.
+		const FVector3f Origin(Field.TexelCenter(0, 0, 0) / Span);
+		const float Pitch = float(Field.TexelSize() / Span);
+		const FIntVector N = Field.Resolution;
+		ParallelFor(N.Z, [&](int32 Z)
+		{
+			for (int32 Y = 0; Y < N.Y; ++Y)
+			{
+				const int32 Row = Field.Index(0, Y, Z);
+				const FVector3f Start(Origin.X, Origin.Y + Pitch * Y, Origin.Z + Pitch * Z);
+				for (int32 X = 0; X < N.X; ++X)
+				{
+					const FVector3f P(Start.X + Pitch * X, Start.Y, Start.Z);
+					const float D = Shape.Distance(P) * float(Span);
+					Field.Distances[Row + X] = FFloat16(FMath::Clamp(D, -65504.0f, 65504.0f)).Encoded;
+				}
+			}
+		});
 		Field.SourceHash = Out.SourceHash;
 		Out = MoveTemp(Field);
 		return true;

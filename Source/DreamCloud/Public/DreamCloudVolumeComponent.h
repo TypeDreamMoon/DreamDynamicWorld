@@ -20,6 +20,8 @@ enum class EDreamCloudShapeSource : uint8
 	Primitives,
 	/** A static mesh (closed meshes work best). */
 	Mesh,
+	/** A cloud formation grown from a seed, with its own lobes and gaps. */
+	Procedural,
 };
 
 /** How a cloud volume is drawn. */
@@ -35,7 +37,7 @@ enum class EDreamCloudLook : uint8
 };
 
 /**
- * A cloud standing in the level: its shape (a mesh, or primitives) baked to a signed distance field, drawn by marching
+ * A cloud standing in the level: its shape (a mesh, primitives or a seeded formation) baked to a signed distance field, drawn by marching
  * that field inside the field's box with a translucent material (M_DreamCloudVolume). The view can be inside it; scene
  * geometry inside the box cuts the march (soft contact), and the cloud is fogged per pixel.
  *
@@ -68,6 +70,24 @@ public:
 	/** How far the seams between primitives are rounded over (cm): 0 = a hard union. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Cloud|Shape", meta = (ClampMin = "0", UIMax = "2000", EditCondition = "ShapeSource == EDreamCloudShapeSource::Primitives", EditConditionHides))
 	float PrimitiveBlend = 200.0f;
+
+	/** The outline to grow in local space. The anvil spreads along the cloud's positive X axis. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Cloud|Shape", meta = (EditCondition = "ShapeSource == EDreamCloudShapeSource::Procedural", EditConditionHides))
+	EDreamCloudFormation Formation = EDreamCloudFormation::Cumulus;
+
+	/** Reuse the same seed and size to recover the same shape. Material noise still drifts independently. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Cloud|Shape", meta = (NoSpinbox, EditCondition = "ShapeSource == EDreamCloudShapeSource::Procedural", EditConditionHides))
+	int32 ShapeSeed = 42;
+
+	/** Nominal span (cm) before the component's scale. Change the actor scale to resize without another bake. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Cloud|Shape", meta = (ClampMin = "100", ClampMax = "100000", Units = "cm", NoSpinbox, EditCondition = "ShapeSource == EDreamCloudShapeSource::Procedural", EditConditionHides))
+	float FormationSize = 4000.0f;
+
+	/** Adapt default erosion, noise scale, edge softness and extinction to the formation. Edited values stay
+	 *  fixed. Turn this off to use all four values literally, even if they match the component defaults. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, BlueprintSetter = SetAutoFormationAppearance, Category = "Cloud|Shape",
+		meta = (EditCondition = "ShapeSource == EDreamCloudShapeSource::Procedural", EditConditionHides))
+	bool bAutoFormationAppearance = true;
 
 	/** Texels along the field's longest axis (more = finer shape, slower to bake, more memory: 128^3 half floats are 4 MB). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Cloud|Shape", meta = (ClampMin = "16", ClampMax = "256", UIMin = "32", UIMax = "128"))
@@ -172,6 +192,14 @@ public:
 	UPROPERTY(VisibleAnywhere, Category = "Cloud|Shape", AdvancedDisplay)
 	FDreamCloudField Field;
 
+	/** Switch to a seeded cloud (size in cm). Reusing the current shape preserves carved passages. */
+	UFUNCTION(BlueprintCallable, Category = "Dream Cloud")
+	bool SetFormation(EDreamCloudFormation InFormation, int32 InSeed, float InSize = 4000.0f);
+
+	/** Change how defaults follow the formation without changing the field or the passages through it. */
+	UFUNCTION(BlueprintCallable, Category = "Dream Cloud")
+	void SetAutoFormationAppearance(bool bEnable);
+
 	/** Bakes the field from the shape now (a cloud whose shape a game changes at run time calls this). */
 	UFUNCTION(BlueprintCallable, Category = "Dream Cloud")
 	bool Rebake();
@@ -248,6 +276,15 @@ protected:
 	virtual void OnUnregister() override;
 
 private:
+	struct FResolvedAppearance
+	{
+		float Edge;
+		float ExtinctionPerMeter;
+		float NoiseTile;
+		float Erosion;
+	};
+	FResolvedAppearance ResolveAppearance() const;
+
 	void UploadField();
 	void EnsureMaterial();
 	void ResetCarving();

@@ -82,6 +82,13 @@ uint32 UDreamCloudVolumeComponent::ComputeSourceHash() const
 		Hash = HashCombine(Hash, ShapeMesh ? GetTypeHash(ShapeMesh->GetLightingGuid()) : 0u);
 #endif
 	}
+	else if (ShapeSource == EDreamCloudShapeSource::Procedural)
+	{
+		Hash = HashCombine(Hash, DreamCloudBake::FormationVersion);
+		Hash = HashCombine(Hash, GetTypeHash(uint8(Formation)));
+		Hash = HashCombine(Hash, GetTypeHash(ShapeSeed));
+		Hash = HashCombine(Hash, GetTypeHash(FormationSize));
+	}
 	else
 	{
 		Hash = HashCombine(Hash, GetTypeHash(PrimitiveBlend));
@@ -103,6 +110,34 @@ bool UDreamCloudVolumeComponent::NeedsBake() const
 	return !Field.IsValid() || Field.SourceHash != ComputeSourceHash();
 }
 
+bool UDreamCloudVolumeComponent::SetFormation(EDreamCloudFormation InFormation, int32 InSeed, float InSize)
+{
+	if (uint8(InFormation) > uint8(EDreamCloudFormation::Supercell) || !FMath::IsFinite(InSize) || InSize <= 0.0f)
+	{
+		return false;
+	}
+	ShapeSource = EDreamCloudShapeSource::Procedural;
+	Formation = InFormation;
+	ShapeSeed = InSeed;
+	FormationSize = FMath::Clamp(InSize, DreamCloudBake::MinFormationSize, DreamCloudBake::MaxFormationSize);
+	if (NeedsBake())
+	{
+		return Rebake();
+	}
+	UpdateCloudMaterial();
+	return true;
+}
+
+void UDreamCloudVolumeComponent::SetAutoFormationAppearance(bool bEnable)
+{
+	bAutoFormationAppearance = bEnable;
+	if (ShapeSource == EDreamCloudShapeSource::Procedural)
+	{
+		bLightStale = true;
+		UpdateCloudMaterial();
+	}
+}
+
 bool UDreamCloudVolumeComponent::Rebake()
 {
 	const double Start = FPlatformTime::Seconds();
@@ -117,6 +152,10 @@ bool UDreamCloudVolumeComponent::Rebake()
 		TArray<FVector3f> Positions;
 		TArray<uint32> Indices;
 		bBaked = DreamCloudBake::GatherMesh(ShapeMesh, Positions, Indices) && DreamCloudBake::FromTriangles(Positions, Indices, Settings, Baked);
+	}
+	else if (ShapeSource == EDreamCloudShapeSource::Procedural)
+	{
+		bBaked = DreamCloudBake::FromFormation(Formation, ShapeSeed, FormationSize, Settings, Baked);
 	}
 	else
 	{
@@ -185,6 +224,40 @@ void UDreamCloudVolumeComponent::EnsureMaterial()
 	SetMaterial(0, CloudMaterial);
 }
 
+UDreamCloudVolumeComponent::FResolvedAppearance UDreamCloudVolumeComponent::ResolveAppearance() const
+{
+	FResolvedAppearance Result{ EdgeSoftness, Extinction, NoiseScale, NoiseErosion };
+	if (ShapeSource != EDreamCloudShapeSource::Procedural || !bAutoFormationAppearance
+		|| !FMath::IsFinite(FormationSize) || FormationSize <= 0.0f || uint8(Formation) > uint8(EDreamCloudFormation::Supercell))
+	{
+		return Result;
+	}
+
+	// Resolve only untouched fields, without writing the suggestions back into a level or Blueprint.
+	// Compare against the native defaults so an artist's Blueprint defaults remain overrides too.
+	const UDreamCloudVolumeComponent* Defaults = GetDefault<UDreamCloudVolumeComponent>();
+	const float Span = FMath::Clamp(FormationSize, DreamCloudBake::MinFormationSize, DreamCloudBake::MaxFormationSize);
+	const bool bLens = Formation == EDreamCloudFormation::Lenticular;
+	const bool bHeap = Formation == EDreamCloudFormation::Cumulus;
+	if (NoiseErosion == Defaults->NoiseErosion || !FMath::IsFinite(NoiseErosion))
+	{
+		Result.Erosion = Span * (bLens ? 0.024f : bHeap ? 0.055f : 0.046f);
+	}
+	if (NoiseScale == Defaults->NoiseScale || !FMath::IsFinite(NoiseScale))
+	{
+		Result.NoiseTile = Span * (bHeap ? 0.38f : 0.32f);
+	}
+	if (EdgeSoftness == Defaults->EdgeSoftness || !FMath::IsFinite(EdgeSoftness))
+	{
+		Result.Edge = Span * (bLens ? 0.023f : 0.016f);
+	}
+	if (Extinction == Defaults->Extinction || !FMath::IsFinite(Extinction))
+	{
+		Result.ExtinctionPerMeter = 4200.0f / Span;
+	}
+	return Result;
+}
+
 void UDreamCloudVolumeComponent::UpdateCloudMaterial()
 {
 	if (!CloudMaterial)
@@ -192,6 +265,7 @@ void UDreamCloudVolumeComponent::UpdateCloudMaterial()
 		return;
 	}
 	using namespace DreamCloud::Params;
+	const FResolvedAppearance Appearance = ResolveAppearance();
 	if (FieldTexture)
 	{
 		CloudMaterial->SetTextureParameterValue(DreamCloud::Params::Field, FieldTexture);
@@ -200,16 +274,16 @@ void UDreamCloudVolumeComponent::UpdateCloudMaterial()
 	CloudMaterial->SetVectorParameterValue(FieldBox, FLinearColor(float(Size.X), float(Size.Y), float(Size.Z), Field.IsValid() ? Field.TexelSize() : 10.0f));
 	CloudMaterial->SetScalarParameterValue(DreamCloud::Params::Look, float(uint8(Look)));
 	CloudMaterial->SetScalarParameterValue(DreamCloud::Params::Inflate, Inflate);
-	CloudMaterial->SetScalarParameterValue(DreamCloud::Params::EdgeSoftness, EdgeSoftness);
-	CloudMaterial->SetScalarParameterValue(DreamCloud::Params::Extinction, Extinction);
+	CloudMaterial->SetScalarParameterValue(DreamCloud::Params::EdgeSoftness, Appearance.Edge);
+	CloudMaterial->SetScalarParameterValue(DreamCloud::Params::Extinction, Appearance.ExtinctionPerMeter);
 	CloudMaterial->SetScalarParameterValue(DreamCloud::Params::SunStrength, SunStrength);
 	CloudMaterial->SetScalarParameterValue(DreamCloud::Params::AmbientStrength, AmbientStrength);
 	CloudMaterial->SetVectorParameterValue(DreamCloud::Params::LitTint, LitTint);
 	CloudMaterial->SetVectorParameterValue(DreamCloud::Params::ShadeTint, ShadeTint);
 	CloudMaterial->SetScalarParameterValue(DreamCloud::Params::LobeScale, LobeScale);
 	CloudMaterial->SetScalarParameterValue(DreamCloud::Params::ToneSoftness, ToneSoftness);
-	CloudMaterial->SetScalarParameterValue(DreamCloud::Params::NoiseScale, NoiseScale);
-	CloudMaterial->SetScalarParameterValue(DreamCloud::Params::NoiseErosion, NoiseErosion);
+	CloudMaterial->SetScalarParameterValue(DreamCloud::Params::NoiseScale, Appearance.NoiseTile);
+	CloudMaterial->SetScalarParameterValue(DreamCloud::Params::NoiseErosion, Appearance.Erosion);
 	CloudMaterial->SetVectorParameterValue(DreamCloud::Params::NoiseDrift, FLinearColor(float(NoiseDrift.X), float(NoiseDrift.Y), float(NoiseDrift.Z), 0.0f));
 	CloudMaterial->SetScalarParameterValue(DreamCloud::Params::StepScale, StepScale * DreamCloud::GetQuality().StepScale * CoverageStepScale);
 	CloudMaterial->SetScalarParameterValue(DreamCloud::Params::LightMapValid, DreamCloud::DebugView() > 0 ? float(DreamCloud::DebugView()) : LightMap && bLightMapDrawn && DreamCloud::UseLightMap() ? 1.0f : 0.0f);
@@ -416,16 +490,17 @@ void UDreamCloudVolumeComponent::UploadHoles()
 UDreamCloudVolumeComponent::FLightState UDreamCloudVolumeComponent::GetLightState(const FVector& LightDirection) const
 {
 	FLightState State;
+	const FResolvedAppearance Appearance = ResolveAppearance();
 	const FVector Local = GetComponentTransform().InverseTransformVector(LightDirection.GetSafeNormal());
 	const double Length = FMath::Max(Local.Size(), 1.0e-6);
 	State.Direction = FVector3f(Local / Length);
 	// A cm of the shape's space toward the light is 1 / Length cm in the world.
-	State.SigmaPerUnit = Extinction * 0.01f / float(Length);
+	State.SigmaPerUnit = Appearance.ExtinctionPerMeter * 0.01f / float(Length);
 	State.Inflate = Inflate / MeanScale();
-	State.Edge = FMath::Max(EdgeSoftness / MeanScale(), 1.0e-3f);
+	State.Edge = FMath::Max(Appearance.Edge / MeanScale(), 1.0e-3f);
 	// The noise as the material erodes with it (DreamCloudVolume.ush): in the shape's space, drifting with the world's time.
-	State.ErodeDepth = NoiseErosion / MeanScale();
-	State.InvNoise = MeanScale() / FMath::Max(NoiseScale, 1.0f);
+	State.ErodeDepth = Appearance.Erosion / MeanScale();
+	State.InvNoise = MeanScale() / FMath::Max(Appearance.NoiseTile, 1.0f);
 	const UWorld* World = GetWorld();
 	State.Drift = FVector3f(NoiseDrift * (World ? World->GetTimeSeconds() : 0.0) / MeanScale());
 	return State;
@@ -544,8 +619,7 @@ void UDreamCloudVolumeComponent::Serialize(FArchive& Ar)
 {
 	if (Ar.IsSaving())
 	{
-		// Only a mesh's field is saved, packed (a game may not have the mesh's triangles); primitives bake again where
-		// they are loaded, in a few milliseconds.
+		// A game may not have a mesh's triangles. Primitives and seeded formations can bake again on load.
 		if (ShapeSource == EDreamCloudShapeSource::Mesh)
 		{
 			Field.Pack();
