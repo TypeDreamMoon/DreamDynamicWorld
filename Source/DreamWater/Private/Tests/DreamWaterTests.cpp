@@ -178,6 +178,18 @@ bool FDreamWaterBodyTest::RunTest(const FString& Parameters)
 		FLinearColor Look;
 		TestTrue(TEXT("its material is told how far the caustics split into colour"), Body->GetCausticsMaterial()
 			&& Body->GetCausticsMaterial()->GetVectorParameterValue(FHashedMaterialParameterInfo(TEXT("CausticLook")), Look) && FMath::IsNearlyEqual(Look.A, Body->CausticDispersion));
+		const FDreamWaterState Steady = Body->GetState();
+		Body->bCaustics = false;
+		Body->SetState(Steady);
+		TestFalse(TEXT("the decal switches off"), Decal->IsVisible());
+		Body->bCaustics = true;
+		Body->SetState(Steady);
+		TestTrue(TEXT("steady water can show its decal again"), Body->GetCausticsDecal() == Decal && Decal->IsVisible());
+		Body->CausticSize += 37.f;
+		Body->SetState(Steady);
+		TestTrue(TEXT("a runtime change of size needs no tide"), Body->GetCausticsMaterial()
+			&& Body->GetCausticsMaterial()->GetVectorParameterValue(FHashedMaterialParameterInfo(TEXT("CausticLook")), Look)
+			&& FMath::IsNearlyEqual(Look.R, Body->CausticSize));
 	}
 
 	// The world's snapshot keeps it.
@@ -187,6 +199,39 @@ bool FDreamWaterBodyTest::RunTest(const FString& Parameters)
 	Clock->ApplySnapshot(Snapshot);
 	TestNearlyEqual(TEXT("the snapshot restores the level"), Body->GetLevelOffset(), Kept.LevelOffset, 0.01f);
 	TestNearlyEqual(TEXT("and the turbidity"), Body->GetTurbidity(), Kept.Turbidity, 0.01f);
+
+	// A band handler can unload a reach and destroy the next component during a multi-step jump.
+	Body->Rules.RainAtFull = 0.0f;
+	Body->Rules.DrainHours = 0.1f;
+	FDreamWaterState High;
+	High.LevelOffset = 80.0f;
+	Body->SetState(High);
+	UDreamWaterBodyComponent* Other = NewObject<UDreamWaterBodyComponent>(Pond, TEXT("NextWater"));
+	Other->SetupAttachment(Root);
+	Other->bCaustics = false;
+	Other->Rules = Body->Rules;
+	Other->RegisterComponent();
+	Other->SetState(High);
+	const TWeakObjectPtr<UDreamWaterBodyComponent> Next(Other);
+	const FVector BeforeRemoval = Pond->GetActorLocation();
+	float ExitLevel = -1.0f;
+	int32 OtherChanges = 0;
+	Other->OnBandChangedNative.AddLambda([&OtherChanges](UDreamWaterBodyComponent*, EDreamWaterBand, EDreamWaterBand) { ++OtherChanges; });
+	Body->OnBandChangedNative.AddLambda([&ExitLevel, Next](UDreamWaterBodyComponent* Leaving, EDreamWaterBand, EDreamWaterBand)
+	{
+		ExitLevel = Leaving->GetLevelOffset();
+		Leaving->UnregisterComponent();
+		if (Next.IsValid()) { Next->DestroyComponent(); }
+	});
+	Water->AdvanceAll(2.0f);
+	TestTrue(TEXT("the band handler removed both bodies"), ExitLevel > 0.0f && !Next.IsValid() && Water->GetBodies().IsEmpty());
+	TestEqual(TEXT("no more steps after unregister"), Body->GetLevelOffset(), ExitLevel);
+	TestEqual(TEXT("no pending update for a destroyed neighbour"), OtherChanges, 0);
+	TestTrue(TEXT("no move or caustic rebuild after unregister"), Pond->GetActorLocation().Equals(BeforeRemoval) && !Body->GetCausticsDecal());
+	TestNull(TEXT("the view forgets the removed pond immediately"), Water->GetViewWater().Body.Get());
+	Body->SetState(Body->GetState());
+	TestTrue(TEXT("a later state refresh cannot recreate the removed decal or move the pond"),
+		!Body->GetCausticsDecal() && !Body->GetCausticsMaterial() && Pond->GetActorLocation().Equals(BeforeRemoval));
 	return true;
 }
 
