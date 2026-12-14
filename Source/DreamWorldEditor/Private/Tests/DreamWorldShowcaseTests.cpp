@@ -43,6 +43,7 @@
 #include "Engine/StaticMesh.h"
 #include "LevelSequence.h"
 #include "Materials/MaterialInterface.h"
+#include "Math/Box2D.h"
 #include "MeshDescription.h"
 #include "StaticMeshAttributes.h"
 #include "LevelSequenceActor.h"
@@ -98,6 +99,117 @@ namespace DreamWorld::ShowcaseTests
 			Count += Actor->Tags.Contains(Tag) ? 1 : 0;
 		}
 		return Count;
+	}
+
+	// Read the saved meshes. Find the join by topology, independent of vertex order and the number of transition rings.
+	void CheckTerrainSeam(FAutomationTestBase& Test, const UStaticMeshComponent* Ground, const UStaticMeshComponent* Land)
+	{
+		using namespace DreamWorld::Setup;
+		const UStaticMesh* FloorMesh = Ground ? Ground->GetStaticMesh() : nullptr;
+		const UStaticMesh* LandMesh = Land->GetStaticMesh();
+		const FMeshDescription* Floor = FloorMesh ? FloorMesh->GetMeshDescription(0) : nullptr;
+		const FMeshDescription* Far = LandMesh ? LandMesh->GetMeshDescription(0) : nullptr;
+		if (!Test.TestNotNull(TEXT("ground source mesh"), Floor) || !Test.TestNotNull(TEXT("far land source mesh"), Far))
+		{
+			return;
+		}
+		const FVector Centre(ShowcaseFarCenter, 0.0);
+		Test.TestEqual(TEXT("the showcase far land"), LandMesh->GetName(), FPackageName::GetShortName(ShowcaseFarLandPackage));
+		Test.TestTrue(TEXT("the meshes have their expected origins and scale"), Ground->GetRelativeTransform().Equals(FTransform::Identity, 0.001)
+			&& Land->GetRelativeTransform().Equals(FTransform(Centre), 0.001));
+
+		struct FSample { FVector Point; FVector3f Normal; };
+		auto Border = [&](const FMeshDescription& Mesh, const FVector& Offset, const TCHAR* Name)
+		{
+			TMap<FIntPoint, FSample> Samples;
+			const auto Normals = FStaticMeshConstAttributes(Mesh).GetVertexInstanceNormals();
+			int32 Open = 0, Bad = 0;
+			for (const FEdgeID Edge : Mesh.Edges().GetElementIDs())
+			{
+				const int32 Faces = Mesh.GetNumEdgeConnectedTriangles(Edge);
+				if (Faces == 2)
+				{
+					continue;
+				}
+				const auto Vertices = Mesh.GetEdgeVertices(Edge);
+				const FVector A = FVector(Mesh.GetVertexPosition(Vertices[0])) + Offset;
+				const FVector B = FVector(Mesh.GetVertexPosition(Vertices[1])) + Offset;
+				if (FMath::Min((A - Centre).SizeSquared2D(), (B - Centre).SizeSquared2D()) > FMath::Square(7300.0))
+				{
+					continue; // The distant outside edge.
+				}
+				++Open;
+				Bad += Faces != 1 || !FMath::IsNearlyEqual((B - A).Size2D(), 50.0, 0.01) ? 1 : 0;
+				for (const FVertexID Vertex : Vertices)
+				{
+					const FVector P = FVector(Mesh.GetVertexPosition(Vertex)) + Offset;
+					const FIntPoint Key(FMath::RoundToInt32(P.X), FMath::RoundToInt32(P.Y));
+					Bad += !FMath::IsNearlyEqual(FVector2D(P - Centre).GetAbsMax(), 4000.0, 0.01) ? 1 : 0;
+					for (const FVertexInstanceID Instance : Mesh.GetVertexVertexInstanceIDs(Vertex))
+					{
+						const FVector3f N = Normals.IsValid() ? Normals[Instance] : FVector3f::ZeroVector;
+						const FSample* Seen = Samples.Find(Key);
+						Bad += N.Z < 0.9f || (Seen && (!Seen->Point.Equals(P, 0.01) || !Seen->Normal.Equals(N, 0.001f))) ? 1 : 0;
+						Samples.Add(Key, FSample{ P, N });
+					}
+				}
+			}
+			Test.TestEqual(FString::Printf(TEXT("%s has only the square's open edges nearby"), Name), Open, 640);
+			Test.TestEqual(FString::Printf(TEXT("%s has an intact 50 cm border"), Name), Bad, 0);
+			Test.TestEqual(FString::Printf(TEXT("%s border vertices"), Name), Samples.Num(), 640);
+			return Samples;
+		};
+		const auto Inside = Border(*Floor, FVector::ZeroVector, TEXT("ground"));
+		const auto Outside = Border(*Far, Centre, TEXT("far land"));
+		int32 Mismatches = 0;
+		for (const auto& Pair : Inside)
+		{
+			const FSample* Other = Outside.Find(Pair.Key);
+			Mismatches += !Other || !Pair.Value.Point.Equals(Other->Point, 0.01) || !Pair.Value.Normal.Equals(Other->Normal, 0.001f) ? 1 : 0;
+		}
+		Test.TestEqual(TEXT("matching positions and normals across the join"), Mismatches, 0);
+
+		// The first metre is the ramp. Bound the whole triangle wherever its XY box touches the road, even
+		// when no vertex is inside. A triangle cannot rise above its highest vertex.
+		const FBox2D Road(ShowcaseRoadStart - ShowcaseFarCenter + FVector2D(-ShowcaseRoadWidth * 0.5, 100.0),
+			ShowcaseRoadStart - ShowcaseFarCenter + FVector2D(ShowcaseRoadWidth * 0.5, 2500.0));
+		double MinUp = 1.0, OuterError = -1.0, MinGap = 1.0e9, MaxGap = -1.0e9;
+		for (const FMeshDescription* Mesh : { Floor, Far })
+		{
+			for (const FTriangleID Face : Mesh->Triangles().GetElementIDs())
+			{
+				const auto V = Mesh->GetTriangleVertices(Face);
+				const FVector A(Mesh->GetVertexPosition(V[0])), B(Mesh->GetVertexPosition(V[1])), C(Mesh->GetVertexPosition(V[2]));
+				if (Mesh == Far && FMath::Min3(A.SizeSquared2D(), B.SizeSquared2D(), C.SizeSquared2D()) > FMath::Square(7300.0))
+				{
+					continue;
+				}
+				MinUp = FMath::Min(MinUp, FVector::CrossProduct(C - A, B - A).GetSafeNormal().Z);
+				if (Mesh == Floor)
+				{
+					continue;
+				}
+				FBox2D Bounds(ForceInit);
+				for (const FVector& P : { A, B, C })
+				{
+					Bounds += FVector2D(P);
+					// Original rings away from the road. Planet curvature here is under 0.05 cm.
+					if (P.Y <= 0.0 && P.SizeSquared2D() >= FMath::Square(6700.0) && P.SizeSquared2D() <= FMath::Square(7300.0))
+					{
+						const double Expected = SurfaceSetup::GroundHeight(P.X + Centre.X, P.Y + Centre.Y) - 20.0;
+						OuterError = FMath::Max(OuterError, FMath::Abs(Expected - P.Z));
+					}
+				}
+				if (Road.Intersect(Bounds))
+				{
+					MinGap = FMath::Min(MinGap, ShowcaseRoadLevel - FMath::Max3(A.Z, B.Z, C.Z));
+					MaxGap = FMath::Max(MaxGap, ShowcaseRoadLevel - FMath::Min3(A.Z, B.Z, C.Z));
+				}
+			}
+		}
+		Test.TestTrue(FString::Printf(TEXT("the join faces up without sharp drops (min Z %.3f)"), MinUp), MinUp > 0.8);
+		Test.TestTrue(FString::Printf(TEXT("it rejoins the original terrain (max error %.3f cm)"), OuterError), OuterError >= 0.0 && OuterError < 0.25);
+		Test.TestTrue(FString::Printf(TEXT("clearance below the road (%.2f to %.2f cm)"), MinGap, MaxGap), MinGap >= 4.0 && MaxGap >= MinGap && MaxGap <= 8.0);
 	}
 }
 
@@ -297,12 +409,14 @@ bool FDreamWorldShowcaseContentsTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("crates the wind pushes"), Crates >= 3);
 	// The crates stay on the ground: it has collision a simulated body meets (its triangles), and each starts above it.
 	bool bGround = false;
+	const UStaticMeshComponent* GroundSurface = nullptr;
 	for (AStaticMeshActor* Actor : ActorsOf<AStaticMeshActor>(World))
 	{
 		UStaticMeshComponent* Component = Actor->GetStaticMeshComponent();
 		if (Actor->GetActorLabel() == TEXT("Ground"))
 		{
 			const UStaticMesh* Mesh = Component->GetStaticMesh();
+			GroundSurface = Component;
 			const UBodySetup* Body = Mesh ? Mesh->GetBodySetup() : nullptr;
 			bGround = Body && (Body->CollisionTraceFlag == CTF_UseComplexAsSimple || Body->AggGeom.GetElementCount() > 0)
 				&& Component->GetCollisionEnabled() != ECollisionEnabled::NoCollision && Component->GetCollisionEnabled() != ECollisionEnabled::QueryOnly;
@@ -380,8 +494,7 @@ bool FDreamWorldShowcaseContentsTest::RunTest(const FString& Parameters)
 		}
 	}
 
-	// The land out to the horizon: ranges kilometres out and up to some two kilometres high, under the set's ground where
-	// they meet, with no collision.
+	// The far land meets the ground and reaches the horizon, with no collision.
 	int32 FarLands = 0;
 	for (AStaticMeshActor* Actor : ActorsOf<AStaticMeshActor>(World))
 	{
@@ -391,6 +504,7 @@ bool FDreamWorldShowcaseContentsTest::RunTest(const FString& Parameters)
 		}
 		++FarLands;
 		const UStaticMeshComponent* Component = Actor->GetStaticMeshComponent();
+		CheckTerrainSeam(*this, GroundSurface, Component);
 		const FBox Bounds = Component->GetStaticMesh() ? Component->GetStaticMesh()->GetBoundingBox() : FBox(ForceInit);
 		TestTrue(*FString::Printf(TEXT("the far land reaches the horizon (%.0f km)"), Bounds.GetExtent().X / 1.0e5), Bounds.GetExtent().X > 3.0e6);
 		TestTrue(*FString::Printf(TEXT("its peaks stand 1-2.5 km high (%.2f km)"), Bounds.Max.Z / 1.0e5), Bounds.Max.Z > 1.0e5 && Bounds.Max.Z < 2.5e5);

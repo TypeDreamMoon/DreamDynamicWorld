@@ -80,6 +80,9 @@ namespace DreamWorld::Setup
 	 */
 	bool BuildShowcaseMaps(UDreamSkyStyle* Style);
 
+	/** Rebuild only the surrounding land and road against the saved ground, leaving both levels alone. */
+	bool BuildShowcaseTerrain();
+
 	/** The sample moments: sky modifiers a game plays (UDreamSkySubsystem::PlayMoment), holds in a sky moment volume or
 	 *  puts on a sequence's sky track. */
 	enum class EMomentSample : uint8

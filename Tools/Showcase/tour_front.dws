@@ -1,0 +1,100 @@
+# An isolated Lvl_DreamWorldShowcase game at a fixed 30 fps. Eight stills by default.
+# Invoke-ShowcaseFront.ps1 -Capture runs the same cues with a continuous 55 second take.
+# Keep the low sky above the square, trees on the right and the pond on the left.
+ShowFlag.EyeAdaptation 1
+DreamWorld.Pause 1
+move -1390 460 225
+aim -5 3
+fov 88
+DreamWorld.Date 2026-07-18
+time 9.25
+DreamWeather.Set WP_Clear 0
+# Prime both days of the surface history in dry weather. Each 15 minute step gets a tick.
+DreamWorld.DayLength 0.1
+DreamWorld.Pause 0
+wait 359
+DreamWorld.Pause 1
+DreamWorld.DayLength 6
+settle 90
+
+# The take starts at 09:15 in July. Keep the clock running to soak the ground.
+DreamWorld.Pause 0
+mark Front_Clear
+DreamWorld.Time
+DreamWeather.Dump
+DreamSurface.Dump
+DreamWeather.FogBank
+shot SHOW_Front_Clear
+wait 58
+# 2 s, 6 s. Let the wind and clouds build before the first drops.
+DreamWeather.Set WP_Cloudy 4
+wait 119
+DreamWeather.Set WP_Overcast 4
+wait 89
+mark Front_Wind
+DreamWeather.Dump
+shot SHOW_Front_Wind
+wait 28
+
+# 10 s. Take ten seconds to reach rain. At 12 s the precipitation is still 0.12.
+DreamWeather.Set WP_Rain 10
+wait 59
+mark Front_Drizzle
+DreamWeather.Dump
+shot SHOW_Front_Drizzle
+wait 208
+mark Front_Rain
+DreamWeather.Dump
+DreamSurface.Dump
+shot SHOW_Front_Rain
+wait 28
+
+# 20 s. Deepen the rain into a thunderstorm and leave a few seconds at full strength.
+DreamWeather.Set WP_Storm 6
+wait 239
+mark Front_Peak
+DreamWorld.Time
+DreamWeather.Dump
+DreamSurface.Dump
+DreamWeather.FogBank
+shot SHOW_Front_Peak
+wait 88
+
+# 31 s, 35 s. Thunder fades first. Rain tapers under an overcast sky.
+DreamWeather.Set WP_Rain 4
+wait 119
+DreamWeather.Set WP_Overcast 7
+wait 149
+mark Front_Tail
+DreamWeather.Dump
+shot SHOW_Front_Tail
+wait 58
+
+# 42 s. A light mist lingers by the pond. Crossfade to clear before the fog fully sets in.
+DreamWeather.Set WP_Fog 45
+wait 59
+mark Front_Stopped
+DreamWeather.Dump
+DreamSurface.Dump
+DreamWeather.FogBank
+shot SHOW_Front_Stopped
+wait 28
+# 45 s. Break the clouds over the wet ground. At 54 s some low fog remains.
+DreamWeather.Set WP_Clear 13
+wait 269
+mark Front_Clearing
+DreamWorld.Time
+DreamWeather.Dump
+DreamSurface.Dump
+DreamWeather.FogBank
+shot SHOW_Front_Clearing
+wait 133
+
+# Finish the crossfade before returning the isolated game to the map schedule.
+DreamWeather.Clear 0
+DreamWorld.DayLength 12
+fov 0
+home
+wait 3
+mark Front_Released
+DreamWeather.Dump

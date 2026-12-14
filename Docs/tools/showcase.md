@@ -13,6 +13,10 @@ Everything the plugin does in one place, to look it over as a whole: **`/DreamDy
 written by `-run=DreamDynamicWorldSetup -WorldShowcase` (with the dusk level and its assets below). It is built afresh
 on every run, so rerun it after updating the plugin to take in what it has gained.
 
+To repair the join visible in reflections and snow, run `-run=DreamDynamicWorldSetup -ShowcaseTerrainOnly -nullrhi`
+with the original `SM_DreamSurfaceGround` in place. It reads the border positions and normals of that 80 m square
+and rebuilds only `SM_DreamShowcaseFarLand` and `SM_DreamShowcaseRoad`. Both maps stay untouched.
+
 ## The set
 
 Rolling ground and a paved square under the surface materials (the terrain is soft ground, the square
@@ -91,6 +95,17 @@ wait four seconds, for the drops of the weather before to land; inside the hut, 
 indoor exposure to settle. `DreamWorld.ShotTour Hours=8/12/16/22` takes a quick round from the level's camera.
 `DreamWorld.Showcase.Contents` and `DreamWorld.Showcase.DuskSequence` check that the levels hold all of the above (the
 tornado half way through its life at the hour the tour shoots it, whose stages' hours the tour has).
+
+## One storm in a single shot
+
+Run `pwsh -NoProfile -File Tools/Showcase/Invoke-ShowcaseFront.ps1 -Project <host>.uproject` with a built host
+and the showcase installed. This starts an off-screen game at 30 fps. The 55-second take goes from a dry morning
+through wind, drizzle, steady rain and thunder to a clearing sky over wet ground. Eight stills go to the game's
+DreamWorld screenshot folder. The log check also verifies the remaining puddles, pond mist and release of the override.
+
+Use `-Capture` **instead** of the default stills to save 1,650 numbered PNG files. Set `-ResX` and `-ResY` first
+if storage is limited. Keep earlier `SHOW_Front*` takes in a separate folder. `-LinesOnly` just returns the timeline.
+To use a non-blocking recorder supply its console command with `-RecorderCommand`.
 
 ## Timing it
 

@@ -353,13 +353,11 @@ namespace DreamWorld::ShowcaseSetup
 	}
 
 	/**
-	 * The land around the set out to the horizon: rings round the set's middle from just inside the ground's edge to
-	 * 35 km, closer near the set. Near the set it follows the set's ground (SurfaceSetup's height) a little below it, so
-	 * the ground's edge meets it without a step; from a few hundred metres out it rises into the far ranges, and past
+	 * The land around the set out to the horizon. The inner strip meets the ground's exact border and blends
+	 * to the surrounding terrain. From a few hundred metres out it rises into the far ranges, and past
 	 * them it sinks under the sea (FarLandHeight's coast). For the air between the eye and the land (aerial
 	 * perspective, fog) and the snow on the far peaks.
 	 */
-	/** The far land's height at a point (cm): the set's ground near it, the ranges beyond, a little under the set's ground where they overlap. */
 	double FarLandHeight(double X, double Y)
 	{
 		const double R = (FVector2D(X, Y) - FVector2D(Setup::ShowcaseFarCenter)).Size();
@@ -462,18 +460,22 @@ namespace DreamWorld::ShowcaseSetup
 
 	/**
 	 * The summer road: a ribbon of asphalt ShowcaseRoadWidth wide from ShowcaseRoadStart straight east (+Y) for
-	 * ShowcaseRoadLength, level at ShowcaseRoadLevel on the land levelled for it (FarLandHeight's corridor), a vertex
-	 * every few metres for its UVs.
+	 * ShowcaseRoadLength, level at ShowcaseRoadLevel in the corridor of FarLandHeight except for the two ends.
 	 */
 	UStaticMesh* EnsureRoad()
 	{
 		const FVector2D Start(Setup::ShowcaseRoadStart);
 		const double HalfWidth = Setup::ShowcaseRoadWidth * 0.5;
-		TArray<double> Along;
-		for (double D = 0.0; D < Setup::ShowcaseRoadLength; D += FMath::Clamp(D * 0.02, 200.0, 2000.0))
+		// Meet the actual ground across the entrance. Sink the shoulders through the road bed so the
+		// asphalt has no floating edges, even when viewed at ground level in the rain.
+		const double Sides[] = { -HalfWidth - 36.0, -HalfWidth, -HalfWidth * 0.5, 0.0, HalfWidth * 0.5, HalfWidth, HalfWidth + 36.0 };
+		constexpr int32 Columns = UE_ARRAY_COUNT(Sides);
+		TArray<double> Along = { 0.0, 50.0 };
+		for (double D = 200.0; D < Setup::ShowcaseRoadLength - 100.0; D += FMath::Clamp(D * 0.02, 200.0, 2000.0))
 		{
 			Along.Add(D);
 		}
+		Along.Add(Setup::ShowcaseRoadLength - 50.0);
 		Along.Add(Setup::ShowcaseRoadLength);
 		auto Build = [&](bool bFlip)
 		{
@@ -487,9 +489,13 @@ namespace DreamWorld::ShowcaseSetup
 			TArray<FVertexInstanceID> Instances;
 			for (const double D : Along)
 			{
-				const double Z = Setup::ShowcaseRoadLevel;
-				for (const double Side : { -HalfWidth, HalfWidth })
+				for (const double Side : Sides)
 				{
+					double Z = D == 0.0 ? SurfaceSetup::GroundHeight(Start.X + Side, Start.Y) - 3.0 : Setup::ShowcaseRoadLevel;
+					if (FMath::Abs(Side) > HalfWidth || D == Setup::ShowcaseRoadLength)
+					{
+						Z -= 22.0;
+					}
 					const FVertexID Vertex = Description.CreateVertex();
 					Positions[Vertex] = FVector3f(float(Side), float(D), float(Z));
 					const FVertexInstanceID Instance = Description.CreateVertexInstance(Vertex);
@@ -497,11 +503,15 @@ namespace DreamWorld::ShowcaseSetup
 					Instances.Add(Instance);
 				}
 			}
-			for (int32 i = 0; i + 1 < Along.Num(); ++i)
+			for (int32 Row = 0; Row + 1 < Along.Num(); ++Row)
 			{
-				const FVertexInstanceID A = Instances[i * 2], B = Instances[i * 2 + 1], C = Instances[i * 2 + 3], E = Instances[i * 2 + 2];
-				Description.CreateTriangle(Group, bFlip ? TArray<FVertexInstanceID>{ A, C, B } : TArray<FVertexInstanceID>{ A, B, C });
-				Description.CreateTriangle(Group, bFlip ? TArray<FVertexInstanceID>{ A, E, C } : TArray<FVertexInstanceID>{ A, C, E });
+				for (int32 Col = 0; Col + 1 < Columns; ++Col)
+				{
+					const int32 I = Row * Columns + Col;
+					const FVertexInstanceID A = Instances[I], B = Instances[I + 1], C = Instances[I + Columns + 1], E = Instances[I + Columns];
+					Description.CreateTriangle(Group, bFlip ? TArray<FVertexInstanceID>{ A, C, B } : TArray<FVertexInstanceID>{ A, B, C });
+					Description.CreateTriangle(Group, bFlip ? TArray<FVertexInstanceID>{ A, E, C } : TArray<FVertexInstanceID>{ A, C, E });
+				}
 			}
 			FStaticMeshOperations::ComputeTriangleTangentsAndNormals(Description);
 			FStaticMeshOperations::ComputeTangentsAndNormals(Description, EComputeNTBsFlags::Normals | EComputeNTBsFlags::Tangents | EComputeNTBsFlags::WeightedNTBs);
@@ -521,12 +531,47 @@ namespace DreamWorld::ShowcaseSetup
 		return SurfaceSetup::SaveMesh(Setup::ShowcaseRoadPackage, MoveTemp(Description), TEXT("Road"), 0.0f);
 	}
 
-	UStaticMesh* EnsureFarLand()
+	/** Use the exact border of the ground. Even a small step is visible in the reflections and low rain mist. */
+	UStaticMesh* EnsureFarLand(UStaticMesh* Ground)
 	{
-		constexpr int32 Rings = 150, Sides = 360;
+		constexpr int32 Rings = 150, Sides = 360, Join = 12;
 		const double Inner = 3900.0, Outer = 3500000.0;
 		const FVector2D Middle(Setup::ShowcaseFarCenter);
-		auto HeightAt = [&](double X, double Y, double R) { return FarLandHeight(X, Y); };
+		const FMeshDescription* Floor = Ground ? Ground->GetMeshDescription(0) : nullptr;
+		if (!Floor)
+		{
+			UE_LOG(LogDreamWorld, Error, TEXT("Showcase: the ground mesh needs its source to join the far land."));
+			return nullptr;
+		}
+		struct FBorder
+		{
+			FVector2D Local;
+			double Angle;
+			float Height;
+			FVector3f Normal;
+		};
+		TArray<FBorder> Border;
+		const FStaticMeshConstAttributes FloorAttributes(*Floor);
+		const auto Points = FloorAttributes.GetVertexPositions();
+		const auto Normals = FloorAttributes.GetVertexInstanceNormals();
+		for (const FVertexInstanceID ID : Floor->VertexInstances().GetElementIDs())
+		{
+			const FVector3f P = Points[Floor->GetVertexInstanceVertex(ID)];
+			const FVector2D Local = FVector2D(P.X, P.Y) - Middle;
+			if (Local.GetAbsMax() == 4000.0)
+			{
+				const double Angle = FMath::Atan2(Local.Y, Local.X);
+				Border.Add({ Local, Angle < 0.0 ? Angle + 2.0 * UE_DOUBLE_PI : Angle, P.Z, Normals[ID] });
+			}
+		}
+		Border.Sort([](const FBorder& A, const FBorder& B) { return A.Angle < B.Angle; });
+		if (Border.Num() != 640 || Border[0].Angle != 0.0)
+		{
+			UE_LOG(LogDreamWorld, Error, TEXT("Showcase: expected the 80 m ground with a vertex every 50 cm."));
+			return nullptr;
+		}
+
+		auto RadiusAt = [&](int32 Ring) { return Inner * FMath::Pow(Outer / Inner, double(Ring) / Rings); };
 		auto Build = [&](bool bFlip)
 		{
 			FMeshDescription Description;
@@ -537,33 +582,73 @@ namespace DreamWorld::ShowcaseSetup
 			const FPolygonGroupID Group = Description.CreatePolygonGroup();
 			Attributes.GetPolygonGroupMaterialSlotNames()[Group] = TEXT("Land");
 			TArray<FVertexInstanceID> Instances;
-			Instances.Reserve((Rings + 1) * Sides);
+			Instances.Reserve(Join * Border.Num() + (Rings + 1 - Join) * Sides);
+			int32 PreviousCount = 0;
 			for (int32 Ring = 0; Ring <= Rings; ++Ring)
 			{
-				const double R = Inner * FMath::Pow(Outer / Inner, double(Ring) / Rings);
-				for (int32 Side = 0; Side < Sides; ++Side)
+				// Retain the original rings from 67 m out. Run a ray from each edge vertex out to the first
+				// circle, with shorter steps next to the ground. The road needs its full clearance at 1 m.
+				const int32 Start = Instances.Num();
+				const int32 Count = Ring < Join ? Border.Num() : Sides;
+				const double R = RadiusAt(FMath::Max(Ring, Join));
+				const double T = FMath::Pow(double(Ring) / Join, 1.5);
+				for (int32 Side = 0; Side < Count; ++Side)
 				{
-					const double Angle = 2.0 * UE_DOUBLE_PI * Side / Sides;
-					const double X = Middle.X + R * FMath::Cos(Angle), Y = Middle.Y + R * FMath::Sin(Angle);
+					FVector2D P;
+					if (Ring < Join)
+					{
+						const FVector2D Edge = Border[Side].Local;
+						P = FMath::Lerp(Edge, Edge.GetSafeNormal() * R, T);
+					}
+					else
+					{
+						const double Angle = 2.0 * UE_DOUBLE_PI * Side / Sides;
+						P = FVector2D(FMath::Cos(Angle), FMath::Sin(Angle)) * R;
+					}
+					const double X = Middle.X + P.X, Y = Middle.Y + P.Y;
+					double Z = FarLandHeight(X, Y);
+					if (Ring == 0)
+					{
+						Z = Border[Side].Height;
+					}
+					else if (Ring < Join)
+					{
+						const double Shoulder = FMath::Abs(X - Setup::ShowcaseRoadStart.X) - Setup::ShowcaseRoadWidth * 0.5;
+						const double Run = Y >= Setup::ShowcaseRoadStart.Y ? FMath::Lerp(45.0, 900.0, FMath::SmoothStep(80.0, 850.0, Shoulder)) : 900.0;
+						Z = FMath::Lerp(SurfaceSetup::GroundHeight(X, Y), Z, FMath::SmoothStep(0.0, Run, P.GetAbsMax() - 4000.0));
+					}
 					const FVertexID Vertex = Description.CreateVertex();
-					Positions[Vertex] = FVector3f(float(X - Middle.X), float(Y - Middle.Y), float(HeightAt(X, Y, R)));
+					Positions[Vertex] = FVector3f(float(P.X), float(P.Y), float(Z));
 					const FVertexInstanceID Instance = Description.CreateVertexInstance(Vertex);
 					UVs.Set(Instance, 0, FVector2f(float(X / 2000.0), float(Y / 2000.0)));
 					Instances.Add(Instance);
 				}
-			}
-			for (int32 Ring = 0; Ring < Rings; ++Ring)
-			{
-				for (int32 Side = 0; Side < Sides; ++Side)
+
+				// Walk both contours in increasing azimuth. At the join there are 640 inner and 360
+				// outer vertices. Advancing just one edge per triangle leaves no unmatched vertices.
+				if (PreviousCount)
 				{
-					const int32 Next = (Side + 1) % Sides;
-					const FVertexInstanceID A = Instances[Ring * Sides + Side];
-					const FVertexInstanceID B = Instances[Ring * Sides + Next];
-					const FVertexInstanceID C = Instances[(Ring + 1) * Sides + Next];
-					const FVertexInstanceID D = Instances[(Ring + 1) * Sides + Side];
-					Description.CreateTriangle(Group, bFlip ? TArray<FVertexInstanceID>{ A, C, B } : TArray<FVertexInstanceID>{ A, B, C });
-					Description.CreateTriangle(Group, bFlip ? TArray<FVertexInstanceID>{ A, D, C } : TArray<FVertexInstanceID>{ A, C, D });
+					auto NextAngle = [&](int32 Size, int32 Next)
+					{
+						if (Next == Size)
+						{
+							return 2.0 * UE_DOUBLE_PI;
+						}
+						return Size == Sides ? 2.0 * UE_DOUBLE_PI * Next / Sides : Border[Next].Angle;
+					};
+					int32 I = 0, J = 0;
+					while (I < PreviousCount || J < Count)
+					{
+						const FVertexInstanceID A = Instances[Start - PreviousCount + I % PreviousCount];
+						const FVertexInstanceID C = Instances[Start + J % Count];
+						const bool bAdvanceInner = J == Count || (I < PreviousCount && NextAngle(PreviousCount, I + 1) < NextAngle(Count, J + 1));
+						const FVertexInstanceID B = bAdvanceInner
+							? Instances[Start - PreviousCount + (++I) % PreviousCount]
+							: Instances[Start + (++J) % Count];
+						Description.CreateTriangle(Group, bFlip ? TArray<FVertexInstanceID>{ A, C, B } : TArray<FVertexInstanceID>{ A, B, C });
+					}
 				}
+				PreviousCount = Count;
 			}
 			FStaticMeshOperations::ComputeTriangleTangentsAndNormals(Description);
 			FStaticMeshOperations::ComputeTangentsAndNormals(Description, EComputeNTBsFlags::Normals | EComputeNTBsFlags::Tangents | EComputeNTBsFlags::WeightedNTBs);
@@ -579,6 +664,15 @@ namespace DreamWorld::ShowcaseSetup
 		if (bDown)
 		{
 			Description = Build(true);
+		}
+		{
+			// Match the shared normals too, so wet specular highlights and slope-dependent snow cross the join.
+			FStaticMeshAttributes Attributes(Description);
+			auto LandNormals = Attributes.GetVertexInstanceNormals();
+			for (int32 I = 0; I < Border.Num(); ++I)
+			{
+				LandNormals[FVertexInstanceID(I)] = Border[I].Normal;
+			}
 		}
 		return SurfaceSetup::SaveMesh(Setup::ShowcaseFarLandPackage, MoveTemp(Description), TEXT("Land"), 0.0f);
 	}
@@ -640,7 +734,7 @@ namespace DreamWorld::ShowcaseSetup
 			// A muted green for the grove's crowns.
 			Leaves = SurfaceSetup::EnsureInstance(TEXT("MI_DreamSurfaceLeaves"), Demo, FLinearColor(0.2f, 0.27f, 0.16f), 0.75f, 0.0f);
 			Pond = EnsurePond();
-			FarLand = EnsureFarLand();
+			FarLand = EnsureFarLand(Ground);
 			Sea = EnsureSea();
 			Plane = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Plane.Plane"));
 			VehicleGlass = EnsureVehicleGlass();
@@ -1608,6 +1702,12 @@ namespace DreamWorld::ShowcaseSetup
 		World->DestroyWorld(false);
 		return bSaved;
 	}
+}
+
+bool DreamWorld::Setup::BuildShowcaseTerrain()
+{
+	UStaticMesh* Ground = LoadObject<UStaticMesh>(nullptr, TEXT("/DreamDynamicWorld/Surface/Meshes/SM_DreamSurfaceGround.SM_DreamSurfaceGround"));
+	return ShowcaseSetup::EnsureFarLand(Ground) && ShowcaseSetup::EnsureRoad();
 }
 
 bool DreamWorld::Setup::BuildShowcaseMaps(UDreamSkyStyle* Style)

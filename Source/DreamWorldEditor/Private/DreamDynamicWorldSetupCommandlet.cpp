@@ -724,6 +724,10 @@ UDreamDynamicWorldSetupCommandlet::UDreamDynamicWorldSetupCommandlet()
 int32 UDreamDynamicWorldSetupCommandlet::Main(const FString& Params)
 {
 	using namespace DreamWorld::Setup;
+	if (FParse::Param(*Params, TEXT("ShowcaseTerrainOnly")))
+	{
+		return BuildShowcaseTerrain() ? 0 : 1;
+	}
 	const bool bTestMap = FParse::Param(*Params, TEXT("TestMap"));
 	const bool bForce = FParse::Param(*Params, TEXT("Force"));
 	const bool bCloudTestMap = FParse::Param(*Params, TEXT("CloudTestMap"));

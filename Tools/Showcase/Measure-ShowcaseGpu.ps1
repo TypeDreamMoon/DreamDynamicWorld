@@ -187,7 +187,7 @@ $Features = @(
         -Setup @('DreamWorld.DayLength 0.5', 'DreamWorld.Pause 0', 'wait 30', 'DreamWorld.Pause 1', 'DreamWorld.DayLength 12') -Off @('ShowFlag.Particles 0') `
         -On @('ShowFlag.Particles 1') -Reset @('ShowFlag.Particles 1'))
     (Feature RainAgainstSun 'Rain against a low sun (its drops'' draws, forward scatter)' 'yes, in rain' events 16.3 WP_Sunshower RainSun `
-        -Setup @('DreamWorld.Pause 0', 'wait 20', 'DreamWorld.Pause 1') -Event 'M_DreamRainDrop')
+        -Setup @('DreamWorld.Pause 0', 'wait 20', 'DreamWorld.Pause 1') -Event 'M_DreamFallingRain')
     (Feature Caustics 'Water caustics in colour (the basin decal''s draws)' 'per water body' events 11.5 WP_Clear Basin -Setup @('DreamWater.Bodies 0 0') `
         -Reset @('DreamWater.Bodies release') -Event 'M_DreamWaterCaustics')
     (Feature GlassCaustics 'Caustics from glass and ice (two casters: their captures and passes)' 'per caster, in the sun' events 11.5 WP_Clear GlassBall `

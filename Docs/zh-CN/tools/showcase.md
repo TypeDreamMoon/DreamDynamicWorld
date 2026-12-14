@@ -11,6 +11,8 @@ description: 展示关卡、玩法展示，以及每个子系统的测试关卡�
 
 插件所做的一切都集中在一处，便于整体查看：**`/DreamDynamicWorld/Showcase/Maps/Lvl_DreamWorldShowcase`**，由 `-run=DreamDynamicWorldSetup -WorldShowcase` 生成（连同下面的黄昏关卡及其资产）。每次运行都会重新构建，因此在更新插件后重新运行它，以纳入新增的内容。
 
+如果只要修补湿地反光和积雪在场地边缘的接缝，先确认已有原版 `SM_DreamSurfaceGround`，再运行 `-run=DreamDynamicWorldSetup -ShowcaseTerrainOnly -nullrhi`。它从这块 80 米见方的地面读取边界顶点及法线，只重建 `SM_DreamShowcaseFarLand` 和 `SM_DreamShowcaseRoad`，保留两张地图。
+
 <a id="the-set"></a>
 
 ## 布景
@@ -53,6 +55,14 @@ description: 展示关卡、玩法展示，以及每个子系统的测试关卡�
 ## 全面查看
 
 一次镜头巡览会在日程的每种天气下停住时钟，并拍摄七个视角——远景、卡通组、小屋内部、门口、池塘、树林、雪地——在暴风雨中还要在小屋旁拍摄龙卷风的五个阶段（单独一张图）——然后强制白天降雪和沙尘、夜间来一场暴风雨（日程里的安排正好相反）、一个下过雨的傍晚之后的冬日清晨和一个晴朗无风的夜晚——黎明时的霜和黑冰、上午晚些时候的融雪，然后是冻雾中的雾凇（`-Parts cold`，单独一张图）——在中午、傍晚、阴天和雾中，从小屋旁（高 9 m，朝西南）观察远景陆地，分别开启和关闭空气透视与高度雾（`-Parts far`），并每三秒为黄昏序列取一帧：`Tools/Showcase/Invoke-ShowcaseTour.ps1 -Project <host>.uproject`，然后是 `python Tools/Showcase/Make-ShowcaseSheet.py <screenshots> <out>` 用于总览（行是天气，列是视角——其中还有绕广场行驶的汽车和行走的人物；寒冷、远景陆地和龙卷风各有单独的图）。巡览就是普通的 `DreamWorld.Script` 文件（`Tools/Showcase/tour_*.dws`：`time`、`move`、`aim`、`fov`、`settle`、`shot` 行）。每次时钟跳变后，它们会等待四秒，让之前天气的雨滴落地；在小屋内，拍摄前等待两秒，让室内曝光稳定下来。`DreamWorld.ShotTour Hours=8/12/16/22` 用关卡的摄像机快速走一圈。`DreamWorld.Showcase.Contents` 和 `DreamWorld.Showcase.DuskSequence` 检查关卡是否包含上述所有内容（龙卷风在巡览拍摄它的那个小时正处于寿命的一半，巡览中记录了它各阶段对应的小时）。
+
+<a id="one-storm-in-a-single-shot"></a>
+
+## 一镜看完一场暴雨
+
+在已编译并装好展示关卡的宿主上运行 `pwsh -NoProfile -File Tools/Showcase/Invoke-ShowcaseFront.ps1 -Project <宿主>.uproject`。脚本启动独立的离屏游戏，以每秒 30 帧记录 55 秒的连续变化。清晨地面干燥，随后起风、飘雨、稳定降雨，转为雷暴，再逐渐放晴。默认将 8 个节点的静帧写入游戏截图目录下的 DreamWorld 文件夹。脚本还会检查地面余水、池塘薄雾，以及天气覆盖是否已解除。
+
+加 `-Capture` 可改为保存 1,650 张有序 PNG。空间有限时，先用 `-ResX` 和 `-ResY` 设置分辨率。旧版 `SHOW_Front*` 素材请另存。`-LinesOnly` 只返回指令序列。如已有不阻塞时间轴的录制工具，可用 `-RecorderCommand` 传入它的控制台指令。
 
 <a id="timing-it"></a>
 
