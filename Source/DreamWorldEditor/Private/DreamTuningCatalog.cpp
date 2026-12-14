@@ -5,6 +5,12 @@
 #include "DreamSkyStyle.h"
 #include "DreamSkyDirecting.h"
 #include "DreamSkyModifier.h"
+#include "DreamWaterCoast.h"
+#include "DreamWaterHydro.h"
+#include "DreamWaterInteraction.h"
+#include "DreamWaterSubsystem.h"
+#include "DreamWaterSurface.h"
+#include "DreamWaterfall.h"
 
 #include "Algo/AnyOf.h"
 #include "Misc/PackageName.h"
@@ -397,7 +403,13 @@ namespace DreamWorld::Tuning::CatalogImpl
 		Add(ECategory::Ground, "Grip", LOCTEXT("GripCard", "Grip Underfoot"), NAME_None,
 			{ ProjectStruct(SurfaceSettings, TEXT("Grip"), { "Ice", "Snow", "Wet" }, { "FrozenPuddle", "Frost", "Puddle", "Hail" }) });
 		Add(ECategory::Ground, "Trails", LOCTEXT("TrailsCard", "Footprints and Ripples"), NAME_None,
-			{ Project(SurfaceSettings, { "PrintFadeHours", "RippleSeconds" }, { "PrintFillHours", "PrintWindHours", "WaveSpeed", "WaveSeconds", "FlowBackSeconds" }) });
+			{ Project(SurfaceSettings, { "PrintFadeHours", "RippleSeconds" }, { "SnowPrintBudget", "bKeepSnowPrintsUntilThaw", "PrintFillHours", "PrintWindHours", "WaveSpeed", "WaveSeconds", "FlowBackSeconds" }) });
+		Add(ECategory::Ground, "PlantMotion", LOCTEXT("PlantMotionCard", "Interactive Plants"), NAME_None,
+			{ Project(SurfaceSettings, { "bPlantInteraction", "PlantRecovery", "PlantPressReach", "PlantPartReach" },
+				{ "PlantBlastResponse", "PlantWaveResponse", "PlantMistResponse", "bFollowPlantGround", "PlantGroundZ", "PlantHeightRange",
+					"PlantLowFrequency", "PlantLowDamping", "PlantTallFrequency", "PlantTallDamping" }) },
+			{ MakeVariable(TEXT("r.DreamSurface.Plants"), EVariableUse::Replaces,
+				LOCTEXT("PlantMotionEffect", "0 leaves just the wind, 1 requests both fields. Low surface quality always uses wind alone")) });
 		Add(ECategory::Ground, "GlassCaustics", LOCTEXT("GlassCausticsCard", "Light Through Wet Glass"), NAME_None,
 			{ Project(SurfaceSettings, { "bGlassCaustics", "CausticSurfaceAlbedo" }, { "CausticReach", "CausticMaxWidth", "CausticFootprint", "CausticDepthRange" }) });
 
@@ -779,6 +791,7 @@ const TArray<FString>& DreamWorld::Tuning::GetNotOnPanel()
 		TEXT("DreamSurfaceSettings:NearMapTexture"), TEXT("DreamSurfaceSettings:FarMapTexture"), TEXT("DreamSurfaceSettings:NearIceMapTexture"),
 		TEXT("DreamSurfaceSettings:FarIceMapTexture"), TEXT("DreamSurfaceSettings:NearHailMapTexture"), TEXT("DreamSurfaceSettings:FarHailMapTexture"),
 		TEXT("DreamSurfaceSettings:CoverMapTexture"), TEXT("DreamSurfaceSettings:TrailMapTexture"), TEXT("DreamSurfaceSettings:MaskMapTexture"),
+		TEXT("DreamSurfaceSettings:PlantLowTexture"), TEXT("DreamSurfaceSettings:PlantTallTexture"),
 		TEXT("DreamWorldSettings:ParameterCollection"),
 	};
 	return Off;
@@ -1128,6 +1141,48 @@ TArray<DreamWorld::Tuning::FFieldText> DreamWorld::Tuning::GatherFieldTexts(TCon
 		if (IsEditable(**It) && IsOurs(It->GetOwnerStruct()))
 		{
 			AddProperty(**It);
+		}
+	}
+
+	// Water actors and interaction components expose their own details and Blueprint calls outside the cards.
+	// Only take declared fields. Following component references here would import unrelated settings.
+	auto AddWaterField = [&](const auto& Field)
+	{
+		const FString Key = Field.GetFullGroupName(false);
+		Found.Add({ Names, Key }, SourceOf(Field.GetDisplayNameText()));
+		if (const FString ToolTip = Field.GetMetaData(NAME_ToolTip); !ToolTip.IsEmpty())
+		{
+			Found.Add({ ToolTips, Key }, ToolTip);
+		}
+	};
+	const UStruct* const WaterTypes[] = {
+		ADreamWaterSurface::StaticClass(), ADreamWaterRiver::StaticClass(), UDreamWaterInteractionComponent::StaticClass(),
+		FDreamWaterObstacle::StaticStruct(), FDreamWaterPontoon::StaticStruct(), FDreamWaterSample::StaticStruct(),
+		FDreamWaterSection::StaticStruct(), FDreamWaterBedGrid::StaticStruct(), FDreamWaterHydroSample::StaticStruct(),
+		UDreamWaterDryVolumeComponent::StaticClass(), UDreamWaterCoastComponent::StaticClass(), ADreamWaterfall::StaticClass(),
+		FDreamWaterShorePoint::StaticStruct(), FDreamWaterTidePool::StaticStruct(), FDreamWaterWindShelter::StaticStruct(),
+		FDreamWaterShoreDetail::StaticStruct(), FDreamWaterContactRecord::StaticStruct(),
+		FDreamWaterCoastSample::StaticStruct(), UDreamWaterSubsystem::StaticClass(), FDreamViewWater::StaticStruct()
+	};
+	for (const UStruct* Type : WaterTypes)
+	{
+		AddWaterField(*Type);
+		for (TFieldIterator<FProperty> It(Type, EFieldIterationFlags::None); It; ++It)
+		{
+			if (It->HasAnyPropertyFlags(CPF_NativeAccessSpecifierPublic)
+				&& It->HasAnyPropertyFlags(CPF_Edit | CPF_BlueprintVisible | CPF_BlueprintAssignable))
+			{
+				// Include contact-mode entries in the picker, without traversing referenced actors.
+				if (CastField<FEnumProperty>(*It)) { AddProperty(**It); }
+				else { AddWaterField(**It); }
+			}
+		}
+		for (TFieldIterator<UFunction> It(Type, EFieldIterationFlags::None); It; ++It)
+		{
+			if (It->HasAnyFunctionFlags(FUNC_Public) && (It->HasAnyFunctionFlags(FUNC_BlueprintCallable) || It->HasMetaData(TEXT("CallInEditor"))))
+			{
+				AddWaterField(**It);
+			}
 		}
 	}
 
