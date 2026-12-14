@@ -217,6 +217,22 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Dream Water")
 	void SetState(const FDreamWaterState& NewState);
 
+	/**
+	 * World heights at this XY, excluding contact waves. A swell can cover an otherwise exposed shelf.
+	 * The offset moves the surface, never the bed. Optional depth is zero above water or below the bed.
+	 */
+	bool QueryHeightsAt(FVector Position, double& OutSurfaceHeight, double& OutBottomHeight, float* OutDepth = nullptr,
+		const AActor* Hull = nullptr, float* OutTurbidity = nullptr) const;
+
+	/** A continuous contact can cross a tagged inlet or outlet without a second entry impulse. */
+	bool IsConnectedTo(const UDreamWaterBodyComponent* Other) const;
+
+	/** DreamSurface's pairs of float4, at most MaxRecords: ponds and sheets first, then inscribed river reaches. */
+	static TArray<FVector4f> BuildFloodRecords(const TArray<UDreamWaterBodyComponent*>& Bodies, int32 MaxRecords);
+
+	/** Called when the owner's rest mesh changes. Level and turbidity alone do not change its footprint. */
+	void InvalidateFloodFootprint() { FloodBudget = 0; FloodFootprint.Reset(); }
+
 	/** A point lies within the water's area (any height). */
 	UFUNCTION(BlueprintPure, Category = "Dream Water")
 	bool Covers(FVector Position) const;
@@ -229,6 +245,7 @@ public:
 	void Advance(const FDreamWaterWeather& Weather, float Hours);
 
 	virtual void OnRegister() override;
+	virtual void ApplyWorldOffset(const FVector& InOffset, bool bWorldShift) override;
 	virtual void OnUnregister() override;
 
 #if WITH_EDITOR
@@ -250,5 +267,11 @@ private:
 	float BaseHeight = 0.0f;
 	float OwnerBaseZ = 0.0f;
 	FVector4f CausticsDrawn = FVector4f(-1.0e9f);   // surface, turbidity, strength, bottom last given to the decal
+	FLinearColor CausticsLookDrawn = FLinearColor::Transparent;
 	bool bBaseKnown = false;
+
+	// Only generated surfaces need this cache. Coordinates are absolute, so a rebase also invalidates them.
+	int32 FloodBudget = 0;
+	FTransform FloodTransform = FTransform::Identity;
+	TArray<FVector4f> FloodFootprint;
 };

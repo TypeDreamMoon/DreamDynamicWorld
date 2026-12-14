@@ -9,6 +9,9 @@
 
 class UDreamWorldSubsystem;
 class UDreamWeatherSubsystem;
+class UDreamWaterDryVolumeComponent;
+class UTexture2D;
+namespace DreamWater::Hydro { struct FDryMap; }
 struct FDreamWeatherSample;
 struct FDreamWorldSnapshot;
 
@@ -46,9 +49,11 @@ struct DREAMWATER_API FDreamViewWater
 	UPROPERTY(BlueprintReadOnly, Category = "Water")
 	TObjectPtr<UDreamWaterBodyComponent> Body = nullptr;
 
+	/** World Z of the water surface at the view, in cm. Returns -1000000 without a water body. */
 	UPROPERTY(BlueprintReadOnly, Category = "Water")
 	float SurfaceHeight = -1.0e6f;
 
+	/** Sediment in the water at this view, from clear (0) to very muddy (1). */
 	UPROPERTY(BlueprintReadOnly, Category = "Water")
 	float Turbidity = 0.0f;
 
@@ -56,6 +61,7 @@ struct DREAMWATER_API FDreamViewWater
 	UPROPERTY(BlueprintReadOnly, Category = "Water")
 	float Depth = 0.0f;
 
+	/** Change in water level relative to the usual level, in cm. */
 	UPROPERTY(BlueprintReadOnly, Category = "Water")
 	float LevelOffset = 0.0f;
 };
@@ -80,6 +86,18 @@ public:
 	void RegisterBody(UDreamWaterBodyComponent* Body);
 	void UnregisterBody(UDreamWaterBodyComponent* Body);
 
+	void RegisterDryVolume(UDreamWaterDryVolumeComponent* Volume);
+	void UnregisterDryVolume(UDreamWaterDryVolumeComponent* Volume);
+	TConstArrayView<TWeakObjectPtr<UDreamWaterDryVolumeComponent>> GetDryVolumes() const { return DryVolumes; }
+
+	/** Tests actual XYZ, not the projection onto a sheet. Passing a hull exempts just its own interior. */
+	UFUNCTION(BlueprintPure, Category = "Dream Water")
+	bool IsDryAt(FVector Position, const AActor* Hull = nullptr) const;
+
+	/** True inside an exclusion volume with ground drainage enabled at this world position. */
+	UFUNCTION(BlueprintPure, Category = "Dream Water")
+	bool IsGroundDry(FVector Position) const;
+
 	/** The bodies (registered, alive). */
 	TArray<UDreamWaterBodyComponent*> GetBodies() const;
 
@@ -98,13 +116,23 @@ public:
 	void AdvanceAll(float Hours);
 
 private:
+	// Standalone water bodies can project a decal even with a stopped weather clock.
+	void RefreshDryCaustics();
+	FDelegateHandle DryTick;
+	TSharedPtr<DreamWater::Hydro::FDryMap> DecalMap;
+	UPROPERTY(Transient, DuplicateTransient)
+	TObjectPtr<UTexture2D> DecalBoxes;
+
 	void HandleWeatherFrame(UDreamWorldSubsystem& Clock, UDreamWeatherSubsystem& Weather, const FDreamWeatherSample& View, float DeltaTime);
 	void UpdateView(UDreamWorldSubsystem& Clock);
 	void CaptureSnapshot(FDreamWorldSnapshot& Snapshot) const;
 	void ApplySnapshot(const FDreamWorldSnapshot& Snapshot);
 	static FString KeyOf(const UDreamWaterBodyComponent& Body);
 
+	// Pontoons rank overlapping columns without allocating a body list for every tick.
+	friend class UDreamWaterInteractionComponent;
 	TArray<TWeakObjectPtr<UDreamWaterBodyComponent>> Bodies;
+	TArray<TWeakObjectPtr<UDreamWaterDryVolumeComponent>> DryVolumes;
 	TWeakObjectPtr<UDreamWorldSubsystem> ClockSubsystem;
 	TWeakObjectPtr<UDreamWeatherSubsystem> WeatherSubsystem;
 	FDelegateHandle FrameHandle;
