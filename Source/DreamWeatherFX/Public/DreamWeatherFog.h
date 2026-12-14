@@ -10,6 +10,12 @@ class UPostProcessComponent;
 class UMaterialInstanceDynamic;
 class UDreamGroundFogComponent;
 
+namespace DreamWeatherFX
+{
+	// The drift in the collection wraps every 100 km. Local layers consume its shortest displacement.
+	inline constexpr double FogDriftWrap = 1.0e7;
+}
+
 namespace DreamWeatherFX::Names
 {
 	/** xy how far the wind has carried the air at the view (cm, summed frame by frame), zw the wind there now (cm/s). */
@@ -109,7 +115,7 @@ private:
  * Fog blown by the wind, low over the ground: a post-process pass (M_DreamWindFog) that marches a slab of wind-stretched,
  * drifting noise from the camera to what it sees, so wisps of fog stream past at knee to head height. It shows as far as
  * the weather has fog and the wind blows (the weather's fog and wind at the view); the slab runs from the actor's height
- * up Thickness.
+ * up Thickness. Heavy rain also raises spray under the moving wisps and a veil in the distance.
  */
 UCLASS(meta = (DisplayName = "Dream Wind Fog"))
 class DREAMWEATHERFX_API ADreamWindFog : public AActor
@@ -127,6 +133,14 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Wind Fog", meta = (ClampMin = "0", ClampMax = "1"))
 	float Amount = 0.6f;
 
+	/** Fraction of the wind's travel followed by this layer. Zero holds it in place. One travels with the air. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Wind Fog", meta = (ClampMin = "0", ClampMax = "2"))
+	float DriftSpeed = 0.65f;
+
+	/** Water lifted off the ground and the distant veil in heavy rain. Zero leaves only the dry wisps. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Wind Fog", meta = (ClampMin = "0", ClampMax = "1"))
+	float RainVeil = 0.5f;
+
 	/** How far the wisps reach from the camera, cm. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Wind Fog", meta = (ClampMin = "100", Units = "cm"))
 	float Reach = 4000.0f;
@@ -140,14 +154,21 @@ public:
 	/** The pass's material (an instance of Material), once loaded. */
 	UMaterialInstanceDynamic* GetPass() const { return Pass; }
 
-	/** Writes the slab and the amount to the pass (it does when they change). */
-	void UpdatePass();
+	/** Updates this layer's displacement, slab and strength without moving other fog or the wind. */
+	void UpdatePass(float FrameSeconds = 0.0f);
 
 	virtual void PostRegisterAllComponents() override;
 	virtual void Tick(float DeltaSeconds) override;
 	virtual bool ShouldTickIfViewportsOnly() const override { return true; }
 
 private:
+	FVector2D LastDrift = FVector2D::ZeroVector;
+	FVector2D WispDrift = FVector2D::ZeroVector;
+	FVector2D WispAxis = FVector2D(1.0, 0.0);
+	FVector2D RainSlant = FVector2D::ZeroVector;
+	bool bHaveDrift = false;
+	bool bHaveRain = false;
+
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> Pass;
 };

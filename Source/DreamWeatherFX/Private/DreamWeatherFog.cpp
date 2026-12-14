@@ -5,6 +5,7 @@
 #include "Components/LocalFogVolumeComponent.h"
 #include "DreamGroundFog.h"
 #include "Components/PostProcessComponent.h"
+#include "DreamWeatherFXSubsystem.h"
 #include "DreamWeatherSubsystem.h"
 #include "DreamWindSubsystem.h"
 #include "Engine/World.h"
@@ -240,10 +241,51 @@ void ADreamWindFog::PostRegisterAllComponents()
 	UpdatePass();
 }
 
-void ADreamWindFog::UpdatePass()
+void ADreamWindFog::UpdatePass(float FrameSeconds)
 {
 	if (Pass)
 	{
+		const UWorld* World = GetWorld();
+		const UDreamWeatherFXSubsystem* FX = World ? World->GetSubsystem<UDreamWeatherFXSubsystem>() : nullptr;
+		float Rain = 0.0f;
+		if (FX)
+		{
+			// Apply edits to future travel only. Scaling the entire accumulated offset would jump on every edit.
+			const FVector2D Drift = FX->GetFogDrift();
+			if (bHaveDrift)
+			{
+				FVector2D Step = Drift - LastDrift;
+				Step.X -= FMath::RoundToDouble(Step.X / DreamWeatherFX::FogDriftWrap) * DreamWeatherFX::FogDriftWrap;
+				Step.Y -= FMath::RoundToDouble(Step.Y / DreamWeatherFX::FogDriftWrap) * DreamWeatherFX::FogDriftWrap;
+				Step *= FMath::Clamp(DriftSpeed, 0.0f, 2.0f);
+				WispDrift += Step;
+				if (!Step.IsNearlyZero())
+				{
+					WispAxis = Step.GetSafeNormal();
+				}
+			}
+			LastDrift = Drift;
+			bHaveDrift = true;
+			if (const UDreamWeatherSubsystem* Weather = World->GetSubsystem<UDreamWeatherSubsystem>())
+			{
+				// RainHere includes exposure. Presence follows liquid rain under the cloud base, including layer enablement.
+				const float Presence = FX->GetPresence(UDreamWeatherFXSubsystem::RainLayer);
+				const float Liquid = FMath::Min(Weather->GetViewSample().RainHere, Presence * Presence);
+				Rain = FMath::SmoothStep(0.38f, 0.95f, Liquid) * FMath::Clamp(RainVeil, 0.0f, 1.0f);
+			}
+		}
+		if (Rain > 0.0f && FX)
+		{
+			// Blend toward the drops' actual horizontal travel per cm fallen. Calm rain hangs vertically.
+			const FVector Fall = FX->GetFallVelocity(UDreamWeatherFXSubsystem::RainLayer);
+			const FVector2D Target = FVector2D(Fall) / FMath::Max(-Fall.Z, 1.0);
+			const double Blend = 1.0 - FMath::Exp(-6.0 * FMath::Max(0.0f, FrameSeconds));
+			RainSlant = bHaveRain ? FMath::Lerp(RainSlant, Target, Blend) : Target;
+			Pass->SetVectorParameterValue(TEXT("RainSlant"), FLinearColor(float(RainSlant.X), float(RainSlant.Y), 0.0f, 0.0f));
+		}
+		bHaveRain = Rain > 0.0f;
+		Pass->SetVectorParameterValue(TEXT("WispDrift"), FLinearColor(float(WispDrift.X), float(WispDrift.Y), float(WispAxis.X), float(WispAxis.Y)));
+		Pass->SetScalarParameterValue(TEXT("RainVeil"), Rain);
 		Pass->SetScalarParameterValue(TEXT("FogBase"), float(GetActorLocation().Z));
 		Pass->SetScalarParameterValue(TEXT("FogThickness"), Thickness);
 		Pass->SetScalarParameterValue(TEXT("FogAmount"), Amount);
@@ -254,5 +296,5 @@ void ADreamWindFog::UpdatePass()
 void ADreamWindFog::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
-	UpdatePass();
+	UpdatePass(DeltaSeconds);
 }

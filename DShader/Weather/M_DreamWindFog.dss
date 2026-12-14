@@ -1,9 +1,6 @@
-// M_DreamWindFog.dss -- fog blown by the wind, low over the ground: a post-process pass (ADreamWindFog).
-//
-// From the camera to what it sees (no further than FogReach) the pass marches a slab of noise from FogBase up
-// FogThickness: the noise is stretched along the wind and drifts with it (DDW_FogDrift: the wind summed at the view, and
-// the wind there now), so wisps stream past at knee to head height in a wind. It shows as far as the weather has fog and
-// the wind blows (DDW_Weather1: fog, -, wind), lit by the sky (ambient plus a share of the main light).
+// M_DreamWindFog.dss -- near-ground wisps, rain spray and distant rain in one depth-limited post-process pass.
+// ADreamWindFog integrates only its own share of the wind's travel. World-space lookups keep a change of wind
+// from swinging the whole noise field around the origin. The wind shadow softens the wisps in the lee of obstacles.
 #pragma material(Domain = PostProcess, BlendableLocation = BL_SceneColorBeforeDOF)
 
 /// @group Wind Fog @desc The slab's floor, world cm (the actor's height)
@@ -18,7 +15,7 @@ uniform float FogAmount = 0.6;
 /// @group Wind Fog @desc How far the wisps reach from the camera, cm
 uniform float FogReach = 4000.0;
 
-/// @group Wind Fog @desc The wisps' size across the wind, cm (along it they stretch four times as long)
+/// @group Wind Fog @desc Characteristic width of a wisp, cm
 uniform float WispScale = 220.0;
 
 /// @group Wind Fog @desc How bright the wisps are against the light around them
@@ -27,86 +24,131 @@ uniform float Brightness = 1.1;
 /// @group Wind Fog @desc Share of the main (sun / moon) light the wisps catch
 uniform float MainLightShare = 0.25;
 
-/// @custom
-float WispHash(float3 P)
-{
-    P = frac(P * 0.3183099 + 0.1);
-    P *= 17.0;
-    return frac(P.x * P.y * P.z * (P.x + P.y + P.z));
-}
+/// @group Wind Fog @desc This layer's displacement (cm, xy) and the direction of travel (zw)
+uniform float4 WispDrift = float4(0.0, 0.0, 1.0, 0.0);
+
+/// @group Wind Fog @desc Heavy liquid rain at this view, after shelter, altitude and artist control
+uniform float RainVeil = 0.0;
+
+/// @group Wind Fog @desc Horizontal drift per cm of falling rain (xy), from the precipitation layer
+uniform float4 RainSlant = float4(0.0, 0.0, 0.0, 0.0);
+
+/// @default /DreamDynamicWorld/Sky/T_DreamCloudNoise
+static const VolumeTexture CloudNoise;
+
+/// @default /DreamDynamicWorld/Wind/RT_DreamWindTerrainNear
+static const Texture2D WindTerrain;
 
 /// @custom
-float WispNoise(float3 P)
+float WindFogMarch(float3 Camera, float3 World, float4 Drift, float Base, float Thickness, float Reach, float Scale,
+    float Wisps, float Rain, float4 Slant, float4 L1Near, float4 L1Params, VolumeTexture Noise, Texture2D Terrain)
 {
-    float3 I = floor(P);
-    float3 F = P - I;
-    float3 U = F * F * (3.0 - 2.0 * F);
-    float A = lerp(lerp(WispHash(I + float3(0, 0, 0)), WispHash(I + float3(1, 0, 0)), U.x), lerp(WispHash(I + float3(0, 1, 0)), WispHash(I + float3(1, 1, 0)), U.x), U.y);
-    float B = lerp(lerp(WispHash(I + float3(0, 0, 1)), WispHash(I + float3(1, 0, 1)), U.x), lerp(WispHash(I + float3(0, 1, 1)), WispHash(I + float3(1, 1, 1)), U.x), U.y);
-    return lerp(A, B, U.z);
-}
+    #include "/Plugin/DreamDynamicWorld/Shared/DreamWindShared.h"
 
-/// @custom
-float WindFogMarch(float3 Camera, float3 World, float4 Drift, float Base, float Thickness, float Reach, float Scale, float Time)
-{
-    // The ray within the slab and within reach.
+    // A material graph selection can evaluate both inputs. Branch before the first texture lookup.
+    [branch] if (!(Wisps + Rain > 0.001))
+    {
+        return 0.0;
+    }
+
     float3 Ray = World - Camera;
-    float Length = min(length(Ray), Reach);
-    float3 Dir = Ray / max(length(Ray), 1.0);
+    float Distance = length(Ray);
+    float3 Dir = Ray / max(Distance, 1.0);
+    float2 Along = Drift.zw;
+    float InvScale = 1.0 / max(Scale, 10.0);
+    float Travel = max(Reach, 100.0);
+    float Height = max(Thickness, 10.0);
     float T0 = 0.0;
-    float T1 = Length;
+    float T1 = min(Distance, Travel);
     if (abs(Dir.z) > 1.0e-4)
     {
         float A = (Base - Camera.z) / Dir.z;
-        float B = (Base + Thickness - Camera.z) / Dir.z;
+        float B = (Base + Height - Camera.z) / Dir.z;
         T0 = max(T0, min(A, B));
         T1 = min(T1, max(A, B));
     }
-    else if (Camera.z < Base || Camera.z > Base + Thickness)
+    else if (Camera.z < Base || Camera.z > Base + Height)
     {
-        return 0.0;
+        T1 = 0.0;
     }
-    if (T1 <= T0)
+
+    float Cover = 0.0;
+    [branch] if (T1 > T0)
     {
-        return 0.0;
+        FDreamWindL1Level Level = DW_UnpackL1Level(L1Near);
+        FDreamWindL1Params Shelter = DW_UnpackL1Params(L1Params);
+        float Optical = 0.0;
+        float Spray = 0.0;
+        const int Steps = 8;
+        float Step = (T1 - T0) / Steps;
+        // Filter in the direction of travel. The taps turn about the sample, never about the world's origin.
+        float3 Stretch = float3(Along * 0.082, 0.0);
+        for (int i = 0; i < Steps; ++i)
+        {
+            float T = T0 + (i + 0.5) * Step;
+            float3 P = Camera + Dir * T;
+            float H = saturate((P.z - Base) / Height);
+            float3 Q = float3((P.xy - Drift.xy) * (InvScale * 0.102), H * 0.24 + 0.31);
+            float4 Centre = Noise.SampleLevel(NoiseSampler, Q, 0.5);
+            float Ends = Noise.SampleLevel(NoiseSampler, Q + Stretch, 0.5).r
+                       + Noise.SampleLevel(NoiseSampler, Q - Stretch, 0.5).r;
+            float Billow = Centre.r * 0.4 + Ends * 0.22 + Centre.g * 0.16;
+            // The smaller eddies lag the main flow. A fixed patch of ground breaks up the moving edge.
+            float3 Eddy = float3((P.xy - Drift.xy * 0.84) * (InvScale * 0.21), 0.73 + H * 0.39);
+            float Detail = Noise.SampleLevel(NoiseSampler, Eddy, 0.8).g;
+            float Patch = Noise.SampleLevel(NoiseSampler, float3(P.xy * (InvScale * 0.044), 0.52), 1.0).r;
+            float Weight = DW_L1Weight(P, Level);
+            float Open = 1.0;
+            if (Weight > 0.0)
+            {
+                float Shadow = Terrain.SampleLevel(TerrainSampler, DW_L1UV(P, Level), 0).w;
+                Open = lerp(1.0, DW_L1Open(Shadow, P.z, Shelter), Weight);
+            }
+            float Rim = (1.0 - smoothstep(0.71, 1.0, T / Travel)) * smoothstep(0.0, 0.065, H);
+            float Cap = 0.36 + 0.42 * Patch + 0.22 * Detail;
+            float Body = smoothstep(0.35, 0.76, Billow + 0.33 * (Detail - 0.5) + 0.26 * (Patch - 0.5));
+            float Fade = 1.0 - smoothstep(0.10, Cap, H);
+            Optical += Body * Fade * Rim * (0.24 + 0.76 * Open) * Step;
+            Spray += (0.25 + 0.75 * Detail) * (1.0 - smoothstep(0.06, 0.33, H)) * Open * Rim * Step;
+        }
+        Cover = Wisps * (1.0 - exp(-Optical / 375.0)) + Rain * 0.16 * (1.0 - exp(-Spray / 155.0));
     }
-    // The wind's axis: the noise stretched four times along it, drifting with it.
-    float2 Wind = Drift.zw;
-    float Speed = length(Wind);
-    float2 Along = Speed > 1.0 ? Wind / Speed : float2(1.0, 0.0);
-    float2 Across = float2(-Along.y, Along.x);
-    float Optical = 0.0;
-    const int Steps = 8;
-    float Step = (T1 - T0) / Steps;
-    for (int i = 0; i < Steps; ++i)
+
+    // Two soft, wind-slanted curtains beyond the nearest drops. Fade at the first opaque hit and toward the sky.
+    [branch] if (Rain > 0.001 && Distance > Travel * 0.32)
     {
-        float3 P = Camera + Dir * (T0 + (i + 0.5) * Step);
-        float2 Flat = P.xy - Drift.xy;
-        float3 Q = float3(dot(Flat, Along) / (Scale * 4.0), dot(Flat, Across) / Scale, (P.z - Base) / (Scale * 0.6) + Time * 0.05);
-        float N = WispNoise(Q) * 0.6 + WispNoise(Q * 2.13 + 7.7) * 0.4;
-        float Height = saturate((P.z - Base) / (Thickness * 0.15)) * saturate((Base + Thickness - P.z) / (Thickness * 0.6));
-        Optical += saturate((N - 0.45) * 2.5) * Height * Step;
+        float Veil = 0.0;
+        for (int j = 0; j < 2; ++j)
+        {
+            float T = Travel * (0.52 + j * 0.57);
+            float3 P = Camera + Dir * T;
+            float Z = P.z - Base;
+            float2 Sheet = P.xy - Drift.xy * 0.64 + Slant.xy * Z;
+            float3 UVW = float3(Sheet * (InvScale * 0.047), 0.37 + Z * 0.000024);
+            float Curtain = Noise.SampleLevel(NoiseSampler, UVW, 1.0).r;
+            float Behind = smoothstep(T - 0.20 * Travel, T + 0.32 * Travel, Distance);
+            float Vertical = smoothstep(-300.0, 50.0, Z) * (1.0 - smoothstep(550.0, 2400.0, Z));
+            Veil += Behind * Vertical * (0.08 + 0.92 * smoothstep(0.23, 0.80, Curtain));
+        }
+        Cover += Rain * 0.13 * Veil;
     }
-    // Some 3 m of the thickest wisps hide what is behind them.
-    return 1.0 - exp(-Optical / 300.0);
+    return saturate(Cover);
 }
 
 export void M_DreamWindFog(inout material m)
 {
     float3 Scene = UE.SceneTexture(SceneTextureId = "PostProcessInput0").Color.rgb;
     float4 Weather1  = UE.CollectionParameter(Collection = "/DreamDynamicWorld/MPC_DreamDynamicWorld.MPC_DreamDynamicWorld", Parameter = "DDW_Weather1");
-    float4 Drift     = UE.CollectionParameter(Collection = "/DreamDynamicWorld/MPC_DreamDynamicWorld.MPC_DreamDynamicWorld", Parameter = "DDW_FogDrift");
+    float4 L1Near    = UE.CollectionParameter(Collection = "/DreamDynamicWorld/MPC_DreamDynamicWorld.MPC_DreamDynamicWorld", Parameter = "DDW_WindL1Near");
+    float4 L1Params  = UE.CollectionParameter(Collection = "/DreamDynamicWorld/MPC_DreamDynamicWorld.MPC_DreamDynamicWorld", Parameter = "DDW_WindL1Params");
     float4 Ambient   = UE.CollectionParameter(Collection = "/DreamDynamicWorld/MPC_DreamDynamicWorld.MPC_DreamDynamicWorld", Parameter = "DDW_AmbientSky");
     float4 MainLight = UE.CollectionParameter(Collection = "/DreamDynamicWorld/MPC_DreamDynamicWorld.MPC_DreamDynamicWorld", Parameter = "DDW_MainLight");
     float4 MainColor = UE.CollectionParameter(Collection = "/DreamDynamicWorld/MPC_DreamDynamicWorld.MPC_DreamDynamicWorld", Parameter = "DDW_MainLightColor");
 
-    // As much as the weather has fog and the wind blows.
-    float Strength = FogAmount * saturate(Weather1.x) * smoothstep(0.05, 0.5, Weather1.z);
-    float Cover = 0.0;
-    if (Strength > 0.001)
-    {
-        Cover = WindFogMarch(UE.CameraPositionWS(), UE.WorldPosition(), Drift, FogBase, FogThickness, FogReach, WispScale, UE.Time()) * Strength;
-    }
+    float Strength = saturate(FogAmount) * saturate(Weather1.x) * smoothstep(0.05, 0.5, Weather1.z);
+    float Spray = saturate(FogAmount) * saturate(RainVeil);
+    float Cover = WindFogMarch(UE.CameraPositionWS(), UE.WorldPosition(), WispDrift, FogBase, FogThickness, FogReach,
+        WispScale, Strength, Spray, RainSlant, L1Near, L1Params, CloudNoise, WindTerrain);
     float3 Light = (Ambient.rgb + MainColor.rgb * MainLight.w * MainLightShare) * Brightness;
     m.EmissiveColor = lerp(Scene, Light, Cover);
 }

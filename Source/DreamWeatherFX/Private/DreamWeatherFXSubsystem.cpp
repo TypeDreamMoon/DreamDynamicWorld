@@ -367,7 +367,7 @@ void UDreamWeatherFXSubsystem::HandleWeatherFrame(UDreamWorldSubsystem& Clock, U
 			Air = WindSubsystem->SampleWindVelocity(Clock.HasFocusLocation() ? Clock.GetFocusLocation() : FVector::ZeroVector);
 			WindDelta *= WindSubsystem->GetTimeScale();
 		}
-		const double Wrap = 1.0e7;
+		const double Wrap = DreamWeatherFX::FogDriftWrap;
 		FogDrift.X = FMath::Fmod(FogDrift.X + Air.X * WindDelta, Wrap);
 		FogDrift.Y = FMath::Fmod(FogDrift.Y + Air.Y * WindDelta, Wrap);
 		Clock.SetVectorParameter(DreamWeatherFX::Names::MPC_FogDrift, FLinearColor(float(FogDrift.X), float(FogDrift.Y), float(Air.X), float(Air.Y)));

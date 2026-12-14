@@ -3,6 +3,7 @@
 #include "DreamWeather.h"
 #include "DreamGroundFog.h"
 #include "DreamWeatherFog.h"
+#include "DreamWeatherFXSettings.h"
 #include "DreamWeatherFXSubsystem.h"
 #include "DreamWeatherModule.h"
 #include "DreamWeatherPreset.h"
@@ -167,6 +168,85 @@ bool FDreamWeatherFogTest::RunTest(const FString& Parameters)
 		TestNearlyEqual(TEXT("the slab's floor at the actor"), Base, 50.0f, 1.0e-3f);
 		TestNearlyEqual(TEXT("its thickness"), Thickness, Wisps->Thickness, 1.0e-3f);
 		TestTrue(TEXT("an unbound post process"), Wisps->PostProcess->bUnbound && Wisps->PostProcess->Settings.WeightedBlendables.Array.Num() == 1);
+		if (Effects && Wind)
+		{
+			auto Offset = [this, Wisps]()
+			{
+				FLinearColor P = FLinearColor::Black;
+				TestTrue(TEXT("per-layer drift reaches the material"), Wisps->GetPass()->GetVectorParameterValue(FHashedMaterialParameterInfo(TEXT("WispDrift")), P));
+				return FVector2D(P.R, P.G);
+			};
+			auto Travel = [&](float Scale)
+			{
+				const FVector2D A = Offset();
+				const FVector2D AirBefore = Effects->GetFogDrift();
+				for (int32 i = 0; i < 4; ++i)
+				{
+					Frame(0.1f);
+					Wisps->UpdatePass();
+				}
+				const FVector2D Distance = Effects->GetFogDrift() - AirBefore;
+				TestTrue(TEXT("the shared drift still moves"), Distance.Size() > 5.0);
+				TestTrue(*FString::Printf(TEXT("wisps follow %.2f of the air"), Scale),
+					(Offset() - A).Equals(Distance * Scale, 0.01));
+			};
+			Fixed->Preset = MakePreset(TEXT("WindyAgain"), { { Channel_Wind, 0.7f }, { Channel_Fog, 1.0f } });
+			World->GetSubsystem<UDreamWeatherSubsystem>()->ForceWeather(Fixed->Preset, 0.0f);
+			Frame(0.1f);
+			Wisps->UpdatePass();
+			Travel(0.65f);
+			const FVector2D Before = Offset();
+			Wisps->DriftSpeed = 0.0f;
+			Wisps->UpdatePass();
+			TestTrue(TEXT("editing speed does not rewind the wisps"), Before.Equals(Offset(), 0.001));
+			Travel(0.0f);
+			Wisps->DriftSpeed = 1.0f;
+			Travel(1.0f);
+			const FVector2D Held = Offset();
+			Wind->SetTimeScale(0.0f);
+			Frame(0.4f);
+			Wind->SetTimeScale(1.0f);
+			Wisps->UpdatePass();
+			TestTrue(TEXT("wind pause holds this layer too"), Held.Equals(Offset(), 0.001));
+			float Rain = -1.0f;
+			TestTrue(TEXT("no spray in dry fog"), Wisps->GetPass()->GetScalarParameterValue(FHashedMaterialParameterInfo(TEXT("RainVeil")), Rain)
+				&& FMath::IsNearlyZero(Rain));
+
+			auto StormVeil = [&](bool bSnow)
+			{
+				Fixed->Preset = MakePreset(TEXT("Downpour"), {
+					{ Channel_CloudCoverage, 1.0f }, { Channel_Precipitation, 1.0f }, { Channel_Temperature, bSnow ? -40.0f : 20.0f } });
+				World->GetSubsystem<UDreamWeatherSubsystem>()->ForceWeather(Fixed->Preset, 0.0f);
+				for (int32 i = 0; i < 10; ++i)
+				{
+					Frame(0.1f);
+				}
+				const auto& Sample = World->GetSubsystem<UDreamWeatherSubsystem>()->GetViewSample();
+				TestTrue(TEXT("fixture produces the intended precipitation"),
+					bSnow ? (Sample.Snow > 0.95f && Sample.Rain < 0.01f) : (Sample.Rain > 0.95f && Sample.Snow < 0.01f));
+				Wisps->UpdatePass();
+				float Veil = -1.0f;
+				Wisps->GetPass()->GetScalarParameterValue(FHashedMaterialParameterInfo(TEXT("RainVeil")), Veil);
+				return Veil;
+			};
+			TestTrue(TEXT("heavy liquid rain lifts spray"), StormVeil(false) > 0.25f);
+			const FVector Fall = Effects->GetFallVelocity(UDreamWeatherFXSubsystem::RainLayer);
+			FLinearColor Slant;
+			TestTrue(TEXT("the veil starts at the slope of the rain"),
+				Wisps->GetPass()->GetVectorParameterValue(FHashedMaterialParameterInfo(TEXT("RainSlant")), Slant)
+				&& FVector2D(Slant.R, Slant.G).Equals(FVector2D(Fall) / FMath::Max(-Fall.Z, 1.0), 0.001));
+			{
+				TGuardValue<bool> Disabled(GetMutableDefault<UDreamWeatherFXSettings>()->bPrecipitation, false);
+				Frame(0.1f);
+				Wisps->UpdatePass(0.1f);
+				TestEqual(TEXT("stopping rain clears its presence"), Effects->GetPresence(UDreamWeatherFXSubsystem::RainLayer), 0.0f);
+				TestTrue(TEXT("no lingering veil when precipitation is disabled"),
+					Wisps->GetPass()->GetScalarParameterValue(FHashedMaterialParameterInfo(TEXT("RainVeil")), Rain) && FMath::IsNearlyZero(Rain));
+			}
+			TestNearlyEqual(TEXT("snow has no rain veil"), StormVeil(true), 0.0f, 1.0e-4f);
+			Wisps->RainVeil = 0.0f;
+			TestNearlyEqual(TEXT("a dry-only layer opts out even in rain"), StormVeil(false), 0.0f, 1.0e-4f);
+		}
 	}
 	return true;
 }

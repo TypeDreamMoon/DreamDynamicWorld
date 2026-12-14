@@ -43,6 +43,11 @@ struct FDGroundFog
 	float3 Drift;       // how far the noise has moved (cm)
 	float DetailNear;   // within this distance (cm) a finer octave keeps the fog from going soft close up
 	float ShadowSoft;   // over how much height (cm) the terrain's shadow edge is soft
+	float2 WakePlane;   // selected ground (world cm), number of active footfalls
+	float4 WakeX;
+	float4 WakeY;
+	float4 WakeScale;
+	float4 WakeWeight;
 };
 
 struct FDGroundFogLight
@@ -101,13 +106,30 @@ float DGF_Density(FDGroundFog F, float3 X, float Distance, float Mip, Texture2D 
 	float DepthN = Depth * Lumpy;
 	float MistN = Mist * Lumpy;
 
+	// A foot sweep thins only the lowest mist and rolls some of it up at the rim.
+	// Stay on the selected floor and leave the pooled fog and the height map alone.
+	float Clearance = 1.0;
+	[branch]
+	if (F.WakePlane.y > 0.0 && MistN > 1.0 && H < 165.0 && abs(Ground - F.WakePlane.x) < 80.0)
+	{
+		float4 DX = X.x - F.WakeX;
+		float4 DY = X.y - F.WakeY;
+		float4 D2 = (DX * DX + DY * DY) * F.WakeScale;
+		float4 Inner = 1.0 - smoothstep(0.025, 0.55, D2);
+		float4 Outer = smoothstep(0.15, 0.60, D2) * (1.0 - smoothstep(0.60, 1.0, D2));
+		float Fade = (1.0 - smoothstep(24.0, 165.0, H)) * (1.0 - smoothstep(48.0, 80.0, abs(Ground - F.WakePlane.x)));
+		float Lift = Fade * saturate(dot(Outer, F.WakeWeight));
+		Clearance += 0.27 * Lift - 0.92 * Fade * saturate(dot(Inner, F.WakeWeight));
+		MistN *= 1.0 + 0.32 * Lift;
+	}
+
 	float Pooled = DepthN > 1.0 ? 1.0 - smoothstep(0.45 * DepthN, DepthN, H) : 0.0;
 	float Misty = MistN > 1.0 ? 1.0 - smoothstep(0.25 * MistN, 1.2 * MistN, H) : 0.0;
 	float Patches = lerp(1.0, saturate(1.6 * Billow - 0.15), 0.7 * F.NoiseAmount);
 
 	Top = Ground + max(DepthN, 2.0 * MistN);
 	Height01 = saturate(H / max(Top - Ground, 1.0));
-	return (F.SigmaPool * Pooled + F.SigmaMist * Misty) * saturate(L.b) * Edge * Patches;
+	return (F.SigmaPool * Pooled + F.SigmaMist * Misty * Clearance) * saturate(L.b) * Edge * Patches;
 }
 
 // The fog along the ray Camera + Dir * t, t in T0..T1 (cm): (light it adds, premultiplied; the share of what is behind

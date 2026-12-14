@@ -51,6 +51,7 @@ static const VolumeTexture CloudNoise;
 /// @name Dream Ground Fog
 float4 DreamGroundFog_Shade(float3 Camera, float3 World, float PixelDepth, float SceneDepth, float Face, float2 Pixel,
 	float Seconds, float4 MainLight, float4 MainLightColor, float4 AmbientSky, float4 AmbientGround, float4 Drift,
+	float4 Motion, float4 WakeX, float4 WakeY, float4 WakeScale, float4 WakeWeight,
 	float4 Origin, float4 Area, float4 State, float4 Layers, float4 NoiseP, float4 LookP,
 	float4 ShadowP, float4 CloudP, float4 CloudLayer, Texture2D LayerMap, VolumeTexture Noise, Texture2D CloudMap)
 {
@@ -91,6 +92,11 @@ float4 DreamGroundFog_Shade(float3 Camera, float3 World, float PixelDepth, float
 	F.Drift = float3(Drift.xy, -NoiseP.z * Seconds);
 	F.DetailNear = NoiseP.w;
 	F.ShadowSoft = ShadowP.x;
+	F.WakePlane = Motion.xw;
+	F.WakeX = WakeX;
+	F.WakeY = WakeY;
+	F.WakeScale = WakeScale;
+	F.WakeWeight = WakeWeight;
 
 	FDGroundFogLight Lt;
 	Lt.Dir = normalize(MainLight.xyz);
@@ -133,8 +139,15 @@ export void M_DreamGroundFog(inout material m)
 	float4 Drift          = UE.CollectionParameter(Collection = "/DreamDynamicWorld/MPC_DreamDynamicWorld.MPC_DreamDynamicWorld", Parameter = "DDW_FogDrift");
 	float4 CloudLayer     = UE.CollectionParameter(Collection = "/DreamDynamicWorld/MPC_DreamDynamicWorld.MPC_DreamDynamicWorld", Parameter = "DDW_CloudLayer");
 
+	float4 Motion        = UE.CollectionParameter(Collection = "/DreamDynamicWorld/MPC_DreamDynamicWorld.MPC_DreamDynamicWorld", Parameter = "DDW_PlantMotion");
+	float4 WakeX         = UE.CollectionParameter(Collection = "/DreamDynamicWorld/MPC_DreamDynamicWorld.MPC_DreamDynamicWorld", Parameter = "DDW_PlantWakeX");
+	float4 WakeY         = UE.CollectionParameter(Collection = "/DreamDynamicWorld/MPC_DreamDynamicWorld.MPC_DreamDynamicWorld", Parameter = "DDW_PlantWakeY");
+	float4 WakeScale     = UE.CollectionParameter(Collection = "/DreamDynamicWorld/MPC_DreamDynamicWorld.MPC_DreamDynamicWorld", Parameter = "DDW_PlantWakeScale");
+	float4 WakeWeight    = UE.CollectionParameter(Collection = "/DreamDynamicWorld/MPC_DreamDynamicWorld.MPC_DreamDynamicWorld", Parameter = "DDW_PlantWakeWeight");
+
 	float4 C = DreamGroundFog_Shade(UE.CameraPositionWS(), UE.WorldPosition().XYZ, UE.PixelDepth(), UE.SceneDepth(), UE.TwoSidedSign(),
 		UE.ScreenPosition().PixelPosition, UE.Time(), MainLight, MainLightColor, AmbientSky, AmbientGround, Drift,
+		Motion, WakeX, WakeY, WakeScale, WakeWeight,
 		MapOrigin, MapArea, FogState, FogLayers, FogNoise, FogLook, FogShadow, CloudShadow, CloudLayer, LayerMap, CloudNoise, CloudShadowMap);
 	m.EmissiveColor = C.rgb;
 	m.Opacity = C.a;

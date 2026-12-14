@@ -16,18 +16,20 @@ Two actors for fog of a place rather than of the whole sky (module `DreamWeather
   by a noise drifting on the wind, thinning out toward the box's sides; at the low quality level the patches draw as
   local fog volumes (with or without the scene's volumetric fog). `DreamWeather.FogBank [density] [clear share]` lists
   the banks and sets them.
-- **Wind fog** (`ADreamWindFog`): an unbound post-process pass (`M_DreamWindFog`) that marches a slab of noise from the
-  actor's height up *Thickness*, from the camera to what it sees (no further than *Reach*), the noise stretched along
-  the wind and drifting with it: wisps stream past at knee to head height. It shows as far as the weather has fog and
-  the wind blows (`DDW_Weather1` at the view), times *Amount*.
+- **Wind fog** (`ADreamWindFog`) samples a layer from the actor's height up to *Thickness*. The pass stops at opaque
+  geometry or *Reach*. Two scales of cloud noise vary the shape. Nearby obstacles shelter the low wisps and spray.
+  The wind and fog at the weather focus set the wisp strength. *Amount* scales the whole pass.
 
-Both drift with the wind summed at the view, frame by frame (`DDW_FogDrift`: xy how far the air has been carried, zw
-the wind now; the effects subsystem keeps it, `GetFogDrift`), so a change of wind never jumps the fog. They drift on
-the wind's own time: the game's, so they stand still while the game is paused and slow in slow motion, by the wind's
-time scale (`SetTimeScale`, `DreamWind.TimeScale`), so they stand still with the wind at 0. The showcase has
-a bank in the dip round the pond and wind fog over the set; the forced tour shoots a foggy morning and a fog in a wind
-(`FogDay`, `WindFog`). `DreamWeather.FX.Fog` checks the drift (and that it keeps the wind's time), the bank's density
-and drift, and the pass's slab.
+*Drift Speed* is a fraction of the wind's travel for this actor only. It defaults to 0.65. Set it to 0 to hold the
+wisps, or 1 to match the air. Each change applies to movement from that frame forward. The shared wind,
+`DDW_FogDrift`, foliage, particles and fog banks keep their own motion. Pausing the calendar alone does not pause
+wind time. Use `DreamWind.TimeScale 0` to hold the wind.
+
+*Rain Veil* defaults to 0.5 and adds light spray near the ground and two soft curtains behind the falling drops in
+heavy liquid rain. The curtains lean with the drops. Setting this control to 0 leaves the wind fog intact. Snow and a
+disabled precipitation layer contribute no veil. Split-screen cameras share one weather focus for this global pass.
+The showcase places a bank near the pond. The forced tour covers `FogDay` and `WindFog`. `DreamWeather.FX.Fog` checks
+drift, wind time, bank density, the rain controls and the slab.
 
 ## Terrain fog
 

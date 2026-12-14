@@ -10,9 +10,11 @@ description: 雾团、风雾、地形雾与行进式地面雾。
 两个用于局部而非整片天空的雾的 Actor（模块 `DreamWeatherFX`）：
 
 - **雾团**（`ADreamFogBank`）：填满一个盒体的雾块（*Extent*，Actor 位于其底部），每块都是一个贴地的局部雾体积（*Height Falloff*），横向为 *Patch Radius*，随风吹动（每块处的风，按 *Wind Drag* 吸收）并在盒体内回绕，在半分钟内聚散：一个卧在洼地中或沿山谷的雾团，其雾以块状在其中流动。浓度（*Density*）跟随雾团所在位置天气的雾通道，最低可降到无雾时的 *Clear Weather Share*。以行进方式绘制（见下文 *Marched ground fog*）时，它是盒体底部之上的一层薄雾，向上随 *Height Falloff* 变薄，被随风飘动的噪声打散成约两个半 *Patch Radius* 宽的块，并向盒体边缘逐渐变薄；在低质量级别下，雾块以局部雾体积绘制（带或不带场景的体积雾）。`DreamWeather.FogBank [density] [clear share]` 列出这些雾团并对它们进行设置。
-- **风雾**（`ADreamWindFog`）：一个无边界后处理通道（`M_DreamWindFog`），从 Actor 所在高度向上至 *Thickness* 行进一层噪声，从摄像机到其所见之处（不超过 *Reach*），噪声沿风向拉伸并随风飘动：缕缕雾气在膝盖到头部的高度掠过。它显示的范围取决于天气有多少雾以及风是否在吹（视野处的 `DDW_Weather1`），再乘以 *Amount*。
+- **风雾**（`ADreamWindFog`）从 Actor 的高度向上延伸 *Thickness*，遇到不透明物体或达到 *Reach* 就停止采样。两种尺度的云噪声形成明暗不同的雾缕，近处障碍物的背风面会削弱贴地雾和水汽。天气焦点处的风和雾决定雾缕强弱，*Amount* 控制整体浓度。
 
-两者都随在视野处汇总的风逐帧漂移（`DDW_FogDrift`：xy 为空气已被带动的距离，zw 为当前的风；由特效子系统维护，`GetFogDrift`），因此风的变化绝不会让雾跳变。展示关卡在池塘周围的洼地中有一个雾团，并在布景上方有风雾；强制导览会拍摄一个雾晨和一场风中的雾（`FogDay`、`WindFog`）。`DreamWeather.FX.Fog` 检查漂移、雾团的密度与漂移，以及该通道的雾层。
+*Drift Speed* 只控制这个 Actor 的漂移速度，默认取风速的 65%。设为 0 可停住雾纹，设为 1 可让它随风等速移动。调整只影响之后的位移，已有雾纹不会跳位。共享风场、`DDW_FogDrift`、植被、降水和雾团保持原有速度。单独暂停日历仍有风，`DreamWind.TimeScale 0` 可让风也停下来。
+
+*Rain Veil* 默认 0.5。强降雨时，贴地处会有雨滴打起的水汽，远处两层雨幕随雨滴方向倾斜。设为 0 可单独关掉这部分。纯降雪或停用降水时没有雨幕。分屏时各镜头共享同一个天气焦点的雨幕强度。展示关卡池塘旁另有雾团，强制导览含 `FogDay` 和 `WindFog` 两个视角。`DreamWeather.FX.Fog` 检查位移、风的时间倍率、雾团密度、雨幕和雾层。
 
 <a id="terrain-fog"></a>
 
