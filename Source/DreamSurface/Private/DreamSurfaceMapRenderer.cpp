@@ -70,9 +70,7 @@ class FDreamSurfaceStateCS : public FGlobalShader
 		SHADER_PARAMETER(FVector4f, FloodBounds)
 		SHADER_PARAMETER(uint32, HailWork)
 		SHADER_PARAMETER(uint32, StaticZones)
-		SHADER_PARAMETER_RDG_TEXTURE_UAV(RWTexture2D<float4>, StepStart)
-		SHADER_PARAMETER_RDG_TEXTURE_UAV(RWTexture2D<float4>, IceStepStart)
-		SHADER_PARAMETER_RDG_TEXTURE_UAV(RWTexture2D<float4>, HailStepStart)
+		SHADER_PARAMETER_RDG_BUFFER_UAV(RWStructuredBuffer<FDreamSurfaceStepStart>, StepStart)
 		SHADER_PARAMETER_RDG_TEXTURE_UAV(RWTexture2D<float4>, OutMap)
 		SHADER_PARAMETER_RDG_TEXTURE_UAV(RWTexture2D<float4>, OutIce)
 		SHADER_PARAMETER_RDG_TEXTURE_UAV(RWTexture2D<float4>, OutHail)
@@ -191,31 +189,23 @@ bool FDreamSurfaceMapRenderer::State_RenderThread(FRDGBuilder& GraphBuilder, int
 		return false;
 	}
 
-	// The step start, three textures of the map's size; a new one (first use, a resize) has to be integrated.
-	bool bIntegrate = Args.bIntegrate;
-	auto EnsureStart = [&GraphBuilder, &Resolution, &bIntegrate](TRefCountPtr<IPooledRenderTarget>& Start, const TCHAR* Name)
+	// StateCS reads and writes only its own cell. A structured float4 triplet keeps
+	// full precision without requiring optional RGBA32F typed UAV loads on SM5.
+	FStepHistory& History = StepStarts.FindOrAdd(Slot);
+	const bool bNew = !History.Cells.IsValid() || History.Extent != Resolution;
+	const bool bIntegrate = Args.bIntegrate || bNew;
+	FRDGBufferRef Start = bNew
+		? GraphBuilder.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(3 * sizeof(FVector4f), Resolution.X * Resolution.Y), TEXT("DreamSurface.StepStart"))
+		: GraphBuilder.RegisterExternalBuffer(History.Cells);
+	if (bNew)
 	{
-		if (!Start.IsValid() || Start->GetDesc().Extent != Resolution)
-		{
-			const FPooledRenderTargetDesc Desc = FPooledRenderTargetDesc::Create2DDesc(Resolution, PF_A32B32G32R32F, FClearValueBinding::Black,
-				TexCreate_None, TexCreate_ShaderResource | TexCreate_UAV, false);
-			GRenderTargetPool.FindFreeElement(GraphBuilder.RHICmdList, Desc, Start, Name);
-			bIntegrate = true;
-		}
-	};
-	TRefCountPtr<IPooledRenderTarget>& StepStart = StepStarts.FindOrAdd(Slot);
-	TRefCountPtr<IPooledRenderTarget>& IceStepStart = IceStepStarts.FindOrAdd(Slot);
-	EnsureStart(StepStart, TEXT("DreamSurface.StepStart"));
-	EnsureStart(IceStepStart, TEXT("DreamSurface.IceStepStart"));
-	TRefCountPtr<IPooledRenderTarget>& HailStepStart = HailStepStarts.FindOrAdd(Slot);
-	EnsureStart(HailStepStart, TEXT("DreamSurface.HailStepStart"));
+		History.Cells = GraphBuilder.ConvertToExternalBuffer(Start);
+		History.Extent = Resolution;
+	}
 
 	FRDGTextureRef Target = RegisterExternalTexture(GraphBuilder, TargetRHI, TEXT("DreamSurface.Map"));
 	FRDGTextureRef IceTarget = RegisterExternalTexture(GraphBuilder, IceRHI, TEXT("DreamSurface.IceMap"));
-	FRDGTextureRef Start = GraphBuilder.RegisterExternalTexture(StepStart, TEXT("DreamSurface.StepStart"));
-	FRDGTextureRef IceStart = GraphBuilder.RegisterExternalTexture(IceStepStart, TEXT("DreamSurface.IceStepStart"));
 	FRDGTextureRef HailTarget = RegisterExternalTexture(GraphBuilder, HailRHI, TEXT("DreamSurface.HailMap"));
-	FRDGTextureRef HailStart = GraphBuilder.RegisterExternalTexture(HailStepStart, TEXT("DreamSurface.HailStepStart"));
 
 	const TArray<FVector4f> NoStep = { FVector4f::Zero(), FVector4f::Zero(), FVector4f(15.0f, -1.0f, 0.0f, 0.0f), FVector4f::Zero() };
 	const TArray<FVector4f> NoZone = { FVector4f(0.0f, 0.0f, 1.0f, 0.0f), FVector4f(1.0f, 1.0f, 1.0f, 0.0f), FVector4f(-1.0f, -1.0f, -1.0f, 0.0f), FVector4f(-1.0e4f), FVector4f(-1.0e4f) };
@@ -250,10 +240,10 @@ bool FDreamSurfaceMapRenderer::State_RenderThread(FRDGBuilder& GraphBuilder, int
 	Params->NumZones = uint32(FMath::Clamp(Args.NumZones, 0, Args.Zones.Num() / 5));
 	Params->bIntegrate = bIntegrate ? 1u : 0u;
 	// A slice of the whole steps (from what the slices before left in the step start) -- unless the step start was just
-	// made (nothing in it to go on from): then all of them.
+	// made. Rebuild the missing prefix then, preserving the end of a scheduled slice.
 	const uint32 NumWhole = Params->NumSteps;
 	const bool bWhole = bIntegrate && !Args.bIntegrate;
-	const uint32 StepBegin = bWhole ? 0u : uint32(FMath::Clamp(Args.StepBegin, 0, int32(NumWhole)));
+	const uint32 StepBegin = bNew ? 0u : uint32(FMath::Clamp(Args.StepBegin, 0, int32(NumWhole)));
 	const uint32 StepEnd = (bWhole || Args.StepEnd <= 0) ? NumWhole : uint32(FMath::Clamp(Args.StepEnd, int32(StepBegin), int32(NumWhole)));
 	Params->StepBegin = StepBegin;
 	Params->StepEnd = StepEnd;
@@ -267,8 +257,6 @@ bool FDreamSurfaceMapRenderer::State_RenderThread(FRDGBuilder& GraphBuilder, int
 	Params->HailWork = Args.HailWork;
 	Params->StaticZones = Args.StaticZones;
 	Params->StepStart = GraphBuilder.CreateUAV(Start);
-	Params->IceStepStart = GraphBuilder.CreateUAV(IceStart);
-	Params->HailStepStart = GraphBuilder.CreateUAV(HailStart);
 	Params->OutMap = GraphBuilder.CreateUAV(Target);
 	Params->OutIce = GraphBuilder.CreateUAV(IceTarget);
 	Params->OutHail = GraphBuilder.CreateUAV(HailTarget);

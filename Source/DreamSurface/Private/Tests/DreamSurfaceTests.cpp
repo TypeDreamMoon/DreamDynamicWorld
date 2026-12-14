@@ -12,6 +12,7 @@
 #include "DreamSurfaceWalker.h"
 
 #include "DreamWaterBody.h"
+#include "DreamWaterHydro.h"
 #include "DreamWeather.h"
 #include "DreamWeatherChannels.h"
 #include "DreamWeatherModule.h"
@@ -2166,6 +2167,89 @@ bool FDreamSurfaceFloodTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("dried by the evening"), Evening.Wetness < After.Wetness && Evening.Flooded < 0.01f);
 	TestTrue(TEXT("the silt stays a while"), Evening.Silt > 0.1f);
 	TestTrue(TEXT("asked again, the same"), Evening.Equals(W.Surface->SampleSurface(Under), 0.0f));
+
+	// Streaming the last pond out must not erase the wet steps sent to the map shader.
+	const float LastLevel = Body->GetSurfaceHeight();
+	Body->UnregisterComponent();
+	const double Step = UDreamSurfaceSubsystem::StepSeconds();
+	W.GoTo(At(20.0) + Step);
+	const FDreamSurfaceMapSteps& Steps = W.Surface->GetMapSteps();
+	const int32 Whole = Steps.Steps.Num() / FDreamSurfaceMapSteps::FloatsPerStep;
+	if (TestTrue(TEXT("GPU history keeps a slot after unloading"), Steps.NumFloodBodies == 1
+		&& Whole >= 1 && Steps.Floods.Num() == (Whole + 1) * 2))
+	{
+		const FVector4f& Old = Steps.Floods.Last(2);
+		TestTrue(TEXT("previous step still contains the muddy pond"), Old.X == 1000.0f && Old.Z == LastLevel && Old.W == Muddy.Turbidity);
+		TestTrue(TEXT("the current step is dry"), Steps.Floods.Last().X < 0.0f);
+	}
+	W.GoTo(At(20.0) + (Whole + 1) * Step);
+	TestTrue(TEXT("no flood slots once the last wet step expires"), Steps.NumFloodBodies == 0 && Steps.Floods.IsEmpty());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSurfaceDrainageTest, "DreamSurface.Drainage", DreamSurface::Tests::Flags)
+bool FDreamSurfaceDrainageTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamSurface::Tests;
+	UDreamWeatherSelector_Fixed* Fixed = NewObject<UDreamWeatherSelector_Fixed>();
+	Fixed->Preset = Clear();
+	FSurfaceWorld W(Fixed);
+	if (!TestNotNull(TEXT("surface"), W.Surface)) { return false; }
+	const double First = At(10.);
+	const double Step = UDreamSurfaceSubsystem::StepSeconds();
+	W.GoTo(First);
+	AActor* Pond = W.World->SpawnActor<AActor>();
+	if (!TestNotNull(TEXT("pond"), Pond)) { return false; }
+	USceneComponent* Root = NewObject<USceneComponent>(Pond, TEXT("Root"));
+	Pond->SetRootComponent(Root);
+	Root->RegisterComponent();
+	UDreamWaterBodyComponent* Body = NewObject<UDreamWaterBodyComponent>(Pond, TEXT("Water"));
+	Body->bHold = true;
+	Body->bCaustics = false;
+	Body->SetupAttachment(Root);
+	Body->RegisterComponent();
+	FDreamWaterState Mud;
+	Mud.Turbidity = .7f;
+	Body->SetState(Mud);
+	UDreamWaterDryVolumeComponent* Room = NewObject<UDreamWaterDryVolumeComponent>(Pond, TEXT("Room"));
+	Room->SetupAttachment(Root);
+	Room->Extent = FVector(90., 15., 10.);
+	Room->bHullInterior = true;
+	Room->RegisterComponent();
+	const FTransform Pose(FRotator(17., 39., -14.), FVector(145., 55., -60.), FVector(1.2, .8, 1.1));
+	Room->SetWorldTransform(Pose);
+	const FVector Inside = Pose.TransformPosition(FVector(71., 0., 0.));
+	const FVector Side = Pose.TransformPosition(FVector(0., 21., 0.));
+	const FVector Below = Pose.TransformPosition(FVector(0., 0., -15.));
+	const double Cabin = First + Step, Dry = Cabin + Step, After = Dry + Step;
+	W.GoTo(Cabin);
+	TestTrue(TEXT("a cabin leaves the submerged ground alone"), W.Surface->DriveAt(Inside, Cabin).Flood > 25.f
+		&& W.Surface->GetMapSteps().NumFloodBodies == 1);
+	Room->bHullInterior = false;
+	Room->bDrainGround = true;
+	W.GoTo(Dry);
+	const FDreamSurfaceDrive Protected = W.Surface->DriveAt(Inside, Dry);
+	TestTrue(TEXT("the tilted chamber excludes both flood and sediment"), Protected.Flood == 0.f && Protected.Turbidity == 0.f);
+	TestTrue(TEXT("the bank beside and the bed below it remain wet"), W.Surface->DriveAt(Side, Dry).Flood > 25.f
+		&& W.Surface->DriveAt(Below, Dry).Turbidity > .6f);
+	Room->SetWorldLocation(FVector(6000., 0., -60.));
+	W.GoTo(After);
+	TestTrue(TEXT("moving a drain preserves the previous step"), W.Surface->DriveAt(Inside, Dry).Flood == 0.f
+		&& W.Surface->DriveAt(Inside, Cabin).Flood > 25.f && W.Surface->DriveAt(Inside, After).Flood > 25.f);
+	const FDreamSurfaceMapSteps& Steps = W.Surface->GetMapSteps();
+	const int32 N = Steps.Floods.Num();
+	if (TestTrue(TEXT("the map retains one pond and two drainage slots"), Steps.NumFloodBodies == 3 && N >= 12))
+	{
+		const FVector4f& A = Steps.Floods[N - 10];
+		const FVector4f& B = Steps.Floods[N - 9];
+		const FVector4f& C = Steps.Floods[N - 8];
+		const FVector4f& D = Steps.Floods[N - 7];
+		const FVector3f Delta = FVector3f(Inside) - FVector3f(A.X, A.Y, B.Z);
+		const FVector3f Local(Delta | FVector3f(A.Z, A.W, B.Y), Delta | FVector3f(B.W, C.Z, C.W), Delta | FVector3f(D.X, D.Y, D.W));
+		TestTrue(TEXT("packed axes reconstruct the authored local point"), B.X == -2.f
+			&& Local.Equals(FVector3f(71.f / 90.f, 0.f, 0.f), .0001f));
+		TestTrue(TEXT("the current step has only padding beyond the pond"), Steps.Floods[N - 3].X == -1.f && Steps.Floods.Last().X == -1.f);
+	}
 	return true;
 }
 

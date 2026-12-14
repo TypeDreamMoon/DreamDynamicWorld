@@ -59,9 +59,14 @@ StructuredBuffer<float4> Floods;      // the water bodies over each whole step, 
 uint NumFloodBodies;
 float4 FloodBounds;     // the box (min x, y, max x, y) every water body's area lies in over the steps: no flood outside it
 uint HailWork;          // where the integral steps the hail's part: bit 31 everywhere (hail in a whole step, a moving zone's or a ninth's); bit c (c < 8) where still zone c reaches (DSM_ZoneShapes)
-RWTexture2D<float4> StepStart;
-RWTexture2D<float4> IceStepStart;
-RWTexture2D<float4> HailStepStart;
+// History is local to one dispatch lane. The exported layers stay sampleable textures.
+struct FDreamSurfaceStepStart
+{
+	float4 State;
+	float4 Ice;
+	float4 Hail;
+};
+RWStructuredBuffer<FDreamSurfaceStepStart> StepStart;
 RWTexture2D<float4> OutMap;
 RWTexture2D<float4> OutIce;
 RWTexture2D<float4> OutHail;
@@ -278,11 +283,16 @@ float GroundAt(float2 P)
 	const FDreamWindL1Level LN = DW_UnpackL1Level(WindL1Near);
 	const FDreamWindL1Level LF = DW_UnpackL1Level(WindL1Far);
 	const float3 P0 = float3(P.x, P.y, 0.0f);
+	float Ground = DW_HEIGHT_UNKNOWN;
 	if (DW_L1Weight(P0, LN) > 0.0f)
 	{
-		return WindTopAt(WindL1NearHeight, P0, LN);
+		Ground = WindTopAt(WindL1NearHeight, P0, LN);
 	}
-	return DW_L1Weight(P0, LF) > 0.0f ? WindTopAt(WindL1FarHeight, P0, LF) : DW_HEIGHT_UNKNOWN;
+	else if (DW_L1Weight(P0, LF) > 0.0f)
+	{
+		Ground = WindTopAt(WindL1FarHeight, P0, LF);
+	}
+	return Ground;
 }
 
 // How much colder (below 0) or warmer the air is at the ground of a texel than at the height the steps' temperatures are
@@ -308,6 +318,19 @@ float2 FloodHere(uint Step, float2 P, float Ground)
 		const float4 A = Floods[(Step * NumFloodBodies + b) * 2];
 		const float4 B = Floods[(Step * NumFloodBodies + b) * 2 + 1];
 		const float2 D = P - A.xy;
+		// Two-slot oriented drainage box, as in DreamSurface::Private::AppendDrains.
+		// Use the pose from this step, including its vertical range and tilt.
+		[branch] if (B.x == -2.0f && b + 1u < NumFloodBodies)
+		{
+			if (Depth <= 0.0f) { return 0; }
+			const float4 C = Floods[(Step * NumFloodBodies + b) * 2 + 2];
+			const float4 E = Floods[(Step * NumFloodBodies + b) * 2 + 3];
+			const float3 Delta = float3(D, Ground - B.z);
+			const float3 Local = float3(dot(Delta, float3(A.zw, B.y)), dot(Delta, float3(B.w, C.zw)), dot(Delta, E.xyw));
+			if (all(abs(Local) <= 1.0f)) { return 0; }
+			++b;
+			continue;
+		}
 		const float2 L = float2(D.x * A.z + D.y * A.w, -D.x * A.w + D.y * A.z);
 		const float Here = B.z - Ground;
 		if (abs(L.x) <= B.x && abs(L.y) <= B.y && Here > Depth)
@@ -343,15 +366,18 @@ void StateCS(uint3 DispatchThreadId : SV_DispatchThreadID)
 	const float Ground = bFloodHere ? GroundHere : DW_HEIGHT_UNKNOWN;
 	// (the air at the ground's height, for every step: the ground is the terrain map's as it stands now)
 	const float AirShift = AirShiftAt(GroundHere);
-	float4 S;
-	float4 S2;
-	float4 S3;
+	const uint Cell = DispatchThreadId.y * (uint)Resolution.x + DispatchThreadId.x;
+	FDreamSurfaceStepStart History = (FDreamSurfaceStepStart)0;
+	[branch] if (bIntegrate == 0 || StepBegin > 0)
+	{
+		History = StepStart[Cell];
+	}
+	float4 S = History.State;
+	float4 S2 = History.Ice;
+	float4 S3 = History.Hail;
 	if (bIntegrate != 0)
 	{
 		const uint Last = min(StepEnd, NumSteps);
-		S = StepBegin > 0 ? StepStart[DispatchThreadId.xy] : float4(0.0f, 0.0f, 0.0f, 0.0f);
-		S2 = StepBegin > 0 ? IceStepStart[DispatchThreadId.xy] : float4(0.0f, 0.0f, 0.0f, 0.0f);
-		S3 = StepBegin > 0 ? HailStepStart[DispatchThreadId.xy] : float4(0.0f, 0.0f, 0.0f, 0.0f);
 		for (uint k = StepBegin; k < Last; ++k)
 		{
 			uint First = k * DSM_STEP_FLOAT4S;
@@ -374,19 +400,14 @@ void StateCS(uint3 DispatchThreadId : SV_DispatchThreadID)
 			S2 = NextIce;
 			S = Next;
 		}
-		StepStart[DispatchThreadId.xy] = S;
-		IceStepStart[DispatchThreadId.xy] = S2;
-		HailStepStart[DispatchThreadId.xy] = S3;
+		History.State = S;
+		History.Ice = S2;
+		History.Hail = S3;
+		StepStart[Cell] = History;
 		if (Last < NumSteps)
 		{
 			return;
 		}
-	}
-	else
-	{
-		S = StepStart[DispatchThreadId.xy];
-		S2 = IceStepStart[DispatchThreadId.xy];
-		S3 = HailStepStart[DispatchThreadId.xy];
 	}
 	FDreamSurfaceTexelDrive D = DriveHere(PartialWeather, PartialChannels, PartialAir, PartialKinds, P, -1, WindFactor, Shapes, AirShift);
 	const float2 Flood = FloodHere(NumSteps, P, Ground);

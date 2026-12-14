@@ -12,7 +12,7 @@ class UTextureRenderTarget2D;
 
 /**
  * Draws a surface map (DreamSurfaceMap.usf's StateCS) into its render target, and the cover map (CoverCS). Keeps, per
- * map, the state at the start of the current step in a texture of its own: an update that integrates writes it, the
+ * map, the state at the start of the current step in a structured buffer: an update that integrates writes it, the
  * ones between only add the part of the step gone by.
  */
 class FDreamSurfaceMapRenderer : public TSharedFromThis<FDreamSurfaceMapRenderer, ESPMode::ThreadSafe>
@@ -157,10 +157,13 @@ private:
 	/** Render thread: the previous trail map (what an update carries over). */
 	TRefCountPtr<IPooledRenderTarget> TrailHistory;
 
-	/** Render thread: the step-start textures of each map (the state's two halves). */
-	TMap<int32, TRefCountPtr<IPooledRenderTarget>> StepStarts;
-	TMap<int32, TRefCountPtr<IPooledRenderTarget>> IceStepStarts;
-	TMap<int32, TRefCountPtr<IPooledRenderTarget>> HailStepStarts;
+	/** Render thread only. A change of shape invalidates history even if the cell count matches. */
+	struct FStepHistory
+	{
+		TRefCountPtr<FRDGPooledBuffer> Cells;
+		FIntPoint Extent = FIntPoint::ZeroValue;
+	};
+	TMap<int32, FStepHistory> StepStarts;
 
 	std::atomic<uint32> DrawCount { 0 };
 	std::atomic<uint32> IntegrateCount { 0 };

@@ -11,6 +11,7 @@
 
 #include "DreamWeatherChannels.h"
 #include "DreamWeatherSettings.h"
+#include "DreamWaterHydro.h"
 #include "DreamWaterSubsystem.h"
 #include "DreamWeatherSubsystem.h"
 #include "DreamWorldCelestial.h"
@@ -27,6 +28,49 @@ namespace DreamSurface::Private
 
 	/** The view moving less than this keeps its step's start state (the weather does not change over a few metres). */
 	constexpr double ViewAnchorReach = 500.0;
+
+	// A dry volume follows the wet records and takes two slots. A.xy and B.z in each slot
+	// remain the centre, so origin rebasing also works for old steps kept by the snow archive.
+	// The other nine floats are the three world axes divided by their half sizes. -1 is padding.
+	constexpr float DrainMarker = -2.f;
+
+	static void AppendDrains(const UDreamWaterSubsystem& Water, TArray<FVector4f>& Records)
+	{
+		const int32 Wet = Records.Num();
+		if (!Wet) { return; }
+		for (const auto& Entry : Water.GetDryVolumes())
+		{
+			const UDreamWaterDryVolumeComponent* V = Entry.Get();
+			if (!V || !V->bDrainGround || !V->IsUsable()) { continue; }
+			const FTransform& Frame = V->GetComponentTransform();
+			const FVector At = Frame.GetLocation();
+			const FVector Half = FBox(-V->Extent, V->Extent).TransformBy(Frame).GetExtent();
+			bool bTouches = false;
+			for (int32 I = 0; I + 1 < Wet; I += 2)
+			{
+				const FVector4f& A = Records[I];
+				const FVector4f& B = Records[I + 1];
+				if (At.Z - Half.Z >= B.Z) { continue; }
+				const double DX = At.X - A.X, DY = At.Y - A.Y;
+				if (FMath::Abs(DX * A.Z + DY * A.W) <= B.X + Half.X * FMath::Abs(A.Z) + Half.Y * FMath::Abs(A.W)
+					&& FMath::Abs(DY * A.Z - DX * A.W) <= B.Y + Half.X * FMath::Abs(A.W) + Half.Y * FMath::Abs(A.Z))
+				{
+					bTouches = true;
+					break;
+				}
+			}
+			if (!bTouches) { continue; }
+			const FVector Radius = V->Extent * Frame.GetScale3D().GetAbs();
+			const FVector3f Centre(At);
+			const FVector3f X(Frame.GetUnitAxis(EAxis::X) / Radius.X);
+			const FVector3f Y(Frame.GetUnitAxis(EAxis::Y) / Radius.Y);
+			const FVector3f Z(Frame.GetUnitAxis(EAxis::Z) / Radius.Z);
+			Records.Emplace(Centre.X, Centre.Y, X.X, X.Y);
+			Records.Emplace(DrainMarker, X.Z, Centre.Z, Y.X);
+			Records.Emplace(Centre.X, Centre.Y, Y.Y, Y.Z);
+			Records.Emplace(Z.X, Z.Y, Centre.Z, Z.Z);
+		}
+	}
 
 	/**
 	 * A state under the mask brushes' multipliers (wet, water, snow, dust): the glaze goes with the wet, the frost and the
@@ -208,6 +252,23 @@ FDreamSurfaceDrive UDreamSurfaceSubsystem::DriveAt(const FVector& Position, doub
 		const FVector4f& A = Water[i];
 		const FVector4f& B = Water[i + 1];
 		const float DX = float(Position.X) - A.X, DY = float(Position.Y) - A.Y;
+		if (B.X == DrainMarker && i + 3 < Water.Num())
+		{
+			if (Drive.Flood <= 0.f) { break; }
+			const FVector4f& C = Water[i + 2];
+			const FVector4f& D = Water[i + 3];
+			const float DZ = float(Position.Z) - B.Z;
+			if (FMath::Abs(DX * A.Z + DY * A.W + DZ * B.Y) <= 1.f
+				&& FMath::Abs(DX * B.W + DY * C.Z + DZ * C.W) <= 1.f
+				&& FMath::Abs(DX * D.X + DY * D.Y + DZ * D.W) <= 1.f)
+			{
+				Drive.Flood = 0.f;
+				Drive.Turbidity = 0.f;
+				break;
+			}
+			i += 2;
+			continue;
+		}
 		const float LX = DX * A.Z + DY * A.W, LY = -DX * A.W + DY * A.Z;
 		const float Depth = B.Z - float(Position.Z);
 		if (FMath::Abs(LX) <= B.X && FMath::Abs(LY) <= B.Y && Depth > Drive.Flood)
@@ -221,22 +282,13 @@ FDreamSurfaceDrive UDreamSurfaceSubsystem::DriveAt(const FVector& Position, doub
 
 TArray<FVector4f> UDreamSurfaceSubsystem::WaterNow() const
 {
-	TArray<FVector4f> Out;
 	if (const UDreamWaterSubsystem* Water = UDreamWaterSubsystem::Get(GetWorld()))
 	{
-		for (const UDreamWaterBodyComponent* Body : Water->GetBodies())
-		{
-			if (Out.Num() >= 2 * FDreamSurfaceMapSteps::MaxFloodBodies)
-			{
-				break;
-			}
-			const FVector At = Body->GetComponentLocation();
-			const double Yaw = FMath::DegreesToRadians(Body->GetComponentRotation().Yaw);
-			Out.Add(FVector4f(float(At.X), float(At.Y), float(FMath::Cos(Yaw)), float(FMath::Sin(Yaw))));
-			Out.Add(FVector4f(float(Body->Extent.X), float(Body->Extent.Y), Body->GetSurfaceHeight(), Body->GetTurbidity()));
-		}
+		TArray<FVector4f> Records = UDreamWaterBodyComponent::BuildFloodRecords(Water->GetBodies(), FDreamSurfaceMapSteps::MaxFloodBodies);
+		DreamSurface::Private::AppendDrains(*Water, Records);
+		return Records;
 	}
-	return Out;
+	return {};
 }
 
 const TArray<FVector4f>& UDreamSurfaceSubsystem::WaterAtStep(int64 StepIndex) const
@@ -566,16 +618,30 @@ void UDreamSurfaceSubsystem::BuildMapSteps(int64 StepIndex)
 		MapSteps.Steps.Add(Kinds);
 	}
 	MapStepRecord(StepIndex, MapSteps.PartialWeather, MapSteps.PartialChannels, MapSteps.PartialAir, MapSteps.PartialKinds);
-	// The water bodies over each step, then the one in progress: as many records each as there are bodies now (a step
-	// that had fewer leaves the rest dry, more are dropped).
-	MapSteps.NumFloodBodies = WaterNow().Num() / 2;
-	MapSteps.Floods.Reset((MemorySteps() + 1) * MapSteps.NumFloodBodies * 2);
-	for (int64 k = StepIndex - MemorySteps(); k <= StepIndex; ++k)
+	// One stride for the whole map window, including reaches that have dried up or streamed out.
+	// Unseen steps use today's water just as WaterAtStep does.
+	const TArray<FVector4f> CurrentWater = WaterNow();
+	const TArray<FVector4f>* Widest = &CurrentWater;
+	const int32 WholeSteps = MapSteps.Steps.Num() / FDreamSurfaceMapSteps::FloatsPerStep;
+	for (const auto& Pair : WaterHistory)
 	{
-		const TArray<FVector4f>& Water = WaterAtStep(k);
-		for (int32 b = 0; b < MapSteps.NumFloodBodies * 2; ++b)
+		if (Pair.Key >= StepIndex - WholeSteps && Pair.Key <= StepIndex && Pair.Value.Num() > Widest->Num())
 		{
-			MapSteps.Floods.Add(Water.IsValidIndex(b) ? Water[b] : (b % 2 == 0 ? FVector4f(0.0f, 0.0f, 1.0f, 0.0f) : FVector4f(0.0f, 0.0f, -1.0e7f, 0.0f)));
+			Widest = &Pair.Value;
+		}
+	}
+	MapSteps.NumFloodBodies = Widest->Num() / 2;
+	MapSteps.Floods.Reset((WholeSteps + 1) * Widest->Num());
+	for (int64 k = StepIndex - WholeSteps; k <= StepIndex; ++k)
+	{
+		const TArray<FVector4f>* Recorded = WaterHistory.Find(k);
+		const TArray<FVector4f>& Water = Recorded ? *Recorded : CurrentWater;
+		MapSteps.Floods.Append(Water);
+		for (int32 b = Water.Num(); b < Widest->Num(); b += 2)
+		{
+			// A negative extent never floods, even below sea level. Keep padding inside the real bounds.
+			MapSteps.Floods.Add((*Widest)[b]);
+			MapSteps.Floods.Add(FVector4f(-1.0f, -1.0f, 0.0f, 0.0f));
 		}
 	}
 }

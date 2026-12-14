@@ -73,6 +73,8 @@ namespace DreamSurface::Maps
 		{
 			const FVector4f& A = Floods[i];
 			const FVector4f& B = Floods[i + 1];
+			if (B.X == -2.f && i + 3 < Floods.Num()) { i += 2; continue; } // A drain never enlarges the wet bounds.
+			if (B.X < 0.f) { continue; } // Padding in a shorter step.
 			const float EX = FMath::Abs(A.Z) * B.X + FMath::Abs(A.W) * B.Y;
 			const float EY = FMath::Abs(A.W) * B.X + FMath::Abs(A.Z) * B.Y;
 			Box = FVector4f(FMath::Min(Box.X, A.X - EX), FMath::Min(Box.Y, A.Y - EY), FMath::Max(Box.Z, A.X + EX), FMath::Max(Box.W, A.Y + EY));
