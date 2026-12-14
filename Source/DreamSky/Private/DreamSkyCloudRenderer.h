@@ -58,6 +58,7 @@ private:
 		int32 Look = 0;
 		int32 LookFrom = 0;       // the look the clouds dissolve from (ADreamSky::GetCloudLookFrom), the share of the rays
 		float LookMix = 1.0f;     // in Look; Look and 1 while they are not dissolving
+		float ViewMotion = 0.0f; // the visible layer can change independently of the lighting panorama
 		int32 PanoramaLook = 0;   // the sky light's panorama of the clouds: ADreamSky::GetLightingCloudLook
 		int32 Downsample = 2;
 		int32 MaxSamples = 160;
@@ -120,6 +121,8 @@ private:
 		FIntPoint ViewSize = FIntPoint::ZeroValue;
 		int32 Downsample = 0;
 		int32 Look = -1;
+		FVector3f Inspection = FVector3f::ZeroVector;
+		FVector2f ReliefMotion = FVector2f::ZeroVector;
 		uint64 LastFrame = 0;
 		FVector2f Drift = FVector2f::ZeroVector;   // how far the wind had carried the clouds' field then (cm, DCS_Shape's)
 		double WorldSeconds = 0.0;                 // the world's clock then
@@ -147,6 +150,7 @@ private:
 		FVector3f GroundLight = FVector3f::ZeroVector;
 		FVector3f RoundGroundLight = FVector3f::ZeroVector;
 		int32 NextSlice = 0;
+		float Motion = 0.0f;
 	};
 
 	void RenderClouds(FRDGBuilder& GraphBuilder, FSceneView& InView, const FRenderTargetBindingSlots& RenderTargets);

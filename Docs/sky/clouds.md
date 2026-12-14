@@ -111,12 +111,64 @@ a slider and the clouds change in the next frame, through the level's overrides 
 | `FieldFade` | DiffuseField | darker cores | 0.055 | 0.02 -- 0.1 |
 | `MultiScatter`, `MultiScatterOcclusion` | Octaves | brighter shade; the light reaching less deep | 0.85, 0.5 | -- |
 
-Known: with the sun behind the view, Combined draws the clouds brighter and somewhat flatter than the octaves did
-(less shading across their faces); the golden-hour cloud light is tuned next, with this in view.
+With the sun behind the camera, Combined can give cloud faces less contrast than Octaves. Try the relief comparison
+below to see how much light reaches the gaps between billows.
 
 The two tails follow CCHorizon's double exponential diffuse field; the diffuse field follows the derivation in HanPi
 Volume Cloud by AshenOneArt (https://github.com/AshenOneArt/HPVolumeCloud, `Docs/PhiFwd_FromRTE.md`). No code was
 taken from either.
+
+### Light and motion in realistic clouds
+
+On the sky style, two settings under `RealisticClouds` range from 0 to 1. For a quick comparison, hold the camera and
+world clock still and change one setting at a time.
+
+- **`DiffuseRelief`** (0.85) darkens sheltered gaps between billows. Exposed faces catch sky light and a little light
+  reflected by nearby sunlit cloud. Look up under a storm to see the folds in the low cloud base and the shade they
+  cast on the mist just below. This changes the lighting without changing cloud density.
+- **`BillowMotion`** (0.75) carries upper billows farther along the wind than the base. As the clock runs, they roll
+  and lift. With `CloudDetail` enabled, the wind also draws nearby edges out into fine wisps. This detail fades
+  between 3 and 15 km. At 0 the original erosion pattern remains and the whole cloud can still drift.
+
+`DreamSky.CloudRender.Relief` and `DreamSky.CloudRender.Motion` override these values for previews. Try 0 and 1
+for each. Use `-1` to follow the style again. These settings apply to the realistic sky clouds. For a single cloud
+you can place and carve, see [cloud volumes](cloud-volumes.md).
+
+### Inspect a cloud
+
+Use the main perspective view and wait for the visible cloud layer to finish switching to **Realistic**. A layer override can
+take precedence over `DreamSky.CloudRender.Look 1`. The inspection stays out of scene captures, reflections
+and the lighting panorama.
+
+Try this at a backlit edge. The left half shows the inspection and the right half keeps the full rendering.
+
+```text
+DreamSky.CloudRender.Look 1
+DreamSky.CloudRender.Compare 0.5
+DreamSky.CloudRender.Inspect 4
+```
+
+| `DreamSky.CloudRender.Inspect` | Left side |
+| --- | --- |
+| 1 | Direct light with single scattering |
+| 2 | Visibility of the sun. Brighter areas let more direct light through |
+| 3 | Density along the remaining ray, from blue through cyan to orange as density rises |
+| 4 | Normal shading with `DiffuseRelief` disabled. Both sides keep the same motion |
+
+Modes 1–3 show the clouds before the rain curtain and weather haze. In mode 3, `DreamSky.CloudRender.Section 2`
+cuts away the first 2 km along each view ray. Adjust the distance from 0 to 250 km to look inside the cloud.
+`DreamSky.CloudRender.Compare` sets the fraction of each view used for inspection, from 0 to 1.
+
+`DreamSky.CloudRender.Inspect 0` closes the comparison. To reset all the preview controls above, run these lines.
+
+```text
+DreamSky.CloudRender.Inspect 0
+DreamSky.CloudRender.Compare 0.5
+DreamSky.CloudRender.Section 0
+DreamSky.CloudRender.Relief -1
+DreamSky.CloudRender.Motion -1
+DreamSky.CloudRender.Look -1
+```
 
 ### Showers and the region's cover
 

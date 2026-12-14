@@ -91,6 +91,14 @@ struct DREAMSKY_API FDreamSkyRealisticClouds
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Clouds", meta = (ClampMin = "0", ClampMax = "1"))
 	float DeckMottle = 0.45f;
 
+	/** How strongly gaps between billows admit sky light and nearby sunlit cloud lights the shaded side. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Clouds", meta = (ClampMin = "0", ClampMax = "1"))
+	float DiffuseRelief = 0.85f;
+
+	/** Upper billows shear and rise as the cloud forms. Zero keeps the original erosion coordinates. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Clouds", meta = (ClampMin = "0", ClampMax = "1"))
+	float BillowMotion = 0.75f;
+
 	/** Multiplies the style's shade colour in the glow: the shaded sides keep the sky's blue-grey even where the weather greys the style's colours. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Clouds")
 	FLinearColor ShadeTint = FLinearColor(0.86f, 0.95f, 1.14f, 1.0f);
@@ -558,6 +566,8 @@ struct FDreamSkyCloudLookParameters
 	float Glow = 0.75f;
 	float BaseGlow = 0.15f;
 	float DeckMottle = 0.45f;
+	float DiffuseRelief = 0.85f;
+	float BillowMotion = 0.75f;
 	FLinearColor ShadeTint = FLinearColor(0.86f, 0.95f, 1.14f, 1.0f);
 	float ViewThinning = 0.35f;
 	float ScatterForward = 0.8f;

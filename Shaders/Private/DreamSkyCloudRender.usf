@@ -134,6 +134,8 @@ float DSkyR_ToonRamp(float X, int Channel)
 #define DSKY_TOON_ADV5 LookParameters[151]
 #define DSKY_TOON_ADV6 LookParameters[152]
 #define DSKY_TOON_MOONHUE LookParameters[162].x
+#define DCS_CLOUD_MOTION LookParameters[162].w
+#define LP_DiffuseRelief LookParameters[162].z
 
 // Whether no sample anywhere searches for storms this frame (DSkyR_NoteStorms; the shape's DCS_NO_STORMS): the passes that
 // read the storm proximity map note it before they march, and the shape leaves its search out, its map read upwind with
@@ -188,7 +190,7 @@ static bool GDSkyR_NoStorms = false;
 #define LP_MsField              LookParameters[165]   // the field's strength, its fade, the lee slope, the base's recovery
 
 float3 CameraWorld;   // the view in the world (cm)
-float SkyDepth;       // view depth (cm) beyond which a pixel is sky
+float SkyDepth;       // radial distance (cm) to the dome's fog cutoff
 int Downsample;       // pixels per ray across and down
 
 Texture2D SceneDepth;
@@ -199,8 +201,9 @@ SamplerState CloudNoiseSampler;
 int MaxSamples;
 uint MarchDebug;     // 1: the rays that found no cloud red, the others green; 2: the per-pixel jitter held still (Debug 4, a
                      // cinematic frame)
-Texture3D<float> NearTau;
-Texture3D<float> FarTau;
+// R: optical depth to the light. G: cloud fraction in the first interval, for short-range diffusion.
+Texture3D<float2> NearTau;
+Texture3D<float2> FarTau;
 SamplerState TauSampler;
 float4 NearCenterExtent;  // the sun map cascades: centre x, y (world cm), half their width (cm)
 float4 FarCenterExtent;
@@ -250,7 +253,7 @@ void DSkyR_NoteStorms()
 float4 MapCenterExtent;   // SunMapCS: the cascade it draws
 int3 MapResolution;
 int3 MapOffset;             // SunMapCS: the first texel of the slice it draws
-RWTexture3D<float> OutTau;
+RWTexture3D<float2> OutTau;
 RWTexture2D<float> OutGroundTau;
 RWTexture2D<float4> OutColor;  // rgb = the clouds' light (premultiplied, pre-exposed), a = transmittance
 int4 LookRays;                 // MarchCS, dissolving: x the first rank, y ranks per tile, z tiles across
@@ -300,6 +303,34 @@ int2 DSkyR_RaySize()
 	return int2(ceil(View.ViewSizeAndInvSize.xy / float(Downsample)));
 }
 
+// The split is local to this view. Count the ray centres strictly to its left, including for
+// odd-sized views and for a history kept at a different screen percentage.
+int DSkyR_Split(int Width)
+{
+	return int(ceil(float(Width) * LookParameters[17].w - 0.5));
+}
+
+uint DSkyR_Inspection(int2 Ray)
+{
+#if DSKYR_STILL_JITTER
+	return 0u; // the lighting panorama has no screen-space split
+#else
+	return Ray.x < DSkyR_Split(DSkyR_RaySize().x) ? uint(LookParameters[17].z) : 0u;
+#endif
+}
+
+// Keep bilinear reads within the half of the image they describe.
+float2 DSkyR_ViewUV(float2 Local)
+{
+	float2 UV = Local / float(Downsample);
+	int Split = DSkyR_Split(DSkyR_RaySize().x);
+	if (Split > 0 && Split < DSkyR_RaySize().x)
+	{
+		UV.x = UV.x < float(Split) ? min(UV.x, float(Split) - 0.5) : max(UV.x, float(Split) + 0.5);
+	}
+	return UV;
+}
+
 // The full-resolution position (pixels, in the scene textures) a ray goes through: the middle of its block.
 float2 DSkyR_FullPixel(int2 Ray)
 {
@@ -311,10 +342,11 @@ float3 DSkyR_ViewDir(float2 FullPixel)
 	return normalize(SvPositionToTranslatedWorld(float4(FullPixel, 0.5, 1.0)) - View.TranslatedWorldCameraOrigin);
 }
 
-bool DSkyR_IsSky(int2 Pixel)
+bool DSkyR_IsSky(int2 Pixel, float3 V)
 {
 	float DeviceZ = SceneDepth.Load(int3(Pixel, 0)).r;
-	return DeviceZ <= 0.0 || ConvertFromDeviceZ(DeviceZ) >= SkyDepth;
+	// The sky boundary is spherical. Use the ray's projection, including the sides of a wide view.
+	return DeviceZ <= 0.0 || ConvertFromDeviceZ(DeviceZ) >= SkyDepth * max(dot(V, View.ViewForward), 1.0e-3);
 }
 
 // How far along V (from the view, cm) the scene stands at a pixel.
@@ -651,11 +683,11 @@ float DSkyR_SunTauOr(float3 World, float Z, float Outside)
 	float2 NearEdge = min(Near.xy, 1.0 - Near.xy);
 	if (min(NearEdge.x, NearEdge.y) > 0.01)
 	{
-		return NearTau.SampleLevel(TauSampler, saturate(Near), 0);
+		return NearTau.SampleLevel(TauSampler, saturate(Near), 0).r;
 	}
 	float3 Far = float3((World.xy - FarCenterExtent.xy) / (2.0 * FarCenterExtent.z) + 0.5, Z / DCS_STORM_TOP);
 	float2 FarEdge = min(Far.xy, 1.0 - Far.xy);
-	return min(FarEdge.x, FarEdge.y) > 0.0 ? FarTau.SampleLevel(TauSampler, saturate(Far), 0) : Outside;
+	return min(FarEdge.x, FarEdge.y) > 0.0 ? FarTau.SampleLevel(TauSampler, saturate(Far), 0).r : Outside;
 }
 
 float DSkyR_SunTau(float3 World, float Z)
@@ -984,8 +1016,37 @@ float DSkyR_MultipleScattering(uint Model, float Tau, float Coarse, float Local,
 	return LP_MsField.x * Field * Boundary;
 }
 
-float4 DSkyR_Realistic(float3 V, int2 Ray, float SceneT, out float SurfaceDepth)
+// Reuse the nearest light cascade. Sample a triangle in the vertical plane across the light, never a
+// screen-space neighbourhood. Two lower samples estimate how much of the ground hemisphere is visible.
+// The top one sees the next shelf. Weight their light by occupied volume so clear air cannot emit light.
+// The 2.8 km texels of the far cascade cannot resolve this scale: taper before the near cascade ends.
+float3 DSkyR_BillowLight(float3 World, float Z, float3 LightDir, out float Weight)
 {
+	float2 Offset = (World.xy - NearCenterExtent.xy) / (2.0 * NearCenterExtent.z);
+	Weight = 1.0 - smoothstep(0.35, 0.47, max(abs(Offset.x), abs(Offset.y)));
+	[branch]
+	if (Weight <= 0.0)
+	{
+		return 0.0.xxx;
+	}
+	float3 U = float3(Offset + 0.5, Z / DCS_STORM_TOP);
+	float2 Side = float2(-LightDir.y, LightDir.x);
+	Side *= rsqrt(max(dot(Side, Side), 0.04));
+	float2 StepUV = 56500.0 * Side / (2.0 * NearCenterExtent.z);
+	float2 A = NearTau.SampleLevel(TauSampler, U + float3(StepUV, -24000.0 / DCS_STORM_TOP), 0);
+	float2 B = NearTau.SampleLevel(TauSampler, U + float3(-StepUV, -24000.0 / DCS_STORM_TOP), 0);
+	float2 C = NearTau.SampleLevel(TauSampler, U + float3(0.0, 0.0, 46000.0 / DCS_STORM_TOP), 0);
+	// Filter across the bottom and top of the grid as if their next texels were empty.
+	float3 Mass = float3(A.g, B.g, C.g);
+	Mass.xy *= saturate((Z - 24000.0) * (24.0 / DCS_STORM_TOP) + 0.5);
+	Mass.z *= saturate((DCS_STORM_TOP - Z - 46000.0) * (24.0 / DCS_STORM_TOP) + 0.5);
+	float Bounce = dot(Mass * exp2(-0.095 * float3(A.r, B.r, C.r)), float3(0.3, 0.3, 0.4));
+	return float3(1.0 - Mass.z, 1.0 - 0.5 * (Mass.x + Mass.y), Bounce);
+}
+
+float4 DSkyR_Realistic(float3 V, int2 Ray, float SceneT, out float SurfaceDepth, out float OvercastShade)
+{
+	OvercastShade = 0.0;
 	SurfaceDepth = -1.0;
 	if (P_Cloud0.x <= 0.0)
 	{
@@ -1001,6 +1062,18 @@ float4 DSkyR_Realistic(float3 V, int2 Ray, float SceneT, out float SurfaceDepth)
 	{
 		return float4(0, 0, 0, 0);
 	}
+#if DSKY_LOOK == 1
+	uint Inspect = DSkyR_Inspection(Ray);
+	if (Inspect == 3u)
+	{
+		T0 = max(T0, LookParameters[7].w);
+		if (T0 >= T1)
+		{
+			return float4(0, 0, 0, 0);
+		}
+	}
+	float Relief = Inspect == 0u ? LP_DiffuseRelief : 0.0;
+#endif
 	float3 Halo;
 	float3 Tone;
 	float3 SkyBehind;
@@ -1071,6 +1144,10 @@ float4 DSkyR_Realistic(float3 V, int2 Ray, float SceneT, out float SurfaceDepth)
 	FDCloudAnchor Anchor = (FDCloudAnchor)0;
 	// How much of the cover the funnels make (they are seen through the height fog only, not the clouds' air veil).
 	float FunnelCover = 0.0;
+#if DSKY_LOOK == 1
+	// The low, dense rolls of a storm also shade the mist immediately beneath them.
+	float DeckShadow = 0.0;
+#endif
 	// The sample before (its shape's signed value and where it stood), for where a surface entered crosses.
 	float EnterSigned = 1.0;
 	float EnterT = -1.0e30;
@@ -1266,9 +1343,10 @@ float4 DSkyR_Realistic(float3 V, int2 Ray, float SceneT, out float SurfaceDepth)
 			// takes the two tails there, as Combined does.)
 			uint Multiple = uint(LP_MsShape.w + 0.5);
 			Multiple = Multiple == 2u && P_MainLightColor.a > 0.5 ? 3u : Multiple;
+			float3 Incident = DSkyR_LightAt(Multiple == 0u ? SunColor : LP_LightIlluminance, World.z, LightDir.z) * EarthLit;
 			if (Multiple == 0u)
 			{
-				Sun = DSkyR_LightAt(SunColor, World.z, LightDir.z) * DCL_SunScatter(Tau, Cos, L) * EarthLit;
+				Sun = Incident * DCL_SunScatter(Tau, Cos, L);
 			}
 			else
 			{
@@ -1279,7 +1357,7 @@ float4 DSkyR_Realistic(float3 V, int2 Ray, float SceneT, out float SurfaceDepth)
 				float Field = DSkyR_MultipleScattering(Multiple, Tau, Coarse, DSkyR_Extinction(C) * 10000.0, C.Height, Lee,
 					Seg, Mid, TapHeight);
 				float Lobes = 4.0 * DCL_PI * DCL_DualHG(Cos, L.G1 * L.MsEccentricity, L.G2 * L.MsEccentricity, L.Blend);
-				Sun = DSkyR_LightAt(LP_LightIlluminance, World.z, LightDir.z) * EarthLit
+				Sun = Incident
 					* (DCL_DualHG(Cos, L.G1, L.G2, L.Blend) * exp(-Tau) + Field * Lobes / DCL_PI);
 			}
 			// A storm's cloud absorbs (rain and graupel), its lit top less so; a deck a little.
@@ -1296,6 +1374,37 @@ float4 DSkyR_Realistic(float3 V, int2 Ray, float SceneT, out float SurfaceDepth)
 				Shade01 *= 1.0 + (Patch - 0.5) * 2.0 * LP_DeckMottle * C.Deck;
 			}
 			float3 Glow = P_CloudShadow.rgb * LP_ShadeTint * LP_Glow * Shade01 * (1.0 - 0.8 * Storm) + DSkyR_UnderLight(C.Height);
+			// Recover contrast inside the shadow. A sheltered cleft loses sky light, the exposed
+			// lower faces keep the bounce, and an illuminated neighbour softens the transition.
+			// No change to extinction or coverage: rain, shadows and the other looks share them.
+			float DeckShade = 0.0;
+			[branch]
+			if (Relief > 0.0)
+			{
+				float Weight;
+				float3 Neighbours = DSkyR_BillowLight(World, C.Z, LightDir, Weight);
+				float Strength = Relief * (1.0 - saturate(max(C.Funnel, FunnelHere)));
+				float BodyLight = saturate(C.Volume * 4.0);
+				float Hollow = smoothstep(0.04, 0.39, C.Erosion);
+				float Open = lerp(saturate(C.Height), Neighbours.x, Weight);
+				float Lower = lerp(FromBase, Neighbours.y, Weight);
+				float Shelter = (0.38 * (1.0 - Open) + 0.62 * Hollow) * (0.65 + 0.35 * BodyLight);
+				// Strongest relief where the eye sees the base of a thick deck: lower parts
+				// receive more ground light than the recesses behind them.
+				float Deck = saturate(C.Deck * FromBase * FromBase);
+				float Sag = 1.0 - smoothstep(7000.0, 69000.0, C.Z);
+				float DeckLight = lerp(0.52, 1.54, Sag) * lerp(0.56, 1.36, Lower);
+				DeckShade = Strength * Deck * smoothstep(0.34, 0.85, C.Dark)
+					* saturate(0.03 + 0.40 * (1.0 - Sag) + 0.87 * Hollow + 0.19 * (1.0 - Lower));
+				float Fill = lerp(1.03 + 0.32 * Open + 0.20 * Lower - 0.74 * Shelter, DeckLight, Deck);
+				Glow *= lerp(1.0, max(Fill, 0.27), Strength);
+				// k=1 resolves a near self-shadow without trying to read a sub-texel surface normal
+				// from the cascade. Redirect some reflected light away from buried billows.
+				float Cavity = (1.0 - exp(-0.4 * Seg.x)) * (0.42 + 0.58 * Hollow);
+				Sun *= 1.0 - Strength * (0.35 * Cavity + 0.18 * Shelter);
+				float Reflectance = Weight * Neighbours.z * (1.0 - exp(-0.6 * Tau)) * (1.0 - 0.75 * Shelter);
+				Sun += Incident * (Strength * 0.14 * Reflectance / DCL_PI);
+			}
 			// The sun round sunset on the base and the lower side (DSkyR_Afterglow), by its own lobes; unshadowed: the
 			// cloud's depth in front of it hides the inside.
 			Sun += DSkyR_Afterglow(World.z) * LP_SunScattering * DCL_DualHG(dot(V, normalize(P_SunDir.xyz)), L.G1, L.G2, L.Blend)
@@ -1309,7 +1418,23 @@ float4 DSkyR_Realistic(float3 V, int2 Ray, float SceneT, out float SurfaceDepth)
 			float3 BaseGlow = P_CloudShadow.rgb * LP_ShadeTint * LP_Glow * LP_BaseGlow * (1.0 - 0.8 * Storm);
 			// (The storm's base round it as dark: a cloud's base is already lit by BaseGlow of the sky.)
 			Glow = lerp(Glow, BaseGlow * lerp(0.75, 1.0, saturate(C.Height)), Dark) * lerp(1.0, 0.6, Dark);
-			DCM_Integrate(M, SigmaT, SigmaT * (Albedo * Sun + Glow), Dt);
+			float3 Radiance = Albedo * Sun + Glow;
+			if (Inspect == 1u)
+			{
+				Radiance = Albedo * Incident
+					* DCL_DualHG(Cos, L.G1, L.G2, L.Blend) * exp(-Tau);
+			}
+			else if (Inspect == 2u)
+			{
+				Radiance = exp(-Tau).xxx;
+			}
+			else if (Inspect == 3u)
+			{
+				Radiance = lerp(float3(0.02, 0.08, 0.26), float3(0.06, 0.94, 1.0), saturate(C.Volume * 5.0));
+				Radiance = lerp(Radiance, float3(2.0, 0.48, 0.08), smoothstep(0.2, 0.72, C.Volume));
+			}
+			DCM_Integrate(M, SigmaT, SigmaT * Radiance, Dt);
+			DeckShadow += (CoverBefore - M.Transmittance) * DeckShade;
 #endif
 			FunnelCover += (CoverBefore - M.Transmittance) * FunnelHere;
 		}
@@ -1321,11 +1446,25 @@ float4 DSkyR_Realistic(float3 V, int2 Ray, float SceneT, out float SurfaceDepth)
 		return float4(0, 0, 0, 0);
 	}
 	SurfaceDepth = DCM_MeanDepth(M);
+#if DSKY_LOOK == 1
+	if (Inspect >= 1u && Inspect <= 3u)
+	{
+		return float4(M.Luminance, Cover) * P_CloudShadow.a;
+	}
+#endif
 	// The air between, as the engine's cloud materials have it: the cloud fades into the sky behind it (and the halo round
 	// the sun) by the veil itself.
 	float Veil = DCS_AirVeil(SurfaceDepth, V.z, CameraWorld.z, P_Cloud0.x, P_Cloud3);
 	float FunnelShare = saturate(FunnelCover / Cover);
 	Veil *= 1.0 - 0.85 * FunnelShare;
+#if DSKY_LOOK == 1
+	// The air right under an overhanging roll receives less skylight in a recess. Fade the
+	// effect out before the horizon, above the base, and on rays through a funnel.
+	float Overhead = smoothstep(0.12, 0.60, V.z) * (1.0 - smoothstep(180000.0, 430000.0, SurfaceDepth));
+	Overhead *= 1.0 - smoothstep(-30000.0, 10000.0, DSkyR_HeightAt(CameraWorld, F));
+	OvercastShade = Overhead * saturate(DeckShadow / Cover) * (1.0 - FunnelShare);
+	SkyBehind *= 1.0 - 0.82 * OvercastShade;
+#endif
 	float3 Light = lerp(M.Luminance, SkyBehind * Cover, Veil);
 	// The height fog in front of it, as the engine fogs its clouds: in a sunset's warm fog a low deck's underside goes
 	// the warm brown of the old volumetric clouds, where without it it stayed the blue-lavender of its glow.
@@ -1333,6 +1472,7 @@ float4 DSkyR_Realistic(float3 V, int2 Ray, float SceneT, out float SurfaceDepth)
 	// (A funnel's share as the scene's own fog takes the ground a few kilometres off: the clouds' fog is set for decks
 	// kilometres up and far, and swallowed a funnel's foot two kilometres away while the hills behind it stood clear.)
 	Fog = lerp(Fog, float4(0.0, 0.0, 0.0, 1.0), 0.7 * FunnelShare);
+	Fog.rgb *= 1.0 - 0.72 * OvercastShade;
 	Light = Light * Fog.a + Fog.rgb * Cover;
 	return float4(Light, Cover) * P_CloudShadow.a;
 }
@@ -1597,7 +1737,7 @@ void DSkyR_March(int2 Ray)
 		for (int x = -Downsample; x < Downsample && !bSky; ++x)
 		{
 			int2 Pixel = clamp(Middle + int2(x, y), Lo, Hi);
-			bSky = DSkyR_IsSky(Pixel);
+			bSky = DSkyR_IsSky(Pixel, V);
 			SceneT = max(SceneT, DSkyR_SceneDistance(Pixel, V));
 		}
 	}
@@ -1614,17 +1754,30 @@ void DSkyR_March(int2 Ray)
 
 	float Depth = -1.0;
 	float4 VC = float4(0, 0, 0, 0);
+	float OvercastShade = 0.0;
 	if (!bRainOnly)
 	{
 #if DSKY_LOOK != 0
-		VC = DSkyR_Realistic(V, Ray, SceneT, Depth);
+		VC = DSkyR_Realistic(V, Ray, SceneT, Depth, OvercastShade);
 #else
 		VC = DSkyR_Toon(V, Ray, SceneT, Depth);
 #endif
 	}
+#if DSKY_LOOK == 1
+	// A light or density view shows the field before the rain curtain and the weather haze.
+	uint Inspect = DSkyR_Inspection(Ray);
+	if (Inspect >= 1u && Inspect <= 3u)
+	{
+		OutColor[Ray] = float4(max(VC.rgb, 0.0) * View.PreExposure, 1.0 - saturate(VC.a));
+		OutDepth[Ray] = bRainOnly ? -2.0 : Depth;
+		return;
+	}
+#endif
 	// The rain near the view, in front of the clouds or (seen from over the base) behind them, by its depth.
 	float RainDepth;
 	float4 Rain = DSkyR_Rain(V, Ray, SceneT, RainDepth);
+	// The mist and nearby curtain share this shade, never their opacity or the ground's fog.
+	Rain.rgb *= 1.0 - 0.56 * OvercastShade;
 	if (Rain.a > 0.0)
 	{
 		bool bFront = Depth < 0.0 || RainDepth < Depth;
@@ -1641,6 +1794,7 @@ void DSkyR_March(int2 Ray)
 	}
 	// The dome's weather haze, from the horizon up (it hazes the sky behind; the clouds take it here).
 	float4 Haze = P_Haze;
+	Haze.rgb *= 1.0 - 0.45 * OvercastShade;
 	if (Haze.a > 0.0 && VC.a > 0.0)
 	{
 		float Amount = Haze.a * lerp(exp(-saturate(V.z) * 8.0), 1.0, Haze.a * Haze.a);
@@ -1684,6 +1838,7 @@ void SunMapCS(uint3 DispatchId : SV_DispatchThreadID)
 		FDCloudAnchor Anchor = (FDCloudAnchor)0;
 		float Tau = 0.0;
 		float Prev = 0.0;
+		float Occupied = 0.0;
 		const int Steps = 16;
 		for (int k = 0; k < Steps; ++k)
 		{
@@ -1691,9 +1846,11 @@ void SunMapCS(uint3 DispatchId : SV_DispatchThreadID)
 			FDSkyCloudSample C = DSky_CloudAt(Rel + L * (0.5 * (Prev + Next)), F, false, Anchor, P_MapParams, WeatherMap,
 				WeatherMapSampler, CloudNoise, CloudNoiseSampler, 0.0);
 			Tau += DSkyR_Extinction(C) * (Next - Prev);
+			// First interval is a few tens of metres at most, small compared with a texel.
+			Occupied = k == 0 ? saturate(C.Volume) : Occupied;
 			Prev = Next;
 		}
-		OutTau[Id] = Tau;
+		OutTau[Id] = float2(Tau, Occupied);
 		return;
 	}
 
@@ -1828,7 +1985,8 @@ void PanoramaCS(uint3 Id : SV_DispatchThreadID)
 	float3 V = DSky_PanoramaDirection((float2(Texel) + 0.5) / float2(PanoramaResolution));
 	float Depth;
 #if DSKY_LOOK != 0
-	float4 VC = DSkyR_Realistic(V, Texel, 1.0e10, Depth);
+	float OvercastShade;
+	float4 VC = DSkyR_Realistic(V, Texel, 1.0e10, Depth, OvercastShade);
 #else
 	float4 VC = DSkyR_Toon(V, Texel, 1.0e10, Depth);
 #endif
@@ -1917,12 +2075,14 @@ void TemporalCS(uint3 Id : SV_DispatchThreadID)
 	float4 Hi = Current;
 	float4 Sum = 0.0;
 	float Count = 0.0;
+	int Split = DSkyR_Split(Size.x);
+	bool bLeft = Ray.x < Split;
 	for (int y = -1; y <= 1; ++y)
 	{
 		for (int x = -1; x <= 1; ++x)
 		{
 			int2 Q = clamp(Ray + int2(x, y), 0, Size - 1);
-			if (CurrentDepth[Q] > -1.5)
+			if ((Q.x < Split) == bLeft && CurrentDepth[Q] > -1.5)
 			{
 				float4 N = CurrentColor[Q];
 				Lo = min(Lo, N);
@@ -1953,6 +2113,13 @@ void TemporalCS(uint3 Id : SV_DispatchThreadID)
 	float2 PrevSize = float2(HistoryRaySize[0]);
 	float2 PrevRay = PrevUV * (PrevSize - (PrevSize * float(Downsample) - float2(HistoryRaySize[1])) / float(Downsample));
 	if (Prev.w <= 0.0 || any(PrevRay < 0.0) || any(PrevRay > PrevSize))
+	{
+		DSkyR_TemporalOut(Texel, Mean, float3(1.0, 0.15, 0.1));
+		return;
+	}
+	// Reprojected colours on the other side are not comparable, even at the same depth.
+	int PrevSplit = DSkyR_Split(int(PrevSize.x));
+	if (Split > 0 && (bLeft ? PrevRay.x > float(PrevSplit) - 0.5 : PrevRay.x < float(PrevSplit) + 0.5))
 	{
 		DSkyR_TemporalOut(Texel, Mean, float3(1.0, 0.15, 0.1));
 		return;
@@ -1999,7 +2166,7 @@ void CompositePS(float4 SvPosition : SV_POSITION, out float4 Out : SV_Target0)
 {
 	float2 Pixel = SvPosition.xy;
 	float2 Local = Pixel - View.ViewRectMin.xy;
-	if (any(Local < 0.0) || any(Local >= View.ViewSizeAndInvSize.xy) || !DSkyR_IsSky(int2(Pixel)))
+	if (any(Local < 0.0) || any(Local >= View.ViewSizeAndInvSize.xy) || !DSkyR_IsSky(int2(Pixel), DSkyR_ViewDir(Pixel)))
 	{
 		discard;
 	}
@@ -2019,7 +2186,13 @@ void CompositePS(float4 SvPosition : SV_POSITION, out float4 Out : SV_Target0)
 		Out = float4(Tint * (1.0 - 0.85 * Line), 1.0);
 		return;
 	}
-	Out = CloudColor.SampleLevel(CloudSampler, (Local / float(Downsample)) * CloudInvExtent, 0);
+	float2 CloudRay = DSkyR_ViewUV(Local);
+	Out = CloudColor.SampleLevel(CloudSampler, CloudRay * CloudInvExtent, 0);
+	uint Inspect = DSkyR_Inspection(int2(CloudRay));
+	if (Inspect >= 1u && Inspect <= 3u)
+	{
+		return;
+	}
 	// (How much of the pixel the clouds cover, taken before the fill below: the fill closes the rest, and the lightning
 	// further down, lighting what it took for cloud, lit the whole stretch under the planet's horizon alike -- a band the
 	// frame's width, sharp along its top, flashing over the deck whenever a strike fell.)
@@ -2205,13 +2378,13 @@ void CompositeBelowPS(float4 SvPosition : SV_POSITION, out float4 Out : SV_Targe
 {
 	float2 Pixel = SvPosition.xy;
 	float2 Local = Pixel - View.ViewRectMin.xy;
-	if (any(Local < 0.0) || any(Local >= View.ViewSizeAndInvSize.xy) || DSkyR_IsSky(int2(Pixel)))
+	if (any(Local < 0.0) || any(Local >= View.ViewSizeAndInvSize.xy) || DSkyR_IsSky(int2(Pixel), DSkyR_ViewDir(Pixel)))
 	{
 		discard;
 	}
 	float3 V = DSkyR_ViewDir(Pixel);
 	float SceneT = DSkyR_SceneDistance(int2(Pixel), V);
-	float2 H = Local / float(Downsample) - 0.5;
+	float2 H = DSkyR_ViewUV(Local) - 0.5;
 	int2 Base = int2(floor(H));
 	float2 Fr = H - float2(Base);
 	int2 Size = DSkyR_RaySize();

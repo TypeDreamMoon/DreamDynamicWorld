@@ -44,6 +44,12 @@
 #define DCS_MAP_ADJUST float4(0.0, 0.0, 0.0, 0.0)
 #endif
 
+// How much the renderer turns the billows and draws the fine wisps out in the wind (0..1). Its light and view
+// samples use the same value. The dome and other callers without the parameter keep their original field.
+#ifndef DCS_CLOUD_MOTION
+#define DCS_CLOUD_MOTION 0.0
+#endif
+
 // The weather the map holds as the sky modifiers change it: (cover, darkness, precipitation).
 float3 DCS_AdjustMap(float3 Weather)
 {
@@ -383,6 +389,7 @@ struct FDCloudShape
 	                      // lower the further out (not a distance: a cumulus falls some 0.1 per 300 m, a deck 1 per
 	                      // 200 m above or under it, a storm tower 1 per 700 m; -1 below or above the layer)
 	float Density;        // 0..1: Solid weighed by the cloud type's density (the volumetric extinction)
+	float Erosion;        // shape actually removed by the billows, without the march's safety margin
 	float Conservative;   // an upper bound of both (0 = surely empty); around a storm's cumulonimbus it reaches
 	                      // DCS_STORM_BOUND_MARGIN beyond the cloud
 	float Dark;           // storm darkness here
@@ -859,6 +866,22 @@ FDCloudShape DCS_Field(float2 P, float2 World2, float3 Rel, float Z, float3 Weat
 	// here and parts them there, crowded cauliflower rather than beads. They carve the shape's outer part; deep in a
 	// large body they only dent it, so its middle shows no rings.
 	float3 Warp = float3(F.r - 0.5, F.b - 0.5, 0.5 * (F.r + F.b) - 0.5) * (30000.0 * Scale);
+	float Motion = saturate(DCS_CLOUD_MOTION);
+	if (Motion > 0.0)
+	{
+		// Only the erosion moves within the formation. Carry the upper billows farther in the wind than the
+		// lower ones, with a little more shear above the deck in a storm. Keep this in the shared field so the
+		// light and the surface see the same rise and fall, even with fine detail off.
+		float Shear = 6000.0 * smoothstep(0.02, 0.75, H) + 2200.0 * smoothstep(0.75, 2.3, H) - 1500.0;
+		Shear *= 0.75 + 0.5 * Wide.r;
+		// Each clump turns at its own phase, trailing off toward the base and in a flat deck. Four whole
+		// turns per formation cycle meet at the wrap. All offsets are local (cm at unit scale).
+		float Turn = 4.0 * Phase + 0.65 * F.r + 0.32 * F.b + 0.55 * Wide.g - 0.25 * H;
+		float RollSin, RollCos;
+		sincos(6.28318530718 * Turn, RollSin, RollCos);
+		float Swirl = (0.5 + 0.5 * Grow) * (1.0 - 0.55 * S.Deck) * (0.3 + 0.7 * saturate(2.0 * S.Height));
+		Warp += float3(Wind * (Shear + 4300.0 * Swirl * RollCos), -3500.0 * Swirl * RollSin) * (Motion * Scale);
+	}
 	float3 Q = (float3(P, Z) + Warp) / (500000.0 * Scale);
 	float4 E = Noise.SampleLevel(NoiseSampler, Q, 0);
 	float Deep = max(smoothstep(0.1, 0.4, Base), S.Deck);
@@ -882,11 +905,28 @@ FDCloudShape DCS_Field(float2 P, float2 World2, float3 Rel, float Z, float3 Weat
 		float Fine = Detail * (1.0 - smoothstep(300000.0, 1500000.0, length(Rel))) * smoothstep(0.05, 0.3, Base);
 		if (Fine > 0.0)
 		{
-			float N = Noise.SampleLevel(NoiseSampler, Q * 3.5 + E.rgb * 0.21, 0).a;
+			float3 FineQ = Q * 3.5 + E.rgb * 0.21;
+			float Feather = Motion * (1.0 - 0.7 * Thin);
+			if (Feather > 0.0)
+			{
+				// Stretch the wisps along the wind locally, in uneven patches about 300 m wide. The cubic
+				// returns to zero with matching slopes at both ends. At most 21 m, independent of world origin.
+				float Fold = frac(dot(P, Wind) * (7.0 / (220000.0 * Scale)) + 1.3 * F.r + 0.8 * F.b + H) - 0.5;
+				FineQ.xy -= Wind * (Feather * 0.22 * 0.34 * Fold * (1.0 - 4.0 * Fold * Fold));
+			}
+			float4 Threads = Noise.SampleLevel(NoiseSampler, FineQ, 0);
+			float N = Threads.a;
+			if (Feather > 0.0)
+			{
+				// Break up the edge in small bunches, preserving the erosion-only bound and the soft interior.
+				float Fray = saturate(N + 0.28 * (N - 0.5) + 0.18 * (Threads.b - 0.5));
+				N = lerp(N, Fray, Feather * (1.0 - smoothstep(0.2, 0.55, Shape)));
+			}
 			Shape -= (1.0 - N) * Cloud2.z * Fine * Profile.z;
 		}
 	}
 	S.Solid = saturate(Shape);
+	S.Erosion = saturate(Base - S.Solid);
 	S.Signed = min(Shape, 1.0);
 	// The density rises steeply inside the surface (a cumulus is optically thick: its outline is clear, its inside
 	// unseen); small clouds, bases and a deck's gaps stay thinner.

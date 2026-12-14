@@ -471,6 +471,8 @@ void ADreamSky::GetCloudLookParameters(FDreamSkyCloudLookParameters& Out) const
 		Out.Glow = R.Glow;
 		Out.BaseGlow = R.BaseGlow;
 		Out.DeckMottle = R.DeckMottle;
+		Out.DiffuseRelief = R.DiffuseRelief;
+		Out.BillowMotion = R.BillowMotion;
 		Out.ShadeTint = R.ShadeTint;
 		Out.ViewThinning = R.ViewThinning;
 		Out.ScatterForward = R.ScatterForward;

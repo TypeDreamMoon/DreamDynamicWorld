@@ -112,6 +112,31 @@ static TAutoConsoleVariable<int32> CVarDreamSkyCloudRenderMultipleScattering(
 	TEXT("(Debugging) The realistic clouds' multiple scattering whatever the style says: 0 octaves, 1 two exponential tails, 2 a diffuse field, 3 the tails with the field's confidence (the default); -1 = the style's."),
 	ECVF_RenderThreadSafe);
 
+static TAutoConsoleVariable<float> CVarDreamSkyCloudRelief(
+	TEXT("DreamSky.CloudRender.Relief"), -1.0f,
+	TEXT("Realistic clouds: occlusion and bounce between billows, 0..1. -1 uses the style's DiffuseRelief."),
+	ECVF_RenderThreadSafe);
+
+static TAutoConsoleVariable<float> CVarDreamSkyCloudMotion(
+	TEXT("DreamSky.CloudRender.Motion"), -1.0f,
+	TEXT("Realistic clouds: billow shear and rolling motion, 0..1. -1 uses the style's BillowMotion."),
+	ECVF_RenderThreadSafe);
+
+static TAutoConsoleVariable<int32> CVarDreamSkyCloudInspect(
+	TEXT("DreamSky.CloudRender.Inspect"), 0,
+	TEXT("Compare the left part of the realistic sky with the full march. 0 off, 1 direct light, 2 sun visibility, 3 density section, 4 without relief."),
+	ECVF_RenderThreadSafe);
+
+static TAutoConsoleVariable<float> CVarDreamSkyCloudCompare(
+	TEXT("DreamSky.CloudRender.Compare"), 0.5f,
+	TEXT("Fraction of each view showing the selected cloud inspection pass (0..1)."),
+	ECVF_RenderThreadSafe);
+
+static TAutoConsoleVariable<float> CVarDreamSkyCloudSection(
+	TEXT("DreamSky.CloudRender.Section"), 0.0f,
+	TEXT("Distance in km to cut away along each view ray in cloud inspection mode 3."),
+	ECVF_RenderThreadSafe);
+
 static TAutoConsoleVariable<int32> CVarDreamSkyCloudRenderColours(
 	TEXT("DreamSky.CloudRender.Colours"), -1,
 	TEXT("The toon and painted clouds' colours whatever the style says: 0 from the physical sky's light, 1 the style's curves as they are; -1 = the style's bCloudColorsAbsolute."),
@@ -193,8 +218,8 @@ class FDreamSkyCloudMarchCS : public FGlobalShader
 		SHADER_PARAMETER_SAMPLER(SamplerState, CloudNoiseSampler)
 		SHADER_PARAMETER(int32, MaxSamples)
 		SHADER_PARAMETER(uint32, MarchDebug)
-		SHADER_PARAMETER_RDG_TEXTURE(Texture3D<float>, NearTau)
-		SHADER_PARAMETER_RDG_TEXTURE(Texture3D<float>, FarTau)
+		SHADER_PARAMETER_RDG_TEXTURE(Texture3D<float2>, NearTau)
+		SHADER_PARAMETER_RDG_TEXTURE(Texture3D<float2>, FarTau)
 		SHADER_PARAMETER_SAMPLER(SamplerState, TauSampler)
 		SHADER_PARAMETER(FVector4f, NearCenterExtent)
 		SHADER_PARAMETER(FVector4f, FarCenterExtent)
@@ -273,7 +298,7 @@ class FDreamSkyCloudSunMapCS : public FGlobalShader
 		SHADER_PARAMETER(FVector4f, MapCenterExtent)
 		SHADER_PARAMETER(FIntVector, MapResolution)
 		SHADER_PARAMETER(FIntVector, MapOffset)
-		SHADER_PARAMETER_RDG_TEXTURE_UAV(RWTexture3D<float>, OutTau)
+		SHADER_PARAMETER_RDG_TEXTURE_UAV(RWTexture3D<float2>, OutTau)
 		SHADER_PARAMETER_RDG_TEXTURE_UAV(RWTexture2D<float>, OutGroundTau)
 	END_SHADER_PARAMETER_STRUCT()
 
@@ -416,8 +441,8 @@ class FDreamSkyCloudPanoramaCS : public FGlobalShader
 		SHADER_PARAMETER_SAMPLER(SamplerState, CloudNoiseSampler)
 		SHADER_PARAMETER(int32, MaxSamples)
 		SHADER_PARAMETER(uint32, MarchDebug)   // (the marches it shares read it; always 0 here)
-		SHADER_PARAMETER_RDG_TEXTURE(Texture3D<float>, NearTau)
-		SHADER_PARAMETER_RDG_TEXTURE(Texture3D<float>, FarTau)
+		SHADER_PARAMETER_RDG_TEXTURE(Texture3D<float2>, NearTau)
+		SHADER_PARAMETER_RDG_TEXTURE(Texture3D<float2>, FarTau)
 		SHADER_PARAMETER_SAMPLER(SamplerState, TauSampler)
 		SHADER_PARAMETER(FVector4f, NearCenterExtent)
 		SHADER_PARAMETER(FVector4f, FarCenterExtent)
@@ -758,7 +783,7 @@ void FDreamSkyCloudViewExtension::PackLookParameters(const FDreamSkyCloudLookPar
 	Out[159] = FVector4f(L.PaintedCloudLitScale.R, L.PaintedCloudLitScale.G, L.PaintedCloudLitScale.B, 0.0f);
 	Out[160] = FVector4f(L.PaintedCloudShadeScale.R, L.PaintedCloudShadeScale.G, L.PaintedCloudShadeScale.B, 0.0f);
 	Out[161] = L.CloudToStyle;
-	Out[162] = FVector4f(L.MoonlightCloudSaturation, L.CloudAfterglow, 0.0f, 0.0f);
+	Out[162] = FVector4f(L.MoonlightCloudSaturation, L.CloudAfterglow, L.DiffuseRelief, L.BillowMotion);
 	// The realistic look's multiple scattering (DreamSkyCloudRender.usf's LP_Ms*).
 	Out[163] = FVector4f(L.ShortTail, L.ShortTailFalloff, L.LongTail, L.LongTailFalloff);
 	Out[164] = FVector4f(L.ShortTailOcclusion, L.LongTailOcclusion, L.BuildUp, float(uint8(L.MultipleScattering)));
@@ -778,8 +803,9 @@ void FDreamSkyCloudViewExtension::SetupViewFamily(FSceneViewFamily& InViewFamily
 	Settings.DebugMode = CVarDreamSkyCloudRenderDebug.GetValueOnGameThread();
 	UDreamSkySubsystem* Sky = Subsystem.Get();
 	const ADreamSky* Actor = Sky ? Sky->GetSky() : nullptr;
-	// The dome follows the camera within 2 % of its radius; half the radius parts it safely from the scene.
-	Settings.SkyDepth = Actor ? Actor->DomeRadius * 0.5f : 1.0e30f;
+	// Use the same radius as the dome's height-fog cutoff. At half the radius the far ground
+	// could be fogged over the clouds in the sky pass, yet excluded from the later scene pass.
+	Settings.SkyDepth = Actor ? Actor->DomeRadius * 0.8f : 1.0e30f;
 
 	const UDreamWorldSubsystem* Clock = Sky ? Sky->ClockSubsystem.Get() : nullptr;
 	// (A capture's family is set up after the view that watches has told where it is this frame; that view's own family
@@ -891,6 +917,16 @@ void FDreamSkyCloudViewExtension::SetupViewFamily(FSceneViewFamily& InViewFamily
 		{
 			Look.Toon = Sky->GetLook().Toon;
 		}
+		// A layer override changes the visible clouds, leaving the sky light and the ground shadow alone.
+		// Ease the visible displacement over the dissolve to keep the two looks registered.
+		const int32 Realistic = int32(EDreamSkyCloudLook::Realistic);
+		const float Share = FMath::Lerp(Settings.LookFrom == Realistic ? 1.0f : 0.0f, Settings.Look == Realistic ? 1.0f : 0.0f, Settings.LookMix);
+		const float Relief = CVarDreamSkyCloudRelief.GetValueOnGameThread();
+		const float Motion = CVarDreamSkyCloudMotion.GetValueOnGameThread();
+		Look.DiffuseRelief = FMath::Clamp(Relief < 0.0f ? Look.DiffuseRelief : Relief, 0.0f, 1.0f);
+		const float Amount = FMath::Clamp(Motion < 0.0f ? Look.BillowMotion : Motion, 0.0f, 1.0f);
+		Settings.ViewMotion = Amount * Share;
+		Look.BillowMotion = Settings.PanoramaLook == Realistic ? Amount : 0.0f;
 		PackLookParameters(Look, Settings.LookParameters);
 
 		Settings.Downsample = FMath::Clamp(CVarDreamSkyCloudRenderDownsample.GetValueOnGameThread(), 1, 4);
@@ -1137,6 +1173,26 @@ void FDreamSkyCloudViewExtension::RenderClouds(FRDGBuilder& GraphBuilder, FScene
 		FillAtmosphere(Common, Settings);
 	};
 
+	// Inspection is local to each watching view. Keep the split as a fraction until the shader
+	// knows the actual ray grid (the scene textures may hold more than one player).
+	FVector3f Inspection = FVector3f::ZeroVector;
+	if (Settings.Look == int32(EDreamSkyCloudLook::Realistic) && Settings.LookMix >= 1.0f && DreamWorld::IsWatchingView(InView))
+	{
+		const int32 Mode = FMath::Clamp(CVarDreamSkyCloudInspect.GetValueOnRenderThread(), 0, 4);
+		if (Mode != 0)
+		{
+			const float Split = FMath::Clamp(CVarDreamSkyCloudCompare.GetValueOnRenderThread(), 0.0f, 1.0f);
+			const float Cut = Mode == 3 ? FMath::Clamp(CVarDreamSkyCloudSection.GetValueOnRenderThread(), 0.0f, 250.0f) : 0.0f;
+			Inspection = FVector3f(float(Mode), Split, Cut * 100000.0f);
+		}
+	}
+	auto SetViewLook = [&](auto& Look)
+	{
+		Look[162].W = Settings.ViewMotion;
+		Look[17].Z = Inspection.X;
+		Look[17].W = Inspection.Y;
+		Look[7].W = Inspection.Z;
+	};
 	FRDGTextureRef Clouds = nullptr;
 	FRDGTextureRef CloudsDepth = nullptr;
 	if (Settings.bClouds)
@@ -1182,6 +1238,7 @@ void FDreamSkyCloudViewExtension::RenderClouds(FRDGBuilder& GraphBuilder, FScene
 			// (Every ray in one pass unless the look dissolves: set, or the pass reads whatever the memory held.)
 			Params->LookRays = FIntVector4(0, 0, 0, 0);
 			FillCommon(Params->Common);
+			SetViewLook(Params->Common.LookParameters);
 			DreamSkyCloudRender::TraceView(InView, Params->Common.CameraWorld, IsOverCloudBase(InView));
 			Params->SceneDepth = SceneDepth;
 			Params->WeatherMap = WeatherMap;
@@ -1261,8 +1318,10 @@ void FDreamSkyCloudViewExtension::RenderClouds(FRDGBuilder& GraphBuilder, FScene
 		// grain. The reprojection and the neighbourhood clamp keep an old history from ghosting.)
 		// (Nor whatever size it was drawn at: it is read by where the clouds were on screen, at the ray grid it keeps, so a
 		// change of screen percentage or of the window resamples it instead of reading it at the wrong place.)
+		const FVector2f ReliefMotion(Settings.LookParameters[162].Z, Settings.ViewMotion);
 		const bool bHistory = History.IsValid() && History->Color.IsValid() && History->Depth.IsValid() && History->RaySize.IsValid()
-			&& History->Downsample == Downsample
+			&& History->Downsample == Downsample && History->Inspection == Inspection
+			&& History->ReliefMotion.Equals(ReliefMotion, 0.05f)
 			&& (History->Look == Settings.Look || (Settings.LookMix < 1.0f && History->Look == Settings.LookFrom));
 		UE_LOG(LogDreamSky, VeryVerbose, TEXT("Clouds: view key %u, %dx%d (march %dx%d), %s, family frame %u"), Key, ViewSize.X, ViewSize.Y, Half.X, Half.Y,
 			bHistory ? TEXT("history") : (History.IsValid() ? TEXT("history dropped") : TEXT("no history kept")), InView.Family ? InView.Family->FrameNumber : 0u);
@@ -1280,6 +1339,7 @@ void FDreamSkyCloudViewExtension::RenderClouds(FRDGBuilder& GraphBuilder, FScene
 		{
 			FDreamSkyCloudTemporalCS::FParameters* Params = GraphBuilder.AllocParameters<FDreamSkyCloudTemporalCS::FParameters>();
 			FillCommon(Params->Common);
+			SetViewLook(Params->Common.LookParameters);
 			Params->CurrentColor = MarchColor;
 			Params->CurrentDepth = MarchDepth;
 			Params->HistoryColor = bHistory ? GraphBuilder.RegisterExternalTexture(History->Color) : MarchColor;
@@ -1318,6 +1378,8 @@ void FDreamSkyCloudViewExtension::RenderClouds(FRDGBuilder& GraphBuilder, FScene
 			History->ViewSize = ViewSize;
 			History->Downsample = Downsample;
 			History->Look = Settings.Look;
+			History->Inspection = Inspection;
+			History->ReliefMotion = ReliefMotion;
 			History->LastFrame = GFrameCounterRenderThread;
 			History->Drift = Drift;
 			History->WorldSeconds = Settings.WorldSeconds;
@@ -1336,11 +1398,13 @@ void FDreamSkyCloudViewExtension::RenderClouds(FRDGBuilder& GraphBuilder, FScene
 			Entry.Downsample = Downsample;
 			FMemory::Memcpy(Entry.Parameters, Settings.Parameters, sizeof(Entry.Parameters));
 			FMemory::Memcpy(Entry.LookParameters, Settings.LookParameters, sizeof(Entry.LookParameters));
+			SetViewLook(Entry.LookParameters);
 		}
 	}
 
 	FDreamSkyCloudCompositePS::FParameters* Params = GraphBuilder.AllocParameters<FDreamSkyCloudCompositePS::FParameters>();
 	FillCommon(Params->Common);
+	SetViewLook(Params->Common.LookParameters);
 	Params->SceneDepth = SceneDepth;
 	Params->CloudColor = Clouds ? Clouds : GSystemTextures.GetBlackDummy(GraphBuilder);
 	Params->CloudSampler = TStaticSamplerState<SF_Bilinear, AM_Clamp, AM_Clamp, AM_Clamp>::GetRHI();
@@ -1430,7 +1494,9 @@ void FDreamSkyCloudViewExtension::UpdateSunMaps(FRDGBuilder& GraphBuilder, const
 		const bool bHave = Map.Texture.IsValid() && Map.Ground.IsValid() && Map.Texture->GetDesc().GetSize() == Resolution;
 		const bool bStale = CenterExtent != Map.CenterExtent || FVector3f::DotProduct(Light, Map.Light) < MaxTurnCos
 			|| FVector3f::DotProduct(GroundLight, Map.GroundLight) < MaxTurnCos || Slices == 1;
-		const bool bWhole = !bHave || (bFirstThisFrame && (RenderSettings.bSunMapsWhole || bJumped || (bStale && (Turn == Cascade || bTakesOver))));
+		const float Motion = RenderSettings.LookParameters[162].W;
+		const bool bReshaped = FMath::Abs(Motion - Map.Motion) > 0.05f;
+		const bool bWhole = !bHave || (bFirstThisFrame && (RenderSettings.bSunMapsWhole || bJumped || bReshaped || (bStale && (Turn == Cascade || bTakesOver))));
 		const bool bSlice = !bWhole && bFirstThisFrame && Slices > 1 && Turn == Cascade;
 		if (!bWhole && !bSlice)
 		{
@@ -1448,7 +1514,7 @@ void FDreamSkyCloudViewExtension::UpdateSunMaps(FRDGBuilder& GraphBuilder, const
 		}
 		else
 		{
-			Tau = GraphBuilder.CreateTexture(FRDGTextureDesc::Create3D(Resolution, PF_R16F, FClearValueBinding::None,
+			Tau = GraphBuilder.CreateTexture(FRDGTextureDesc::Create3D(Resolution, PF_G16R16F, FClearValueBinding::None,
 				TexCreate_ShaderResource | TexCreate_UAV), Cascade == 0 ? TEXT("DreamSky.SunMapNear") : TEXT("DreamSky.SunMapFar"));
 			Ground = GraphBuilder.CreateTexture(FRDGTextureDesc::Create2D(FIntPoint(Resolution.X, Resolution.Y), PF_R16F,
 				FClearValueBinding::None, TexCreate_ShaderResource | TexCreate_UAV), Cascade == 0 ? TEXT("DreamSky.GroundMapNear") : TEXT("DreamSky.GroundMapFar"));
@@ -1456,6 +1522,7 @@ void FDreamSkyCloudViewExtension::UpdateSunMaps(FRDGBuilder& GraphBuilder, const
 		// (The rows of this slice; a whole cascade from its first. A whole redraw starts the rounds of slices over.)
 		const int32 Rows = bWhole ? Resolution.Y : FMath::DivideAndRoundUp(Resolution.Y, Slices);
 		const int32 FirstRow = bWhole ? 0 : Map.NextSlice * Rows;
+		Map.Motion = Motion;
 		if (bWhole)
 		{
 			Map.CenterExtent = CenterExtent;
@@ -1564,8 +1631,11 @@ void FDreamSkyCloudViewExtension::UpdateSunMaps(FRDGBuilder& GraphBuilder, const
 	// itself is spread over frames): from the view, a ray a texel, half the samples, without the weather haze (the dome
 	// adds it). Half its rows an update, the upper half and the lower half in turn: the whole of it every eighth frame, an
 	// update as dear as a whole 256 x 128 one was.
+	// Water also reads this panorama directly. A moving film camera and an accelerated
+	// sunset need both hemispheres at the same instant, without eight-frame steps.
+	const bool bWholePanorama = RenderSettings.bCinematic;
 	FRHITexture* PanoramaRHI = RenderSettings.Panorama ? RenderSettings.Panorama->TextureRHI.GetReference() : nullptr;
-	if (PanoramaRHI && EnumHasAnyFlags(PanoramaRHI->GetFlags(), TexCreate_UAV) && (Frame & 3) == 0)
+	if (PanoramaRHI && EnumHasAnyFlags(PanoramaRHI->GetFlags(), TexCreate_UAV) && (bWholePanorama || (Frame & 3) == 0))
 	{
 		FRDGTextureRef Panorama = RegisterExternalTexture(GraphBuilder, PanoramaRHI, TEXT("DreamSky.CloudPanorama"));
 		const FIntPoint Resolution(PanoramaRHI->GetSizeXYZ().X, PanoramaRHI->GetSizeXYZ().Y);
@@ -1586,8 +1656,8 @@ void FDreamSkyCloudViewExtension::UpdateSunMaps(FRDGBuilder& GraphBuilder, const
 		Params->StormProximity = Graph.StormProximity;
 		Params->ProximityResolution = DreamSkyCloudRender::ProximityResolution;
 		Params->PanoramaResolution = Resolution;
-		const int32 Rows = (Resolution.Y + 1) / 2;
-		Params->PanoramaRowStart = (Frame & 4) ? Rows : 0;
+		const int32 Rows = bWholePanorama ? Resolution.Y : (Resolution.Y + 1) / 2;
+		Params->PanoramaRowStart = !bWholePanorama && (Frame & 4) ? Rows : 0;
 		Params->PanoramaRows = Rows;
 		Params->OutPanorama = GraphBuilder.CreateUAV(Panorama);
 		FDreamSkyCloudMarchCS::FPermutationDomain Permutation;

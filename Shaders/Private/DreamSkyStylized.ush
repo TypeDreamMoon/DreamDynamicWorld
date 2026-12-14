@@ -653,7 +653,8 @@ struct FDSkyCloudSample
 	float Density;      // 0..1, the surface at one half
 	float Solid;        // 0..1, the clouds' solid shape: the surface is where it reaches the field's Iso
 	float Signed;       // the shape before it is clamped: Solid inside, below 0 outside and the lower the further out
-	float Form;         // the shape before the billows eat into it: >= Solid, so below Iso no cloud can be here
+	float Form;         // conservative bound for the march, including the extra search margin near a tower
+	float Erosion;      // how much of the shape the billows removed, before any clearing round a light
 	float Dark;         // storm darkness here
 	float Column;       // cm: how tall the cloud type standing here is
 	float Height;       // 0 base .. 1 top, where the point sits in that column
@@ -1100,6 +1101,7 @@ FDSkyCloudSample DSky_CloudAt(float3 P, FDSkyCloudField F, bool bNear, FDCloudAn
 	S.Solid = C.Solid;
 	S.Signed = C.Signed;
 	S.Form = C.Conservative;
+	S.Erosion = C.Erosion;
 	S.Dark = C.Dark;
 	S.Column = C.Column;
 	S.Height = C.Height;

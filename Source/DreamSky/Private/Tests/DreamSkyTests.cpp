@@ -353,8 +353,13 @@ bool FDreamSkyCloudNoiseTest::RunTest(const FString& Parameters)
 		return false;
 	}
 	TestFalse(TEXT("stored as data, not colour"), Noise->SRGB);
+#if WITH_EDITORONLY_DATA
 	TestEqual(TEXT("a cube of voxels"), int32(Noise->Source.GetSizeX()), int32(Noise->Source.GetNumSlices()));
 	TestEqual(TEXT("128 voxels across"), int32(Noise->Source.GetSizeX()), 128);
+#else
+	TestEqual(TEXT("a cube of voxels"), Noise->GetSizeX(), Noise->GetSizeZ());
+	TestEqual(TEXT("128 voxels across"), Noise->GetSizeX(), 128);
+#endif
 	TestTrue(TEXT("tiles"), Noise->AddressMode == TA_Wrap);
 	return true;
 }
@@ -939,6 +944,8 @@ bool FDreamSkyCloudLookParametersTest::RunTest(const FString& Parameters)
 	const FDreamSkyCloudLookParameters Tuned;
 	TestNearlyEqual(TEXT("the default style: the tuned realistic extinction"), P.Extinction, Tuned.Extinction, 1e-6f);
 	TestNearlyEqual(TEXT("its multiple scattering"), P.MultiScatter, Tuned.MultiScatter, 1e-6f);
+	TestNearlyEqual(TEXT("its diffuse relief"), P.DiffuseRelief, Tuned.DiffuseRelief, 1e-6f);
+	TestNearlyEqual(TEXT("its internal motion"), P.BillowMotion, Tuned.BillowMotion, 1e-6f);
 	TestNearlyEqual(TEXT("the tuned painted extinction"), P.PaintExtinction, Tuned.PaintExtinction, 1e-6f);
 	TestNearlyEqual(TEXT("its tone"), P.LitToneAt, Tuned.LitToneAt, 1e-6f);
 	TestTrue(TEXT("its shade tint"), P.PaintShadeTint.Equals(Tuned.PaintShadeTint, 1e-6f));
@@ -948,6 +955,8 @@ bool FDreamSkyCloudLookParametersTest::RunTest(const FString& Parameters)
 	UDreamSkyStyle* Style = NewObject<UDreamSkyStyle>(GetTransientPackage());
 	Style->RealisticClouds.Extinction = 0.12f;
 	Style->RealisticClouds.Glow = 1.1f;
+	Style->RealisticClouds.DiffuseRelief = 0.23f;
+	Style->RealisticClouds.BillowMotion = 0.61f;
 	Style->PaintedClouds.Extinction = 0.45f;
 	Style->PaintedClouds.EdgeSoftness = 0.1f;
 	Style->PaintedClouds.SilverLining = 2.0f;
@@ -974,6 +983,9 @@ bool FDreamSkyCloudLookParametersTest::RunTest(const FString& Parameters)
 		// The realistic look's multiple scattering: its model and its settings, after the colour scales.
 		TestTrue(TEXT("the style's multiple scattering"), P.MultipleScattering == EDreamSkyMultipleScattering::DualExponential);
 		TestNearlyEqual(TEXT("its model packed"), Packed[164].W, 1.0f, 1e-6f);
+		TestNearlyEqual(TEXT("the style's diffuse relief packed"), Packed[162].Z, 0.23f, 1e-6f);
+		TestNearlyEqual(TEXT("the style's motion packed"), Packed[162].W, 0.61f, 1e-6f);
+		TestTrue(TEXT("the shared lighting has no view inspection"), Packed[17].Z == 0.0f && Packed[17].W == 0.0f && Packed[7].W == 0.0f);
 		TestNearlyEqual(TEXT("its long tail packed"), Packed[163].Z, 0.9f, 1e-6f);
 		TestNearlyEqual(TEXT("its lee slope packed"), Packed[165].Z, 0.7f, 1e-6f);
 	}
