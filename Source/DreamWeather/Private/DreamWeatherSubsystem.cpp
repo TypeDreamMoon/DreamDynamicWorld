@@ -22,6 +22,7 @@
 #include "HAL/PlatformTime.h"
 #include "JsonObjectConverter.h"
 #include "Misc/App.h"
+#include "RHI.h"
 #include "TextureResource.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(DreamWeatherSubsystem)
@@ -1198,7 +1199,10 @@ void UDreamWeatherSubsystem::UpdateWeatherMap(UDreamWorldSubsystem& Clock)
 	MapZoneCount = MapZones.Num() / 3;
 	UDreamWeatherZoneComponent::AppendPolygonPoints(MapZones, 3, PolygonPoints);
 
-	const bool bCanRender = S->bWeatherMap && FApp::CanEverRender() && World && World->Scene != nullptr && !IsRunningDedicatedServer();
+	// FDreamWeatherMapCS has no permutation below SM5. Keep the CPU zone records above,
+	// but do not acquire the shared target or advertise an undrawn map in a mobile view.
+	const bool bCanRender = S->bWeatherMap && FApp::CanEverRender() && !GUsingNullRHI && !IsRunningDedicatedServer()
+		&& World && World->Scene && World->GetFeatureLevel() >= ERHIFeatureLevel::SM5 && GMaxRHIFeatureLevel >= ERHIFeatureLevel::SM5;
 	bool bRedrawAll = false;
 	if (bCanRender && !MapWriter.Acquire(World, bRedrawAll))
 	{

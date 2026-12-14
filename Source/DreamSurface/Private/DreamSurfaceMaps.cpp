@@ -20,6 +20,7 @@
 #include "Engine/World.h"
 #include "HAL/IConsoleManager.h"
 #include "Misc/App.h"
+#include "RHI.h"
 #include "UObject/UObjectIterator.h"
 
 namespace DreamSurface::Maps
@@ -389,7 +390,10 @@ void FDreamSurfaceMaps::Update(UDreamSurfaceSubsystem& Surface, UDreamWorldSubsy
 	Clock.SetVectorParameter(MPC_SurfaceOptics, FLinearColor(float(Samples), 0.0f, 0.0f, 0.0f));
 
 	UWorld* World = Surface.GetWorld();
-	const bool bCanRender = S->bSurfaceMaps && FApp::CanEverRender() && World && World->Scene != nullptr && !IsRunningDedicatedServer();
+	// The state, cover and trail maps all use SM5 compute shaders.
+	// Lower feature levels still have the per-view values set above.
+	const bool bCanRender = S->bSurfaceMaps && FApp::CanEverRender() && !GUsingNullRHI && !IsRunningDedicatedServer()
+		&& World && World->Scene && World->GetFeatureLevel() >= ERHIFeatureLevel::SM5 && GMaxRHIFeatureLevel >= ERHIFeatureLevel::SM5;
 	bool bRedrawAll = false;
 	if (bCanRender && !Writer.Acquire(World, bRedrawAll))
 	{
