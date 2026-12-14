@@ -2,9 +2,11 @@
 
 #include "DreamWorldTestListener.h"
 #include "DreamDynamicWorldModule.h"
+#include "DreamWorldCalendar.h"
 #include "DreamWorldCelestial.h"
 #include "DreamWorldParameters.h"
 #include "DreamWorldScheduler.h"
+#include "DreamWorldSeason.h"
 #include "DreamWorldSettings.h"
 #include "DreamWorldSubsystem.h"
 #include "DreamWorldViewProbe.h"
@@ -74,6 +76,33 @@ namespace DreamWorld::Tests
 			}
 		}
 	};
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamWorldSeasonBoundsTest, "DreamWorld.Celestial.SeasonBounds", DreamWorld::Tests::Flags)
+bool FDreamWorldSeasonBoundsTest::RunTest(const FString& Parameters)
+{
+	using namespace DreamWorld;
+	const FDateTime First = FDateTime::MinValue();
+	const FDateTime Last = FDateTime::MaxValue();
+	const double LastSeconds = Celestial::FromDateTime(Last);
+	TestEqual(TEXT("the last instant survives conversion to world seconds"), Celestial::ToDateTime(LastSeconds).GetTicks(), Last.GetTicks());
+	TestEqual(TEXT("a later request stays inside year 9999"), Celestial::ToDateTime(LastSeconds + 86400.).GetTicks(), Last.GetTicks());
+	TestEqual(TEXT("calendar and clock agree at the end"), UDreamWorldCalendar::GregorianDate(LastSeconds).Year, 9999);
+	TestEqual(TEXT("a negative offset cannot escape the first year"), UDreamWorldCalendar::GregorianDate(-1.).Year, 1);
+	TestNearlyEqual(TEXT("1 January of year 1"), Season::YearSinceMarch(First), 306. / 365., 1.e-12);
+	TestNearlyEqual(TEXT("noon of the first day"), Season::YearSinceMarch(Celestial::ToDateTime(43200.)), 306.5 / 365., 1.e-12);
+	TestNearlyEqual(TEXT("last day before a leap March"), Season::YearSinceMarch(FDateTime(2000, 2, 29, 12)), 365.5 / 366., 1.e-12);
+	TestNearlyEqual(TEXT("ordinary century February"), Season::YearSinceMarch(FDateTime(1900, 2, 28, 12)), 364.5 / 365., 1.e-12);
+	TestEqual(TEXT("a new cycle starts on March 1"), Season::YearSinceMarch(FDateTime(1, 3, 1)), 0.);
+	TestNearlyEqual(TEXT("last instant, preceding a leap February"), Season::YearSinceMarch(Last), 306. / 366., 1.e-10);
+	for (const FDateTime Date : { First, Last })
+	{
+		const float North = Season::At(Date, 45.);
+		const float South = Season::At(Date, -45.);
+		TestTrue(TEXT("both hemispheres stay in range"), North >= 0.f && North < 4.f && South >= 0.f && South < 4.f);
+		TestNearlyEqual(TEXT("hemispheres stay half a year apart"), FMath::Abs(North - South), 2.f, 1.e-5f);
+	}
+	return true;
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamWorldArtisticSunTest, "DreamWorld.Celestial.ArtisticSunPath", DreamWorld::Tests::Flags)

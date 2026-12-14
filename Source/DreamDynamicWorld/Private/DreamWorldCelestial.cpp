@@ -181,7 +181,9 @@ namespace DreamWorld::Celestial
 	FDateTime ToDateTime(double WorldSeconds)
 	{
 		const double Clamped = FMath::Clamp(WorldSeconds, 0.0, double(FDateTime::MaxValue().GetTicks()) / double(ETimespan::TicksPerSecond));
-		return FDateTime(int64(Clamped * double(ETimespan::TicksPerSecond)));
+		// MaxValue rounds up to midnight in year 10000 when represented in double seconds.
+		const int64 Ticks = int64(Clamped * double(ETimespan::TicksPerSecond));
+		return FDateTime(FMath::Min(Ticks, FDateTime::MaxValue().GetTicks()));
 	}
 
 	double HoursOfDay(double WorldSeconds)

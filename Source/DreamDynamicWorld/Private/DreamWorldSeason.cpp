@@ -6,11 +6,17 @@ namespace DreamWorld::Season
 {
 	double YearSinceMarch(const FDateTime& Date)
 	{
-		const int32 Year = Date.GetMonth() >= 3 ? Date.GetYear() : Date.GetYear() - 1;
-		const FDateTime March(Year, 3, 1);
-		const double Days = (Date - March).GetTotalDays();
-		const double DaysInYear = (FDateTime(Year + 1, 3, 1) - March).GetTotalDays();
-		return FMath::Clamp(Days / DaysInYear, 0.0, 1.0);
+		// Only construct dates in the given year. The March-to-March interval has
+		// the length of the calendar year containing its February, even at either limit.
+		const int32 Year = Date.GetYear();
+		FTimespan Elapsed = Date - FDateTime(Year, 3, 1);
+		const bool bBeforeMarch = Elapsed.GetTicks() < 0;
+		const int32 DaysInYear = FDateTime::DaysInYear(bBeforeMarch ? Year : Year + 1);
+		if (bBeforeMarch)
+		{
+			Elapsed += FTimespan::FromDays(DaysInYear);
+		}
+		return FMath::Clamp(Elapsed.GetTotalDays() / DaysInYear, 0.0, 1.0);
 	}
 
 	float FromYearFraction(double Fraction)

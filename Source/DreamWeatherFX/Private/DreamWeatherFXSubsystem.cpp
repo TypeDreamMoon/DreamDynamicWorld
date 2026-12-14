@@ -10,6 +10,7 @@
 #include "DreamWeatherSubsystem.h"
 #include "DreamWeatherTypes.h"
 #include "DreamWindSubsystem.h"
+#include "DreamWorldSeason.h"
 #include "DreamWorldSubsystem.h"
 
 #include "CollisionQueryParams.h"
@@ -658,9 +659,7 @@ void UDreamWeatherFXSubsystem::UpdateLayer(int32 Index, const FDreamPrecipitatio
 float UDreamWeatherFXSubsystem::SeasonDebris(const FDateTime& Date, bool bSouthernHemisphere, FLinearColor& OutColor)
 {
 	// Quarters of the year from 1 March.
-	const int32 Year = Date.GetMonth() >= 3 ? Date.GetYear() : Date.GetYear() - 1;
-	const FDateTime March(Year, 3, 1);
-	const double Quarter = (Date - March).GetTotalDays() / (FDateTime(Year + 1, 3, 1) - March).GetTotalDays() * 4.0 + (bSouthernHemisphere ? 2.0 : 0.0);
+	const double Quarter = DreamWorld::Season::YearSinceMarch(Date) * 4.0 + (bSouthernHemisphere ? 2.0 : 0.0);
 	return SeasonDebrisAt(Quarter, OutColor);
 }
 
@@ -670,10 +669,7 @@ double UDreamWeatherFXSubsystem::SeasonQuarter(const UDreamWorldSubsystem& Clock
 	{
 		return double(Clock.GetSeason()) + 0.5;
 	}
-	const FDateTime Date = Clock.GetDateTime();
-	const int32 Year = Date.GetMonth() >= 3 ? Date.GetYear() : Date.GetYear() - 1;
-	const FDateTime March(Year, 3, 1);
-	return (Date - March).GetTotalDays() / (FDateTime(Year + 1, 3, 1) - March).GetTotalDays() * 4.0 + (Clock.GetCelestialSettings().Latitude < 0.0 ? 2.0 : 0.0);
+	return DreamWorld::Season::YearSinceMarch(Clock.GetDateTime()) * 4.0 + (Clock.GetCelestialSettings().Latitude < 0.0 ? 2.0 : 0.0);
 }
 
 float UDreamWeatherFXSubsystem::SeasonDebrisAt(double Quarter, FLinearColor& OutColor)

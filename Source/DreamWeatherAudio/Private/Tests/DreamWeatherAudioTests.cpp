@@ -339,6 +339,12 @@ bool FDreamWeatherAudioSeasonsTest::RunTest(const FString& Parameters)
 {
 	float W[4];
 	float Year = 0.0f;
+	FDreamAmbienceParams::SeasonWeights(FDateTime::MinValue(), false, W, Year);
+	TestNearlyEqual(TEXT("the first day is in winter"), W[3], 1.f, 1.e-5f);
+	TestNearlyEqual(TEXT("ambience at the first instant"), Year, 306.f / 365.f, 1.e-6f);
+	FDreamAmbienceParams::SeasonWeights(FDateTime::MaxValue(), true, W, Year);
+	TestNearlyEqual(TEXT("the last day in the south is in summer"), W[1], 1.f, 1.e-5f);
+	TestNearlyEqual(TEXT("ambience at the last instant"), Year, 306.f / 366.f, 1.e-6f);
 	FDreamAmbienceParams::SeasonWeights(FDateTime(2026, 4, 15), false, W, Year);
 	TestNearlyEqual(TEXT("mid April: spring"), W[0], 1.0f, 1.0e-3f);
 	FDreamAmbienceParams::SeasonWeights(FDateTime(2026, 4, 15), true, W, Year);
@@ -501,6 +507,11 @@ bool FDreamWeatherAudioSeasonOverrideTest::RunTest(const FString& Parameters)
 	W.Clock->ClearSeasonOverride();
 	W.Settle(2);
 	TestNearlyEqual(TEXT("let go: the date's"), W.Audio->GetAmbienceParams().Year, DateYear, 1.0e-6f);
+
+	// A clock driven from elapsed seconds can still be in January of year one.
+	W.Clock->SetWorldSeconds(12.0 * 3600.0);
+	W.Clock->Tick(0.f);
+	TestNearlyEqual(TEXT("first noon through the clock and weather"), W.Audio->GetAmbienceParams().Year, 306.5f / 365.f, 1.0e-5f);
 	return true;
 }
 

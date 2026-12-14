@@ -2,6 +2,7 @@
 
 #include "DreamWeatherAudioSettings.h"
 #include "DreamAmbiencePreset.h"
+#include "DreamWorldSeason.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(DreamWeatherAudioSettings)
 
@@ -128,11 +129,7 @@ void FDreamAmbienceParams::ForEach(TFunctionRef<void(FName, float)> Visit) const
 void FDreamAmbienceParams::SeasonWeights(const FDateTime& Date, bool bSouthernHemisphere, float OutWeights[4], float& OutYear)
 {
 	// Year: 0 on 1 March (the start of the meteorological spring) .. 1 a year later.
-	const int32 Year = Date.GetMonth() >= 3 ? Date.GetYear() : Date.GetYear() - 1;
-	const FDateTime March(Year, 3, 1);
-	const double Days = (Date - March).GetTotalDays();
-	const double DaysInYear = (FDateTime(Year + 1, 3, 1) - March).GetTotalDays();
-	OutYear = float(FMath::Clamp(Days / DaysInYear, 0.0, 1.0));
+	OutYear = float(DreamWorld::Season::YearSinceMarch(Date));
 
 	SeasonWeightsAt(double(OutYear) * 4.0 + (bSouthernHemisphere ? 2.0 : 0.0), OutWeights);
 }

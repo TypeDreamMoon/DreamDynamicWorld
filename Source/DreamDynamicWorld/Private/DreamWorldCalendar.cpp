@@ -1,6 +1,7 @@
 // Copyright DreamMoon. All Rights Reserved.
 
 #include "DreamWorldCalendar.h"
+#include "DreamWorldCelestial.h"
 
 #define LOCTEXT_NAMESPACE "DreamWorldCalendar"
 
@@ -163,7 +164,7 @@ FDreamCelestialSettings UDreamWorldCalendar::Resolve(const FDreamCelestialSettin
 
 FDreamCalendarDate UDreamWorldCalendar::GregorianDate(double WorldSeconds)
 {
-	const FDateTime Date = FDateTime(int64(WorldSeconds * double(ETimespan::TicksPerSecond)));
+	const FDateTime Date = DreamWorld::Celestial::ToDateTime(WorldSeconds);
 	FDreamCalendarDate Out;
 	Out.Year = Date.GetYear();
 	Out.Month = Date.GetMonth();

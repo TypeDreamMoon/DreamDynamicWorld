@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "DreamWorldTypes.h"
+#include "Misc/EnumRange.h"
 #include "DreamWeatherAudioTypes.generated.h"
 
 class USoundBase;

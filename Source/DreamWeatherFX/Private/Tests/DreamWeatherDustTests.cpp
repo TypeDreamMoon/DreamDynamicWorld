@@ -150,6 +150,14 @@ bool FDreamWeatherDebrisSeasonTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("autumn's colour"), Held.Equals(Autumn, 0.02f));
 	Clock->ClearSeasonOverride();
 	TestNearlyEqual(TEXT("let go: the date's again"), FX::SeasonDebrisAt(FX::SeasonQuarter(*Clock), ByClock), DateAmount, 1.0e-6f);
+	for (const FDateTime Boundary : { FDateTime::MinValue(), FDateTime::MaxValue() })
+	{
+		Clock->SetDateTime(Boundary);
+		const bool bSouth = Clock->GetCelestialSettings().Latitude < 0.;
+		const float Amount = FX::SeasonDebris(Boundary, bSouth, ByDate);
+		TestNearlyEqual(TEXT("leaves at the clock limits"), FX::SeasonDebrisAt(FX::SeasonQuarter(*Clock), ByClock), Amount, 1.e-6f);
+		TestTrue(TEXT("leaf colours at the clock limits"), ByClock.Equals(ByDate, 1.e-6f));
+	}
 	return true;
 }
 
