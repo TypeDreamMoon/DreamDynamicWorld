@@ -14,6 +14,7 @@
 #include "DreamWorldSubsystem.h"
 #include "DreamWorldViews.h"
 
+#include "BlendableManager.h"
 #include "DataDrivenShaderPlatformInfo.h"
 #include "Engine/Texture.h"
 #include "Engine/World.h"
@@ -556,6 +557,7 @@ class FDreamSkyLightShaftsCompositePS : public FGlobalShader
 		SHADER_PARAMETER_RDG_TEXTURE(Texture2D, SceneDepth)
 		SHADER_PARAMETER_RDG_TEXTURE(Texture2D<float4>, Shafts)
 		SHADER_PARAMETER_ARRAY(FVector4f, ShaftParameters, [3])
+		SHADER_PARAMETER(FVector4f, ShaftWaterLens)
 		RENDER_TARGET_BINDING_SLOTS()
 	END_SHADER_PARAMETER_STRUCT()
 
@@ -1781,6 +1783,9 @@ FScreenPassTexture FDreamSkyCloudViewExtension::DrawLightShafts(FRDGBuilder& Gra
 	FillCommon(Params->Common);
 	Params->SceneDepth = Entry->SceneDepth;
 	Params->Shafts = Shafts;
+	FBlendableEntry* Iterator = nullptr;
+	const auto* Lens = InView.FinalPostProcessSettings.BlendableManager.IterateBlendables<DreamWorld::FWaterLens>(Iterator);
+	Params->ShaftWaterLens = Lens ? Lens->Plane : FVector4f(0.f, 0.f, 0.f, 0.f);
 	Params->ShaftParameters[0] = Settings.Shafts[0];
 	Params->ShaftParameters[1] = Settings.Shafts[1];
 	Params->ShaftParameters[2] = Settings.Shafts[2];

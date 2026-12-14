@@ -4,7 +4,9 @@
 #include "DreamAtmosphereSettings.h"
 #include "DreamAtmosphereTables.h"
 #include "DreamAtmosphereTypes.h"
+#include "DreamWorldViews.h"
 
+#include "BlendableManager.h"
 #include "DataDrivenShaderPlatformInfo.h"
 #include "Engine/TextureRenderTarget2D.h"
 #include "GlobalShader.h"
@@ -97,6 +99,7 @@ class FDreamAtmosphereAerialCompositePS : public FGlobalShader
 		SHADER_PARAMETER_SAMPLER(SamplerState, AerialSampler)
 		SHADER_PARAMETER_RDG_TEXTURE(Texture2D<float>, SceneDepth)
 		SHADER_PARAMETER(FVector4f, ViewRect)
+		SHADER_PARAMETER(FVector4f, WaterLens)
 		RENDER_TARGET_BINDING_SLOTS()
 	END_SHADER_PARAMETER_STRUCT()
 
@@ -253,6 +256,9 @@ namespace DreamAtmosphere::Aerial
 		Params->FarVolume = FarVolume;
 		Params->AerialSampler = TStaticSamplerState<SF_Bilinear, AM_Clamp, AM_Clamp, AM_Clamp>::GetRHI();
 		Params->SceneDepth = Depth;
+		FBlendableEntry* Iterator = nullptr;
+		const auto* Lens = View.FinalPostProcessSettings.BlendableManager.IterateBlendables<DreamWorld::FWaterLens>(Iterator);
+		Params->WaterLens = Lens ? Lens->Plane : FVector4f(0.f, 0.f, 0.f, 0.f);
 		const FIntRect Rect = SceneColor.ViewRect;
 		Params->ViewRect = FVector4f(float(Rect.Min.X), float(Rect.Min.Y), float(FMath::Max(Rect.Width(), 1)), float(FMath::Max(Rect.Height(), 1)));
 		Params->RenderTargets[0] = FRenderTargetBinding(SceneColor.Texture, ERenderTargetLoadAction::ELoad);

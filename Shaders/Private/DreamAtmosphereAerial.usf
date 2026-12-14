@@ -45,6 +45,7 @@ Texture3D<float4> AerialVolume;
 Texture3D<float4> FarVolume;
 SamplerState AerialSampler;
 Texture2D<float> SceneDepth;
+float4 WaterLens;           // local surface slopes, height above this eye in cm, active
 float4 ViewRect;             // min x, min y, size x, size y (pixels)
 
 
@@ -153,6 +154,17 @@ void CompositePS(float4 SvPosition : SV_POSITION, out float4 OutColor : SV_Targe
 	{
 		return;   // the dome
 	}
+	// Depth still contains the opaque shore behind a translucent water surface.
+	// Composite only on the dry part of this eye's near plane. Water supplies
+	// its own extinction, including above-horizon rays under internal reflection.
+	float Dry = 1.0f;
+	if (WaterLens.w > 0.0f)
+	{
+		float3 Near = TranslatedPosition(Ndc, 1.0f) - TranslatedCamera;
+		float D = Near.z - dot(WaterLens.xy, Near.xy) - WaterLens.z;
+		Dry = smoothstep(-0.05f, 0.14f, D);
+		if (Dry <= 0.0f) { return; }
+	}
 	if (FarSlices > 0 && DistanceKm > MaxDistance)
 	{
 		// Past the volume: between its last slice (at MaxDistance, F 0) and the far slices (the far slice z at
@@ -164,7 +176,7 @@ void CompositePS(float4 SvPosition : SV_POSITION, out float4 OutColor : SV_Targe
 			: FarVolume.SampleLevel(AerialSampler, float3(Uv, (I - 0.5f) / float(FarSlices)), 0);
 		float4 Outer = FarVolume.SampleLevel(AerialSampler, float3(Uv, (I + 0.5f) / float(FarSlices)), 0);
 		float4 FarAir = lerp(Inner, Outer, saturate(F - I));
-		OutColor = float4(FarAir.rgb * View.PreExposure, FarAir.a);
+		OutColor = float4(FarAir.rgb * (View.PreExposure * Dry), lerp(1.0f, FarAir.a, Dry));
 		return;
 	}
 	// The slice's fractional index; before the first slice ends the air fades in from nothing.
@@ -172,5 +184,6 @@ void CompositePS(float4 SvPosition : SV_POSITION, out float4 OutColor : SV_Targe
 	float W = (max(Index, 0.0f) + 0.5f) / float(VolumeSize.z);
 	float4 Air = AerialVolume.SampleLevel(AerialSampler, float3(Uv, W), 0);
 	float Fade = Index < 0.0f ? saturate(DistanceKm / max(SliceDistance(0.0f), 1.0e-6f)) : 1.0f;
+	Fade *= Dry;
 	OutColor = float4(Air.rgb * Fade * View.PreExposure, lerp(1.0f, Air.a, Fade));
 }

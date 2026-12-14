@@ -271,6 +271,7 @@ float HistoryFresh;                       // how much of the history still holds
 
 // The light shafts (FDreamSkyCloudViewExtension::DrawLightShafts).
 float4 ShaftParameters[3];
+float4 ShaftWaterLens; // local wave gradient, height above this eye in cm, active
 #define SH_Strength    ShaftParameters[0].x   // the style's intensity as the cover breaks the sun
 #define SH_Density     ShaftParameters[0].y   // scattering at the reference height, per cm
 #define SH_InvScale    ShaftParameters[0].z   // 1 / the haze's scale height, per cm
@@ -2188,7 +2189,16 @@ void LightShaftsCompositePS(float4 SvPosition : SV_POSITION, out float4 Out : SV
 			Weight += W;
 		}
 	}
-	Out = float4(Sum / max(Weight, 1.0e-6), 0.0);
+	// The depth buffer still sees the shore through a translucent interface. It must not
+	// stencil trees across total internal reflections. The submerged lens has its own beams.
+	float Air = 1.0;
+	if (ShaftWaterLens.w > 0)
+	{
+		float T = max(View.NearPlane, 0.1) / max(0.1, dot(View.ViewForward, V));
+		float D = (V.z - dot(ShaftWaterLens.xy, V.xy)) * T - ShaftWaterLens.z;
+		Air = smoothstep(-0.05, 0.14, D);
+	}
+	Out = float4(Sum * (Air / max(Weight, 1.0e-6)), 0.0);
 }
 
 void CompositeBelowPS(float4 SvPosition : SV_POSITION, out float4 Out : SV_Target0)
