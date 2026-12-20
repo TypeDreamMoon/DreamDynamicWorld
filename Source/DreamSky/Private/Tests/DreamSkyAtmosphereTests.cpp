@@ -130,6 +130,7 @@ bool FDreamSkyAtmosphereBridgeTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+#if WITH_EDITOR
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyAtmosphereBakedTest, "DreamSky.Atmosphere.BakedSky", DreamSkyAtmosphereTests::Flags)
 bool FDreamSkyAtmosphereBakedTest::RunTest(const FString& Parameters)
 {
@@ -248,6 +249,7 @@ bool FDreamSkyAtmosphereBakedTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("and the dome draws the gradient (no table)"), Atmosphere->GetSkyDecode(), 0.0f);
 	return true;
 }
+#endif // WITH_EDITOR
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyAtmosphereWeatherTest, "DreamSky.Atmosphere.AerialWeather", DreamSkyAtmosphereTests::Flags)
 bool FDreamSkyAtmosphereWeatherTest::RunTest(const FString& Parameters)
