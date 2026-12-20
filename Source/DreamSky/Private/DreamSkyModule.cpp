@@ -33,9 +33,11 @@ void FDreamSkyModule::StartupModule()
 		{
 			if (FCoreRedirects::IsInitialized() && RedirectsHandle.IsValid())
 			{
-				AddRedirects();
-				IPluginManager::Get().OnLoadingPhaseComplete().Remove(RedirectsHandle);
+				const FDelegateHandle CompletedHandle = RedirectsHandle;
 				RedirectsHandle.Reset();
+				AddRedirects();
+				// Removing this delegate can destroy the running lambda and its captures.
+				IPluginManager::Get().OnLoadingPhaseComplete().Remove(CompletedHandle);
 			}
 		});
 	}
