@@ -313,8 +313,10 @@ bool FDreamSkyCloudNoiseTest::RunTest(const FString& Parameters)
 		return false;
 	}
 	TestFalse(TEXT("stored as data, not colour"), Noise->SRGB);
+#if WITH_EDITORONLY_DATA
 	TestEqual(TEXT("a cube of voxels"), int32(Noise->Source.GetSizeX()), int32(Noise->Source.GetNumSlices()));
 	TestEqual(TEXT("128 voxels across"), int32(Noise->Source.GetSizeX()), 128);
+#endif // WITH_EDITORONLY_DATA
 	TestTrue(TEXT("tiles"), Noise->AddressMode == TA_Wrap);
 	return true;
 }
