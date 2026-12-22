@@ -719,8 +719,6 @@ bool FDreamSkyParametersTest::RunTest(const FString& Parameters)
 	return true;
 }
 
-#endif // WITH_DEV_AUTOMATION_TESTS
-
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDreamSkyCloudLookParametersTest, "DreamSky.Clouds.LookParameters", DreamSky::Tests::Flags)
 bool FDreamSkyCloudLookParametersTest::RunTest(const FString& Parameters)
 {
@@ -836,3 +834,5 @@ bool FDreamSkyCloudToStyleTest::RunTest(const FString& Parameters)
 	}
 	return true;
 }
+
+#endif // WITH_DEV_AUTOMATION_TESTS
