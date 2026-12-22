@@ -110,7 +110,7 @@ Dream Weather Effects ▸ Lightning* turns the bolts off (`bLightningBolts`) or 
 module `DreamWeatherFX`. Around the view, a buffer of *fall paths* (1024 by default) is
 traced a few hundred a second: each starts high above, falls down and downwind and ends where it hits something
 — ground, roof, canopy — or passes under a shelter (`FDreamWeatherFallPaths`). The effects (`NS_DreamRain`, from
-`DFX/Effects/NS_DreamRain.dfs`) draw thousands of drops by picking paths at random (`DreamFallPath.dfm`): a drop
+`DreamSource/FX/Effects/NS_DreamRain.dfs`) draw thousands of drops by picking paths at random (`DreamFallPath.dfm`): a drop
 falls along its path, from that path's own start to its end at the speed it was traced with (a gust after the trace
 never slants it through a roof), and dies where it lands, and splashes open where landed paths end. No drop queries
 collision, no rain falls indoors, and the splashes land on what the rain lands on. Amounts, fall speeds, wind

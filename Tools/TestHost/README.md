@@ -41,7 +41,7 @@ pwsh -NoProfile -File Tools\TestHost\New-DreamDynamicWorldTestHost.ps1 -Root <ho
 | `-Root` | `$env:DREAMDYNAMICWORLD_TEST_HOST` | The host directory |
 | `-Branch` / `-StartPoint` | `dev` / `main` | The plugin worktree's branch, created at the start point when missing |
 | `-DreamShaderRepo` / `-DreamFXRepo` | sibling folders of this repository | Where the tool plugins' repositories are |
-| `-WithDreamFX` | off | Also add DreamFX, which regenerates the plugin's effects under `DFX/` (rain, snow, wind leaves) |
+| `-WithDreamFX` | off | Also add DreamFX, which regenerates the plugin's effects under `DreamSource/FX/` (rain, snow, wind leaves) |
 | `-ToolRef` | `main` | What the tool worktrees follow, detached |
 | `-EngineRoot` | the installed engine the `.uproject` asks for (registry, then the Epic launcher's list) | |
 | `-Force` / `-WhatIf` | off | Replace differing template files (old ones kept as `.bak-<stamp>`) / report only |
