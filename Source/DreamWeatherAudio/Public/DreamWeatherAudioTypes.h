@@ -3,6 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Misc/EnumRange.h"
 #include "DreamWorldTypes.h"
 #include "DreamWeatherAudioTypes.generated.h"
 
