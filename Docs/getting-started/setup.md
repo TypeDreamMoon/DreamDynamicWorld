@@ -10,8 +10,8 @@ description: Enable the plugin, run the Setup commandlet and place the actors.
 - A desktop renderer (Shader Model 5) for the sky cloud renderer, the wind fluid, the surface maps and the atmosphere's
   tables. On the mobile renderer each falls back to a cheaper form; [quality levels](../quality.md) says which.
 
-The materials and effects are written as [DreamShader](https://shader.toolchain.64hz.cn) sources (`DShader/`) and
-[DreamFX](https://fx.toolchain.64hz.cn) sources (`DFX/`). The assets generated from them are committed with the plugin,
+The materials and effects are written as [DreamShader](https://shader.toolchain.64hz.cn) sources (`DreamSource/Shader/`) and
+[DreamFX](https://fx.toolchain.64hz.cn) sources (`DreamSource/FX/`). The assets generated from them are committed with the plugin,
 so those plugins are needed only to change them.
 
 ## Setting up a project
@@ -21,7 +21,7 @@ so those plugins are needed only to change them.
    They keep references to the old `/DreamWind` content and to `MPC_DreamWind` loading (the wind was a plugin of its
    own, DreamWind, until 2026-08-18; its module names, class names, `DreamWind.*` console variables and parameter
    names are unchanged). Package redirects are read before plugin configs are merged, so the plugin's copy alone
-   does not apply.
+   does not apply. The packaged plugin includes this file. Keep the project copy when updating the plugin.
 3. Optionally run the Setup commandlet (below). Every asset it makes is committed with the plugin already; run it to
    repair them, or after changing what they are made from.
 4. Drop an **`ADreamSky`** in the level and remove the level's own directional lights, sky light and height fog: the

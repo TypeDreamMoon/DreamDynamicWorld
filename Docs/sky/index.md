@@ -12,7 +12,7 @@ their own: [clouds](clouds.md), [night sky](night.md), [light and optics](optics
 
 The actor owns the lights the sky drives — the sun (the
 atmosphere sun, index 0) and the moon, a sky light that captures the dome, a height fog and an unbound post
-process for exposure — and a dome drawn by `M_DreamSky` (`DShader/Sky/M_DreamSky.dss`, drawing in
+process for exposure — and a dome drawn by `M_DreamSky` (`DreamSource/Shader/Sky/M_DreamSky.dss`, drawing in
 `Shaders/Private/DreamSkyStylized.ush`): gradient, sun and halo, moon with its phase (its lit side shaded as the
 moon's dust shades it, evenly bright to the limb at the full; the terminator soft over `MoonTerminatorSoftness`; the
 dark side in the earthshine, `MoonEarthshine` of the lit side near the new moon and fading to none at the full; its face

@@ -17,8 +17,8 @@ plus small camera-following volumes for local air. The [terrain map and the flui
 
 Consumers, all fed from the same `UDreamWindSubsystem`:
 
-* **Materials** — the shared `MPC_DreamDynamicWorld` + `MF_DreamWindSample` (DreamShaderLang, `DShader/`)
-* **Niagara** — `UNiagaraDataInterfaceDreamWind` (`SampleWind`, `GetGlobalWind`) on CPU VM and GPU, and the `DreamWindForce` module (DreamFXLang, `DFX/`)
+* **Materials** — the shared `MPC_DreamDynamicWorld` + `MF_DreamWindSample` (DreamShaderLang, `DreamSource/Shader/`)
+* **Niagara** — `UNiagaraDataInterfaceDreamWind` (`SampleWind`, `GetGlobalWind`) on CPU VM and GPU, and the `DreamWindForce` module (DreamFXLang, `DreamSource/FX/`)
 * **C++ / Blueprint** — `UDreamWindSubsystem::SampleWind`, no GPU read-back
 * **Everything that reads the engine's `WindDirectionalSource`** — SpeedTree, Chaos Cloth, AnimDynamics, Groom, Niagara *Wind Force* — through one driven engine wind component
 
@@ -52,7 +52,7 @@ switches, exposed on every material instance:
   3-evaluation cheap wind. Hero foliage, cloth-like sheets.
 
 The flags reach the HLSL as literal constants, so the shader compiler folds the branch away. See
-`DShader/Materials/M_DreamWindGrass.dsm` and `M_DreamWindDebug.dsm` (paints direction as hue, speed as
+`DreamSource/Shader/Materials/M_DreamWindGrass.dsm` and `M_DreamWindDebug.dsm` (paints direction as hue, speed as
 brightness — put it on a big plane).
 
 ## Niagara

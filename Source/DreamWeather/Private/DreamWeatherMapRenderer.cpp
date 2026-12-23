@@ -7,6 +7,7 @@
 #include "GlobalShader.h"
 #include "RenderGraphBuilder.h"
 #include "RenderGraphUtils.h"
+#include "RHIStaticStates.h"
 #include "GlobalRenderResources.h"
 #include "ShaderParameterStruct.h"
 #include "TextureResource.h"

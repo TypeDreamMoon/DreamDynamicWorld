@@ -176,16 +176,16 @@ bool FDreamWeatherFXAssetsTest::RunTest(const FString& Parameters)
 {
 	const UDreamWeatherFXSettings* S = UDreamWeatherFXSettings::Get();
 	UNiagaraSystem* Rain = Cast<UNiagaraSystem>(S->Rain.System.TryLoad());
-	TestNotNull(TEXT("the rain effect is built (DFX/Effects/NS_DreamRain.dfs)"), Rain);
-	TestNotNull(TEXT("the drop material is built (DShader/Weather/M_DreamRainDrop.dss)"),
+	TestNotNull(TEXT("the rain effect is built (DreamSource/FX/Effects/NS_DreamRain.dfs)"), Rain);
+	TestNotNull(TEXT("the drop material is built (DreamSource/Shader/Weather/M_DreamRainDrop.dss)"),
 		LoadObject<UMaterialInterface>(nullptr, TEXT("/DreamDynamicWorld/Weather/M_DreamRainDrop.M_DreamRainDrop")));
-	TestNotNull(TEXT("the splash material is built (DShader/Weather/M_DreamRainSplash.dss)"),
+	TestNotNull(TEXT("the splash material is built (DreamSource/Shader/Weather/M_DreamRainSplash.dss)"),
 		LoadObject<UMaterialInterface>(nullptr, TEXT("/DreamDynamicWorld/Weather/M_DreamRainSplash.M_DreamRainSplash")));
-	TestNotNull(TEXT("the snow effect is built (DFX/Effects/NS_DreamSnow.dfs)"), Cast<UNiagaraSystem>(S->Snow.System.TryLoad()));
-	TestNotNull(TEXT("the flake material is built (DShader/Weather/M_DreamSnowFlake.dss)"),
+	TestNotNull(TEXT("the snow effect is built (DreamSource/FX/Effects/NS_DreamSnow.dfs)"), Cast<UNiagaraSystem>(S->Snow.System.TryLoad()));
+	TestNotNull(TEXT("the flake material is built (DreamSource/Shader/Weather/M_DreamSnowFlake.dss)"),
 		LoadObject<UMaterialInterface>(nullptr, TEXT("/DreamDynamicWorld/Weather/M_DreamSnowFlake.M_DreamSnowFlake")));
-	TestNotNull(TEXT("the lightning bolt is built (DFX/Effects/NS_DreamLightningBolt.dfs)"), Cast<UNiagaraSystem>(S->LightningBolt.TryLoad()));
-	TestNotNull(TEXT("the bolt material is built (DShader/Weather/M_DreamLightningBolt.dss)"),
+	TestNotNull(TEXT("the lightning bolt is built (DreamSource/FX/Effects/NS_DreamLightningBolt.dfs)"), Cast<UNiagaraSystem>(S->LightningBolt.TryLoad()));
+	TestNotNull(TEXT("the bolt material is built (DreamSource/Shader/Weather/M_DreamLightningBolt.dss)"),
 		LoadObject<UMaterialInterface>(nullptr, TEXT("/DreamDynamicWorld/Weather/M_DreamLightningBolt.M_DreamLightningBolt")));
 
 	// Every effect on the fall paths takes their starts: its drops run from a path's start to its end.
@@ -200,8 +200,8 @@ bool FDreamWeatherFXAssetsTest::RunTest(const FString& Parameters)
 		return Exposed.ContainsByPredicate([](const FNiagaraVariable& V) { return V.GetName() == TEXT("User.Starts"); });
 	};
 	// Hail and sleet: their effects built, their wind responses (hail hardly any, sleet about half, rain whole).
-	TestNotNull(TEXT("the hail effect is built (DFX/Effects/NS_DreamHail.dfs)"), Cast<UNiagaraSystem>(S->Hail.System.TryLoad()));
-	TestNotNull(TEXT("the sleet effect is built (DFX/Effects/NS_DreamSleet.dfs)"), Cast<UNiagaraSystem>(S->Sleet.System.TryLoad()));
+	TestNotNull(TEXT("the hail effect is built (DreamSource/FX/Effects/NS_DreamHail.dfs)"), Cast<UNiagaraSystem>(S->Hail.System.TryLoad()));
+	TestNotNull(TEXT("the sleet effect is built (DreamSource/FX/Effects/NS_DreamSleet.dfs)"), Cast<UNiagaraSystem>(S->Sleet.System.TryLoad()));
 	TestNearlyEqual(TEXT("hail hardly takes the wind"), S->Hail.WindResponse, 0.05f, 1e-6f);
 	TestNearlyEqual(TEXT("sleet half"), S->Sleet.WindResponse, 0.5f, 1e-6f);
 	TestNearlyEqual(TEXT("rain all of it"), S->Rain.WindResponse, 1.0f, 1e-6f);
