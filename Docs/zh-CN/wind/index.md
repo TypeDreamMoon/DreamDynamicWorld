@@ -14,8 +14,8 @@ description: 风的各个层与设置，以及在材质、Niagara 和玩法中�
 
 所有使用方都由同一个 `UDreamWindSubsystem` 提供数据：
 
-* **材质** — 共享的 `MPC_DreamDynamicWorld` + `MF_DreamWindSample`（DreamShaderLang，`DShader/`）
-* **Niagara** — 在 CPU VM 和 GPU 上使用 `UNiagaraDataInterfaceDreamWind`（`SampleWind`、`GetGlobalWind`），以及 `DreamWindForce` 模块（DreamFXLang，`DFX/`）
+* **材质** — 共享的 `MPC_DreamDynamicWorld` + `MF_DreamWindSample`（DreamShaderLang，`DreamSource/Shader/`）
+* **Niagara** — 在 CPU VM 和 GPU 上使用 `UNiagaraDataInterfaceDreamWind`（`SampleWind`、`GetGlobalWind`），以及 `DreamWindForce` 模块（DreamFXLang，`DreamSource/FX/`）
 * **C++ / 蓝图** — `UDreamWindSubsystem::SampleWind`，无 GPU 回读
 * **所有读取引擎 `WindDirectionalSource` 的系统** — SpeedTree、Chaos Cloth、AnimDynamics、Groom、Niagara *Wind Force* — 都通过一个受驱动的引擎风组件
 
@@ -38,7 +38,7 @@ description: 风的各个层与设置，以及在材质、Niagara 和玩法中�
 * **Wind Volume**（开启）— 在其窗口内加入动态体积：最多两次纹理采样。正是它让草对脉冲和尾流作出响应；在最廉价的植被上将其关闭。
 * **Wind High Quality**（关闭）— 用 2 个阵风八度 + 2 个旋度八度 + 垂直湍流，替代 3 次求值的低成本风。适用于主角级植被、类布料薄片。
 
-这些开关会以字面常量形式传入 HLSL，因此着色器编译器会折叠掉该分支。参见 `DShader/Materials/M_DreamWindGrass.dsm` 和 `M_DreamWindDebug.dsm`（它把方向绘制为色相、速度绘制为亮度——把它放在一个大平面上）。
+这些开关会以字面常量形式传入 HLSL，因此着色器编译器会折叠掉该分支。参见 `DreamSource/Shader/Materials/M_DreamWindGrass.dsm` 和 `M_DreamWindDebug.dsm`（把方向绘制为色相、速度绘制为亮度——把它放在一个大平面上）。
 
 <a id="niagara"></a>
 

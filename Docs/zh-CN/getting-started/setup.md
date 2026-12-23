@@ -11,14 +11,14 @@ description: 启用插件，运行 Setup 命令行工具并放置 Actor。
 - 引擎的 **Niagara** 和 **MetaSound** 插件（插件会启用它们）。
 - 天空云渲染器、风流体、表面贴图和大气查找表需要桌面渲染器（Shader Model 5）。在移动端渲染器上，它们各自回退到更廉价的形式；[画质等级](../quality.md) 说明了具体是哪种。
 
-材质和特效以 [DreamShader](https://shader.toolchain.64hz.cn) 源文件（`DShader/`）和 [DreamFX](https://fx.toolchain.64hz.cn) 源文件（`DFX/`）的形式编写。由它们生成的资产已随插件提交，因此只有在需要修改它们时才需要这些插件。
+材质和特效以 [DreamShader](https://shader.toolchain.64hz.cn) 源文件（`DreamSource/Shader/`）和 [DreamFX](https://fx.toolchain.64hz.cn) 源文件（`DreamSource/FX/`）的形式编写。由它们生成的资产已随插件提交，因此只有在需要修改它们时才需要这些插件。
 
 <a id="setting-up-a-project"></a>
 
 ## 设置项目
 
 1. 将插件复制到项目的 `Plugins/DreamDynamicWorld` 中，启用并构建。
-2. 将插件 `Config/DefaultEngine.ini` 的 `[CoreRedirects]` 复制到项目的 `Config/DefaultEngine.ini` 中。它们保留了指向旧 `/DreamWind` 内容和 `MPC_DreamWind` 加载的引用（在 2026-08-18 之前，风是一个独立插件 DreamWind；其模块名、类名、`DreamWind.*` 控制台变量和参数名均未改变）。包重定向在插件配置合并之前读取，因此仅靠插件中的副本不会生效。
+2. 将插件 `Config/DefaultEngine.ini` 的 `[CoreRedirects]` 复制到项目的 `Config/DefaultEngine.ini` 中。它们保留了对旧 `/DreamWind` 内容和 `MPC_DreamWind` 加载的引用（在 2026-08-18 之前，风是一个独立插件 DreamWind；其模块名、类名、`DreamWind.*` 控制台变量和参数名均未改变）。包重定向在插件配置合并之前读取，因此仅靠插件中的副本不会生效。打包的插件包含此文件。更新插件时请保留项目中的副本。
 3. 可选：运行 Setup 命令行工具（见下文）。它生成的每个资产都已随插件提交；运行它是为了修复这些资产，或在更改它们的来源之后运行。
 4. 在关卡中放置一个 **`ADreamSky`**，并移除关卡自带的方向光、天空光和高度雾：天空拥有并驱动它们。
 5. 放置一个 **`ADreamWeather`** 以开启天气（没有它时，天空保持其风格）；如需风，可选放置一个 **`ADreamWindGlobal`**（[设置关卡](../wind/index.md#setting-up-a-level)）。

@@ -60,8 +60,8 @@ DreamDynamicWorld/
     DreamWindEditor/              Tools menu, terrain baker, DreamWindSetup commandlet
   Shaders/Shared/                 the models shared by the CPU and the GPU (above)
   Shaders/Private/                the compute and pixel passes and the material includes
-  DShader/                        DreamShader sources of the materials and material functions
-  DFX/                            DreamFX sources of the Niagara systems and modules
+  DreamSource/Shader/             DreamShader sources of the materials and material functions
+  DreamSource/FX/                 DreamFX sources of the Niagara systems and modules
   Content/                        the generated and hand-made assets, one folder per subsystem
   Tools/TestHost/                 the test host template, its generator, the test runner and sky scripts
   Tools/Showcase/                 the showcase tours, contact sheets and the GPU measurements

@@ -51,6 +51,6 @@ description: 通道、日程、区域、查询、遮蔽、闪电、雨和雪。
 
 ## 雨和雪
 
-模块 `DreamWeatherFX`。围绕视图，每秒会追踪几百条 *下落路径* 的缓冲区（默认 1024 条）：每条路径从高处开始，向下并顺风下落，在撞到东西——地面、屋顶、树冠——或在穿过遮蔽物下方（`FDreamWeatherFallPaths`）时结束。效果（`NS_DreamRain`，来自 `DFX/Effects/NS_DreamRain.dfs`）通过随机挑选路径来绘制成千上万的雨滴（`DreamFallPath.dfm`）：雨滴沿其路径下落，从该路径自身的起点到终点，以追踪时所用的速度下落（追踪之后的阵风不会把它吹斜穿过屋顶），在落地处消失，并在落地的路径终点处溅开。没有雨滴查询碰撞，室内不会下雨，溅落点落在雨所落的地方。数量、下落速度、风偏移和路径都在 *Project Settings ▸ Dream Weather Effects* 中；效果仅在降水落下时存在。天气通过 `UDreamWeatherSubsystem::OnWeatherFrame` 把每一帧交给监听者。
+模块 `DreamWeatherFX`。围绕视图，每秒会追踪几百条 *fall paths* 的缓冲区（默认 1024 条）：每条路径从高处开始，向下并顺风下落，在撞到东西——地面、屋顶、树冠——或在穿过遮蔽物下方（`FDreamWeatherFallPaths`）时结束。效果（`NS_DreamRain`，来自 `DreamSource/FX/Effects/NS_DreamRain.dfs`）通过随机挑选路径来绘制成千上万的雨滴（`DreamFallPath.dfm`）：雨滴沿其路径下落，从该路径自身的起点到终点，以追踪时所用的速度下落（追踪之后的阵风不会把它吹斜穿过屋顶），在落地处消失，并在落地的路径终点处溅开。没有雨滴查询碰撞，室内不会下雨，溅落点落在雨所落的地方。数量、下落速度、风偏移和路径都在 *Project Settings ▸ Dream Weather Effects* 中；效果仅在降水落下时存在。天气通过 `UDreamWeatherSubsystem::OnWeatherFrame` 把每一帧交给监听者。
 
 控制台：`DreamWeather.Set <preset> [seconds]`、`DreamWeather.Clear`、`DreamWeather.Forecast [hours] [step]`、`DreamWeather.Dump`。
